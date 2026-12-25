@@ -354,7 +354,7 @@ async function runSubAgentLoop({
       }
       coreTurn.update('complete');
       if (coreTurn.status !== 'completed') break;
-      finalOutput = cleanReplyForParent(coreTurn.goalReply(turn.text, config.replyLanguage));
+      finalOutput = turn.text;
       break;
     }
 
@@ -480,9 +480,8 @@ async function runSubAgentLoop({
   }
 
   } catch (error) {
-    const written = signal?.aborted ? '' : coreTurn.deliverWritten();
-    if (written) finalOutput = cleanReplyForParent(coreTurn.goalReply(written, config.replyLanguage));
-    else {
+    finalOutput = signal?.aborted ? '' : coreTurn.deliverWritten();
+    if (!finalOutput) {
       terminalReason = signal?.aborted ? 'CANCELLED' : 'ERROR';
       coreTurn.stopReview();
       finalOutput = hostEvidenceReply(String(error?.message || error), config.replyLanguage);
@@ -496,7 +495,8 @@ async function runSubAgentLoop({
     const delivery = await runLimitDelivery({ task: coreTurn.goalState, observations: coreTurn.observations, reason: terminalReason, candidate: coreTurn.pendingCandidate,
       fallback: finalOutput || coreTurn.reply(task), createReply, options: { ...providerConfig, onProviderResponse }, budget: runBudget, signal, locale: config.replyLanguage });
     coreTurn.acceptDelivery(delivery.task); finalOutput = delivery.reply; terminalReason = delivery.terminalReason;
-  } else if (stopped) finalOutput = cleanReplyForParent(coreTurn.goalReply(stopped, config.replyLanguage));
+  }
+  finalOutput = cleanReplyForParent(coreTurn.goalReply(finalOutput || stopped, config.replyLanguage));
   if (!finalOutput) {
     // Iteration budget exhausted without a terminal prose reply. Use the last
     // assistant message but scrub tool-call XML and thinking blocks so the

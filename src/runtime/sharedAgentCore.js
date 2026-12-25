@@ -1,7 +1,7 @@
 import { isAbsolute, relative, sep } from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
 import { toolCallFingerprint } from '../agents/repeatGuard.js';
-import { turnStopReply, MAX_CHECK_ROUNDS } from '../../shared/agent/turn.js';
+import { turnStopReply } from '../../shared/agent/turn.js';
 import { tracedStart, tracedAdvance } from '../../shared/agent/trace.js';
 import { traceEvent, currentLoopTrace } from './loopTrace.js';
 import { completionObservation, completionResult } from '../../shared/agent/completion.js';
@@ -91,6 +91,8 @@ export function createCoreTurn({ runId = currentLoopTrace()?.context.runId || ra
     get repairPending() { return task?.phase === 'working' && task?.reviewReused === true; },
     get repairFeedback() { return task?.feedback || ''; },
     get checking() { return task?.phase === 'checking'; },
+    /** The answer was corrected: only the points the reviewer had raised are looked at, and nothing has to be looked up. */
+    get recheck() { return task?.phase === 'checking' && !!task.independentReview?.doubts; },
     get repairing() { return state.repairing; },
     /** Whether this turn may use the tool at all. */
     offers(id) { return allowedTools.includes(id); },
@@ -113,7 +115,6 @@ export function createCoreTurn({ runId = currentLoopTrace()?.context.runId || ra
     review(text) { task = reviewGoal(task, text); traceEvent('goal.check', {}, goalSnapshot(task)); return task; },
     /** What a verdict would mean for the waiting answer, or null when the text is no verdict. Keeps nothing. */
     judgeReview(text) { const judged = reviewGoal(task, text); return judged.independentReview?.status === 'unavailable' ? null : judged; },
-    get checksLeft() { return Math.max(0, MAX_CHECK_ROUNDS - (state.reviewRounds || 0)); },
     get urgent() { return task?.urgent === true; },
     markUrgent() { if (task) task = goalOperation({ action: 'urgent', state: task }); },
     /** No reviewer for this answer: it is delivered as it is, with a note. */

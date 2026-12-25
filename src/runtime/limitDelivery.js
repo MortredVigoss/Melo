@@ -1,5 +1,5 @@
 import { createFunctionCallingSession } from '../tools/functionCalling.js';
-import { deliveryRequest, deliveryCandidate, deliveryReply, hostEvidenceReply } from '../../shared/agent/limitDelivery.js';
+import { deliveryRequest, deliveryCandidate, hostEvidenceReply } from '../../shared/agent/limitDelivery.js';
 import { requestTimeoutMs, budgetExhausted } from './runBudget.js';
 
 // The turn ran out of its allowance. `candidate` is the last answer the Agent wrote in it: that answer is
@@ -8,10 +8,7 @@ import { requestTimeoutMs, budgetExhausted } from './runBudget.js';
 // used by its working loop; usage and cancellation remain Host-owned.
 export async function runLimitDelivery({ task, observations, reason, fallback, candidate: pending = '', createReply, options, budget, signal, locale }) {
   const cancelled = () => signal?.aborted && signal.reason?.name !== 'TimeoutError';
-  const deliver = (text, written) => {
-    const state = deliveryCandidate(task, text, reason, written, observations);
-    return { reply: deliveryReply(state, text, locale), task: state, terminalReason: 'LIMIT_DELIVERED' };
-  };
+  const deliver = (text, written) => ({ reply: text, task: deliveryCandidate(task, text, reason, written, observations), terminalReason: 'LIMIT_DELIVERED' });
   const stopped = () => ({ reply: hostEvidenceReply(fallback, locale), task,
     terminalReason: signal?.aborted ? (cancelled() ? 'CANCELLED' : 'DEADLINE_EXCEEDED') : reason });
   if (String(pending || '').trim() && !cancelled()) return deliver(String(pending), true);

@@ -81,8 +81,8 @@ export function amendGoal(state, amendment, interpretation = null) {
   state = amendedReading(state, amendment, interpretation);
   // An answer that was written before the amendment is superseded, also while it still waits for its
   // reviewer: passing it would close the turn, and the amendment would be recorded as used although no
-  // answer ever saw it. The turn goes back to work instead.
-  return { ...state, ...(state.phase === 'checking' ? { phase: 'working' } : {}), revision: state.revision + 1, ...(state.evaluation ? { evaluation: { ...state.evaluation, stale: true } } : {}), goalTruncated: amendment.length > remainingAmendmentChars(state),
+  // answer ever saw it. The turn goes back to work instead, and what the reviewer said was about the old answer.
+  return { ...state, ...(state.phase === 'checking' ? { phase: 'working' } : {}), ...(state.independentReview?.doubts ? { independentReview: { status: 'pending' } } : {}), revision: state.revision + 1, ...(state.evaluation ? { evaluation: { ...state.evaluation, stale: true } } : {}), goalTruncated: amendment.length > remainingAmendmentChars(state),
     amendments: [...state.amendments, text(amendment, AGENT_LOOP_CONTRACT.supplement.maxChars)].slice(-MAX_AMENDMENTS), requirements: [], decision: null, reason: '', candidate: '', asked: undefined };
 }
 
@@ -202,13 +202,15 @@ export function stopGoal(state, observations) {
 
 /**
  * The text the user gets: the answer as it was written, with what the host knows about it. Help in an
- * emergency comes first; everything else follows the answer. Applying it twice changes nothing.
+ * emergency comes first; everything else follows the answer. Every answer of every host leaves through here, once.
  */
 export function goalReply(state, reply = '', locale) {
   const language = locale || resolveReplyLocale({ text: goalText(state) });
   const { text: answer, claim } = settleOpenClaim(reply);
   if (!answer && !claim) return answer;
-  const notes = [...(claim ? [runtimeMessage('openClaim', language, { claim })] : []), ...(state.unperformed && state.phase === 'finished' ? [runtimeMessage(state.unperformed === 'unsuccessful' ? 'actionUnsuccessful' : 'actionNotPerformed', language)] : []), ...answerNotes(state, language)];
+  const notes = [...(claim ? [runtimeMessage('openClaim', language, { claim })] : []), ...(state.unperformed && state.phase === 'finished' ? [runtimeMessage(state.unperformed === 'unsuccessful' ? 'actionUnsuccessful' : 'actionNotPerformed', language)] : []), ...answerNotes(state, language),
+    // Written at a limit from what was read so far: the work can go on where it stopped.
+    ...(state.limitDelivery === true && !state.answerWritten ? [runtimeMessage('deliveryContinue', language)] : [])];
   return withNotices(state.urgent === true ? [runtimeMessage('urgentHelp', language)] : [], answer, notes);
 }
 

@@ -23,8 +23,8 @@ export function createFinalizeNode(turn) {
     sseEmitter?.('execution_event', { kind: 'pipeline', id: 'reply:format', messageId: 'stage.format', status: 'running', outputMessageId: 'output.format' });
     const channelKind = isRemoteChannel ? 'remote' : 'desktop';
     // The host's notes about the answer (open point, action not performed, review) are part of the message that is
-    // stored. The helper is pure and changes nothing when it runs again. A reply written without the tool
-    // loop brings none of its own; its marker still must not reach the user as it is written.
+    // stored, and are added here only. A reply written without the tool loop brings none of its own; its marker
+    // still must not reach the user as it is written.
     const finalReplyText = typeof graphState.goalReplyForText === 'function' ? graphState.goalReplyForText(graphState.reply)
       : goalReply(startGoal(latestUserMessage), graphState.reply, config.replyLanguage);
 

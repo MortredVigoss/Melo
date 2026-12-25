@@ -1,4 +1,4 @@
-import { goalText, goalReply, withRecord } from './goal.js';
+import { goalText, withRecord } from './goal.js';
 import { deliveryEvidence } from './evidence.js';
 import { runtimeMessage } from './runtimeMessages.js';
 
@@ -18,10 +18,6 @@ export function deliveryCandidate(state, reply, reason = 'ROUND_LIMIT', written 
   return { ...current, ...(written && openClaim ? { openClaim } : {}), ...(review ? { independentReview: review } : {}), candidate: String(reply || ''), phase: 'finished', decision: 'deliver', reason: 'LIMIT_DELIVERED',
     requirements: [], explanation: '', limitDelivery: true, limitReason: reason, answerWritten: written };
 }
-export function deliveryReply(state, reply, locale) {
-  const text = goalReply(state, reply, locale);
-  return state.answerWritten || !text ? text : `${text}\n\n${runtimeMessage('deliveryContinue', locale)}`;
-}
 /** Nothing could be written: the host's own message says why. Raw tool output is never shown in its place. */
 export function hostEvidenceReply(prefix, locale = 'en') {
   return String(prefix || '').trim() || runtimeMessage('deliveryNothingWritten', locale);
@@ -29,7 +25,6 @@ export function hostEvidenceReply(prefix, locale = 'en') {
 export function deliveryOperation({ action, state, observations, reason, reply, written, locale } = {}) {
   if (action === 'request') return deliveryRequest(state, observations, reason);
   if (action === 'candidate') return deliveryCandidate(state, reply, reason, written, observations);
-  if (action === 'reply') return deliveryReply(state, reply, locale);
   if (action === 'fallback') return hostEvidenceReply(reply, locale);
   throw new Error('Unknown delivery operation');
 }

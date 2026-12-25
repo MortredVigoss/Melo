@@ -596,8 +596,7 @@ class SharedChatAgent(private val context: Context, private val client: ModelCli
             catch (error: Exception) { currentCoroutineContext().ensureActive(); return fallback() }
             if (answer.calls.isNotEmpty() || answer.text.isBlank()) return fallback()
             goalState = delivery("candidate", buildJsonObject { put("reply", answer.text); put("reason", reason); put("written", pending != null) }).jsonObject
-            val text = delivery("reply", buildJsonObject { put("reply", answer.text) }).jsonPrimitive.content
-            return finish(text, answer.model, "partial", "LIMIT_DELIVERED")
+            return finish(answer.text, answer.model, "partial", "LIMIT_DELIVERED")
         }
 
         private suspend fun next(turn: SharedCoreTurn, specs: List<JsonObject>, nativeSearch: Boolean = false): DeviceTurn {

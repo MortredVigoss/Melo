@@ -1217,7 +1217,6 @@ final class AgentLoop: @unchecked Sendable {
         }
         try goal.delivery("candidate", ["reply": candidate.text, "reason": reason, "written": written != nil, "observations": completionObservations])
         await hooks.onStage?("limit:delivery", stageName, "completed", "LIMIT_DELIVERED")
-        candidate.text = try goal.deliveryText(candidate.text, locale: locale, observations: completionObservations)
         completionTerminalReason = "LIMIT_DELIVERED"
         return AgentLoopOutcome(text: candidate.text, stop: .deliveredLimit, finalRound: candidate, sources: sources, searched: searched, calls: records)
     }

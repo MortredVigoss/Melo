@@ -86,10 +86,6 @@ final class PhoneGoalState {
         if action == "candidate" { state = next }
         return next
     }
-    func deliveryText(_ reply: String, locale: String, observations: [[String: Any]] = []) throws -> String {
-        guard let value = SharedLoopPolicy.value("delivery", ["action": "reply", "state": state, "reply": reply, "locale": locale, "observations": observations]) as? String else { throw SharedAgentCoreError.invalidReply }
-        return value
-    }
     func safeReply(_ reply: String, locale: String, observations: [[String: Any]]) throws -> String {
         guard let value = SharedLoopPolicy.value("goal", ["action": "reply", "state": state, "reply": reply, "locale": locale, "observations": observations]) as? String else { throw SharedAgentCoreError.invalidReply }
         return value
@@ -224,7 +220,7 @@ final class PhoneCoreTurn {
     }
     // Restore only accounting and deduplication. Tool admission, identity,
     // the clock and permissions come from this freshly authorized attempt.
-    private static let resumedFields = ["rounds", "reviewRounds", "failures", "errors", "stagnant", "progressKeys", "successfulTools", "successfulEffects", "callIds", "phoneTasks", "reportIssued", "repairing"]
+    private static let resumedFields = ["rounds", "failures", "errors", "stagnant", "progressKeys", "successfulTools", "successfulEffects", "callIds", "phoneTasks", "reportIssued", "repairing"]
     func resumeData() throws -> Data {
         try JSONSerialization.data(withJSONObject: state.filter { Self.resumedFields.contains($0.key) })
     }

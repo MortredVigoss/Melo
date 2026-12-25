@@ -6,7 +6,7 @@ import { runWithRequestContext } from '../../../runtime/requestScope.js';
 import { createRunBudget } from '../../../runtime/runBudget.js';
 import { createTurnEffects } from '../../../runtime/turnEffects.js';
 import { startGoal, goalCandidate, goalReviewRequest, reviewGoal, amendGoal, stopGoal, goalReply } from '../../../../shared/agent/goal.js';
-import { deliveryCandidate, deliveryReply } from '../../../../shared/agent/limitDelivery.js';
+import { deliveryCandidate } from '../../../../shared/agent/limitDelivery.js';
 import { INDEPENDENT_REVIEW_RULES, URGENT_MARKER, readUrgentMarker } from '../../../../shared/agent/independentReview.js';
 import { runtimeMessage } from '../../../../shared/agent/runtimeMessages.js';
 
@@ -60,13 +60,12 @@ test('the shared rules: pending, returned, unavailable', () => {
   const failed = stopGoal(waiting);
   assert.equal(failed.decision, 'deliver');
   assert.equal(goalReply(failed, 'Clause four applies.', 'en'), `Clause four applies.\n\n${runtimeMessage('answerNotReviewed', 'en')}`);
-  assert.equal(goalReply(failed, goalReply(failed, 'Clause four applies.', 'en'), 'en').split('Clause four').length, 2);
 });
 
 test('an answer delivered at a limit was not reviewed independently, and says so', () => {
   const done = deliveryCandidate(candidate(startGoal(goal)), 'Clause four applies.', 'ROUND_LIMIT');
   assert.equal(done.phase, 'finished');
-  assert.ok(deliveryReply(done, 'Clause four applies.', 'en').includes(runtimeMessage('answerNotReviewed', 'en')));
+  assert.ok(goalReply(done, 'Clause four applies.', 'en').includes(runtimeMessage('answerNotReviewed', 'en')));
 });
 
 test('the marker is held back while it may still be one, and only counts as the first text', () => {

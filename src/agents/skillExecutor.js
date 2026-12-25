@@ -297,7 +297,7 @@ async function runSkillLoop({
       }
       coreTurn.update('complete');
       if (coreTurn.status !== 'completed') break;
-      finalOutput = cleanReplyForParent(coreTurn.goalReply(turn.text, config.replyLanguage));
+      finalOutput = turn.text;
       completed = true;
       break;
     }
@@ -402,19 +402,19 @@ async function runSkillLoop({
     if (coreTurn.results(allResults) !== 'running') break;
   } } catch (error) {
     // As in subAgent.js: a request that was to go on with a written answer failed.
-    const written = signal?.aborted ? '' : coreTurn.deliverWritten();
-    if (!written) throw error;
-    finalOutput = cleanReplyForParent(coreTurn.goalReply(written, config.replyLanguage));
+    finalOutput = signal?.aborted ? '' : coreTurn.deliverWritten();
+    if (!finalOutput) throw error;
   }
 
   iterations = coreTurn.routingProgress.rounds;
-  if (!finalOutput && coreTurn.status === 'blocked') finalOutput = cleanReplyForParent(coreTurn.goalReply(coreTurn.stopReply(task), config.replyLanguage));
+  if (!finalOutput && coreTurn.status === 'blocked') finalOutput = coreTurn.stopReply(task);
   terminalReason ||= coreTurn.reason;
   if (isDeliveryLimit(terminalReason)) {
     const delivery = await runLimitDelivery({ task: coreTurn.goalState, observations: coreTurn.observations, reason: terminalReason, candidate: coreTurn.pendingCandidate,
       fallback: finalOutput || coreTurn.reply(task), createReply, options: providerConfig, budget: runBudget, signal, locale: config.replyLanguage });
     coreTurn.acceptDelivery(delivery.task); finalOutput = delivery.reply; terminalReason = delivery.terminalReason;
   }
+  finalOutput = cleanReplyForParent(coreTurn.goalReply(finalOutput, config.replyLanguage));
   const completion = coreTurn.receipt(task, finalOutput, terminalReason);
   completed = completion.outcome === 'completed';
   const finalResult = {

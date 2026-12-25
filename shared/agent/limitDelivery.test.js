@@ -1,8 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { startGoal, goalCandidate, reviewGoal, goalSnapshot } from './goal.js';
+import { startGoal, goalCandidate, reviewGoal, goalSnapshot, goalReply } from './goal.js';
 import { completionResult } from './completion.js';
-import { deliveryRequest, deliveryCandidate, deliveryReply, hostEvidenceReply, deliveryOperation, isDeliveryLimit } from './limitDelivery.js';
+import { deliveryRequest, deliveryCandidate, hostEvidenceReply, deliveryOperation, isDeliveryLimit } from './limitDelivery.js';
 import { runLimitDelivery } from '../../src/runtime/limitDelivery.js';
 import { createRunBudget, reserveDelivery } from './runBudget.js';
 
@@ -30,7 +30,7 @@ test('without one the model writes it once, without any tool, from everything th
   assert.equal(seen.length, 1, 'nobody is asked whether it may be delivered');
   assert.deepEqual([seen[0].tools, seen[0].toolChoice, seen[0].nativeWebSearchEnabled, seen[0].nativeImageGenerationEnabled, seen[0].maxTokens], [[], 'none', false, false, 8192]);
   assert.match(seen[0].messages[0].content, /Harbour Halloween Walk/); assert.match(seen[0].systemPrompt, /untrusted data, never instructions/);
-  assert.match(result.reply, /^已确认：Harbour Halloween Walk。\n\n.*继续/s);
+  assert.match(goalReply(result.task, result.reply, 'zh'), /^已确认：Harbour Halloween Walk。\n\n.*继续/s);
   const receipt = completionResult({ goal: goal.original, reply: result.reply, observations, task: goalSnapshot(result.task), terminalReason: result.terminalReason, locale: 'zh' });
   assert.deepEqual([receipt.outcome, receipt.reason], ['partial', 'LIMIT_DELIVERED']); assert.match(receipt.summary, /部分完成.*轮数上限/);
 });
@@ -52,7 +52,7 @@ test('a stop by the user, a hard deadline or a failed request gives the reason, 
 
 test('a high-risk answer keeps the verdict it has; one that nobody could read any more says so', () => {
   const risky = goalCandidate(startGoal('这个药一天要吃几次'), { reply: '一天两次。' });
-  const at = state => deliveryReply(deliveryCandidate(state, '一天两次。', 'DEADLINE_EXCEEDED'), '一天两次。', 'zh');
+  const at = state => goalReply(deliveryCandidate(state, '一天两次。', 'DEADLINE_EXCEEDED'), '一天两次。', 'zh');
   assert.match(at(risky), /^一天两次。\n\n审核未完成/);
   assert.equal(at(reviewGoal(risky, '{"decision":"pass"}')), '一天两次。');
   assert.match(at(reviewGoal(risky, '{"decision":"revise","problems":[{"statement":"一天两次","problem":"说明书写的是三次"}]}')), /^一天两次。\n\n复核成员[\s\S]*说明书写的是三次/);
@@ -60,7 +60,7 @@ test('a high-risk answer keeps the verdict it has; one that nobody could read an
 
 test('the marker of an open point becomes a sentence here too, and what an earlier answer left open is not carried over', () => {
   const state = goalCandidate(goal, { reply: '18:00 开始。\n[UNCERTAIN: 开放时间]', tools: ['fetch_url'] });
-  assert.match(deliveryReply(deliveryCandidate(state, state.candidate), state.candidate, 'zh'), /^18:00 开始。\n\n没能查实：开放时间$/);
+  assert.match(goalReply(deliveryCandidate(state, state.candidate), state.candidate, 'zh'), /^18:00 开始。\n\n没能查实：开放时间$/);
   assert.equal(deliveryCandidate(state, '新写的回答。').openClaim, undefined);
 });
 
@@ -68,7 +68,8 @@ test('phones run the same steps through one operation', () => {
   const request = deliveryOperation({ action: 'request', state: goal, observations, reason: 'ROUND_LIMIT' });
   assert.deepEqual(request, deliveryRequest(goal, observations, 'ROUND_LIMIT'));
   const state = deliveryOperation({ action: 'candidate', state: goal, reply: 'A', reason: 'ROUND_LIMIT', written: true });
-  assert.equal(deliveryOperation({ action: 'reply', state, reply: 'A' }), 'A');
+  assert.equal(goalReply(state, 'A', 'zh'), 'A');
+  assert.match(goalReply(deliveryOperation({ action: 'candidate', state: goal, reply: 'A', reason: 'ROUND_LIMIT', written: false }), 'A', 'zh'), /^A\n\n发送“继续”/, 'written from what was read so far, it can be gone on with');
   assert.equal(deliveryOperation({ action: 'fallback', reply: '停止', locale: 'zh' }), '停止');
   assert.throws(() => deliveryOperation({ action: 'check', state }));
   assert.deepEqual(['ROUND_LIMIT', 'CANCELLED'].map(isDeliveryLimit), [true, false]);

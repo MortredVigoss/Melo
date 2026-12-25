@@ -197,7 +197,7 @@ export function createInvokeModelNode(turn) {
     traceEvent('context.snapshot', { source: 'prepared-sections' }, { sections: graphState.promptSections, memory: graphState.memoryUsage || [], skillTools: (graphState.skillTools || []).map(tool => ({ id: tool.id, description: tool.description })) });
     let finalReply = '';
     let terminalReason = '';
-    let apiBudgetStopped = false, apiBudgetMessage = '';
+    let apiBudgetStopped = false;
     // G-1d slice 2 (2026-05-12): accumulate per-tool-call structured
     // metadata across loop iterations so the persisted assistant
     // message can carry the evidenceTrail history of all tools that
@@ -310,7 +310,7 @@ export function createInvokeModelNode(turn) {
       if (coreTurn.checking) {
         if (coreTurn.update('request') !== 'running') { finalReply = coreTurn.candidateReply; break; }
         checkStage('running');
-        const verdict = !coreTurn.checksLeft ? null : await runWithRequestContext(dispatchContext, () => runIndependentReview({ request: coreTurn.reviewRequest(Math.min(EVIDENCE_TOKENS, Math.floor(contextBudget.inputLimit / 2))), tools: REVIEW_TOOLS.filter(id => coreTurn.offers(id)), judge: text => coreTurn.judgeReview(text), round: ++reviews,
+        const verdict = await runWithRequestContext(dispatchContext, () => runIndependentReview({ request: coreTurn.reviewRequest(Math.min(EVIDENCE_TOKENS, Math.floor(contextBudget.inputLimit / 2))), tools: coreTurn.recheck ? [] : REVIEW_TOOLS.filter(id => coreTurn.offers(id)), judge: text => coreTurn.judgeReview(text), round: ++reviews,
           config: delegatedModelConfig, replyFn: rawReplyProvider, signal, sseEmitter, chatId: chat.id, onProviderResponse: receipt => { if (!signal?.aborted) modelResponses.push(receipt); } }));
         if (signal?.aborted) {
           if (userSignal?.aborted) throw signal.reason;
@@ -446,8 +446,7 @@ export function createInvokeModelNode(turn) {
         if (!localExhaustion && String(error?.code || '').startsWith('BUDGET_')) {
           if (userSignal?.aborted) throw userSignal.reason;
           apiBudgetStopped = true; terminalReason = 'BUDGET_EXHAUSTED';
-          apiBudgetMessage = error.message;
-          finalReply = coreTurn.deliverWritten() || apiBudgetMessage;
+          finalReply = [coreTurn.deliverWritten(), error.message].filter(Boolean).join('\n\n');
           sseEmitter?.('execution_event', {kind:'pipeline', id:'budget:api', module:'compute', status:'failed', output:error.message});
           break;
         }
@@ -852,14 +851,8 @@ export function createInvokeModelNode(turn) {
       deliveredAtLimit = true;
       sseEmitter?.('execution_event', { kind: 'pipeline', id: 'limit:delivery', module: 'compute', messageId: 'stage.delivery', status: terminalReason === 'LIMIT_DELIVERED' ? 'completed' : 'failed', output: terminalReason });
     }
-    // The same final gate covers normal, reused, failed and budget-ended checks.
-    // Finalize applies it once more after claim/citation formatting before persistence.
-    const safeFinalReply = reply => {
-      const safe = coreTurn.goalReply(reply, config.replyLanguage);
-      return apiBudgetMessage && !safe.includes(apiBudgetMessage) ? [safe, apiBudgetMessage].filter(Boolean).join('\n\n') : safe;
-    };
-    finalReply = safeFinalReply(finalReply);
-    const out = { goalReplyForText: safeFinalReply, completionForReply: reply => coreTurn.receipt(latestUserMessage, reply, terminalReason || coreTurn.reason), reply: finalReply, hadToolCalls, limitFallback: deliveredAtLimit && !userSignal?.aborted, next: 'finalize' };
+    // Finalize puts the host's notes on the answer, whichever way it ended.
+    const out = { goalReplyForText: reply => coreTurn.goalReply(reply, config.replyLanguage), completionForReply: reply => coreTurn.receipt(latestUserMessage, reply, terminalReason || coreTurn.reason), reply: finalReply, hadToolCalls, limitFallback: deliveredAtLimit && !userSignal?.aborted, next: 'finalize' };
     if (continuationTeam) out.team = continuationTeam;
     if (accumulatedToolResults.length > 0) {
       out.toolResults = accumulatedToolResults;

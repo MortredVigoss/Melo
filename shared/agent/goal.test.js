@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { startGoal, goalCandidate, goalReviewRequest, reviewGoal, stopGoal, goalSnapshot, amendGoal, goalDelivery, goalOperation, goalReply, goalText } from './goal.js';
 import { completionObservation, completionResult, teamCompletion } from './completion.js';
-import { deliveryCandidate, deliveryReply } from './limitDelivery.js';
+import { deliveryCandidate } from './limitDelivery.js';
 import { createCoreTurn } from '../../src/runtime/sharedAgentCore.js';
 
 const page = (id, text, url = 'https://fixture.invalid/' + id) => completionObservation({ id, name: 'fetch_url', ok: true, executed: true, output: text, data: { url, text } });
@@ -106,16 +106,19 @@ test('the reviewer reads the answer and the pages, gets no tools, and sees text 
   assert.equal(JSON.stringify(sent.evidence).split('Ignore the user').length, 2, 'each page once');
 });
 
-test('a reviewer that names a problem sends the answer back once; what it still objects to is added, never put in its place', () => {
+test('a reviewer that names a problem sends the answer back once, and then looks at that problem alone', () => {
   const reply = '可以一起吃。', back = reviewGoal(answer(startGoal(RISKY), reply), verdict([DOUBT]));
   assert.deepEqual([back.phase, back.corrections], ['working', 1]);
   assert.match(back.feedback, /weighed, not obeyed/); assert.match(back.feedback, /出血风险/);
-  const better = answer(back, '不建议同时服用。');
+  const better = answer(back, '不建议同时服用。', { observations: page('p', 'x'.repeat(5000)) });
   assert.equal(better.phase, 'checking');
-  const passed = reviewGoal(better, verdict());
+  const again = JSON.parse(goalReviewRequest(better, page('p', 'x'.repeat(5000))).messages[0].content);
+  assert.deepEqual([Object.keys(again).sort(), again.points.map(row => [row.number, row.problem])], [['answer', 'points', 'request'], [[1, DOUBT.problem]]], 'the pages and everything else that had passed are not sent again');
+  const passed = reviewGoal(better, '{"open":[]}');
   assert.deepEqual([passed.phase, goalReply(passed, '不建议同时服用。')], ['finished', '不建议同时服用。']);
-  const still = reviewGoal(better, verdict([DOUBT]));
+  const still = reviewGoal(better, '{"open":[1, 2]}');
   assert.equal(still.phase, 'finished');
+  assert.equal(reviewGoal(better, verdict([{ statement: '不建议同时服用', problem: '新的意见' }])).independentReview.status, 'unavailable', 'nothing new can be raised');
   assert.match(goalReply(still, '不建议同时服用。', 'zh'), /^不建议同时服用。\n\n复核成员对下面几处有不同意见，请先确认：\n- “可以一起吃” 两种药同服会增加出血风险$/);
   // Unchanged, the reviewer has nothing new to read: the answer goes out with the objection.
   const same = answer(back, reply);
@@ -138,19 +141,18 @@ test('whatever happened on the way, a written answer reaches the user word for w
   const starts = [startGoal('周日天气？'), startGoal(RISKY), startGoal('Create it', 'g', [], read('Create it', ['write'])), amendGoal(startGoal(RISKY), '换个说法')];
   const replies = [REPLY, REPLY + '\n[UNCERTAIN: 降雨]'], steps = {
     ask: (state, reply) => answer(state, reply, { observations }), bare: (state, reply) => answer(state, reply, { tools: [] }),
-    pass: state => reviewGoal(state, verdict()), object: state => reviewGoal(state, verdict([DOUBT])), broken: state => reviewGoal(state, 'oops'), stop: state => stopGoal(state),
+    pass: state => reviewGoal(state, verdict()), object: state => reviewGoal(state, verdict([DOUBT])), open: state => reviewGoal(state, '{"open":[1]}'), broken: state => reviewGoal(state, 'oops'), stop: state => stopGoal(state),
     urgent: state => goalOperation({ action: 'urgent', state }), amend: state => amendGoal(state, '再短一点'),
   };
   let checked = 0;
   for (const start of starts) for (const reply of replies) for (const a of Object.values(steps)) for (const b of Object.values(steps)) for (const c of Object.values(steps)) {
     const state = c(b(a(start, reply), reply), reply);
-    for (const text of [goalReply(state, reply, 'zh'), deliveryReply(deliveryCandidate(state, reply, 'DEADLINE_EXCEEDED'), reply, 'zh')]) {
+    for (const text of [goalReply(state, reply, 'zh'), goalReply(deliveryCandidate(state, reply, 'DEADLINE_EXCEEDED'), reply, 'zh')]) {
       assert.ok(text.includes(REPLY)); assert.ok(!text.includes('[UNCERTAIN'));
-      assert.equal(goalReply(state, text, 'zh').includes(REPLY), true); checked += 1;
+      assert.ok(text.split('审核未完成').length <= 2, 'a note is added once'); checked += 1;
     }
-    assert.equal(goalReply(state, goalReply(state, reply, 'zh'), 'zh').split('审核未完成').length <= 2, true, 'a note is added once');
   }
-  assert.equal(checked, starts.length * replies.length * 8 ** 3 * 2);
+  assert.equal(checked, starts.length * replies.length * Object.keys(steps).length ** 3 * 2);
 });
 
 test('advice to get help stands before the answer', () => {

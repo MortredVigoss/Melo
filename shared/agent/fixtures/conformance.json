@@ -4900,11 +4900,91 @@
     "expected": "17–23°C。\n\n没能查实：降雨概率"
   },
   {
+    "name": "delivery: an answer written at the limit says that the work can go on",
+    "ok": true,
+    "input": {
+      "version": 1,
+      "op": "goal",
+      "action": "reply",
+      "locale": "zh",
+      "state": {
+        "version": 1,
+        "id": "goal-fixture",
+        "original": "布洛芬能和华法林一起吃吗？",
+        "amendments": [],
+        "revision": 1,
+        "corrections": 0,
+        "requirements": [],
+        "decision": null,
+        "reason": "",
+        "candidate": "不建议同时服用。",
+        "availableTools": [],
+        "phase": "finished",
+        "limitDelivery": true,
+        "answerWritten": false
+      },
+      "reply": "目前查到两条。"
+    },
+    "expected": "目前查到两条。\n\n发送“继续”我接着补。"
+  },
+  {
+    "name": "review: after a correction only the points that were raised are looked at",
+    "ok": true,
+    "input": {
+      "version": 1,
+      "op": "goal",
+      "action": "review",
+      "state": {
+        "version": 1,
+        "id": "goal-fixture",
+        "original": "布洛芬能和华法林一起吃吗？",
+        "amendments": [],
+        "revision": 1,
+        "corrections": 1,
+        "requirements": [],
+        "decision": null,
+        "reason": "",
+        "candidate": "不建议同时服用。",
+        "availableTools": [],
+        "phase": "checking",
+        "independentReview": {
+          "status": "pending",
+          "doubts": [
+            {
+              "statement": "可以一起吃",
+              "problem": "会增加出血风险",
+              "basis": "说明书"
+            }
+          ]
+        }
+      },
+      "response": "{\"open\":[]}"
+    },
+    "expected": {
+      "version": 1,
+      "id": "goal-fixture",
+      "original": "布洛芬能和华法林一起吃吗？",
+      "amendments": [],
+      "revision": 1,
+      "corrections": 1,
+      "requirements": [],
+      "candidate": "不建议同时服用。",
+      "availableTools": [],
+      "phase": "finished",
+      "explanation": "",
+      "decision": "deliver",
+      "reason": "INDEPENDENT_REVIEW_PASSED",
+      "independentReview": {
+        "status": "done"
+      }
+    }
+  },
+  {
     "name": "delivery: an answer written before the limit is delivered as it is",
     "ok": true,
     "input": {
       "version": 1,
-      "op": "delivery",
+      "op": "goal",
       "action": "reply",
       "locale": "zh",
       "state": {
