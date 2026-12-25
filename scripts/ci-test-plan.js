@@ -1,4 +1,5 @@
 import { execFileSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { readFile, writeFile, appendFile, mkdir, mkdtemp, rm, stat } from 'node:fs/promises';
 import { resolve, join } from 'node:path';
 import { tmpdir } from 'node:os';
@@ -102,10 +103,74 @@ export function failureReport(log, root, limit=40) {
   return lines.map(line=>`::error::${line.replaceAll('%','%25').replaceAll('\r','%0D').replaceAll('\n','%0A')}`);
 }
 
+// A pull request run uploads an artifact with this name: the exact files it
+// checked out plus everything selected for them. Merging the same files selects
+// the same checks, so master can tell that they already ran.
+export function testedProof(tree, plan, jobs) {
+  const {changed,docs,reason,reasons,base,...selection}=plan;
+  const digest=createHash('sha256').update(JSON.stringify([selection,jobs])).digest('hex').slice(0,16);
+  return `tested-${tree}-${digest}`;
+}
+
+export const linuxJobNames=shards=>shards.map(shard=>`Linux Node, HTTP and browser (${shard})`);
+
+// The first job of every pull request run uploads the proof.
+const PROOF_JOB='Test impact plan', REUSE_POLL_MS=60_000, REUSE_WAIT_MS=50*60_000;
+async function pullRequestState(read, run, proof, names) {
+  const {jobs}=await read(`actions/runs/${run.id}/jobs?per_page=100`);
+  const {artifacts}=await read(`actions/runs/${run.id}/artifacts?per_page=100&name=${proof}`);
+  const ended=run.status==='completed';
+  if(!artifacts.some(({name})=>name===proof)) {
+    return ended||jobs.some(job=>job.name===PROOF_JOB&&job.status==='completed') ? 'different' : 'waiting';
+  }
+  const found=names.map(name=>jobs.find(job=>job.name===name));
+  if(found.every(job=>job?.status==='completed'&&job.conclusion==='success'))return 'passed';
+  return ended||found.some(job=>job?.status==='completed'&&job.conclusion!=='success') ? 'not passed' : 'waiting';
+}
+
+// Returns the pull request run whose named jobs all passed on exactly these
+// files, waiting while that run is still going. Anything else returns null, and
+// the caller then runs the checks itself.
+export async function findTestedRun({read,head,workflow,proof,names,sleep,now=Date.now,wait=REUSE_WAIT_MS,log=console.log}) {
+  if(!names.length||!/^[a-f0-9]{40}$/.test(head)||!/^tested-[a-f0-9]{40}(?:-[a-f0-9]{16})?$/.test(proof))return null;
+  const deadline=now()+wait;
+  for(;;) {
+    const {workflow_runs:runs}=await read(`actions/runs?event=pull_request&head_sha=${head}&per_page=100`);
+    let waiting=false;
+    for(const run of runs.filter(({path})=>path===`.github/workflows/${workflow}`)) {
+      const state=await pullRequestState(read,run,proof,names);
+      log(`${run.html_url}: ${state}`);
+      if(state==='passed')return run;
+      waiting||=state==='waiting';
+    }
+    if(!waiting||now()+REUSE_POLL_MS>deadline)return null;
+    await sleep(REUSE_POLL_MS);
+  }
+}
+
+async function reuse(root, env, [workflow,proof,names]) {
+  const read=async path=>{
+    const response=await fetch(`${env.GITHUB_API_URL}/repos/${env.GITHUB_REPOSITORY}/${path}`,{
+      headers:{accept:'application/vnd.github+json',authorization:`Bearer ${env.GITHUB_TOKEN}`},signal:AbortSignal.timeout(30_000)});
+    if(!response.ok)throw Error(`GitHub answered ${response.status} for ${path}`);
+    return response.json();
+  };
+  let run=null;
+  try {
+    // Only a merge commit names the pull request version that was tested.
+    const [head]=execFileSync('git',['show','-s','--format=%P','HEAD'],{cwd:root,encoding:'utf8'}).trim().split(' ').slice(1);
+    if(head)run=await findTestedRun({read,head,workflow,proof,names:JSON.parse(names),sleep:ms=>new Promise(done=>setTimeout(done,ms))});
+  } catch(error) {console.log(`::warning::Could not look up earlier checks, so they run again: ${error.message}`);}
+  console.log(run?`::notice::These exact files already passed in ${run.html_url}`:'No finished green checks for these exact files; running them now');
+  if(env.GITHUB_OUTPUT)await appendFile(env.GITHUB_OUTPUT,`tested=${Boolean(run)}\n`);
+}
+
 async function main() {
-  const mode=process.argv[2]||'plan';
-  if(!['plan','linux','swift'].includes(mode)||process.argv.length>(mode==='linux'?4:3))throw Error('Usage: ci-test-plan.js [plan|linux [index/count]|swift]');
-  const shard=parseShard(process.argv[3]);
+  const mode=process.argv[2]||'plan', extra=process.argv.slice(3);
+  const allowed={plan:[0],linux:[0,1],swift:[0],shell:[0],reuse:[3]}[mode];
+  if(!allowed?.includes(extra.length))throw Error('Usage: ci-test-plan.js [plan|linux [index/count]|swift|shell|reuse workflow proof jobs]');
+  if(mode==='reuse')return reuse(process.cwd(),process.env,extra);
+  const shard=parseShard(extra[0]);
   const root=process.cwd(), env={...process.env};
   const event=JSON.parse(await readFile(env.GITHUB_EVENT_PATH,'utf8'));
   const {plan,jobs}=await createCIPlan(root,env.GITHUB_EVENT_NAME,event);
@@ -114,7 +179,9 @@ async function main() {
   console.log(JSON.stringify({changed:plan.changed,jsFiles:plan.files.length,jobs,reasons:plan.reasons}));
   if(mode==='plan') {
     const {heavyCount}=await fileCosts(root,plan.files);
-    const outputs={...jobs,linuxShards:JSON.stringify(linuxShards(heavyCount))};
+    const shards=linuxShards(heavyCount);
+    const tree=execFileSync('git',['rev-parse','HEAD^{tree}'],{cwd:root,encoding:'utf8'}).trim();
+    const outputs={...jobs,linuxShards:JSON.stringify(shards),linuxJobs:JSON.stringify(linuxJobNames(shards)),proof:testedProof(tree,plan,jobs)};
     if(env.GITHUB_OUTPUT)await appendFile(env.GITHUB_OUTPUT,Object.entries(outputs).map(([k,v])=>`${k}=${v}\n`).join(''));
     // Cheap documentation validation runs even if every product job is omitted.
     if(plan.docs.length)execFileSync(process.execPath,['scripts/check-doc-links.js',...plan.docs],{cwd:root,stdio:'inherit'});
@@ -124,19 +191,18 @@ async function main() {
   try {
     const runner=await createStageRunner({root,env:{...env,MELO_HOME:home,MELO_TEST_MODE:'1'}});
     const selected=mode==='linux'?await linuxShardPlan(root,plan,shard):plan;
-    if(mode==='linux'&&shard.count>1)console.log(`Machine ${process.argv[3]}: ${selected.files.length} of ${plan.files.length} JS files`);
-    const stages=dailyStages({...selected,docs:[],android:false});
+    if(mode==='linux'&&shard.count>1)console.log(`Machine ${extra[0]}: ${selected.files.length} of ${plan.files.length} JS files`);
+    const shellTests=plan.files.filter(path=>NATIVE_SHELL_TESTS.includes(path));
+    const stages=mode==='shell'
+      ? shellTests.length?[{label:'macOS native shell lifecycle',command:process.execPath,args:['--test','--test-reporter=tap',...shellTests]}]:[]
+      : dailyStages({...selected,docs:[],android:false}).filter(stage=>(mode==='swift')===stage.label.startsWith('Swift '));
     for(const stage of stages) {
-      const swift=stage.label.startsWith('Swift ');
-      if((mode==='swift')!==swift)continue;
       const result=await runner.run(stage.label,stage.command,stage.args,{allowFailure:true});
       if(!result.code)continue;
       console.log(result.tail);
       for(const line of failureReport(await readFile(result.log,'utf8'),root))console.log(line);
       throw Error(`${stage.label} failed (${result.code})`);
     }
-    const nativeShellTests=plan.files.filter(path=>NATIVE_SHELL_TESTS.includes(path));
-    if(mode==='swift'&&nativeShellTests.length)await runner.run('macOS native shell lifecycle',process.execPath,['--test',...nativeShellTests]);
   } finally {await rm(home,{recursive:true,force:true});}
 }
 if(process.argv[1]&&resolve(process.argv[1])===fileURLToPath(import.meta.url))main().catch(error=>{console.error(error);process.exitCode=1;});

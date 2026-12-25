@@ -6,6 +6,7 @@ import {mkdtemp,rm,mkdir} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {chromium} from 'playwright-core';
+import {launchTestChrome} from '../src/testSupport/testChrome.js';
 
 test('chat and settings use a quiet glass surface without drawing a second galaxy', {timeout:90000}, async t=>{
  const home=await mkdtemp(join(tmpdir(),'melo-galaxy-'));let browser;
@@ -18,7 +19,7 @@ test('chat and settings use a quiet glass surface without drawing a second galax
  await post('/api/settings/model',{productivityMcpsConsented:true});
  const chatId=(await post('/api/chats',{projectId:null,mode:'chat'})).activeChat.id;
  await post('/api/settings',{activeMode:'chat',activeView:'chat',selectedChatId:chatId});
- browser=await chromium.launch({executablePath:process.env.MELO_TEST_CHROME || '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',headless:true});
+ browser=await launchTestChrome(chromium);
  const page=await browser.newPage({viewport:{width:1440,height:900}}),errors=[];page.on('pageerror',e=>errors.push(e.message));
  const workspace = page.locator('.neural-shell:not(.is-overview) .neural-dashboard.workspace');
  const surface = async () => {

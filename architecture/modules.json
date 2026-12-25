@@ -5214,6 +5214,7 @@
           "scripts/capacity-fixture.test.js",
           "scripts/check-dependencies.test.js",
           "scripts/check-doc-links.test.js",
+          "scripts/check-quick.test.js",
           "scripts/check-syntax.test.js",
           "scripts/ci-audit-inventory.test.js",
           "scripts/ci-test-plan.test.js",
@@ -5226,6 +5227,7 @@
           "scripts/eval-loop-traces.test.js",
           "scripts/generate-interface-languages.test.js",
           "scripts/generate-module-map.test.js",
+          "scripts/install-test-browser.test.js",
           "scripts/installedApp/checkInstalledApp.browser.test.js",
           "scripts/installedApp/checkInstalledApp.test.js",
           "scripts/interface-terms.test.js",
@@ -6975,7 +6977,8 @@
       "reads": [
         ".github/workflows/verification.yml",
         ".github/workflows/file-safety.yml",
-        ".github/workflows/android.yml"
+        ".github/workflows/android.yml",
+        ".github/workflows/ios-ui.yml"
       ],
       "tests": [
         "scripts/ci-test-plan.test.js"

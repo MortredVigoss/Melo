@@ -4,10 +4,38 @@
 行为：`npm run check:installed` 打开一个用临时资料、临时端口和本机假模型的 Melo，走 8 步窗口流程和 3 步沙箱流程，用中文写明哪步没过，结束或失败都清理。通知留给用户看一眼。
 链路：`check-installed-app.js` → `installedApp/shell.js` 启动装好的 Melo → `driver.m` 从里面按关闭、重新打开、退出 → 页面 → `/api/runs`、磁盘上的文件和进程。退出由 `main.swift:applicationShouldTerminate`、`ProcessShutdown.swift` 生效，拦截由 `commandSandbox.js` 生效。
 决定：不给产品加测试入口。脚本现场编译一个小库，只加载进它自己启动的那个 Melo，所以不需要辅助功能权限。环境变量按名单放行，偏好用启动参数覆盖，不写进用户的设置。
-TRIAL_LINE
+试跑：在 GitHub 的 Mac 上试过一次，抓到并修好一处编译错误，完整结果还没有回来，按现行规则不等。
 测试：Linux 上同一套步骤用浏览器页面代替窗口，对真实服务和真实 bubblewrap 沙箱通过。
 发现未改：退出时被停的任务，记录是“中断”，页面写的是“已取消”。
 未覆盖：用户自己的 Mac、系统通知、真实模型、桌宠、休眠。[步骤](docs/background-runs-20261225.md)。
+
+## 2026-12-25 — 云端能跑浏览器测试 · feat/cloud-test-browser
+
+用户从测试优化清单里要求“六条都做”，这是第四条。12 月 24 日以来有 5 次页面问题合并前没测到，因为云端没有 Chrome，Playwright 的下载站在那里也打不开。
+安装：`scripts/install-test-browser.js` 从 npm 取固定版本并核对校验和的 `@sparticuz/chromium`（MIT，内含 BSD 的 Chromium），只解开文件，不运行包里的代码。下载约 76 MB，放进用户缓存目录，不进依赖、锁文件和应用。
+链路：`run-test-pool.js` / `verify-daily.js` → `testChrome.js:findTestBrowser`（`MELO_TEST_CHROME` → 本机 Chrome → 装好的测试浏览器）→ `launchTestChrome`。`galaxyBackdrop` 原来自己启动 Chrome，改走同一入口。
+没有浏览器时，浏览器测试和设置验收不启动，终端和 `summary.json` 写明“没跑”，不算通过也不算失败，提交前审查也不当作完整结果。GitHub 上没有浏览器仍然报错。
+决定：Linux 没有 UTF-8 语言设置时由启动器补上，否则中文下载文件名会变成 `download`。
+验证（云端 Linux，4 核）：34 个浏览器测试文件 42 项全过，约 92 秒，设置浏览器验收通过。直接相关的脚本测试 89 项通过，没有浏览器和模拟 GitHub 缺浏览器两种情形都实际跑过。
+未覆盖：没有在 Mac 上运行。ARM 的 Linux 不支持。
+
+## 2026-12-25 — GitHub 检查提速、合并后不重跑 · ci/faster-mac-no-repeat
+
+用户问测试还能怎么优化，选了“六条都做”，这是第 1、2 条。没人再等 CI，它只在合并后尽快报问题。
+Mac：Swift 测试组由一次编一组改为三组，壳测试和文件安全的 macOS 部分排到 Swift 前面并进同一个 job，少排一次 Mac。测试失败也保存编译缓存。
+不重跑：PR 运行留下“文件树 + 选中内容”的记号，master 对得上并且那几个 job 全绿才跳过，还在跑就等，其余情况照常跑。Mac 的 Swift 在 master 仍跑，给后面的 PR 存缓存。
+补上一处漏检：master 的运行以前会被下一次合并取消，而下一次只查自己的改动，12-25 的 4371bab8 就这样没查完。现在 master 每次都跑完。
+链路：`.github/workflows/*.yml` → `scripts/ci-test-plan.js` 的 `plan`（记号）、`reuse`（`findTestedRun`）、`shell`、`swift`。没有减少任何测试，权限仍是 `contents: read`。
+验证：`scripts/ci-test-plan.test.js` 等直接相关测试与工作流语法检查在本地通过，查询逻辑对真实运行记录试过一次。工作流本身只能在 GitHub 上验证，用时以合并后的首次运行为准。[规则](docs/testing-workflow.md)。
+
+## 2026-12-25 — 合并前快查，规则不再让人等 CI · chore/quick-checks-no-ci-wait
+
+用户说“别等github机器了”，并从测试优化清单里要求“六条都做”，这是第三条。
+规则：原来写“平台缺项交本机或 CI 补验”，会被当成等待的理由。现在本机跑不了的在 PR 和汇报里列为未验，不阻挡合并。规范、AGENTS、检测规则和测试命令的输出已统一。GitHub 检查照常开着。
+快查：`verify-daily.js` 带 `--files` 时 → `test-stages.js` 的“合并前快查” → `check-quick.js`，并行查审计清单有没有增加、8 个生成文件有没有过期，失败时写出位置和修法。计划扩大到全部时单独运行 `node scripts/check-quick.js`。
+审计脚本加 `--check` 时会列出新增命中的文件和行，CI 日志同样受益。
+验证（云端 Linux）：直接相关的 8 个脚本测试文件 60 项通过，快查约 1.4 秒。拿 #57 的合并提交试，能报出当时的审计错误。
+未覆盖：没有在 Mac 上运行。`--base` 和 `--all` 不加快查，由 CI 的审计和生成物检查负责。
 
 ## 2026-12-25 — 后台长任务：关窗口不停止 · feat/background-runs
 
