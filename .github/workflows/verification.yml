@@ -95,6 +95,29 @@ jobs:
           JOBS: '${{ needs.plan.outputs.linuxJobs }}'
         run: node scripts/ci-test-plan.js reuse verification.yml "$PROOF" "$JOBS"
 
+  # The Mac job is looked up on its own, because a Mac can take long to become free.
+  reuseMac:
+    name: Reuse the finished pull request check on macOS
+    needs: plan
+    if: ${{ github.event_name == 'push' && (needs.plan.outputs.swift == 'true' || needs.plan.outputs.safety == 'true') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    outputs:
+      tested: ${{ steps.reuse.outputs.tested }}
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          fetch-depth: 2
+      - uses: actions/setup-node@v7.1.0
+        with:
+          node-version: '22.22.2'
+      - id: reuse
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          PROOF: ${{ needs.plan.outputs.proof }}
+          JOBS: '["macOS Swift and shared rendering"]'
+        run: node scripts/ci-test-plan.js reuse verification.yml "$PROOF" "$JOBS"
+
   linux:
     needs: [plan, reuse]
     if: ${{ always() && (needs.plan.result != 'success' || needs.plan.outputs.linux == 'true' && needs.reuse.outputs.tested != 'true') }}
@@ -175,11 +198,15 @@ jobs:
           retention-days: 7
 
   # Also runs on master when the pull request passed: only a cache saved there can
-  # be restored by later pull requests.
+  # be restored by later pull requests. Such a run is only worth having for the newest
+  # files, so while one is going, a newer merge replaces the one that waits behind it.
   swift:
-    needs: plan
+    needs: [plan, reuseMac]
     if: ${{ always() && (needs.plan.result != 'success' || needs.plan.outputs.swift == 'true' || needs.plan.outputs.safety == 'true') }}
     name: macOS Swift and shared rendering
+    concurrency:
+      group: swift-${{ needs.reuseMac.outputs.tested == 'true' && 'master-cache' || github.run_id }}
+      cancel-in-progress: false
     runs-on: macos-latest
     timeout-minutes: 25
     steps:
