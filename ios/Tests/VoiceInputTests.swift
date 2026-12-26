@@ -1,11 +1,18 @@
 import Foundation
+import Combine
 
-final class FakeSpeech: SpeechInputEngine {
+final class FakeSpeech: ContextualSpeechInputEngine {
+    var hints = [String]()
+    var finishEvent: SpeechInputEvent?
+    func start(locale: String, contextualStrings: [String], receive: @escaping (SpeechInputEvent) -> Void) {
+        hints = contextualStrings
+        start(locale: locale, receive: receive)
+    }
     var callbacks: [(SpeechInputEvent) -> Void] = []
     var finishes = 0
     var cancels = 0
     func start(locale: String, receive: @escaping (SpeechInputEvent) -> Void) { callbacks.append(receive) }
-    func finish() { finishes += 1 }
+    func finish() { finishes += 1; if let event = finishEvent { callbacks.last?(event) } }
     func cancel() { cancels += 1 }
 }
 
@@ -46,6 +53,59 @@ final class FakeSpeech: SpeechInputEngine {
         voice.start(id: "fifth", commit: commit)
         engine.callbacks[4](.transcript("", final: true))
         assert(commits == 3 && voice.state.notice.contains("没有识别"))
+        // Only a confirmed tail may send. A recognizer can finish synchronously.
+        let mic = FakeSpeech()
+        let session = VoiceInput(engine: mic, recordingLimit: 10, finalWait: 0.03)
+        var input = "typed", sent = [String](), previews = [String](), renders = 0
+        let sub = session.preview.sink { previews.append($0) }
+        let changes = session.objectWillChange.sink { renders += 1 }
+        func record() {
+            session.start(id: "reused", locale: "en-US", contextualStrings: ["Melo", "GitHub"]) { text in input += "/" + text }
+            mic.callbacks.last?(.listening)
+        }
+        record()
+        assert(mic.hints == ["Melo", "GitHub"])
+        let old = mic.callbacks.last!
+        let count = renders
+        for _ in 0..<25 { old(.transcript("the", final: false)) }
+        old(.transcript("the last", final: false))
+        assert(renders == count && previews == ["", "the", "the last"])
+        session.stopAndSend { _ in sent.append(input) }
+        session.stopAndSend { _ in sent.append("second tap") }
+        assert(sent.isEmpty && mic.finishes == 1 && session.state.status == "stopping")
+        old(.transcript("the last word.", final: true))
+        old(.transcript("duplicate", final: true))
+        assert(sent == ["typed/the last word."] && input == sent.first)
+        record()
+        old(.transcript("wrong generation", final: true))
+        assert(session.state.recording)
+        mic.finishEvent = .transcript("final in finish", final: true)
+        session.stopAndSend { _ in sent.append(input) }
+        assert(sent.count == 2 && sent.last == "typed/the last word./final in finish")
+        for end in [SpeechInputEvent.failure("interruption"), .transcript("", final: true)] {
+            record()
+            mic.callbacks.last?(.transcript("keep", final: false))
+            mic.finishEvent = end
+            session.stopAndSend { _ in sent.append("unexpected") }
+            assert(input.hasSuffix("/keep") && sent.count == 2)
+        }
+        mic.finishEvent = nil
+        record()
+        mic.callbacks.last?(.transcript("timeout", final: false))
+        session.stopAndSend { _ in sent.append("timeout") }
+        let end = Date().addingTimeInterval(1)
+        while session.state.active && Date() < end { RunLoop.main.run(until: Date().addingTimeInterval(0.005)) }
+        assert(!session.state.active && !session.state.notice.isEmpty && input.hasSuffix("/timeout") && sent.count == 2)
+        record()
+        session.stopAndSend { _ in sent.append("late") }
+        session.cancel()
+        mic.callbacks.last?(.transcript("late after cancel", final: true))
+        assert(sent.count == 2 && !input.contains("late"))
+        record()
+        mic.finishEvent = .transcript("manual", final: true)
+        session.stop()
+        assert(sent.count == 2 && input.hasSuffix("/manual"))
+        withExtendedLifetime((sub,changes)) {}
         print("Voice input passed: draft preservation, final tail, cancellation, stale callbacks, errors, deadlines")
     }
 }

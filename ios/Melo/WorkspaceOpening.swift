@@ -3,7 +3,7 @@ import WebKit
 import ImageIO
 import AudioToolbox
 
-/// Local artwork, reused by the launch scene and the conversation background.
+/// Transparent artwork shared by the opening and the conversation overlay.
 enum OpeningArtwork {
     static let directory = Bundle.main.resourceURL?.appendingPathComponent("opening", isDirectory: true)
     private static let cache: NSCache<NSString, CGImage> = {
@@ -75,12 +75,15 @@ private final class PortraitView: UIView {
     private var lastSize = CGSize.zero
     private var lastScale: CGFloat = 0
     private var wantsMotion = false
+    private var isHero = true
 
     override init(frame: CGRect) {
         super.init(frame: frame)
         isUserInteractionEnabled = false
-        // Resolve rear stars against the actual opaque artwork before dimming
-        // the composite. A generic silhouette would leak through the new poses.
+        // Scrollable text must remain visible through every gap in the artwork.
+        isOpaque = false
+        backgroundColor = .clear
+        // Composite rear stars behind the actual alpha of each pose.
         layer.allowsGroupOpacity = true
         layer.addSublayer(stars.rear)
         layer.addSublayer(figure)
@@ -107,9 +110,10 @@ private final class PortraitView: UIView {
             requested = next
             setNeedsLayout()
         }
-        let opacity: Float = hero ? 1 : 0.82
-        if layer.opacity != opacity { layer.opacity = opacity }
-        if moving != wantsMotion {
+        if moving != wantsMotion || hero != isHero {
+            isHero = hero
+            // Keep the broad rim light on the home illustration only.
+            rim.isHidden = !hero
             wantsMotion = moving
             syncMotion()
         }
@@ -226,7 +230,8 @@ private final class PortraitView: UIView {
     override func didMoveToWindow() { super.didMoveToWindow(); syncMotion() }
     private func syncMotion() {
         let active = wantsMotion && window != nil && displayed != nil && bounds.height > 0
-        stars.update(size: bounds.size, moving: active, lifted: displayed?.tier == .max && displayed?.pose == .idle)
+        stars.update(size: bounds.size, moving: active, floating: !isHero,
+                     lifted: displayed?.tier == .max && displayed?.pose == .idle)
         glint.isHidden = !active || glint.mask == nil
         for plane in [figure, left, right, glint] { plane.removeAllAnimations() }
         for layer in sparks {
@@ -290,6 +295,7 @@ private final class ShoulderStars {
     private var lifted = false
     private var lastSize = CGSize.zero
     private var wasMoving = false
+    private var wasFloating = false
 
     func setTier(_ newTier: ReasoningAppearance) {
         guard tier != newTier else { return }
@@ -327,9 +333,11 @@ private final class ShoulderStars {
         }
     }
 
-    func update(size: CGSize, moving requestedMotion: Bool, lifted: Bool) {
+    func update(size: CGSize, moving requestedMotion: Bool, floating: Bool, lifted: Bool) {
         let moving = requestedMotion && tier != .low && !rear.isHidden
-        guard size.width > 0, size.height > 0, size != lastSize || moving != wasMoving || lifted != self.lifted else { return }
+        guard size.width > 0, size.height > 0,
+              size != lastSize || moving != wasMoving || lifted != self.lifted || floating != wasFloating else { return }
+        wasFloating = floating
         self.lifted = lifted
         lastSize = size
         wasMoving = moving
@@ -337,15 +345,20 @@ private final class ShoulderStars {
         CATransaction.setDisableActions(true)
         let frame = CGRect(origin: .zero, size: size)
         let side = size.height * (tier == .medium ? 0.178 : 0.20)
+        // The outer tenth of each atlas tile is stray dust. Clip each moving
+        // sphere itself so its surroundings, including its path, stay clear.
+        let diameter = floating ? side * 0.8 : side
         for group in [rear, front] {
             group.frame = frame
             let isFront = group === front
             for (index, sprite) in (group.sublayers ?? []).enumerated() {
                 sprite.removeAnimation(forKey: "orbit")
-                sprite.bounds = CGRect(x: 0, y: 0, width: side, height: side)
+                sprite.bounds = CGRect(x: 0, y: 0, width: diameter, height: diameter)
+                sprite.cornerRadius = floating ? diameter / 2 : 0
+                sprite.masksToBounds = floating
                 guard let dust = sprite.sublayers?.first, let volume = dust.mask else { continue }
-                dust.bounds = sprite.bounds
-                dust.position = CGPoint(x: side / 2, y: side / 2)
+                dust.bounds = CGRect(x: 0, y: 0, width: side, height: side)
+                dust.position = CGPoint(x: diameter / 2, y: diameter / 2)
                 volume.frame = dust.bounds
                 volume.contentsRect = Self.frames[index * 24].cgRectValue
                 volume.removeAnimation(forKey: "turn")

@@ -353,7 +353,7 @@ struct ChatView: View {
     @EnvironmentObject var store: ChatStore
     @EnvironmentObject var account: ChatGPTAccount
     @Environment(\.scenePhase) private var scenePhase
-    @StateObject private var voiceInput = VoiceInput(engine: SystemSpeechInput())
+    @StateObject private var voiceInput = ChatView.dictationController()
     @AppStorage("melo.voiceLanguage") private var voiceLanguage = "system"
     @AppStorage("melo.suggestNext") private var suggestNext = true
     // The existing call button connects only to a configured realtime voice model.
@@ -390,6 +390,110 @@ struct ChatView: View {
         }
         nonmutating set { store.composerDrafts[chatID, default: ConversationDraft()].imagePlan = newValue }
     }
+
+    private static func dictationController() -> VoiceInput {
+        #if DEBUG && targetEnvironment(simulator)
+        let flags = ProcessInfo.processInfo.arguments
+        if flags.contains("-melo-preview-topics"), flags.contains("-melo-preview-dictation") {
+            return VoiceInput(engine: PreviewDictation())
+        }
+        #endif
+        return VoiceInput(engine: SystemSpeechInput())
+    }
+
+    // Only public terms and catalog names, never the user's text or custom aliases.
+    private var dictationVocabulary: [String] {
+        let names = account.models.map(\.display_name).filter {
+            !$0.isEmpty && $0.count <= 32 && $0.split(separator: " ").count <= 2 &&
+            $0.allSatisfy { $0.isLetter || $0.isNumber || " .-".contains($0) }
+        }
+        return ["Melo", "ChatGPT", "Codex", "Agent", "GitHub", "OpenAI", "API", "MCP"] + Array(names.prefix(24))
+    }
+
+    private func toggleDictation() {
+        composerFocused = false
+        guard !voiceInput.state.active else { voiceInput.stop(); return }
+        let owner = chatID
+        LocalDeviceServices.shared.stopSpeech()
+        voiceInput.start(locale: voiceLanguage, contextualStrings: dictationVocabulary) { text in
+            guard chatID == owner, chat != nil else { return }
+            store.beganPortraitInput(owner)
+            draft = Self.appending(text, to: draft)
+        }
+    }
+
+    private static func appending(_ text: String, to draft: String) -> String {
+        draft.isEmpty ? text : draft + "\n" + text
+    }
+
+    private var canSend: Bool {
+        if voiceInput.state.active { return voiceInput.state.recording }
+        guard chat != nil, imageImportID == nil, store.storageReady else { return false }
+        if !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return true }
+        return !store.isSending(chatID) && ((!imagePlan.references.isEmpty && !imagePlan.makesImage) || store.pendingVideos[chatID] != nil)
+    }
+
+    // Bind the arrow to a specific draft and reply. The final words may arrive
+    // after a reply ended or after the user changed what should be sent.
+    private func pressSend() {
+        guard voiceInput.state.active else { sendDraft(); return }
+        guard voiceInput.state.recording else { return }
+        let owner = chatID, before = draft, plan = imagePlan
+        let target = store.dictationDestination(for: owner)
+        let importing = imageImportID
+        voiceInput.stopAndSend { text in
+            guard chatID == owner, store.selectedConversationID == owner, chat != nil,
+                  importing == nil, imageImportID == nil, imagePlan == plan,
+                  store.storageReady, target == store.dictationDestination(for: owner),
+                  !historyVisible, !settings, !showExecution, !promptPending,
+                  UIApplication.shared.applicationState == .active,
+                  draft == Self.appending(text, to: before) else { return }
+            sendDraft()
+        }
+    }
+
+    private func sendDraft() {
+        guard canSend, !voiceInput.state.active else { return }
+        let text = draft
+        if store.isSending(chatID) {
+            if store.supplement(text, chatID: chatID), draft == text { draft = "" }
+            return
+        }
+        let plan = imagePlan
+        store.send(text, chatID: chatID, imageTask: plan)
+        guard store.isSending(chatID) else { return }
+        composerFocused = false
+        if draft == text { draft = "" }
+        if imagePlan == plan {
+            imagePlan = ImageTaskPlan(model: plan.model, size: plan.size, quality: plan.quality, connectionID: plan.connectionID)
+        }
+    }
+
+    private var sendLabel: String {
+        if voiceInput.state.recording {
+            return InterfaceCopy.localized(store.isSending(chatID) ? "停止听写并补充" : "停止听写并发送")
+        }
+        return InterfaceCopy.localized(store.isSending(chatID) ? "补充到正在进行的回复" : "发送消息")
+    }
+
+    @ViewBuilder private var dictationButtons: some View {
+        Button(action: toggleDictation) {
+            Image(systemName: voiceInput.state.recording ? "stop.fill" : "mic.fill")
+                .font(MeloType.control()).foregroundStyle(voiceInput.state.active ? meloGold : meloAccent)
+                .frame(width: 44, height: 44).background(.white.opacity(0.05), in: RoundedRectangle(cornerRadius: 13))
+        }
+        .disabled(voiceInput.state.status == "stopping" || voiceCall.active)
+        .accessibilityIdentifier("chat.dictation")
+        .accessibilityLabel(InterfaceCopy.localized(voiceInput.state.active ? "停止语音输入" : "语音输入，转为文字后确认发送"))
+        Button(action: pressSend) {
+            Image(systemName: store.isSending(chatID) ? "text.badge.plus" : "arrow.up")
+                .font(.headline).frame(width: 44, height: 44)
+                .background(meloAccent, in: RoundedRectangle(cornerRadius: 13)).foregroundStyle(.black)
+        }
+        .disabled(!canSend)
+        .accessibilityLabel(sendLabel)
+    }
+
     @State private var imagePreview: LocalImage?
     @State private var imageImportID: UUID?
     @State private var settings = false
@@ -481,10 +585,10 @@ struct ChatView: View {
             ConversationControls(chatID: chatID, settings: { settings = true })
                 .simultaneousGesture(TapGesture().onEnded { composerFocused = false })
         GeometryReader { viewport in
-            // Keep the reading surface and the figure disjoint, even while scrolling.
+            // The figure sits over the scroll viewport. Leave scrollable clearance
+            // beyond the usual end anchor so the last line can pass above it.
             let portraitHeight = composerFocused || readingExecution != nil || viewport.size.height < 272
                 ? CGFloat.zero : min(138, max(94, viewport.size.height * 0.31))
-            VStack(spacing: 0) {
         ScrollViewReader { reader in
             let dividers = TopicDividers.dividers(chatID: chatID, messages: chat?.messages ?? [])
             let open = store.openChoices(chatID, suggestNext: suggestNext)
@@ -549,7 +653,9 @@ struct ChatView: View {
                         }
                     }
                     Color.clear.frame(height: 1).id("bottom")
-                }.frame(maxWidth: .infinity, alignment: .leading).padding(16).background { ThreadEnd.Probe(end: threadEnd) }
+                }.frame(maxWidth: .infinity, alignment: .leading).padding(16)
+                .background { ThreadEnd.Probe(end: threadEnd, clearance: portraitHeight) }
+                .padding(.bottom, portraitHeight)
             }.scrollDismissesKeyboard(.interactively)
             .composerDismissal($composerFocused)
             .accessibilityIdentifier("chat.messages")
@@ -563,7 +669,7 @@ struct ChatView: View {
                 }
             }
             .onChange(of: chatID) { _, _ in readingExecution = nil; followReplyDraft = true }
-            // The keyboard and the figure both resize this viewport after send.
+            // The keyboard and composer resize this viewport after send.
             // Follow until the user starts reading a previous message or a file.
             .onChange(of: viewport.size.height) { _, _ in
                 if store.isSending(chatID) && follows() {
@@ -583,15 +689,19 @@ struct ChatView: View {
                 if open != nil { Task { reader.scrollTo("choices") } }
             }
         }.frame(maxWidth: .infinity, maxHeight: .infinity).clipped()
+        .overlay(alignment: .bottomTrailing) {
          if portraitHeight > 0 {
              let until = store.portraitReadingDeadline(for: chatID)
              let dates = scenePhase == .active ? [Date.distantPast] + [until].compactMap { $0 } : [.distantPast]
              TimelineView(.explicit(dates)) { _ in
                  ConversationPortrait(composing: composerFocused, pose: store.conversationPose(for: chatID, readingUntil: until),
                                       tier: store.portraitTier(for: chatID))
-             }.frame(height: portraitHeight)
+             }
+             .frame(width: min(viewport.size.width, portraitHeight * 204 / 129 + 5), height: portraitHeight)
+             .allowsHitTesting(false)
+             .accessibilityHidden(true)
          }
-            }
+        }
         }
             if !composerFocused {
                 Text("回复可能有误，请核实重要信息").font(.caption2).foregroundStyle(.secondary)
@@ -639,23 +749,7 @@ struct ChatView: View {
                             .frame(width: 44, height: 44).background(.white.opacity(0.05), in: RoundedRectangle(cornerRadius: 13))
                     }.accessibilityIdentifier("chat.voiceCall")
                      .accessibilityLabel(voiceCall.active ? InterfaceCopy.localized("挂断语音通话") : InterfaceCopy.localized("开始语音通话"))
-                    Button {
-                        composerFocused = false
-                        if voiceInput.state.active { voiceInput.stop() }
-                        else {
-                            let targetChat = chatID
-                            LocalDeviceServices.shared.stopSpeech(); voiceInput.start(locale: voiceLanguage) { text in
-                                guard chatID == targetChat else { return }
-                                draft += (draft.isEmpty ? "" : "\n") + text
-                            }
-                        }
-                    } label: {
-                        Image(systemName: voiceInput.state.recording ? "stop.fill" : "mic.fill")
-                            .font(MeloType.control()).foregroundStyle(voiceInput.state.active ? meloGold : meloAccent)
-                            .frame(width: 44, height: 44).background(.white.opacity(0.05), in: RoundedRectangle(cornerRadius: 13))
-                    }.disabled(voiceInput.state.status == "stopping" || voiceCall.active)
-                     .accessibilityLabel(voiceInput.state.active ? "停止语音输入" : "语音输入，转为文字后确认发送")
-                    Button { let text = draft; if store.isSending(chatID) { if store.supplement(text, chatID: chatID) { draft = "" }; return }; store.send(text, chatID: chatID, imageTask: imagePlan); if store.isSending(chatID) { composerFocused = false; if draft == text { draft = "" }; imagePlan = ImageTaskPlan(model: imagePlan.model, size: imagePlan.size, quality: imagePlan.quality, connectionID: imagePlan.connectionID) } } label: { Image(systemName: store.isSending(chatID) ? "text.badge.plus" : "arrow.up").font(.headline).frame(width: 44, height: 44).background(meloAccent, in: RoundedRectangle(cornerRadius: 13)).foregroundStyle(.black) }.disabled(chat == nil || imageImportID != nil || voiceInput.state.active || (draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && (store.isSending(chatID) || ((imagePlan.references.isEmpty || imagePlan.makesImage) && store.pendingVideos[chatID] == nil))) || !store.storageReady).accessibilityLabel(store.isSending(chatID) ? "补充到正在进行的回复" : "发送消息")
+                    dictationButtons
                     })
                     .id(chatID)
                     .simultaneousGesture(TapGesture().onEnded { composerFocused = false })
@@ -670,7 +764,7 @@ struct ChatView: View {
         .onChange(of: scenePhase) { _, phase in
             noticeSeen(phase)
             // Permission sheets briefly make the app inactive; keep that request alive.
-            if phase == .background || (phase == .inactive && voiceInput.state.recording) { voiceInput.cancel() }
+            if phase == .background || (phase == .inactive && (voiceInput.state.recording || voiceInput.state.status == "stopping")) { voiceInput.cancel() }
             // A call has no background audio mode: leaving the app hangs up.
             if phase == .background { voiceCall.end() }
         }
@@ -777,19 +871,51 @@ struct ChatView: View {
         if state.active || !state.error.isEmpty || !state.notice.isEmpty {
             VStack(alignment: .leading, spacing: 6) {
                 HStack {
-                    Text(state.status == "requesting" ? "等待麦克风授权…" : state.status == "stopping" ? "正在完成转写…" : state.recording ? "正在听写 · 点击麦克风停止" : "语音输入").font(.caption).foregroundStyle(meloGold)
+                    Text(InterfaceCopy.localized(state.status == "requesting" ? "等待麦克风授权…" : state.status == "stopping" ? "正在完成转写…" : state.recording ? "正在听写" : "语音输入")).font(.caption).foregroundStyle(meloGold)
                     Spacer()
                     if state.active { Button { voiceInput.cancel() } label: { Text("取消").touchTarget() }.font(.caption) }
                 }
-                if !state.partial.isEmpty { ScrollView { Text(state.partial).font(.subheadline).frame(maxWidth: .infinity, alignment: .leading) }.frame(maxHeight: 78) }
+                if state.active { DictationPreview(input: voiceInput) }
                 if !state.error.isEmpty { Text(state.error).font(.caption).foregroundStyle(meloGold) }
-                if !state.notice.isEmpty { Text(state.notice).font(.caption).foregroundStyle(.secondary) }
-                if state.active { Text("最长 60 秒 · 转为文字后确认发送 · 系统识别可能需要联网").font(MeloType.caption()).foregroundStyle(.secondary) }
+                if !state.notice.isEmpty { Text(InterfaceCopy.localized(state.notice)).font(.caption).foregroundStyle(.secondary) }
+                if state.active { Text("点麦克风留草稿，点箭头发送 · 最长 60 秒 · 系统识别可能联网").font(MeloType.caption()).foregroundStyle(.secondary) }
             }.padding(10).background(meloGold.opacity(0.045), in: RoundedRectangle(cornerRadius: 14))
         }
     }
 
 }
+
+// Keep high-frequency partial updates out of ChatView and the conversation list.
+private struct DictationPreview: View {
+    let input: VoiceInput
+    @State private var text = ""
+    var body: some View {
+        Text(verbatim: text)
+            .font(.subheadline).lineLimit(3).truncationMode(.head)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .accessibilityIdentifier("chat.dictation.preview")
+            .onReceive(input.preview) { text = $0 }
+    }
+}
+
+#if DEBUG && targetEnvironment(simulator)
+// Only used with the synthetic thread and its test reply loader.
+private final class PreviewDictation: SpeechInputEngine {
+    private var report: ((SpeechInputEvent) -> Void)?
+    func start(locale: String, receive: @escaping (SpeechInputEvent) -> Void) {
+        report = receive
+        receive(.listening)
+        receive(.transcript("Dictated", final: false))
+    }
+    func finish() {
+        let callback = report
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
+            callback?(.transcript("Dictated ending", final: true))
+        }
+    }
+    func cancel() { report = nil }
+}
+#endif
 
 struct TaskHandoffView: View {
     @EnvironmentObject var store: ChatStore
@@ -838,17 +964,19 @@ final class ThreadEnd {
     /// How many messages stay lazy. It grows in steps, so that a new message rarely moves others to the lazy part.
     static func older(of count: Int) -> Int { max(0, count - 10) / 10 * 10 }
     fileprivate weak var probe: UIView?
+    fileprivate var clearance: CGFloat = 0
     /// Whether the end is in view. The scroll view itself is asked, and only when something new arrives.
     var isInView: Bool {
         var view = probe?.superview
         while let next = view, !(next is UIScrollView) { view = next.superview }
         guard let scroll = view as? UIScrollView else { return false }
-        return scroll.contentOffset.y + scroll.bounds.height - scroll.adjustedContentInset.bottom >= scroll.contentSize.height - 24
+        return scroll.contentOffset.y + scroll.bounds.height - scroll.adjustedContentInset.bottom >= scroll.contentSize.height - clearance - 24
     }
     struct Probe: UIViewRepresentable {
         let end: ThreadEnd
+        let clearance: CGFloat
         func makeUIView(context: Context) -> UIView { let view = UIView(); view.isUserInteractionEnabled = false; end.probe = view; return view }
-        func updateUIView(_ view: UIView, context: Context) { end.probe = view }
+        func updateUIView(_ view: UIView, context: Context) { end.probe = view; end.clearance = clearance }
     }
 }
 /// The answers to a question, or messages the user may want to send next, right below what the last answer says.

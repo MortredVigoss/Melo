@@ -188,6 +188,14 @@ final class ConnectionSaveTests: XCTestCase {
         XCTAssertTrue(app.staticTexts["-  gap: 6px;"].exists)
         XCTAssertTrue(copy.isHittable)
         capture("compact-03-patch")
+        // The patch is presented as a sheet. Verify it closes before tapping
+        // the disclosure behind it, which must still be expanded.
+        let done = app.buttons["完成"].firstMatch
+        XCTAssertTrue(done.isHittable)
+        done.tap()
+        XCTAssertTrue(copy.waitForNonExistence(timeout: 3))
+        XCTAssertTrue(file.isHittable)
+        XCTAssertTrue(details.isHittable)
         details.tap()
         XCTAssertTrue(copy.waitForNonExistence(timeout: 3))
         details.tap()
@@ -231,6 +239,71 @@ final class ConnectionSaveTests: XCTestCase {
         XCTAssertLessThanOrEqual(file.frame.maxX, app.frame.maxX)
         XCTAssertTrue(app.buttons["chat.voiceCall"].isHittable)
         capture("compact-06-large")
+    }
+
+
+    private func launchFloatingChat(motion: Bool = false) {
+        continueAfterFailure = false
+        app.launchArguments = ["-melo-preview-section", "1", "-melo-preview-topics", "-melo-preview-dictation",
+                               "-melo.reduceMotion", motion ? "NO" : "YES",
+                               "-melo.interfaceLanguage", "zh-CN", "-AppleLanguages", "(zh-Hans)"]
+        app.launch()
+        let notice = app.alerts.buttons["知道了"]
+        if notice.waitForExistence(timeout: 1) { notice.tap() }
+        if motion {
+            let skip = app.webViews.buttons["跳过"]
+            if skip.waitForExistence(timeout: 3) { skip.tap() }
+        }
+        if notice.exists { notice.tap() }
+        XCTAssertTrue(app.buttons["chat.dictation"].waitForExistence(timeout: 20))
+        let end = app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "那个爬虫怎么加代理"))
+        XCTAssertTrue(end.firstMatch.waitForExistence(timeout: 12))
+        XCTAssertTrue(app.buttons["chat.stop"].waitForNonExistence(timeout: 12))
+    }
+
+    func testPortraitFloatsOverScrollableContent() {
+        launchFloatingChat(motion: true)
+        let messages = app.scrollViews["chat.messages"].firstMatch
+        let field = app.descendants(matching: .any)["chat.composer"]
+        XCTAssertTrue(messages.waitForExistence(timeout: 5))
+        XCTAssertLessThan(field.frame.minY - messages.frame.maxY, 64)
+        let finalText = app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "那个爬虫怎么加代理")).firstMatch
+        let top = finalText.frame.minY
+        capture("floating-chat-before")
+        let start = messages.coordinate(withNormalizedOffset: CGVector(dx: 0.77, dy: 0.87))
+        start.press(forDuration: 0.06, thenDragTo: start.withOffset(CGVector(dx: 0, dy: -154)))
+        XCTAssertLessThan(finalText.frame.minY, top - 45)
+        capture("floating-chat-cleared")
+        start.press(forDuration: 0.04, thenDragTo: start.withOffset(CGVector(dx: 0, dy: 180)))
+        XCTAssertGreaterThan(finalText.frame.minY, top - 44)
+        capture("floating-chat-pass-through")
+    }
+
+    func testDictationArrowSendsFinalWordsAndMicKeepsDraft() {
+        launchFloatingChat()
+        let mic = app.buttons["chat.dictation"]
+        let field = app.descendants(matching: .any)["chat.composer"]
+        mic.tap()
+        let submit = app.buttons["停止听写并发送"]
+        XCTAssertTrue(submit.waitForExistence(timeout: 4))
+        XCTAssertTrue(submit.isEnabled)
+        XCTAssertTrue(app.staticTexts["chat.dictation.preview"].waitForExistence(timeout: 4))
+        capture("dictation-before-send")
+        submit.tap()
+        let messages = app.scrollViews["chat.messages"]
+        let sent = messages.staticTexts.containing(NSPredicate(format: "label == %@", "Dictated ending"))
+        XCTAssertTrue(sent.firstMatch.waitForExistence(timeout: 6))
+        XCTAssertEqual(sent.count, 1)
+        XCTAssertTrue(app.buttons["发送消息"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.staticTexts["chat.dictation.preview"].exists)
+        capture("dictation-final-sent")
+        mic.tap()
+        XCTAssertTrue(submit.waitForExistence(timeout: 4))
+        mic.tap()
+        let retained = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value CONTAINS %@", "Dictated ending"), object: field)
+        XCTAssertEqual(XCTWaiter.wait(for: [retained], timeout: 5), .completed)
+        XCTAssertEqual(sent.count, 1)
+        capture("dictation-draft-kept")
     }
 
     func testHomeComposerAnchorsAndDismisses() {

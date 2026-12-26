@@ -4,6 +4,14 @@ export { NATIVE_INTERFACE_TERMS as interfaceTermKeys } from '../desktop-ui/inter
 // Native-only authored copy. User names, prompts and model output are never translated.
 // Chinese / English / Japanese / Korean / Spanish.
 const rows = [
+["正在听写","Listening","聞き取り中","받아쓰는 중","Escuchando"],
+["等待麦克风授权…","Waiting for microphone access…","マイクの許可を待っています…","마이크 권한 대기 중…","Esperando acceso al micrófono…"],
+["停止听写并发送","Stop dictation and send","音声入力を止めて送信","받아쓰기 중지 후 보내기","Detener dictado y enviar"],
+["停止听写并补充","Stop dictation and add to the ongoing reply","音声入力を止めて補足を送信","받아쓰기를 중지하고 답변에 추가","Detener el dictado y añadir a la respuesta en curso"],
+["停止语音输入","Stop dictation","音声入力を停止","받아쓰기 중지","Detener dictado"],
+["语音输入，转为文字后确认发送","Dictate a message, then confirm to send","音声を文字に変換してから送信を確認","음성을 텍스트로 변환하고 확인 후 보내기","Dictar un mensaje y confirmar el envío"],
+["已保留当前转写，未收到最终确认，请核对文字。","Saved the partial transcript. Check the text before sending.","確定前の文字を保存しました。送信前に確認してください。","인식된 내용을 보관했습니다. 보내기 전에 확인하세요.","Se conservó la transcripción parcial. Revísala antes de enviarla."],
+["点麦克风留草稿，点箭头发送 · 最长 60 秒 · 系统识别可能联网","Mic to keep a draft, arrow to send · Up to 60 s · May use the internet","マイクで下書き、矢印で送信 · 最長60秒 · 通信する場合があります","마이크로 초안 저장, 화살표로 전송 · 최대 60초 · 인터넷 사용 가능","Micrófono para guardar, flecha para enviar · Hasta 60 s · Puede usar internet"],
 // The Mac shell: menu bar, quit questions, start errors (desktop-app/main.swift, DesktopPet.swift).
 ["还有 {count} 个任务没有完成", "{count} tasks are not finished", "完了していないタスクが {count} 件あります", "완료되지 않은 작업이 {count}개 있습니다", "Hay {count} tareas sin terminar"],
 ["退出 Melo 会停止它们。已经做完的部分会保留，下次打开不会自动继续。也可以只关窗口，让任务在后台做完。", "Quitting Melo stops them. What is already done is kept, and they do not continue by themselves next time. You can also close only the window and let them finish in the background.", "Melo を終了するとタスクは止まります。終わった部分は残りますが、次に開いても自動では再開しません。ウインドウだけを閉じて、裏側で最後まで実行させることもできます。", "Melo를 종료하면 작업이 중지됩니다. 이미 끝난 부분은 남지만 다음에 열어도 자동으로 이어지지 않습니다. 창만 닫고 백그라운드에서 끝내게 할 수도 있습니다.", "Si sales de Melo, se detienen. Lo ya hecho se conserva, pero no continuarán solas la próxima vez. También puedes cerrar solo la ventana y dejar que terminen en segundo plano."],

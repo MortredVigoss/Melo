@@ -42,6 +42,25 @@ import Combine
     }
     @Published private(set) var sendingChats: Set<String> = []
     func isSending(_ chatID: String?) -> Bool { chatID.map { sendingChats.contains($0) } ?? false }
+    struct DictationDestination: Equatable {
+        let attempt: UUID?
+        let replying: Bool
+        let lastMessage: String?
+        let agent: AgentProfile
+        let model: ConversationModel?
+        let project: String?
+        let knowledge: Set<String>?
+        let video: VideoDigest?
+        let team: PhoneTeamPlan?
+    }
+
+    func dictationDestination(for id: String) -> DictationDestination {
+        DictationDestination(attempt: runs[id]?.attempt, replying: isSending(id),
+                              lastMessage: chats.first { $0.id == id }?.messages.last?.id,
+                              agent: agent(for: id), model: preferences.chatModels?[id],
+                              project: preferences.chatProjects?[id], knowledge: preferences.chatKnowledge?[id],
+                              video: pendingVideos[id], team: pendingTeams[id])
+    }
     var anySending: Bool { !sendingChats.isEmpty }
     @Published private var portraitTiers: [String: ReasoningAppearance] = [:]
     @Published private var portraitIntents: [String: ConversationPose] = [:]
