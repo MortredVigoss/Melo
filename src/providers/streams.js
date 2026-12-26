@@ -4,6 +4,7 @@ import { requestEnvironment } from '../runtime/requestScope.js';
 import { extractResponsesText, extractChatCompletionDelta, extractProviderErrorMessage } from './responseText.js';
 import { createResponseItemCollector } from './responseItems.js';
 import { createReasoningSummaryCollector } from './reasoningSummary.js';
+import { emptyFailure, stalledFailure, streamFailure } from './requestFailure.js';
 
 const DEFAULT_STREAM_IDLE_TIMEOUT_MS = 120000;
 
@@ -120,7 +121,7 @@ async function cleanupReader(reader) {
 }
 
 function buildStreamStalledError(idleTimeoutMs) {
-  return new Error(
+  return stalledFailure(
     `Model stopped producing output for ${Math.round(
       idleTimeoutMs / 1000,
     )} seconds. The request was cancelled because the stream stalled, not because the task was too long.`,
@@ -159,7 +160,7 @@ async function readSseStream(
   },
 ) {
   if (!response.body) {
-    throw new Error(missingBodyMessage);
+    throw emptyFailure(missingBodyMessage);
   }
 
   const reader = response.body.getReader();
@@ -316,7 +317,7 @@ export async function readCodexSseResponse(
       event.type === CODEX_EVENT_TYPES.ERROR ||
       event.type === CODEX_EVENT_TYPES.FAILED
     ) {
-      throw new Error(extractCodexEventError(event));
+      throw streamFailure(extractCodexEventError(event), event);
     }
   };
 
@@ -343,7 +344,9 @@ export async function readCodexSseResponse(
   onModelMetadata?.({ reportedModel: completedResponse?.model || '', responseId: completedResponse?.id || '', usage: completedResponse?.usage, responseStatus: completedResponse?.status || (completedResponse ? 'completed' : 'interrupted'), finishReason: completedResponse?.incomplete_details?.reason });
   const text = completedText || deltaText.trim();
   if (text || outputItems?.some(item => item.type === 'function_call')) return finish(text);
-  throw new Error('Codex OAuth request completed without returning a final reply.');
+  const silent = 'Codex OAuth request completed without returning a final reply.';
+  // Cut off by a limit of the service, it would end the same way again.
+  throw completedResponse?.status === 'incomplete' ? new Error(silent) : emptyFailure(silent);
 }
 
 // Tool protocol (design audit E1): with `returnToolResponse` the streamed
@@ -387,7 +390,7 @@ export async function readChatCompletionsSseResponse(
     }
 
     if (event?.error) {
-      throw new Error(extractProviderErrorMessage(event, 'Streaming provider request failed.'));
+      throw streamFailure(extractProviderErrorMessage(event, 'Streaming provider request failed.'), event);
     }
     const effort = payloadAppearance(event);
     if (effort) metadata.reasoningAppearance = effort;
@@ -423,11 +426,11 @@ export async function readChatCompletionsSseResponse(
     processEventBlock,
   });
 
-  if (!completed) throw new Error('Provider stream ended before a completion event; the reply is incomplete.');
+  if (!completed) throw streamFailure('Provider stream ended before a completion event; the reply is incomplete.');
   if (returnToolResponse) {
     const toolCalls = assembledToolCalls();
     const text = fullText.trim();
-    if (!text && !toolCalls.length) throw new Error('Streaming request completed without returning a final reply.');
+    if (!text && !toolCalls.length) throw emptyFailure('Streaming request completed without returning a final reply.');
     onModelMetadata?.({ ...metadata, responseStatus: 'completed' });
     return { protocol: 'chat-completions', text, message: { role: 'assistant', content: fullText, ...(toolCalls.length ? { tool_calls: toolCalls } : {}) } };
   }
@@ -436,5 +439,5 @@ export async function readChatCompletionsSseResponse(
     return fullText.trim();
   }
 
-  throw new Error('Streaming request completed without returning a final reply.');
+  throw emptyFailure('Streaming request completed without returning a final reply.');
 }

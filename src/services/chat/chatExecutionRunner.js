@@ -12,7 +12,9 @@ import { measureStage, startStage } from '../../runtime/performanceTrace.js';
 import { observeModelReplies } from './executionPipeline.js';
 import { createRequestContext } from '../../runtime/requestContext.js';
 import { currentRequestContext, runWithRequestContext } from '../../runtime/requestScope.js';
-import { reserveDelivery, admitModel, settleModel, armBudget, chargedInputTokens, receiptInputTokens, modelOutputLimit, recordReceipt, requestTimeoutMs } from '../../runtime/runBudget.js';
+import { budgetedReply } from '../../runtime/budgetedReply.js';
+import { reserveDelivery, admitModel, armBudget, modelOutputLimit, recordReceipt, requestTimeoutMs, workRemainingMs } from '../../runtime/runBudget.js';
+import { withModelRetry } from '../../runtime/modelRetry.js';
 import { AGENT_LOOP_CONTRACT } from '../../runtime/agentLoopContract.js';
 import { estimateMessagesTokens, estimateTextTokens } from '../../memory/tokenEstimate.js';
 // Chat agent execution graph runner — sub-phase 7d-5δ commit 7b of the
@@ -111,7 +113,9 @@ export async function runChatAgentExecutionGraph({
   const deadline = runDeadline(budget, { ..._dependencies.deadlineClock, maxMs: Math.max(1, Math.ceil(requestedTimeout)) });
   const userSignal = signal || context.signal;
   signal = AbortSignal.any([userSignal, deadline.signal].filter(Boolean));
-  const createReply = async options => {
+  // Each attempt is admitted and settled by itself. The one request that may use the reserved delivery
+  // allowance is admitted once, so there the layer below repeats it.
+  const createReply = withModelRetry(async options => {
     options.signal?.throwIfAborted();
     const phase = options.budgetPhase || 'work';
     // Tool definitions travel as `functionTools` on native protocols; `tools` was never set there, so the
@@ -123,29 +127,20 @@ export async function runChatAgentExecutionGraph({
     const admission = admitModel(budget, { phase, inputTokens: estimatedInput, outputTokens: limit ?? 0 });
     if (!admission.allowed) throw Object.assign(new Error('The model request would spend the reserved delivery allowance.'), { code: 'BUDGET_EXHAUSTED', exhausted: admission.exhausted });
     const endFirstToken = typeof options.onDelta === 'function' ? startStage('model.first_token') : null;
-    let receipt = null, response;
     try {
-      response = await measureStage('model.request', () => observedReply({
+      return await budgetedReply(budget, admission.claim, { estimate: estimatedInput, outputLimit: limit }, {
         ...options, ...(limit == null ? {} : { maxTokens: limit }),
         timeoutMs: budget ? requestTimeoutMs(budget, { phase, ...(options.timeoutMs ? { cap: options.timeoutMs } : {}) }) : options.timeoutMs,
         onDelta: endFirstToken ? (...args) => {
           if (args[0]?.delta || args[0]?.text) endFirstToken();
           return options.onDelta(...args);
         } : options.onDelta,
-        onProviderResponse: value => { traceEvent('model.provider.receipt', { usageOrigin: value?.usage ? 'provider' : 'unknown' }, value); modelResponses.push({ ...value, ...(options.purpose ? { purpose: options.purpose } : {}) }); receipt ??= value; options.onProviderResponse?.(value); },
-      }));
-      return response;
+        onProviderResponse: value => { traceEvent('model.provider.receipt', { usageOrigin: value?.usage ? 'provider' : 'unknown' }, value); modelResponses.push({ ...value, ...(options.purpose ? { purpose: options.purpose } : {}) }); options.onProviderResponse?.(value); },
+      }, request => measureStage('model.request', () => observedReply(request)));
     } finally {
-      // Measured usage when the provider reports it. Otherwise what the reply holds, and the
-      // whole limit only when there is no reply to measure. Exactly once per request.
-      const measured = receipt?.usage?.output ?? receipt?.usage?.output_tokens ?? receipt?.usage?.completion_tokens;
-      settleModel(budget, admission.claim, { inputTokens: chargedInputTokens(receipt) ?? estimatedInput,
-        rawInputTokens: receiptInputTokens(receipt) ?? estimatedInput,
-        outputTokens: Number.isFinite(Number(measured)) ? Number(measured) : limit == null ? 0
-          : response == null ? limit : Math.ceil(estimateTextTokens(typeof response === 'string' ? response : JSON.stringify(response)) * 4 / 3) });
       traceEvent('budget.snapshot', {}, { used: budget?.used || null, limits: budget?.limits || null, deadlineAt: budget?.deadlineAt || null });
     }
-  };
+  }, { remainingMs: () => workRemainingMs(budget), applies: options => (options.budgetPhase || 'work') === 'work' });
   const embedQuery = _dependencies.getEmbedding || getEmbedding;
   const contextBudget = resolveContextBudget(env, { config });
   // Per-turn prompt sections ride inside the current user message so the

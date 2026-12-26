@@ -277,12 +277,31 @@ export function admitModel(budget, { phase = 'work', inputTokens = 0, outputToke
   }
   return { allowed: true, budget, claim: { inputTokens: estimate, ...(output ? { outputTokens: output } : {}), phase } };
 }
-export function settleModel(budget, claim, usage = {}) {
+/** What an attempt cost that ended in a failure of the service. The host adds only the usage the service reported. */
+function failureUsage(claim, { failure, inputTokens, rawInputTokens, outputTokens }) {
+  const received = Math.max(0, Number(failure.receivedTokens) || 0);
+  // A completed reply without content, or the beginning of one: the service did read the request.
+  const read = received > 0 || failure.kind === 'empty';
+  const input = inputTokens ?? (read ? claim?.inputTokens || 0 : 0);
+  return { inputTokens: input, rawInputTokens: rawInputTokens ?? input, outputTokens: Math.max(outputTokens ?? 0, received) };
+}
+/**
+ * Ends the claim of one request and charges it. `usage` is what it used; for a request that failed, `usage.failure`
+ * holds the facts of modelRetry.js. A service that refused a request, or never got it, did no work, so an attempt
+ * nothing came back of costs no tokens, and the one write-up of a run is still to be had. Charging such attempts in
+ * full let two 503s in a long conversation use up the run, which then ended as "budget used up" (2026-12-26).
+ */
+export function settleModel(budget, claim, { failure = null, ...usage } = {}) {
+  const cost = failure ? failureUsage(claim, { failure, ...usage }) : usage;
+  if (failure && !cost.inputTokens && !cost.outputTokens && budget?.delivery) {
+    if (claim?.phase === 'delivery') budget.delivery.issued = false;
+    if (claim?.phase === 'delivery-check') budget.delivery.checked = false;
+  }
   for (let node = budget; node; node = node.parent) {
     node.pendingInput = Math.max(0, (node.pendingInput || 0) - (claim?.inputTokens || 0));
     if (node.maxTotalTokens != null) node.pendingOutput = Math.max(0, (node.pendingOutput || 0) - (claim?.outputTokens || 0));
   }
-  return recordUsage(budget, { providerCalls: 1, ...usage });
+  return recordUsage(budget, { providerCalls: 1, ...cost });
 }
 
 // The output allowance is shared by API/native/member Hosts. It includes

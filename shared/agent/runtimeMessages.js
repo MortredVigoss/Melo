@@ -550,6 +550,13 @@ export const RUNTIME_MESSAGES = {
     "ko": "완전한 응답을 받지 못했습니다",
     "es": "No se recibió una respuesta completa"
   },
+  "output.retrying": {
+    "zh": "模型服务出错，马上重试",
+    "en": "The model service failed; trying again",
+    "ja": "モデルサービスでエラーが発生したため、再試行します",
+    "ko": "모델 서비스에 오류가 발생하여 다시 시도합니다",
+    "es": "El servicio del modelo falló; se intentará de nuevo"
+  },
   "output.modelCompleted": {
     "zh": "模型返回完成 · 收到 {characters} 个字符 · {tools} 个工具请求待执行 · 返回模型：{model}",
     "en": "Model response complete · {characters} characters · {tools} pending tool calls · Reported model: {model}",
@@ -964,8 +971,8 @@ export function runtimeMessage(id, locale = 'en', params = {}) {
   return text.replace(/\{(\w+)\}/g, (match, key) => Object.hasOwn(params, key) ? String(params[key]) : match);
 }
 const legacyOutputs = {
-  'stage.model':['output.waiting','output.receiving','output.modelCompleted','output.modelInterrupted','output.modelSimulated','output.incomplete'],
-  'stage.verifyModel':['output.waiting','output.receiving','output.modelCompleted','output.modelInterrupted','output.incomplete'],
+  'stage.model':['output.waiting','output.receiving','output.modelCompleted','output.modelInterrupted','output.modelSimulated','output.incomplete','output.retrying'],
+  'stage.verifyModel':['output.waiting','output.receiving','output.modelCompleted','output.modelInterrupted','output.incomplete','output.retrying'],
   'stage.simulated':['output.modelSimulated'], 'stage.save':['output.saving','output.saved'],
   'stage.vision':['output.vision','output.visionCropped'], 'stage.ocr':['output.ocr','output.ocrEmpty'],
   'stage.teamBudget':['output.teamBudget'], 'stage.routing':['output.routing'],

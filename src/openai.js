@@ -1,6 +1,8 @@
 import { beginUsage } from './runtime/usageLedger.js';
 import { payloadAppearance, reasoningAppearance } from './shared/reasoningAppearance.js';
 import { sendModelRequest } from './runtime/providerDispatch.js';
+import { withModelRetry } from './runtime/modelRetry.js';
+import { emptyFailure, httpFailure } from './providers/requestFailure.js';
 import { traceModelCall, traceEvent } from './runtime/loopTrace.js';
 import { connectionForModel, resolvedModelCapabilities, normalizeModelCapabilities } from '../shared/agent/modelCapabilities.js';
 import { normalizeUsage } from './runtime/usage.js';
@@ -525,23 +527,12 @@ export async function buildCodexResponsesInput(messages = [], { signal } = {}) {
   return results;
 }
 
-async function readCodexErrorResponse(response) {
-  const raw = (await response.text()).trim();
-  if (!raw) {
-    return `Codex OAuth request failed (${response.status} ${response.statusText}).`;
-  }
-
-  try {
-    const payload = JSON.parse(raw);
-    const message =
-      payload?.error?.message ||
-      payload?.message ||
-      payload?.detail ||
-      raw;
-    return `Codex OAuth request failed (${response.status} ${response.statusText}): ${message}`;
-  } catch {
-    return `Codex OAuth request failed (${response.status} ${response.statusText}): ${raw}`;
-  }
+async function codexHttpFailure(response) {
+  const raw = (await response.text()).trim(), status = `(${response.status} ${response.statusText})`;
+  let payload = null;
+  try { payload = JSON.parse(raw); } catch {}
+  const message = payload?.error?.message || payload?.message || payload?.detail || raw;
+  return httpFailure(`Codex OAuth request failed ${status}${raw ? `: ${message}` : '.'}`, response, payload);
 }
 
 // Exported for tests so payload-level regressions (Codex review 2026-04-30:
@@ -639,7 +630,7 @@ export async function createCodexResponsesReply({
   }, payload);
 
   if (!response.ok) {
-    throw new Error(await readCodexErrorResponse(response));
+    throw await codexHttpFailure(response);
   }
 
   return readCodexSseResponse(response, {
@@ -687,9 +678,9 @@ export async function createApiResponsesReply({ baseUrl, apiKey, model, systemPr
   }, payload);
   if (!response.ok) {
     const raw = await response.text();
-    let detail = raw;
-    try { detail = extractProviderErrorMessage(JSON.parse(raw), raw); } catch {}
-    throw new Error(`Responses request failed (${response.status}): ${detail}`);
+    let detail = raw, body = null;
+    try { body = JSON.parse(raw); detail = extractProviderErrorMessage(body, raw); } catch {}
+    throw httpFailure(`Responses request failed (${response.status}): ${detail}`, response, body);
   }
   return readCodexSseResponse(response, { onDelta, onReasoningDelta, onExecutionEvent,
     onModelMetadata: metadata => onModelMetadata?.({ ...metadata, transport: 'responses' }),
@@ -750,9 +741,9 @@ export async function discoverAvailableModels({
   );
 }
 
-export async function createOpenAICompatibleReply(options) {
-  return traceModelCall(options, createOpenAICompatibleReplyInternal);
-}
+// Every model request of the desktop leaves here. A layer above that reserves its own share of a budget for a
+// request repeats a failed one itself, one reservation for each attempt (withModelRetry).
+export const createOpenAICompatibleReply = withModelRetry(options => traceModelCall(options, createOpenAICompatibleReplyInternal));
 async function createOpenAICompatibleReplyInternal(options) {
   options = { ...options, modelCapabilities: { ...normalizeModelCapabilities(options.modelCapabilities), ...resolvedModelCapabilities(connectionForModel(options), options.model) } };
   if (options.modelCapabilities?.vision === false && messagesHaveInputImages(options.messages)) throw Object.assign(new Error('This model is configured without image input. Choose a vision model or update its capabilities.'), { code: 'MODEL_VISION_DISABLED' });
@@ -803,6 +794,8 @@ async function createOpenAICompatibleReplyInternal(options) {
     return reply;
   } catch (error) {
     usageReservation?.settle(metadata.usage, signal?.aborted ? 'cancelled' : 'failed', {}, metadata.usageIncomplete);
+    // A reply that broke off may have said what it used. The budget of the run charges that.
+    if (metadata.usage && error instanceof Error) error.reportedUsage = normalizeUsage(metadata.usage);
     if (options.providerProfile !== 'fast' && !isAbortError(error)) {
       await record('model', { ok: false, reason: 'provider-request-failed', provider: options.authMode || '' });
     }
@@ -936,14 +929,12 @@ async function requestOpenAICompatibleReply({
 
   if (!response.ok) {
     const rawError = await response.text();
-    let message = rawError;
+    let message = rawError, body = null;
     try {
-      const payload = JSON.parse(rawError);
-      message = extractProviderErrorMessage(payload, rawError);
+      body = JSON.parse(rawError);
+      message = extractProviderErrorMessage(body, rawError);
     } catch {}
-    throw new Error(
-      `Provider request failed (${response.status} ${response.statusText}): ${message}`,
-    );
+    throw httpFailure(`Provider request failed (${response.status} ${response.statusText}): ${message}`, response, body);
   }
 
   const responseType = response.headers.get('content-type') || '';
@@ -976,7 +967,7 @@ async function chatCompletionsToolReply(json, { onDelta } = {}) {
     throw new Error(`Provider response incomplete (finish_reason: ${String(finishReason).slice(0, 60)}).`);
   }
   const text = normalizeMessageContent(message?.content);
-  if (!text && !toolCalls.length) throw new Error('Provider returned an empty response without a final reply.');
+  if (!text && !toolCalls.length) throw emptyFailure('Provider returned an empty response without a final reply.');
   if (typeof onDelta === 'function' && text) await onDelta({ delta: text, text });
   return { protocol: 'chat-completions', text, message: { ...message, role: 'assistant' } };
 }

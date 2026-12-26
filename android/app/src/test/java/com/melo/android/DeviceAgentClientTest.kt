@@ -276,16 +276,15 @@ class DeviceAgentClientTest {
             assertTrue(estimate in 2000L..4000L)
         }
     }
-    @Test fun genericChatAdmits32CallsAndDeviceAdmitsShortBatchesUpTo6() {
+    @Test fun genericChatLeavesLongBatchesToTheCoreAndDeviceAdmitsShortOnesUpTo6() {
         fun batch(size: Int, toolName: String = "web_search") = buildJsonObject {
             put("status", "completed"); put("usage", buildJsonObject { put("input_tokens", 123) })
             put("output", buildJsonArray { repeat(size) { i -> add(buildJsonObject {
                 put("type", "function_call"); put("call_id", "c$i"); put("name", if (i == 0 && toolName == "web_search") "unknown" else toolName); put("arguments", "{\"action\":\"observe\"}")
             }) } })
         }
-        val result = DeviceAgentClient.decode(batch(32), "responses", toolNames = setOf("web_search"))
-        assertEquals(32, result.calls.size); assertEquals(123L, result.inputTokens)
-        assertTrue(runCatching { DeviceAgentClient.decode(batch(33), "responses", toolNames = setOf("web_search")) }.isFailure)
+        val result = DeviceAgentClient.decode(batch(40), "responses", toolNames = setOf("web_search"))
+        assertEquals(40, result.calls.size); assertEquals(123L, result.inputTokens)
         val deviceBatch = DeviceAgentClient.decode(batch(3, "android_device"), "responses")
         assertEquals(3, deviceBatch.calls.size)
         assertTrue(runCatching { DeviceAgentClient.decode(batch(7, "android_device"), "responses") }.isFailure)

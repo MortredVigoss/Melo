@@ -28,7 +28,7 @@ const { runChatAgentExecutionGraph } = await import('./chatExecutionRunner.js');
 const { loadState } = await import('../../state/stateStore.js');
 const { buildModelMessagesFromChat } = await import('./messageBuilder.js');
 const { readToolInvocationRecords } = await import('../../tools/toolInvocationRecord.js');
-const { buildToolTraceText, TOOL_TRACE_PREFIX } = await import('./toolTraceReplay.js');
+const { buildToolTraceText, toolTraceCalls, TOOL_TRACE_PREFIX } = await import('./toolTraceReplay.js');
 const { bootstrapBuiltinTools } = await import('../../tools/registry.js');
 bootstrapBuiltinTools();
 
@@ -50,6 +50,25 @@ test('buildToolTraceText: oldest first, ≤600 chars, "…等 N 次" when cut, e
   assert.match(long, /…等 \d+ 次$/);
   assert.match(long, /1\. file_read/);
   assert.doesNotMatch(long, /39\. file_read/, 'the newest calls are the ones cut');
+});
+
+test('for the user the trace lists what may have changed something, and only counts what was looked up', () => {
+  const record = (toolId, argsRedacted, resultEnvelope = { ok: true, status: 'ok' }) => ({ toolId, argsRedacted, resultEnvelope });
+  const { actions, more, lookups } = toolTraceCalls([
+    record('file_read', { path: 'a.md' }),
+    record('file_write', { path: 'b.md', content: 'secret text' }),
+    record('file_write', { path: 'c.md' }, { ok: false, status: 'error', code: 'EACCES' }),
+    record('file_write', { path: 'd.md' }, { ok: false, status: 'error', code: 'OPERATION_UNCERTAIN' }),
+    record('file_write', { path: 'e.md' }, { ok: false, status: 'error', code: 'DENIED', meta: { denied: true } }),
+    record('mcp__notes__send', { text: 'hello' }),
+  ], [record('bash', { command: 'make' })]);
+  assert.deepEqual(actions.map(action => [action.tool, action.subject, action.state]), [
+    ['file_write', 'b.md', 'done'], ['file_write', 'c.md', 'failed'], ['file_write', 'd.md', 'unknown'],
+    ['mcp__notes__send', 'hello', 'done'], ['bash', 'make', 'unknown']]);
+  assert.equal(lookups, 1);
+  assert.equal(more, 0);
+  const many = toolTraceCalls(Array.from({ length: 25 }, (_, i) => record('file_write', { path: `${i}.md` })));
+  assert.deepEqual([many.actions.length, many.more], [20, 5]);
 });
 
 test('cancel after one file_read → chat holds a tool-trace line with the file name, and the next turn sends it to the model', async () => {

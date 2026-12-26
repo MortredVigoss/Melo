@@ -103,12 +103,12 @@ test('native textual XML is not an executable function; malformed args produce a
   assert.equal(session.parse(envelope([{ ...call(), arguments: '{' }])).toolCalls[0].rejectedResult.error, 'INVALID_TOOL_ARGUMENTS');
 });
 
-test('multiple same-tool calls retain distinct IDs; duplicates and oversized batches execute nothing', () => {
+test('multiple same-tool calls retain distinct IDs; duplicates execute nothing, and a long batch is left to the shared loop', () => {
   const session = createFunctionCallingSession({ authMode: 'codex' }, [tool]);
   assert.equal(session.parse(envelope([call('a'), call('b')])).toolCalls.length, 2);
   assert.throws(() => session.parse(envelope([call('a')])), /duplicate/);
   assert.throws(() => session.parse(envelope([call('c'), call('c')])), /duplicate/);
-  assert.throws(() => session.parse(envelope(Array.from({ length: 33 }, (_, i) => call('x' + i)))), /limit/);
+  assert.equal(session.parse(envelope(Array.from({ length: 33 }, (_, i) => call('x' + i)))).toolCalls.length, 33);
 });
 
 test('tool output is linked by call_id with bounded text and all reasoning items preserved', () => {

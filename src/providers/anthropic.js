@@ -1,5 +1,6 @@
 import { payloadAppearance } from '../shared/reasoningAppearance.js';
 import { sendModelRequest } from '../runtime/providerDispatch.js';
+import { emptyFailure, httpFailure, streamFailure } from './requestFailure.js';
 // Messages API only: no Anthropic agent runtime, shell, or provider tool loop.
 import { renderToolMessage, withAnthropicToolCache } from '../tools/toolProtocol.js';
 
@@ -77,8 +78,8 @@ export async function requestAnthropicReply({ baseUrl, apiKey, model, systemProm
     headers: { 'content-type': 'application/json', 'x-api-key': apiKey, 'anthropic-version': '2023-06-01' },
   }, body);
   if (!response.ok) {
-    let detail = ''; try { detail = (await response.json()).error?.message || ''; } catch {}
-    throw new Error(`Anthropic 请求失败（${response.status}）：${detail.slice(0, 400)}`);
+    let body = null; try { body = await response.json(); } catch {}
+    throw httpFailure(`Anthropic 请求失败（${response.status}）：${String(body?.error?.message || '').slice(0, 400)}`, response, body);
   }
   if (!response.headers.get('content-type')?.includes('text/event-stream')) {
     const data = await response.json();
@@ -87,7 +88,7 @@ export async function requestAnthropicReply({ baseUrl, apiKey, model, systemProm
     const blocks = Array.isArray(data.content) ? data.content : [];
     const text = blocks.filter(c => c.type === 'text').map(c => c.text).join('');
     const hasToolUse = withTools && blocks.some(c => c.type === 'tool_use');
-    if (!text.trim() && !hasToolUse) throw new Error('模型没有返回文字内容。');
+    if (!text.trim() && !hasToolUse) throw emptyFailure('模型没有返回文字内容。');
     onModelMetadata?.({ ...(payloadAppearance(data) ? { reasoningAppearance: payloadAppearance(data) } : {}), reportedModel: data.model || '', responseId: data.id || '', usage:data.usage, transport: 'anthropic-messages' });
     if (onDelta && text) await onDelta({ delta: text, text });
     return finish(text, blocks, data.stop_reason);
@@ -105,7 +106,7 @@ export async function requestAnthropicReply({ baseUrl, apiKey, model, systemProm
     const raw = block.split('\n').filter(line => line.startsWith('data:')).map(line => line.slice(5).trim()).join('\n');
     if (!raw) return;
     const event = JSON.parse(raw);
-    if (event.type === 'error') throw new Error(`模型流返回错误：${String(event.error?.message || '未知错误').slice(0, 400)}`);
+    if (event.type === 'error') throw streamFailure(`模型流返回错误：${String(event.error?.message || '未知错误').slice(0, 400)}`, event);
     if (event.type === 'message_start') usage = {...(event.message?.usage || {})};
     if (event.type === 'message_delta' && event.usage) {
       usage = {...usage,...event.usage};
@@ -169,9 +170,9 @@ export async function requestAnthropicReply({ baseUrl, apiKey, model, systemProm
     }
     buffer += decoder.decode();
     if (buffer.trim() && !stopped) await consume(buffer);
-    if (!stopped) throw new Error('模型连接提前结束，未收到完整回复。');
+    if (!stopped) throw streamFailure('模型连接提前结束，未收到完整回复。');
     const hasToolUse = withTools && blocks.some(block => block.type === 'tool_use');
-    if (!text.trim() && !hasToolUse) throw new Error('模型没有返回文字内容。');
+    if (!text.trim() && !hasToolUse) throw emptyFailure('模型没有返回文字内容。');
     onModelMetadata?.({usage});
     // Text blocks only streamed as deltas (no content_block_start) still count.
     const content = blocks.length ? blocks : (text ? [{ type: 'text', text }] : []);

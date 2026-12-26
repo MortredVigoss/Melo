@@ -24,8 +24,8 @@
       "tooling"
     ],
     "graph": {
-      "modules": 796,
-      "edges": 2754,
+      "modules": 805,
+      "edges": 2796,
       "roots": [
         "src",
         "desktop-ui",
@@ -34,7 +34,7 @@
       ],
       "note": "静态 import/re-export，含 desktop-ui 对 /shared/*.js 的服务映射；不含动态 import 与外部包"
     },
-    "routes": 207,
+    "routes": 208,
     "unassignedRoutes": [],
     "unownedFiles": [],
     "sourceReadingTests": {
@@ -280,7 +280,7 @@
       ],
       "modules": {
         "desktop-ui": 13,
-        "src": 44
+        "src": 45
       },
       "entryModules": [
         {
@@ -543,6 +543,13 @@
           ]
         },
         {
+          "module": "src/services/agent/mcpAccess.js",
+          "importedBy": [
+            "desktop-shell",
+            "platform"
+          ]
+        },
+        {
           "module": "src/services/agent/toolRoutingPrompt.js",
           "importedBy": [
             "chat"
@@ -571,20 +578,20 @@
       "dependsOn": {
         "approvals": 3,
         "channels": 3,
-        "chat": 43,
+        "chat": 44,
         "desktop-shell": 13,
         "memory": 12,
-        "platform": 57,
-        "settings": 3,
-        "tools": 26
+        "platform": 60,
+        "settings": 4,
+        "tools": 27
       },
       "usedBy": {
         "approvals": 2,
         "channels": 6,
         "chat": 35,
-        "desktop-shell": 13,
+        "desktop-shell": 14,
         "development": 4,
-        "platform": 32,
+        "platform": 33,
         "projects": 4,
         "settings": 3,
         "sync": 6,
@@ -698,7 +705,8 @@
           "src/services/agent/agentTools.test.js",
           "src/services/agent/capabilityElevation.boundary.test.js",
           "src/services/agent/capabilityElevation.test.js",
-          "src/services/agent/markdownFiles.test.js"
+          "src/services/agent/markdownFiles.test.js",
+          "src/services/agent/mcpAccess.test.js"
         ],
         "swift": [
           "ios/Tests/AgentEditTests.swift",
@@ -766,8 +774,8 @@
       ],
       "modules": {
         "desktop-ui": 44,
-        "shared": 63,
-        "src": 76
+        "shared": 64,
+        "src": 77
       },
       "entryModules": [
         {
@@ -929,6 +937,12 @@
             "development",
             "media",
             "settings"
+          ]
+        },
+        {
+          "module": "shared/agent/modelRetry.js",
+          "importedBy": [
+            "platform"
           ]
         },
         {
@@ -1115,6 +1129,12 @@
           ]
         },
         {
+          "module": "src/providers/requestFailure.js",
+          "importedBy": [
+            "platform"
+          ]
+        },
+        {
           "module": "src/runtime/agentLoopContract.js",
           "importedBy": [
             "agents",
@@ -1285,15 +1305,15 @@
         "knowledge": 5,
         "media": 27,
         "memory": 28,
-        "platform": 91,
+        "platform": 94,
         "projects": 10,
         "settings": 12,
         "sync": 2,
-        "tools": 52,
+        "tools": 54,
         "voice": 8
       },
       "usedBy": {
-        "agents": 43,
+        "agents": 44,
         "approvals": 12,
         "channels": 9,
         "desktop-shell": 18,
@@ -1301,7 +1321,7 @@
         "knowledge": 1,
         "media": 15,
         "memory": 13,
-        "platform": 44,
+        "platform": 48,
         "projects": 1,
         "settings": 15,
         "sync": 4,
@@ -1476,6 +1496,7 @@
           "shared/agent/media/appLinks.test.js",
           "shared/agent/mediaPlayback.test.js",
           "shared/agent/modelCapabilities.test.js",
+          "shared/agent/modelRetry.test.js",
           "shared/agent/phoneSteps.test.js",
           "shared/agent/portability.test.js",
           "shared/agent/taskContract.test.js",
@@ -1858,7 +1879,7 @@
         "desktop-shell": 2,
         "knowledge": 2,
         "media": 1,
-        "platform": 21,
+        "platform": 22,
         "projects": 1,
         "sync": 5,
         "tools": 7
@@ -2275,7 +2296,7 @@
         "tools": 2
       },
       "usedBy": {
-        "agents": 3,
+        "agents": 4,
         "approvals": 8,
         "channels": 2,
         "chat": 12,
@@ -2583,9 +2604,9 @@
         "shared/agent/organizer.test.js"
       ],
       "modules": {
-        "desktop-ui": 28,
+        "desktop-ui": 29,
         "shared": 1,
-        "src": 126
+        "src": 129
       },
       "entryModules": [
         {
@@ -2634,6 +2655,13 @@
           "module": "src/domain/connector/externalConnector.js",
           "importedBy": [
             "platform"
+          ]
+        },
+        {
+          "module": "src/mcp/callTime.js",
+          "importedBy": [
+            "agents",
+            "desktop-shell"
           ]
         },
         {
@@ -2958,7 +2986,7 @@
         "agents": 8,
         "approvals": 39,
         "chat": 38,
-        "desktop-shell": 24,
+        "desktop-shell": 26,
         "development": 1,
         "knowledge": 3,
         "media": 3,
@@ -2968,10 +2996,10 @@
         "settings": 11
       },
       "usedBy": {
-        "agents": 26,
+        "agents": 27,
         "approvals": 4,
-        "chat": 52,
-        "desktop-shell": 13,
+        "chat": 54,
+        "desktop-shell": 14,
         "media": 5,
         "memory": 1,
         "platform": 27,
@@ -2995,6 +3023,7 @@
         "POST /api/mcp/platform-login ← src/server.js",
         "POST /api/mcp/preset-toggle ← src/server.js",
         "POST /api/mcp/reload ← src/server.js",
+        "POST /api/mcp/server-settings ← src/server.js",
         "GET /api/mcp/servers ← src/server.js",
         "POST /api/mcp/sign-in ← src/server.js",
         "GET /api/search/files ← src/server.js",
@@ -3010,6 +3039,7 @@
         "desktop-ui/features/customize/controller.js",
         "desktop-ui/features/customize/customize.css",
         "desktop-ui/features/customize/index.js",
+        "desktop-ui/features/customize/mcpServerSettings.js",
         "desktop-ui/features/customize/state.js",
         "desktop-ui/features/customize/view.js",
         "desktop-ui/managementActions.js",
@@ -3073,6 +3103,7 @@
           "scripts/inspect-search-trail.test.js",
           "shared/agent/organizer.test.js",
           "src/mcp/browserPages.test.js",
+          "src/mcp/callTimeAndProblems.test.js",
           "src/mcp/catalogSubscription.test.js",
           "src/mcp/connection.test.js",
           "src/mcp/init.test.js",
@@ -4198,7 +4229,7 @@
         }
       ],
       "dependsOn": {
-        "agents": 13,
+        "agents": 14,
         "approvals": 6,
         "channels": 2,
         "chat": 18,
@@ -4210,7 +4241,7 @@
         "projects": 5,
         "settings": 18,
         "sync": 2,
-        "tools": 13,
+        "tools": 14,
         "voice": 2
       },
       "usedBy": {
@@ -4225,7 +4256,7 @@
         "projects": 7,
         "settings": 11,
         "sync": 1,
-        "tools": 24,
+        "tools": 26,
         "voice": 2
       },
       "httpRoutes": [
@@ -4372,6 +4403,7 @@
           "desktop-ui/e2e/commandSandbox.browser.test.js",
           "desktop-ui/e2e/homeLevelAndNext.browser.test.js",
           "desktop-ui/e2e/localAddress.browser.test.js",
+          "desktop-ui/e2e/mcpAgents.browser.test.js",
           "desktop-ui/e2e/mcpSignIn.browser.test.js",
           "desktop-ui/e2e/menusAndNotices.browser.test.js",
           "desktop-ui/e2e/pageLayout.browser.test.js",
@@ -4379,6 +4411,7 @@
           "desktop-ui/e2e/readingText.browser.test.js",
           "desktop-ui/e2e/reminderNotice.browser.test.js",
           "desktop-ui/e2e/scheduledTask.browser.test.js",
+          "desktop-ui/e2e/serviceFailure.browser.test.js",
           "desktop-ui/e2e/settingsRows.browser.test.js",
           "desktop-ui/features/registry.test.js",
           "desktop-ui/feedback.test.js",
@@ -4573,7 +4606,7 @@
         "src/**"
       ],
       "modules": {
-        "src": 83
+        "src": 85
       },
       "entryModules": [
         {
@@ -4618,6 +4651,12 @@
           "module": "src/runtime/boundedLog.js",
           "importedBy": [
             "media"
+          ]
+        },
+        {
+          "module": "src/runtime/budgetedReply.js",
+          "importedBy": [
+            "chat"
           ]
         },
         {
@@ -4673,6 +4712,12 @@
           "module": "src/runtime/memberReply.js",
           "importedBy": [
             "agents"
+          ]
+        },
+        {
+          "module": "src/runtime/modelRetry.js",
+          "importedBy": [
+            "chat"
           ]
         },
         {
@@ -4990,15 +5035,15 @@
         }
       ],
       "dependsOn": {
-        "agents": 32,
+        "agents": 33,
         "approvals": 18,
         "channels": 6,
-        "chat": 44,
+        "chat": 48,
         "desktop-shell": 2,
         "development": 2,
         "knowledge": 2,
         "media": 2,
-        "memory": 21,
+        "memory": 22,
         "projects": 6,
         "settings": 17,
         "sync": 2,
@@ -5006,10 +5051,10 @@
         "voice": 1
       },
       "usedBy": {
-        "agents": 57,
+        "agents": 60,
         "approvals": 41,
         "channels": 22,
-        "chat": 91,
+        "chat": 94,
         "desktop-shell": 21,
         "development": 11,
         "knowledge": 2,
@@ -5072,6 +5117,7 @@
           "src/runtime/limitDelivery.protocol.test.js",
           "src/runtime/localApiToken.http.test.js",
           "src/runtime/loopTrace.test.js",
+          "src/runtime/modelRetry.test.js",
           "src/runtime/nativeSearchEvidence.test.js",
           "src/runtime/paths.test.js",
           "src/runtime/performanceTrace.test.js",

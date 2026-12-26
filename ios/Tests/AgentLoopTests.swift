@@ -728,17 +728,58 @@ func pageFixture(_ call: ResponsesFunctionCall, text: String) -> PhoneToolResult
             assert(transport.requests.count == 7 && transport.requests[6].goalReview != nil && log.performed.count == 6 && log.records.count == 6)
         }
 
-        // 2. 32 calls per response run; 33 are refused before any side effect; a reused call id is refused.
+        // 2. 32 calls per response run; the model is told to send the others again; a reused call id is refused.
         do {
             let log = Log()
             var first = true
             let ok = ScriptedTransport { _ in if first { first = false; return calls((0..<32).map { fc("k\($0)", "read_history", #"{"limit":\#($0 + 1)}"#) }) }; return answer("好了") }
             let outcome = try await AgentLoop(transport: ok, tools: loopTools(log), budget: PhoneRunBudget(), latestUserMessage: "q").run()
             assert(outcome.text == "好了" && log.performed.count == 32)
-            let tooMany = ScriptedTransport { _ in calls((0..<33).map { fc("m\($0)") }) }
+            var batch = 0
+            let tooMany = ScriptedTransport { _ in
+                batch += 1
+                if batch == 1 { return calls((0..<40).map { fc("m\($0)", "read_history", #"{"limit":\#($0 + 1)}"#) }) }
+                return batch == 2 ? calls((32..<40).map { fc("n\($0)", "read_history", #"{"limit":\#($0 + 1)}"#) }) : answer("都读完了")
+            }
             let log2 = Log()
-            do { _ = try await AgentLoop(transport: tooMany, tools: loopTools(log2), budget: PhoneRunBudget(), latestUserMessage: "q").run(); assertionFailure("33 calls admitted") }
-            catch { assert(log2.performed.isEmpty); assert(error is MeloError && error.localizedDescription.contains("过多工具调用"), "the user reads why, not an internal error number: \(error)") }
+            let long = try await AgentLoop(transport: tooMany, tools: loopTools(log2), budget: PhoneRunBudget(), latestUserMessage: "q").run()
+            assert(long.text == "都读完了" && log2.performed.count == 40 && Set(log2.performed.map(\.arguments)).count == 40, "each call runs once: \(log2.performed.count)")
+            // A service that fails for a moment is asked again: the same request, and nothing that was done is done again.
+            var asked = 0
+            let shaky = ScriptedTransport { _ in
+                asked += 1
+                if asked == 1 { return calls([fc("once", "read_history", #"{"limit":1}"#)]) }
+                if asked == 2 { throw ModelServiceFailure(message: "模型服务暂时不可用，请稍后重试。", status: 503) }
+                return answer("好了")
+            }
+            let log5 = Log()
+            let retried = try await AgentLoop(transport: shaky, tools: loopTools(log5), budget: PhoneRunBudget(), latestUserMessage: "q").run()
+            assert(retried.text == "好了" && asked == 3 && log5.performed.count == 1)
+            asked = 0
+            let limited = ScriptedTransport { _ in asked += 1; if asked == 1 { throw ModelServiceFailure(message: "服务中途断了", status: 503) }; throw UsageBudgetFailure(message: "用量无法核对") }
+            do { _ = try await AgentLoop(transport: limited, tools: loopTools(Log()), budget: PhoneRunBudget(), latestUserMessage: "q").run(); assertionFailure("a failure is an error") }
+            catch { assert(asked == 2 && error.localizedDescription.contains("服务中途断了"), "\(asked) \(error)") }
+            asked = 0
+            let final = ScriptedTransport { _ in asked += 1; throw ModelServiceFailure(message: "额度已用完", status: 429, codes: ["insufficient_quota"]) }
+            do { _ = try await AgentLoop(transport: final, tools: loopTools(Log()), budget: PhoneRunBudget(), latestUserMessage: "q").run(); assertionFailure("a final refusal is an error") }
+            catch { assert(asked == 1 && error.localizedDescription.contains("额度已用完"), "\(asked) \(error)") }
+            // What a failed attempt costs the run: nothing when the service refused it, what is known when it broke off.
+            let spending = PhoneRunBudget()
+            func attempt(_ error: Error, text: String = "") async throws {
+                try await PhoneExecutionScope.$budget.withValue(spending) {
+                    let meter = try PhoneModelMeter(estimate: 250_000); defer { meter.finish() }
+                    do { _ = try await meter.sending { () async throws -> Int in meter.arrived(text); throw error } } catch {}
+                }
+            }
+            for error in [ModelServiceFailure(message: "暂时不可用", status: 503), ModelServiceFailure(message: "暂时不可用", status: 503), URLError(.networkConnectionLost), RequestTooLarge(message: "太长")] as [Error] { try await attempt(error) }
+            assert(spending.used.inputTokens == 0 && spending.used.providerCalls == 4 && spending.exhausted() == nil, "\(spending.used)")
+            try await attempt(ModelServiceFailure(message: "服务中途断了"), text: "写了一半")
+            assert(spending.used.inputTokens == 250_000, "\(spending.used)")
+            // The budget stops the next attempt: what is reported is the service.
+            asked = 0
+            let stopped = ScriptedTransport { _ in asked += 1; if asked == 1 { throw ModelServiceFailure(message: "服务中途断了", status: 503) }; throw PhoneBudgetReached() }
+            do { _ = try await AgentLoop(transport: stopped, tools: loopTools(Log()), budget: PhoneRunBudget(), latestUserMessage: "q").run(); assertionFailure("a failure is an error") }
+            catch { assert(asked == 2 && error.localizedDescription.contains("服务中途断了"), "\(asked) \(error)") }
             var round = 0
             let reused = ScriptedTransport { _ in round += 1; return calls([fc("same", "open_url", #"{"url":"https://\#(round).example"}"#)]) }
             let log3 = Log()
@@ -1434,6 +1475,10 @@ func pageFixture(_ call: ResponsesFunctionCall, text: String) -> PhoneToolResult
             }
             let (late, lateTransport, _) = try await unwritten { answer("Model A costs 100 AUD.") }
             assert(kinds(lateTransport).last == "delivery" && late.text.hasPrefix("Model A costs 100 AUD.") && late.completion?.outcome == "partial" && late.completion?.reason == "LIMIT_DELIVERED", "\(late.text) \(String(describing: late.completion))")
+            // The service refuses it for a moment: a refusal does not use up the one write-up, which is asked for again.
+            var refused = 0
+            let (afterwards, afterwardsTransport, _) = try await unwritten { refused += 1; if refused == 1 { throw ModelServiceFailure(message: "模型服务暂时不可用", status: 503) }; return answer("Model A costs 100 AUD.") }
+            assert(kinds(afterwardsTransport).suffix(2) == ["delivery", "delivery"] && afterwards.text.hasPrefix("Model A costs 100 AUD."), "\(kinds(afterwardsTransport)) \(afterwards.text)")
             // The write-up fails: the run says so, and raw page text is not put in its place.
             let (none, _, noneLog) = try await unwritten { throw MeloError.message("fixture: the delivery request failed") }
             assert(!none.text.contains("Catalog page 1") && !none.text.isEmpty, none.text)

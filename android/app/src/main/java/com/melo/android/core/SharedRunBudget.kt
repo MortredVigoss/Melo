@@ -1,6 +1,7 @@
 package com.melo.android.core
 
 import android.os.SystemClock
+import com.melo.android.network.ModelRequestFailure
 import kotlinx.coroutines.*
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -45,7 +46,8 @@ class SharedRunBudget private constructor(
         if (exhausted != JsonNull) throw SharedBudgetExhausted()
     }
     suspend fun remaining(): Long = mutex.withLock { operation("remaining").jsonPrimitive.double.toLong().coerceAtLeast(0) }
-    private suspend fun timeout(phase: String = "work"): Long = mutex.withLock { operation("timeout", buildJsonObject { put("options", buildJsonObject { put("phase", phase) }) }).jsonPrimitive.double.toLong().coerceAtLeast(0) }
+    /** The time a request of this phase may still take. */
+    suspend fun timeout(phase: String = "work"): Long = mutex.withLock { operation("timeout", buildJsonObject { put("options", buildJsonObject { put("phase", phase) }) }).jsonPrimitive.double.toLong().coerceAtLeast(0) }
     suspend fun record(inputTokens: Long = 0, toolCalls: Int = 0, providerCalls: Int = 0) = mutex.withLock {
         apply(operation("record", buildJsonObject { put("usage", buildJsonObject {
             put("inputTokens", inputTokens); put("toolCalls", toolCalls); put("providerCalls", providerCalls)
@@ -58,14 +60,19 @@ class SharedRunBudget private constructor(
             if (!admission.getValue("allowed").jsonPrimitive.boolean) throw SharedBudgetExhausted()
             admission.getValue("claim")
         }
-        var input = estimatedInput.coerceAtLeast(0)
+        fun charge(input: Long) = buildJsonObject { put("inputTokens", input.coerceAtLeast(0)) }
+        var cost = charge(estimatedInput)
         try {
             val result = withTimeout(timeout(phase)) { work() }
-            input = usage(result)?.coerceAtLeast(0) ?: input
+            usage(result)?.let { cost = charge(it) }
             return result
+        } catch (error: ModelRequestFailure) {
+            // What a request costs that the service failed is a shared rule (shared/agent/runBudget.js).
+            error.facts()?.let { cost = buildJsonObject { put("failure", it) } }
+            throw error
         } finally {
             withContext(NonCancellable) { mutex.withLock {
-                apply(operation("settleModel", buildJsonObject { put("options", buildJsonObject { put("claim", claim) }); put("usage", buildJsonObject { put("inputTokens", input) }) }).jsonObject)
+                apply(operation("settleModel", buildJsonObject { put("options", buildJsonObject { put("claim", claim) }); put("usage", cost) }).jsonObject)
             } }
         }
     }

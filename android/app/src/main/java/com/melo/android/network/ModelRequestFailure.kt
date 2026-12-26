@@ -13,7 +13,9 @@ import okio.Buffer
 import java.util.concurrent.TimeUnit
 
 /** Only known protocol identifiers survive. Error messages may echo private input. */
-data class ProviderErrorDiagnostic(val state: String, val code: String? = null, val type: String? = null, val param: String? = null, private val localMessage: String? = null) {
+data class ProviderErrorDiagnostic(val state: String, val code: String? = null, val type: String? = null, val param: String? = null, private val localMessage: String? = null,
+    /** What the service named, for the retry rule only (shared/agent/modelRetry.js); never shown and never logged. */
+    val named: List<String> = emptyList()) {
     fun json() = buildJsonObject {
         put("bodyState", state)
         code?.let { put("providerCode", it) }; type?.let { put("providerType", it) }; param?.let { put("param", it) }
@@ -47,7 +49,12 @@ data class ProviderErrorDiagnostic(val state: String, val code: String? = null, 
                 ?.takeUnless { credential.isNotEmpty() && it.contains(credential) }
             val localMessage = (error["message"] as? JsonPrimitive)?.contentOrNull
                 ?.let { if (credential.isEmpty()) it else it.replace(credential, "[redacted]") }?.take(2000)
-            return ProviderErrorDiagnostic("parsed", field("code")?.takeIf { it in identifiers }, field("type")?.takeIf { it in identifiers }, field("param")?.takeIf { it.length <= 120 && parameter.matches(it) }, localMessage)
+            return ProviderErrorDiagnostic("parsed", field("code")?.takeIf { it in identifiers }, field("type")?.takeIf { it in identifiers }, field("param")?.takeIf { it.length <= 120 && parameter.matches(it) }, localMessage, named(json))
+        }
+        /** The error codes in an error answer or in an error event of a stream. */
+        fun named(value: JsonObject): List<String> {
+            val error = (value["error"] as? JsonObject) ?: ((value["response"] as? JsonObject)?.get("error") as? JsonObject) ?: value
+            return listOf("code", "type").mapNotNull { (error[it] as? JsonPrimitive)?.contentOrNull }
         }
     }
 }
@@ -60,9 +67,30 @@ class ModelRequestFailure(
     val httpStatus: Int? = null,
     val requestId: String? = null,
     cause: Throwable? = null,
+    private val named: List<String> = emptyList(),
+    private val retryAfterMs: Long? = null,
 ) : IOException(message, cause) {
+    /** How much of a reply had arrived before it broke off. */
+    var receivedTokens: Long = 0
+    /** What the shared rules need to decide whether the request is sent again and what it cost. Null: the same request would fail again. */
+    fun facts(): JsonObject? {
+        val (kind, codes) = when {
+            httpStatus != null -> "http" to named
+            code == "MODEL_STREAM_FAILED" -> "stream" to named
+            code == "MODEL_TIMEOUT" -> "stalled" to emptyList()
+            code == "MODEL_DNS_FAILED" -> "network" to listOf("ENOTFOUND")
+            code == "MODEL_CONNECT_FAILED" -> "network" to listOf("ECONNREFUSED")
+            code == "MODEL_CONNECTION_INTERRUPTED" -> "network" to listOf("ECONNRESET")
+            else -> return null
+        }
+        return buildJsonObject {
+            put("kind", kind); httpStatus?.let { put("status", it) }; retryAfterMs?.let { put("retryAfterMs", it) }
+            if (receivedTokens > 0) put("receivedTokens", receivedTokens)
+            put("codes", JsonArray(codes.map(::JsonPrimitive)))
+        }
+    }
     companion object {
-        fun http(status: Int, id: String? = null, diagnostic: ProviderErrorDiagnostic? = null): ModelRequestFailure {
+        fun http(status: Int, id: String? = null, diagnostic: ProviderErrorDiagnostic? = null, retryAfter: String? = null): ModelRequestFailure {
             val requestId = id?.takeIf { it.matches(Regex("[A-Za-z0-9_.:-]{1,120}")) }
             val detail = when (status) {
                 400, 404, 422 -> "接口拒绝请求格式或所选模型，请核对模型与协议"
@@ -72,8 +100,11 @@ class ModelRequestFailure(
                 in 300..399 -> "模型接口返回 Redirect，已停止转发凭证"
                 else -> "模型服务返回请求错误"
             }
-            return ModelRequestFailure("MODEL_HTTP_$status", "http-response", "$detail（HTTP $status）。" + diagnostic?.summary()?.takeIf { it.isNotEmpty() }?.let { "$it。" }.orEmpty() + "本次响应未触发工具；此前已执行步骤保留。" + requestId?.let { " Request ID: $it" }.orEmpty(), status, requestId)
+            return ModelRequestFailure("MODEL_HTTP_$status", "http-response", "$detail（HTTP $status）。" + diagnostic?.summary()?.takeIf { it.isNotEmpty() }?.let { "$it。" }.orEmpty() + "本次响应未触发工具；此前已执行步骤保留。" + requestId?.let { " Request ID: $it" }.orEmpty(), status, requestId,
+                named = diagnostic?.named.orEmpty(), retryAfterMs = retryAfter?.trim()?.toDoubleOrNull()?.let { (it * 1000).toLong() })
         }
+        /** The service reported an error inside a stream it had already started. */
+        fun stream(event: JsonObject) = ModelRequestFailure("MODEL_STREAM_FAILED", "reading-response", "模型服务在回复途中报告了错误。未完成的工具参数不会执行；此前已执行步骤保留。", named = ProviderErrorDiagnostic.named(event))
         fun network(error: IOException, phase: String): ModelRequestFailure {
             if (error is ModelRequestFailure) return error
             val code = when (error) {

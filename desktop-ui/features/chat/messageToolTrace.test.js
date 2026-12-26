@@ -42,3 +42,16 @@ test('a synced phone trace is recognised by the shared prefix and its header lab
   assert.match(renderToolTraceMessage(failed, escape), /tool-trace-status">失败</);
   assert.match(renderToolTraceMessage({ ...failed, content: failed.content.replace(contract.toolTrace.statusLabels.failed, contract.toolTrace.statusLabels.cancelled) }, escape), /tool-trace-status">已取消</);
 });
+
+test('a trace that holds its calls is shown in words, with what has to be checked before it is done again', () => {
+  const trace = calls => renderToolTraceMessage({ role: 'assistant', kind: 'tool-trace', content: `${TOOL_TRACE_PREFIX} raw`, metadata: { toolTrace: { status: 'failed', calls } } }, escape);
+  const html = trace({ actions: [{ tool: 'file_write', subject: '<b>.md', state: 'done' }, { tool: 'bash', subject: 'make', state: 'unknown' }, { tool: 'file_edit', subject: 'c.md', state: 'failed' }], more: 2, lookups: 3 });
+  assert.match(html, /这一轮已经执行的操作：/);
+  assert.match(html, /&lt;b&gt;\.md · 已完成/);
+  assert.match(html, /make · 结果不明，请先核实/);
+  assert.match(html, /c\.md · 没有成功/);
+  assert.match(html, /还有 2 项操作 · 另外查阅了 3 次资料/);
+  assert.doesNotMatch(html, /file_write|raw/);
+  assert.match(trace({ actions: [], more: 0, lookups: 1 }), /这一轮没有改动任何内容。/);
+  assert.match(trace({ actions: [], more: 0, lookups: 0 }), /tool-trace-text/, 'with nothing to list the text stays');
+});

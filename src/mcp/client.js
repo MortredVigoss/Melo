@@ -1,6 +1,8 @@
 import { Client, SdkErrorCode, StreamableHTTPClientTransport } from '@modelcontextprotocol/client';
 import { StdioClientTransport } from '@modelcontextprotocol/client/stdio';
 import { delimiter, dirname } from 'node:path';
+import { CALL_SECONDS } from './callTime.js';
+import { serverFetch } from './serverFetch.js';
 import { toolServerEnvironment, withheldVariablesIn } from '../runtime/childEnvironment.js';
 export { mcpResultToToolResult } from './result.js';
 
@@ -16,6 +18,7 @@ export function httpEndpoint(input) {
 /** What a local MCP program is given of Melo's own environment, and what its configuration adds. */
 export const serverEnvironment = ({ env = {}, inheritEnv = [] }) => toolServerEnvironment({ inherit: inheritEnv,
   declared: { PATH: [dirname(process.execPath), process.env.PATH].filter(Boolean).join(delimiter), ...env } });
+const PRINTED_KEPT = 8192;
 const ANY_LIST = { '~standard': { version: 1, vendor: 'melo',
   validate: value => Array.isArray(value?.tools) ? { value } : { issues: [{ message: 'Expected a list of tools.' }] } } };
 
@@ -36,13 +39,16 @@ export class McpStdioClient {
     } else if (url) {
       this.transport = new StreamableHTTPClientTransport(httpEndpoint(url), {
         requestInit: { headers, redirect: 'error' },
+        fetch: serverFetch,
         ...signIn?.transport,
       });
     } else {
       this.environment = serverEnvironment({ env, inheritEnv });
       this.transport = new StdioClientTransport({ command, args, cwd: cwd || undefined, env: this.environment, stderr: 'pipe' });
       this.transport.stderr?.on('data', chunk => {
-        this.stderrTail = (this.stderrTail + chunk).slice(-8192);
+        // Cut between two lines: half a value is not recognized as something Melo gave the server.
+        const printed = this.stderrTail + chunk, kept = printed.slice(-PRINTED_KEPT), whole = kept.slice(kept.indexOf('\n') + 1);
+        this.stderrTail = kept.length < printed.length && whole.trim() ? whole : kept;
         process.stderr.write(`[mcp:${name}] ${chunk}`);
       });
     }
@@ -73,9 +79,11 @@ export class McpStdioClient {
     }
     return tools;
   }
-  async callTool(name, args = {}, signal) {
+  async callTool(name, args = {}, signal, { seconds = CALL_SECONDS } = {}) {
     signal?.throwIfAborted();
-    const result = await this.#explained(this.client.callTool({ name, arguments: args }, { signal, timeout: 60000 }));
+    // Asking for progress is what lets a slow tool say that it is still at work.
+    const result = await this.#explained(this.client.callTool({ name, arguments: args },
+      { signal, timeout: seconds * 1000, resetTimeoutOnProgress: true, onprogress() {} }));
     this.signIn?.accepted();
     return result;
   }

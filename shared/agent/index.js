@@ -23,6 +23,7 @@ import { repeatOperation } from './repeatGuard.js';
 import { completionResult, completionObservation, teamCompletion } from './completion.js';
 import { AGENT_LOOP_CONTRACT } from './loopContract.js';
 import { resolveLoopLimits } from './loopLimits.js';
+import { modelRetry } from './modelRetry.js';
 import { goalOperation } from './goal.js';
 import { toolEffect } from './toolEffects.js';
 import { PHONE_POLICY, phonePolicy } from './phonePolicy.js';
@@ -66,6 +67,7 @@ export function evaluate(input) {
       case 'historyPage': value = historyPage(input.page); break;
       case 'loopLimits': value = resolveLoopLimits(input.limits); break;
       case 'usageBudget': value = usageBudget(input); break;
+      case 'modelRetry': value = modelRetry(input); break;
       case 'budget': value = JSON.parse(JSON.stringify(budgetOperation(input))); break;
       case 'repeat': value = repeatOperation(input); break;
       case 'completion': value = completionResult(input.completion); break;

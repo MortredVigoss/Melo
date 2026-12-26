@@ -1,3 +1,5 @@
+import { streamFailure } from './requestFailure.js';
+
 // Accumulate Responses protocol items separately from display text. Do not
 // parse or execute argument fragments, and do not expose encrypted reasoning.
 export function createResponseItemCollector() {
@@ -31,7 +33,7 @@ export function createResponseItemCollector() {
       if (['response.completed', 'response.done', 'response.incomplete'].includes(event.type)) terminal = event;
     },
     complete() {
-      if (!terminal) throw new Error('Responses stream ended before completion; no function calls were executed.');
+      if (!terminal) throw streamFailure('Responses stream ended before completion; no function calls were executed.');
       const status = terminal.response?.status;
       if (terminal.type === 'response.incomplete' || status && status !== 'completed') {
         throw new Error(`Responses request incomplete (${status || 'incomplete'}); no function calls were executed.`);

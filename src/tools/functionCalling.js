@@ -6,10 +6,9 @@ import { requestEnvironment } from '../runtime/requestScope.js';
 import { AGENT_LOOP_CONTRACT } from '../runtime/agentLoopContract.js';
 import { estimateTextTokens } from '../memory/tokenEstimate.js';
 
-// Per-response call limit, envelope truncation and condensation texts are
+// Envelope truncation and condensation texts are
 // shared with the iPhone loop (shared/protocol/agent-loop.json).
 const RESULT_CONTRACT = AGENT_LOOP_CONTRACT.toolResult;
-export const MAX_FUNCTION_CALLS_PER_RESPONSE = AGENT_LOOP_CONTRACT.loop.maxCallsPerResponse;
 
 // Protocol adapter (design audit E1): the old boolean is now derived from the
 // resolved protocol. `supportsResponsesFunctions` keeps its historical meaning
@@ -212,7 +211,6 @@ export function createFunctionCallingSession(config, tools = [], { callIds = new
       };
       const ir = parseAssistantResponse(reply, protocol, { synthesizeId });
       const calls = ir.toolCalls;
-      if (calls.length > MAX_FUNCTION_CALLS_PER_RESPONSE) throw new Error('Model exceeded the per-response tool call limit. No calls in this batch were executed.');
       const ids = new Set();
       // Validate the entire batch before releasing any side effects.
       for (const item of calls) {

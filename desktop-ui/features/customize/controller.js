@@ -10,6 +10,7 @@ import { pickConnectorField } from '../../connectorDraft.js';
 import { allChatAgentProfiles, api, applyBootstrap, applyBootstrapPreservingDrafts, bgRender, getBootstrap, minimaxTtsConfigPatchForVoice, modelSetupDraft, openExternalUrl, patchSettings, refreshBootstrap, render, resolveActiveMinimaxVoiceId, setError, setTtsVoice, notify, ttsVoice } from './context.js';
 import { t } from '../../i18n.js';
 import { customizeState } from './state.js';
+import { chosenAgents, mcpProblemNotice } from './mcpServerSettings.js';
 
 // Parse the comma-separated skill form fields (folders, allowedAgentIds,
 // toolWhitelist). Pulled out so create + update share the same
@@ -592,11 +593,22 @@ export const customizeActions = {
   'manage-add-http-mcp': async ({trigger})=>{
     const panel=trigger.closest('[data-mcp-setup]');
     const val=k=>panel.querySelector('[name="'+k+'"]').value.trim();
-    const result=await api('/api/mcp/http-server',{method:'POST',body:{name:val('name'),url:val('url'),bearer:val('bearer')}});
+    const result=await api('/api/mcp/http-server',{method:'POST',body:{name:val('name'),url:val('url'),bearer:val('bearer'),agentIds:chosenAgents(panel)}});
     panel.querySelector('[name="bearer"]').value='';
     await refreshBootstrap();
     customizeState.advanced.loaded=false; render();
-    notify({level:result.connected?'success':'warning',text:t(result.connected?'已连接':result.signInNeeded?'需要登录':'未连接')});
+    notify({level:result.connected?'success':'warning',text:result.connected?t('已连接'):result.signInNeeded?t('需要登录'):mcpProblemNotice(result.problem)});
+  },
+  'manage-save-mcp-settings': async ({trigger}) => {
+    const panel = trigger.closest('[data-mcp-settings]'), time = panel.querySelector('[name=timeoutSeconds]');
+    trigger.disabled = true;
+    try {
+      await api('/api/mcp/server-settings', { method: 'POST', body: { name: trigger.dataset.serverName, agentIds: chosenAgents(panel), ...(time ? { timeoutSeconds: Number(time.value) } : {}) } });
+      await refreshBootstrap();
+      notify({ level: 'success', text: t('已保存') });
+    } catch (err) { notify({ level: 'error', text: err?.message || String(err) }); }
+    finally { trigger.disabled = false; }
+    render();
   },
   'manage-mcp-sign-in': async ({trigger}) => {
     const { serverName: name, signInAction: action } = trigger.dataset, adv = customizeState.advanced, pages = adv.signInPages ||= {};

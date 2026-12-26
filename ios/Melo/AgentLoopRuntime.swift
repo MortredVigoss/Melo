@@ -158,10 +158,11 @@ final class PhoneRunBudget: @unchecked Sendable {
         guard result["allowed"] as? Bool == true, let claim = result["claim"] as? [String: Any] else { throw PhoneBudgetReached() }
         return claim
     }
-    func settleModel(_ claim: [String: Any], inputTokens: Int, outputTokens: Int = 0) {
+    /// `failure` (modelFailureFacts): the service failed, and what that costs is a shared rule (shared/agent/runBudget.js).
+    func settleModel(_ claim: [String: Any], inputTokens: Int, outputTokens: Int = 0, failure: [String: Any]? = nil) {
         Self.lock.lock(); defer { Self.lock.unlock() }
         guard available else { return }
-        apply(Self.operation("settleModel", time: now(), fields: ["budget": snapshot(), "options": ["claim": claim], "usage": ["inputTokens": inputTokens, "outputTokens": outputTokens]]) as? [String: Any])
+        apply(Self.operation("settleModel", time: now(), fields: ["budget": snapshot(), "options": ["claim": claim], "usage": failure.map { ["failure": $0] } ?? ["inputTokens": inputTokens, "outputTokens": outputTokens]]) as? [String: Any])
     }
     func remainingMs(at time: Double? = nil) -> Double {
         Self.lock.lock(); defer { Self.lock.unlock() }
@@ -659,17 +660,33 @@ enum PhoneReadHistory {
 
 // An admission refusal has no provider request and no side effects.
 struct PhoneBudgetReached: Error {}
-final class PhoneModelMeter {
+/// What the shared rules are told about a request that failed. Nil: not a failure of the service.
+func modelFailureFacts(_ error: Error, received: String = "") -> [String: Any]? {
+    var facts: [String: Any]
+    if let error = error as? ModelServiceFailure { facts = error.facts }
+    else if error is RequestTooLarge { facts = ["kind": "http", "status": 413] }
+    else if let error = error as? URLError, error.code != .cancelled { facts = ["kind": error.code == .timedOut ? "stalled" : "network"] }
+    else { return nil }
+    if !received.isEmpty { facts["receivedTokens"] = PhoneTokenEstimate.text(received) }
+    return facts
+}
+final class PhoneModelMeter: @unchecked Sendable {
     private let budget: PhoneRunBudget?
     private let claim: [String: Any]?
     var inputTokens: Int
     var outputTokens: Int
-    private var settled = false
+    private var settled = false, received = "", failure: [String: Any]?
     var accounted: Bool { claim != nil }
     init(estimate: Int, outputLimit: Int? = nil) throws {
         budget = PhoneExecutionScope.budget; inputTokens = estimate; outputTokens = outputLimit ?? 0
         if outputLimit == 0 { throw PhoneBudgetReached() }
         claim = try budget?.admitModel(estimatedInput: estimate, outputTokens: outputLimit ?? 0, phase: PhoneExecutionScope.phase)
     }
-    func finish() { guard !settled else { return }; settled = true; if let claim { budget?.settleModel(claim, inputTokens: inputTokens, outputTokens: outputTokens) } }
+    /// The text so far. It is empty again once a tool call starts; what had arrived has arrived all the same.
+    func arrived(_ text: String) { if !text.isEmpty { received = text } }
+    /// The request itself: a failure of the service is not charged like a reply.
+    func sending<T>(_ request: () async throws -> T) async throws -> T {
+        do { return try await request() } catch { failure = modelFailureFacts(error, received: received); throw error }
+    }
+    func finish() { guard !settled else { return }; settled = true; if let claim { budget?.settleModel(claim, inputTokens: inputTokens, outputTokens: outputTokens, failure: failure) } }
 }

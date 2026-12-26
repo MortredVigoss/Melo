@@ -14,6 +14,16 @@ enum Network {
         return RequestTooLarge(message: "对话或引用资料超出此模型的上下文上限。请减少资料、缩短本次输入，或新建对话；原记录已保留。")
     }
     // Keep diagnostic codes, not the provider's arbitrary message or echoed request data.
+    /// The codes a service names in an error answer, for the retry rule only (shared/agent/modelRetry.js).
+    static func errorCodes(_ object: [String: Any]?) -> [String] {
+        let inner = (object?["response"] as? [String: Any])?["error"] as? [String: Any]
+        let error = object?["error"] as? [String: Any] ?? inner ?? object
+        return ["code", "type"].compactMap { error?[$0] as? String }
+    }
+    static func serviceFailure(_ http: HTTPURLResponse, data: Data, message: String) -> ModelServiceFailure {
+        ModelServiceFailure(message: message, status: http.statusCode, codes: errorCodes((try? JSONSerialization.jsonObject(with: data)) as? [String: Any]),
+                            retryAfterMs: http.value(forHTTPHeaderField: "Retry-After").flatMap(Double.init).map { $0 * 1000 })
+    }
     static func rejectionDetail(_ data: Data) -> String {
         guard data.count <= 16_384, let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let error = object["error"] as? [String: Any] else { return "" }
@@ -76,8 +86,8 @@ enum Network {
             case 413: throw RequestTooLarge(message: "资料超过服务容量限制（413），原记录已保留。请先导出备份，再减少同步资料或本次输入。")
             case 401, 403: throw MeloError.message("服务拒绝了登录凭证，请检查设置中的密钥。")
             case 409: throw MeloError.message("同步内容发生冲突，原有记录已保留。")
-            case 429: throw MeloError.message("请求过于频繁或额度不足，请稍后重试。")
-            default: throw MeloError.message("服务暂时不可用（\(http.statusCode)），记录已保存在手机。")
+            case 429: throw serviceFailure(http, data: data, message: "请求过于频繁或额度不足，请稍后重试。")
+            default: throw serviceFailure(http, data: data, message: "服务暂时不可用（\(http.statusCode)），记录已保存在手机。")
             }
         }
     }
@@ -403,9 +413,10 @@ final class APIChatTransport: AgentModelTransport, @unchecked Sendable {
             observation.reasoningAppearance = tier
             await onObservation?(observation)
         }
-        let streamed = try await Network.streamPost(url, token: token, body: payload, toolNames: AgentLoopRequest.toolNames(body), anthropic: anthropic, session: session, headers: headers, timeout: max(1, min(timeoutCap, input.timeout)), onAppearance: { [self] tier in
+        let streamed = try await meter.sending { try await Network.streamPost(url, token: token, body: payload, toolNames: AgentLoopRequest.toolNames(body), anthropic: anthropic, session: session, headers: headers, timeout: max(1, min(timeoutCap, input.timeout)), onAppearance: { [self] tier in
             if observed { observation.reasoningAppearance = tier; onObservation?(observation) }
         }, onText: { [self] text in
+            meter.arrived(text)
             if observed, !text.isEmpty {
                 // `stage` changes nothing when the stage already says so: this publishes once per request.
                 let before = observation.revision
@@ -413,7 +424,7 @@ final class APIChatTransport: AgentModelTransport, @unchecked Sendable {
                 if observation.revision != before { onObservation?(observation) }
             }
             input.onDraft?(text)
-        })
+        }) }
         let data = streamed.data
         if observed { observation.firstResponse(eventMs: streamed.firstEventMs, textMs: streamed.firstTextMs) }
         try Task.checkCancellation()

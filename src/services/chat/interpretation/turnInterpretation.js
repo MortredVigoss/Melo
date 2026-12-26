@@ -107,7 +107,8 @@ async function interpret({ turn, config, env, connection, signal, createReply, r
     ...readerOptions({ connection, model }),
     systemPrompt: request.systemPrompt, messages: request.messages, maxTokens: request.maxTokens,
     ...(usagePolicy(config, connection) ? { usageEstimate: usageEstimate(request) } : {}),
-    timeoutMs, signal: deadline,
+    // Reading has to be quick. A caller that needs it asks a second time itself, within the same limit.
+    timeoutMs, signal: deadline, retryFailed: false,
     onProviderResponse: receipt => { receipts.push({ ...receipt, purpose: 'interpretation' }); },
   }), timeoutMs, signal);
   const parsed = parseInterpretation(modelReplyText(reply), turn);

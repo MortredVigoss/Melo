@@ -29,7 +29,8 @@ export async function runIndependentReview({ request, tools = [], judge, round, 
   const reviewer = replyFn || createOpenAICompatibleReply;
   const read = options => {
     // A member that runs out writes a summary of its work. That is no verdict, so it is not asked for.
-    if (++requests > rounds) throw new Error('The review ended without a verdict.');
+    // Sending a request again after the service failed is not another request.
+    if (!options.retryAttempt && ++requests > rounds) throw new Error('The review ended without a verdict.');
     const last = requests === rounds && tools.length > 0;
     return reviewer({ ...options, purpose: 'independent-review', maxTokens: Math.min(options.maxTokens || REVIEW_TOKENS, REVIEW_TOKENS),
       ...(last ? { messages: [...options.messages, { role: 'user', content: VERDICT_NOW }] } : {}) });

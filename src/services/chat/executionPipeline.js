@@ -85,7 +85,7 @@ export function observeModelReplies(provider, emit) {
     } catch (error) {
       closed = true; api.durationMs = elapsed();
       if (summary) summarize(options.signal?.aborted || error?.name === 'AbortError' ? 'cancelled' : 'failed');
-      publish({ id, status: options.signal?.aborted || error?.name === 'AbortError' ? 'cancelled' : 'failed', api, outputMessageId: 'output.incomplete' });
+      publish({ id, status: options.signal?.aborted || error?.name === 'AbortError' ? 'cancelled' : 'failed', api, outputMessageId: options.willRetry?.(error) ? 'output.retrying' : 'output.incomplete' });
       throw error;
     }
   };

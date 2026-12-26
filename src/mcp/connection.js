@@ -42,7 +42,7 @@ export class McpConnection {
     } catch (error) {
       link.closed = true;
       link.control.abort();
-      if (!this.#signal.aborted) this.#onState('unavailable');
+      if (!this.#signal.aborted) this.#onState('unavailable', error);
       throw error;
     }
     link.since = link.heard = Date.now();
@@ -68,7 +68,7 @@ export class McpConnection {
    * is a read. For anything else a missing answer means that nobody knows whether it ran: the error then
    * carries `uncertain`. An error with `executionStarted: false` ran nothing.
    */
-  async callTool(name, args, signal, { readOnly = false } = {}) {
+  async callTool(name, args, signal, { readOnly = false, seconds } = {}) {
     this.busy++;
     try {
       for (let again = false; ; again = true) {
@@ -78,7 +78,7 @@ export class McpConnection {
         catch (error) { signal?.throwIfAborted(); throw Object.assign(asError(error), { executionStarted: false }); }
         link.calls++;
         try {
-          const result = await link.client.callTool(name, args, signal);
+          const result = await link.client.callTool(name, args, signal, { seconds });
           link.answered = true;
           link.heard = Date.now();
           return result;

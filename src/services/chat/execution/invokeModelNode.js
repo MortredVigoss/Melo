@@ -243,6 +243,8 @@ export function createInvokeModelNode(turn) {
     const answerDelta = () => {
       let received = '', plain = false;
       return async chunk => {
+        // The request is sent again: what it had said so far no longer counts.
+        if (chunk?.restart) { received = ''; plain = false; return onDelta(urgentShown ? { ...chunk, text: withNotices([urgentNotice], '') } : chunk); }
         if (plain) return onDelta(chunk);
         received = typeof chunk?.text === 'string' ? chunk.text : received + (chunk?.delta || '');
         const read = readUrgentMarker(received);

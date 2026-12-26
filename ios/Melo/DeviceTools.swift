@@ -427,8 +427,6 @@ enum DeviceToolLoop {
     }
 
     static func validateBatch(_ calls: [ResponsesFunctionCall], previousCallIDs: Set<String> = []) throws {
-        let limit = AgentLoopContract.shared.maxCallsPerResponse
-        guard calls.count <= limit else { throw MeloError.message("模型一次请求了过多工具调用（超过 \(limit) 个），已全部拦截，未执行任何操作。") }
         var seen = Set<String>()
         // 256 UTF-16 units, as the shared reducer counts an id.
         for call in calls where call.callID.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || call.callID.utf16.count > 256 || previousCallIDs.contains(call.callID) || !seen.insert(call.callID).inserted {
