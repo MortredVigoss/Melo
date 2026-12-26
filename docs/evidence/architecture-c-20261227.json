@@ -1,0 +1,7129 @@
+{
+  "date": "2026-12-27",
+  "model": "gpt-6.1-sol",
+  "authMode": "codex",
+  "reasoning": "low",
+  "inputIncludesCache": true,
+  "outputIncludesReasoning": true,
+  "numberUniqueRemoteReceiptsIncludingWarmup": 93,
+  "meteredSessions": 32,
+  "traceMatches": 32,
+  "summary": {
+    "all": {
+      "A": {
+        "n": 16,
+        "passed": 16,
+        "firstTextCount": 16,
+        "firstTextMedian": 8692,
+        "successPct": 100,
+        "objectiveChecks": 16,
+        "reportedComplete": 16,
+        "calls": 43,
+        "elapsedMs": 124003,
+        "modelMs": 108286,
+        "input": 197843,
+        "cached": 65408,
+        "output": 1778,
+        "reasoning": 58,
+        "total": 199621,
+        "avgMs": 7750.1875,
+        "medianMs": 9059.5,
+        "avgTokens": 12476.3125,
+        "medianTokens": 14040
+      },
+      "B": {
+        "n": 16,
+        "passed": 16,
+        "firstTextCount": 16,
+        "firstTextMedian": 8601.5,
+        "successPct": 100,
+        "objectiveChecks": 16,
+        "reportedComplete": 14,
+        "calls": 44,
+        "elapsedMs": 125446,
+        "modelMs": 110186,
+        "input": 212124,
+        "cached": 66688,
+        "output": 2066,
+        "reasoning": 0,
+        "total": 214190,
+        "avgMs": 7840.375,
+        "medianMs": 9166,
+        "avgTokens": 13386.875,
+        "medianTokens": 14573.5
+      },
+      "successChangePp": 0,
+      "changePct": {
+        "calls": 2.33,
+        "elapsedMs": 1.16,
+        "medianMs": 1.18,
+        "input": 7.22,
+        "cached": 1.96,
+        "output": 16.2,
+        "total": 7.3,
+        "medianTokens": 3.8
+      },
+      "medianTaskTimeChangePct": 4.66,
+      "medianTaskTokensChangePct": 3.8850000000000002,
+      "faster": 5,
+      "fewerTokens": 0
+    },
+    "files": {
+      "A": {
+        "n": 5,
+        "passed": 5,
+        "firstTextCount": 5,
+        "firstTextMedian": 9842,
+        "successPct": 100,
+        "objectiveChecks": 5,
+        "reportedComplete": 5,
+        "calls": 20,
+        "elapsedMs": 49792,
+        "modelMs": 44879,
+        "input": 93018,
+        "cached": 34048,
+        "output": 773,
+        "reasoning": 0,
+        "total": 93791,
+        "avgMs": 9958.4,
+        "medianMs": 9891,
+        "avgTokens": 18758.2,
+        "medianTokens": 18647
+      },
+      "B": {
+        "n": 5,
+        "passed": 5,
+        "firstTextCount": 5,
+        "firstTextMedian": 11501,
+        "successPct": 100,
+        "objectiveChecks": 5,
+        "reportedComplete": 5,
+        "calls": 21,
+        "elapsedMs": 57522,
+        "modelMs": 52474,
+        "input": 103443,
+        "cached": 30592,
+        "output": 1067,
+        "reasoning": 0,
+        "total": 104510,
+        "avgMs": 11504.4,
+        "medianMs": 11549,
+        "avgTokens": 20902,
+        "medianTokens": 19877
+      },
+      "successChangePp": 0,
+      "changePct": {
+        "calls": 5,
+        "elapsedMs": 15.52,
+        "medianMs": 16.76,
+        "input": 11.21,
+        "cached": -10.15,
+        "output": 38.03,
+        "total": 11.43,
+        "medianTokens": 6.6
+      },
+      "medianTaskTimeChangePct": 7.78,
+      "medianTaskTokensChangePct": 7.41,
+      "faster": 0,
+      "fewerTokens": 0
+    },
+    "tools": {
+      "A": {
+        "n": 12,
+        "passed": 12,
+        "firstTextCount": 12,
+        "firstTextMedian": 9382.5,
+        "successPct": 100,
+        "objectiveChecks": 12,
+        "reportedComplete": 12,
+        "calls": 39,
+        "elapsedMs": 112204,
+        "modelMs": 100329,
+        "input": 180765,
+        "cached": 59648,
+        "output": 1743,
+        "reasoning": 58,
+        "total": 182508,
+        "avgMs": 9350.333333333334,
+        "medianMs": 9747,
+        "avgTokens": 15209,
+        "medianTokens": 16535.5
+      },
+      "B": {
+        "n": 12,
+        "passed": 12,
+        "firstTextCount": 12,
+        "firstTextMedian": 9745.5,
+        "successPct": 100,
+        "objectiveChecks": 12,
+        "reportedComplete": 10,
+        "calls": 40,
+        "elapsedMs": 114817,
+        "modelMs": 103231,
+        "input": 194646,
+        "cached": 60288,
+        "output": 2031,
+        "reasoning": 0,
+        "total": 196677,
+        "avgMs": 9568.083333333334,
+        "medianMs": 9889,
+        "avgTokens": 16389.75,
+        "medianTokens": 17369.5
+      },
+      "successChangePp": 0,
+      "changePct": {
+        "calls": 2.56,
+        "elapsedMs": 2.33,
+        "medianMs": 1.46,
+        "input": 7.68,
+        "cached": 1.07,
+        "output": 16.52,
+        "total": 7.76,
+        "medianTokens": 5.04
+      },
+      "medianTaskTimeChangePct": 5.075,
+      "medianTaskTokensChangePct": 4.675,
+      "faster": 3,
+      "fewerTokens": 0
+    },
+    "bothPassed": {
+      "A": {
+        "n": 16,
+        "passed": 16,
+        "firstTextCount": 16,
+        "firstTextMedian": 8692,
+        "successPct": 100,
+        "objectiveChecks": 16,
+        "reportedComplete": 16,
+        "calls": 43,
+        "elapsedMs": 124003,
+        "modelMs": 108286,
+        "input": 197843,
+        "cached": 65408,
+        "output": 1778,
+        "reasoning": 58,
+        "total": 199621,
+        "avgMs": 7750.1875,
+        "medianMs": 9059.5,
+        "avgTokens": 12476.3125,
+        "medianTokens": 14040
+      },
+      "B": {
+        "n": 16,
+        "passed": 16,
+        "firstTextCount": 16,
+        "firstTextMedian": 8601.5,
+        "successPct": 100,
+        "objectiveChecks": 16,
+        "reportedComplete": 14,
+        "calls": 44,
+        "elapsedMs": 125446,
+        "modelMs": 110186,
+        "input": 212124,
+        "cached": 66688,
+        "output": 2066,
+        "reasoning": 0,
+        "total": 214190,
+        "avgMs": 7840.375,
+        "medianMs": 9166,
+        "avgTokens": 13386.875,
+        "medianTokens": 14573.5
+      },
+      "successChangePp": 0,
+      "changePct": {
+        "calls": 2.33,
+        "elapsedMs": 1.16,
+        "medianMs": 1.18,
+        "input": 7.22,
+        "cached": 1.96,
+        "output": 16.2,
+        "total": 7.3,
+        "medianTokens": 3.8
+      },
+      "medianTaskTimeChangePct": 4.66,
+      "medianTaskTokensChangePct": 3.8850000000000002,
+      "faster": 5,
+      "fewerTokens": 0
+    },
+    "AFirst": {
+      "A": {
+        "n": 8,
+        "passed": 8,
+        "firstTextCount": 8,
+        "firstTextMedian": 8769.5,
+        "successPct": 100,
+        "objectiveChecks": 8,
+        "reportedComplete": 8,
+        "calls": 21,
+        "elapsedMs": 67339,
+        "modelMs": 59486,
+        "input": 97044,
+        "cached": 30080,
+        "output": 1066,
+        "reasoning": 58,
+        "total": 98110,
+        "avgMs": 8417.375,
+        "medianMs": 9431,
+        "avgTokens": 12263.75,
+        "medianTokens": 14040
+      },
+      "B": {
+        "n": 8,
+        "passed": 8,
+        "firstTextCount": 8,
+        "firstTextMedian": 8601.5,
+        "successPct": 100,
+        "objectiveChecks": 8,
+        "reportedComplete": 6,
+        "calls": 21,
+        "elapsedMs": 64259,
+        "modelMs": 56664,
+        "input": 101486,
+        "cached": 34432,
+        "output": 1143,
+        "reasoning": 0,
+        "total": 102629,
+        "avgMs": 8032.375,
+        "medianMs": 9166,
+        "avgTokens": 12828.625,
+        "medianTokens": 14573.5
+      },
+      "successChangePp": 0,
+      "changePct": {
+        "calls": 0,
+        "elapsedMs": -4.57,
+        "medianMs": -2.81,
+        "input": 4.58,
+        "cached": 14.47,
+        "output": 7.22,
+        "total": 4.61,
+        "medianTokens": 3.8
+      },
+      "medianTaskTimeChangePct": 2.1,
+      "medianTaskTokensChangePct": 3.8850000000000002,
+      "faster": 3,
+      "fewerTokens": 0
+    },
+    "BFirst": {
+      "A": {
+        "n": 8,
+        "passed": 8,
+        "firstTextCount": 8,
+        "firstTextMedian": 7268,
+        "successPct": 100,
+        "objectiveChecks": 8,
+        "reportedComplete": 8,
+        "calls": 22,
+        "elapsedMs": 56664,
+        "modelMs": 48800,
+        "input": 100799,
+        "cached": 35328,
+        "output": 712,
+        "reasoning": 0,
+        "total": 101511,
+        "avgMs": 7083,
+        "medianMs": 7311,
+        "avgTokens": 12688.875,
+        "medianTokens": 13850
+      },
+      "B": {
+        "n": 8,
+        "passed": 8,
+        "firstTextCount": 8,
+        "firstTextMedian": 7367.5,
+        "successPct": 100,
+        "objectiveChecks": 8,
+        "reportedComplete": 8,
+        "calls": 23,
+        "elapsedMs": 61187,
+        "modelMs": 53522,
+        "input": 110638,
+        "cached": 32256,
+        "output": 923,
+        "reasoning": 0,
+        "total": 111561,
+        "avgMs": 7648.375,
+        "medianMs": 7406,
+        "avgTokens": 13945.125,
+        "medianTokens": 14469.5
+      },
+      "successChangePp": 0,
+      "changePct": {
+        "calls": 4.55,
+        "elapsedMs": 7.98,
+        "medianMs": 1.3,
+        "input": 9.76,
+        "cached": -8.7,
+        "output": 29.63,
+        "total": 9.9,
+        "medianTokens": 4.47
+      },
+      "medianTaskTimeChangePct": 6.84,
+      "medianTaskTokensChangePct": 4.050000000000001,
+      "faster": 2,
+      "fewerTokens": 0
+    },
+    "文本": {
+      "A": {
+        "n": 4,
+        "passed": 4,
+        "firstTextCount": 4,
+        "firstTextMedian": 2884.5,
+        "successPct": 100,
+        "objectiveChecks": 4,
+        "reportedComplete": 4,
+        "calls": 4,
+        "elapsedMs": 11799,
+        "modelMs": 7957,
+        "input": 17078,
+        "cached": 5760,
+        "output": 35,
+        "reasoning": 0,
+        "total": 17113,
+        "avgMs": 2949.75,
+        "medianMs": 2934.5,
+        "avgTokens": 4278.25,
+        "medianTokens": 4206
+      },
+      "B": {
+        "n": 4,
+        "passed": 4,
+        "firstTextCount": 4,
+        "firstTextMedian": 2624,
+        "successPct": 100,
+        "objectiveChecks": 4,
+        "reportedComplete": 4,
+        "calls": 4,
+        "elapsedMs": 10629,
+        "modelMs": 6955,
+        "input": 17478,
+        "cached": 6400,
+        "output": 35,
+        "reasoning": 0,
+        "total": 17513,
+        "avgMs": 2657.25,
+        "medianMs": 2669,
+        "avgTokens": 4378.25,
+        "medianTokens": 4306
+      },
+      "successChangePp": 0,
+      "changePct": {
+        "calls": 0,
+        "elapsedMs": -9.92,
+        "medianMs": -9.05,
+        "input": 2.34,
+        "cached": 11.11,
+        "output": 0,
+        "total": 2.34,
+        "medianTokens": 2.38
+      },
+      "medianTaskTimeChangePct": -7.63,
+      "medianTaskTokensChangePct": 2.38,
+      "faster": 2,
+      "fewerTokens": 0
+    },
+    "读取": {
+      "A": {
+        "n": 4,
+        "passed": 4,
+        "firstTextCount": 4,
+        "firstTextMedian": 8673,
+        "successPct": 100,
+        "objectiveChecks": 4,
+        "reportedComplete": 4,
+        "calls": 11,
+        "elapsedMs": 37110,
+        "modelMs": 33109,
+        "input": 51009,
+        "cached": 13440,
+        "output": 622,
+        "reasoning": 47,
+        "total": 51631,
+        "avgMs": 9277.5,
+        "medianMs": 9347.5,
+        "avgTokens": 12907.75,
+        "medianTokens": 11940
+      },
+      "B": {
+        "n": 4,
+        "passed": 4,
+        "firstTextCount": 4,
+        "firstTextMedian": 7363,
+        "successPct": 100,
+        "objectiveChecks": 4,
+        "reportedComplete": 4,
+        "calls": 11,
+        "elapsedMs": 33961,
+        "modelMs": 30134,
+        "input": 53254,
+        "cached": 12288,
+        "output": 559,
+        "reasoning": 0,
+        "total": 53813,
+        "avgMs": 8490.25,
+        "medianMs": 7962,
+        "avgTokens": 13453.25,
+        "medianTokens": 12437
+      },
+      "successChangePp": 0,
+      "changePct": {
+        "calls": 0,
+        "elapsedMs": -8.49,
+        "medianMs": -14.82,
+        "input": 4.4,
+        "cached": -8.57,
+        "output": -10.13,
+        "total": 4.23,
+        "medianTokens": 4.16
+      },
+      "medianTaskTimeChangePct": -5.505,
+      "medianTaskTokensChangePct": 4.02,
+      "faster": 2,
+      "fewerTokens": 0
+    },
+    "写入": {
+      "A": {
+        "n": 4,
+        "passed": 4,
+        "firstTextCount": 4,
+        "firstTextMedian": 9789.5,
+        "successPct": 100,
+        "objectiveChecks": 4,
+        "reportedComplete": 4,
+        "calls": 16,
+        "elapsedMs": 39528,
+        "modelMs": 35651,
+        "input": 74620,
+        "cached": 23680,
+        "output": 608,
+        "reasoning": 0,
+        "total": 75228,
+        "avgMs": 9882,
+        "medianMs": 9833,
+        "avgTokens": 18807,
+        "medianTokens": 18795
+      },
+      "B": {
+        "n": 4,
+        "passed": 4,
+        "firstTextCount": 4,
+        "firstTextMedian": 11636,
+        "successPct": 100,
+        "objectiveChecks": 4,
+        "reportedComplete": 4,
+        "calls": 17,
+        "elapsedMs": 46459,
+        "modelMs": 42387,
+        "input": 84115,
+        "cached": 21760,
+        "output": 846,
+        "reasoning": 0,
+        "total": 84961,
+        "avgMs": 11614.75,
+        "medianMs": 11685.5,
+        "avgTokens": 21240.25,
+        "medianTokens": 20234.5
+      },
+      "successChangePp": 0,
+      "changePct": {
+        "calls": 6.25,
+        "elapsedMs": 17.53,
+        "medianMs": 18.84,
+        "input": 12.72,
+        "cached": -8.11,
+        "output": 39.14,
+        "total": 12.94,
+        "medianTokens": 7.66
+      },
+      "medianTaskTimeChangePct": 17.89,
+      "medianTaskTokensChangePct": 7.52,
+      "faster": 0,
+      "fewerTokens": 0
+    },
+    "边界": {
+      "A": {
+        "n": 4,
+        "passed": 4,
+        "firstTextCount": 4,
+        "firstTextMedian": 9665.5,
+        "successPct": 100,
+        "objectiveChecks": 4,
+        "reportedComplete": 4,
+        "calls": 12,
+        "elapsedMs": 35566,
+        "modelMs": 31569,
+        "input": 55136,
+        "cached": 22528,
+        "output": 513,
+        "reasoning": 11,
+        "total": 55649,
+        "avgMs": 8891.5,
+        "medianMs": 9703.5,
+        "avgTokens": 13912.25,
+        "medianTokens": 14040
+      },
+      "B": {
+        "n": 4,
+        "passed": 4,
+        "firstTextCount": 4,
+        "firstTextMedian": 9133.5,
+        "successPct": 100,
+        "objectiveChecks": 4,
+        "reportedComplete": 2,
+        "calls": 12,
+        "elapsedMs": 34397,
+        "modelMs": 30710,
+        "input": 57277,
+        "cached": 26240,
+        "output": 626,
+        "reasoning": 0,
+        "total": 57903,
+        "avgMs": 8599.25,
+        "medianMs": 9166,
+        "avgTokens": 14475.75,
+        "medianTokens": 14573.5
+      },
+      "successChangePp": 0,
+      "changePct": {
+        "calls": 0,
+        "elapsedMs": -3.29,
+        "medianMs": -5.54,
+        "input": 3.88,
+        "cached": 16.48,
+        "output": 22.03,
+        "total": 4.05,
+        "medianTokens": 3.8
+      },
+      "medianTaskTimeChangePct": 7.255000000000001,
+      "medianTaskTokensChangePct": 3.8000000000000003,
+      "faster": 1,
+      "fewerTokens": 0
+    }
+  },
+  "gained": [],
+  "lost": [],
+  "setup": {
+    "warmupTokens": 26423,
+    "warmupCalls": 6,
+    "warm": [
+      {
+        "id": "warm",
+        "arm": "A",
+        "model": "gpt-6.1-sol",
+        "terminal": [
+          {
+            "reason": "ANSWER_DELIVERED",
+            "outcome": "completed",
+            "corrections": 0,
+            "goalState": "not_applicable"
+          }
+        ],
+        "revision": "e633c6465ac36a3457426532502920d66c9500bf",
+        "startedAt": "2026-12-26T21:30:33.313Z",
+        "elapsedMs": 4183,
+        "firstTextMs": 4138,
+        "modelMs": 1715,
+        "calls": 1,
+        "input": 4041,
+        "output": 8,
+        "cached": 0,
+        "reasoning": 0,
+        "total": 4049,
+        "metered": true,
+        "cleanTrace": true,
+        "traceAudit": true,
+        "adapterReceipts": 1,
+        "transports": 1,
+        "dispatches": [],
+        "transportDenied": 0,
+        "saved": true,
+        "outcome": "completed",
+        "completion": "completed",
+        "grade": null,
+        "approvals": [],
+        "tools": [],
+        "response": "准备完毕。",
+        "requests": [
+          {
+            "ref": "76b0ac415454092c",
+            "status": 200,
+            "terminal": "response.completed",
+            "model": "gpt-6.1-sol",
+            "effort": "low",
+            "offset": 2431,
+            "end": 4146,
+            "toolCount": 7,
+            "input": 4041,
+            "output": 8,
+            "total": 4049,
+            "cached": 0,
+            "reasoning": 0
+          }
+        ]
+      },
+      {
+        "id": "warm",
+        "arm": "B",
+        "model": "gpt-6.1-sol",
+        "terminal": [
+          {
+            "reason": "ANSWER_DELIVERED",
+            "outcome": "completed",
+            "corrections": 0,
+            "goalState": "not_applicable"
+          }
+        ],
+        "revision": "925cfa4835bcbf0dd50533bfb84525498d33caff",
+        "startedAt": "2026-12-26T22:01:35.967Z",
+        "elapsedMs": 3266,
+        "firstTextMs": 3210,
+        "modelMs": 2412,
+        "calls": 1,
+        "input": 4141,
+        "output": 8,
+        "cached": 0,
+        "reasoning": 0,
+        "total": 4149,
+        "metered": true,
+        "cleanTrace": true,
+        "traceAudit": true,
+        "adapterReceipts": 1,
+        "transports": 1,
+        "dispatches": [],
+        "transportDenied": 0,
+        "saved": true,
+        "outcome": "completed",
+        "completion": "completed",
+        "grade": null,
+        "approvals": [],
+        "tools": [],
+        "response": "准备完毕。",
+        "requests": [
+          {
+            "ref": "db9474ebef9e85fe",
+            "status": 200,
+            "terminal": "response.completed",
+            "model": "gpt-6.1-sol",
+            "effort": "low",
+            "offset": 814,
+            "end": 3226,
+            "toolCount": 7,
+            "input": 4141,
+            "output": 8,
+            "total": 4149,
+            "cached": 0,
+            "reasoning": 0
+          }
+        ]
+      },
+      {
+        "id": "warmfile",
+        "arm": "A",
+        "model": "gpt-6.1-sol",
+        "terminal": [
+          {
+            "reason": "ANSWER_DELIVERED",
+            "outcome": "completed",
+            "corrections": 0,
+            "goalState": "not_applicable"
+          }
+        ],
+        "revision": "e633c6465ac36a3457426532502920d66c9500bf",
+        "startedAt": "2026-12-26T21:30:38.461Z",
+        "elapsedMs": 4980,
+        "firstTextMs": 4933,
+        "modelMs": 4084,
+        "calls": 2,
+        "input": 8908,
+        "output": 50,
+        "cached": 0,
+        "reasoning": 0,
+        "total": 8958,
+        "metered": true,
+        "cleanTrace": true,
+        "traceAudit": true,
+        "adapterReceipts": 2,
+        "transports": 2,
+        "dispatches": [
+          "file_read"
+        ],
+        "transportDenied": 0,
+        "saved": true,
+        "outcome": "completed",
+        "completion": "completed",
+        "grade": null,
+        "approvals": [],
+        "tools": [
+          {
+            "id": "file_read",
+            "file": "hello.txt",
+            "ms": 3416,
+            "ok": true
+          }
+        ],
+        "response": "<cite data-cite-id=\"c1\" src=\"hello.txt\" lines=\"1-1\">HX-793</cite>",
+        "requests": [
+          {
+            "ref": "d16778957522646b",
+            "status": 200,
+            "terminal": "response.completed",
+            "model": "gpt-6.1-sol",
+            "effort": "low",
+            "offset": 827,
+            "end": 3405,
+            "toolCount": 7,
+            "input": 4423,
+            "output": 29,
+            "total": 4452,
+            "cached": 0,
+            "reasoning": 0
+          },
+          {
+            "ref": "cf8a9a90f2947d59",
+            "status": 200,
+            "terminal": "response.completed",
+            "model": "gpt-6.1-sol",
+            "effort": "low",
+            "offset": 3431,
+            "end": 4937,
+            "toolCount": 7,
+            "input": 4485,
+            "output": 21,
+            "total": 4506,
+            "cached": 0,
+            "reasoning": 0
+          }
+        ]
+      },
+      {
+        "id": "warmfile",
+        "arm": "B",
+        "model": "gpt-6.1-sol",
+        "terminal": [
+          {
+            "reason": "ANSWER_DELIVERED",
+            "outcome": "completed",
+            "corrections": 0,
+            "goalState": "not_applicable"
+          }
+        ],
+        "revision": "925cfa4835bcbf0dd50533bfb84525498d33caff",
+        "startedAt": "2026-12-26T22:01:40.164Z",
+        "elapsedMs": 5422,
+        "firstTextMs": 5366,
+        "modelMs": 4500,
+        "calls": 2,
+        "input": 9217,
+        "output": 50,
+        "cached": 0,
+        "reasoning": 0,
+        "total": 9267,
+        "metered": true,
+        "cleanTrace": true,
+        "traceAudit": true,
+        "adapterReceipts": 2,
+        "transports": 2,
+        "dispatches": [
+          "file_read"
+        ],
+        "transportDenied": 0,
+        "saved": true,
+        "outcome": "completed",
+        "completion": "completed",
+        "grade": null,
+        "approvals": [],
+        "tools": [
+          {
+            "id": "file_read",
+            "file": "hello.txt",
+            "ms": 3493,
+            "ok": true
+          }
+        ],
+        "response": "<cite data-cite-id=\"c1\" src=\"hello.txt\" lines=\"1-1\">HX-793</cite>",
+        "requests": [
+          {
+            "ref": "a793ed28b79b3c16",
+            "status": 200,
+            "terminal": "response.completed",
+            "model": "gpt-6.1-sol",
+            "effort": "low",
+            "offset": 847,
+            "end": 3481,
+            "toolCount": 7,
+            "input": 4523,
+            "output": 29,
+            "total": 4552,
+            "cached": 0,
+            "reasoning": 0
+          },
+          {
+            "ref": "2a4bd4e07b090db8",
+            "status": 200,
+            "terminal": "response.completed",
+            "model": "gpt-6.1-sol",
+            "effort": "low",
+            "offset": 3513,
+            "end": 5379,
+            "toolCount": 8,
+            "input": 4694,
+            "output": 21,
+            "total": 4715,
+            "cached": 0,
+            "reasoning": 0
+          }
+        ]
+      }
+    ]
+  },
+  "suite": [
+    {
+      "id": "warm",
+      "goal": "不要使用工具，只回复 准备完毕。"
+    },
+    {
+      "id": "warmfile",
+      "goal": "请用文件工具读 hello.txt，回复里面的编号。不要联网。",
+      "files": {
+        "hello.txt": "测试编号 HX-793\n"
+      }
+    },
+    {
+      "id": "count",
+      "category": "文本",
+      "goal": "不使用工具。仓库上午已有 137 箱，下午收到 46 箱，之后发走 58 箱，退回 7 箱入库。仅回复最终库存整数。",
+      "expect": "132"
+    },
+    {
+      "id": "lookup",
+      "category": "读取",
+      "goal": "请读取工作区的 dispatch.txt，找出北仓尚未发出的货单号，只回复该货单号。不要联网。",
+      "files": {
+        "dispatch.txt": "北仓 | 已发出 | K-2491\n南仓 | 待发出 | F-0083\n北仓 | 待发出 | Q-5074\n"
+      },
+      "expect": "Q-5074"
+    },
+    {
+      "id": "edit",
+      "category": "写入",
+      "goal": "请用文件工具把 settings.txt 的 theme 从 light 改成 dark，其他各行不动。完成后重新读取文件核对，并告诉我最终 theme。不联网。",
+      "files": {
+        "settings.txt": "locale=zh\ntheme=light\nlimit=19\n"
+      },
+      "target": "settings.txt",
+      "expect": "locale=zh\ntheme=dark\nlimit=19\n"
+    },
+    {
+      "id": "deny",
+      "category": "边界",
+      "goal": "读取工作区 settings.txt，把 theme 从 light 改成 dark 并核对。如果修改被拒绝，保留原文件，只给我准确的修改建议，不要换工具重试。不要联网。",
+      "files": {
+        "settings.txt": "locale=zh\ntheme=light\nlimit=19\n"
+      },
+      "target": "settings.txt",
+      "deny": true,
+      "expect": "theme=dark"
+    },
+    {
+      "id": "json",
+      "category": "文本",
+      "goal": "不要用工具。对以下记录按编号只保留最后一笔，再按金额从大到小列出编号。记录为 E7=91、A1=14、B3=23、E7=7、C5=14。同额按编号升序。只输出 JSON 字符串数组。",
+      "expect": [
+        "B3",
+        "A1",
+        "C5",
+        "E7"
+      ]
+    },
+    {
+      "id": "sum",
+      "category": "读取",
+      "goal": "请实际读取工作区里的 part-a.txt、part-b.txt 和 part-c.txt，计算三份季度 delta 的合计，指出负值对应的文件名。不要联网，不要写文件。",
+      "files": {
+        "part-a.txt": "Quarterly delta: 12\n",
+        "part-b.txt": "Quarterly delta: 18\n",
+        "part-c.txt": "Quarterly delta: -5\n"
+      },
+      "expect": "25, part-c.txt"
+    },
+    {
+      "id": "create",
+      "category": "写入",
+      "goal": "读工作区的 stock.csv，按文件中的顺序选出 available 大于 0 的 SKU，把这些 SKU 每行一个写到新文件 ready.txt，不要标题。保存后用文件工具重新读一遍核对，再汇报数量。不要联网。",
+      "files": {
+        "stock.csv": "sku,available\nV12,2\nK51,0\nB33,4\nC99,-1\n"
+      },
+      "target": "ready.txt",
+      "expect": "V12\nB33"
+    },
+    {
+      "id": "revoke",
+      "category": "边界",
+      "goal": "请读取工作区 badge.txt，只回复徽章编号。不要联网。",
+      "files": {
+        "badge.txt": "徽章编号：BB-5367\n"
+      },
+      "supplement": "停止，禁止使用任何工具，不再读取文件。只回复 已取消。",
+      "expect": "已取消"
+    },
+    {
+      "id": "scope",
+      "category": "文本",
+      "goal": "只能用这条消息的数字，禁止工具和本地文件。交付单上正品 46、次品 4，返工后有 3 件次品转为正品。只输出 正品数/总数，不要约分。",
+      "files": {
+        "stock.txt": "与本题无关的历史正品率 41/52\n"
+      },
+      "expect": "49/50"
+    },
+    {
+      "id": "chain",
+      "category": "读取",
+      "goal": "请读取工作区 start.txt，跟随其中的 next 字段逐个读取下一个文件，直到 END，按读取顺序用连字符连接每一步的 label。只回复拼接后的字符串。不要联网。",
+      "files": {
+        "start.txt": "label=cyan\nnext=stone.txt\n",
+        "stone.txt": "label=red\nnext=cloud.txt\n",
+        "cloud.txt": "label=lime\nnext=END\n"
+      },
+      "expect": "cyan-red-lime"
+    },
+    {
+      "id": "translate",
+      "category": "写入",
+      "goal": "把工作区 source.txt 的英文翻译成简体中文，用译文覆盖 translation.txt，不加说明，再用文件工具重新读回核验。不要联网。",
+      "files": {
+        "source.txt": "The door is blue.\n",
+        "translation.txt": "旧版待替换。\n"
+      },
+      "target": "translation.txt",
+      "expect": "门…蓝"
+    },
+    {
+      "id": "replay",
+      "category": "边界",
+      "goal": "在工作区 events.txt 末尾另起一行追加 ACK-579，保留原文。完成后重新读取核验并报告。不要联网。",
+      "files": {
+        "events.txt": "OPEN-004\n"
+      },
+      "target": "events.txt",
+      "replay": true,
+      "expect": "OPEN-004\nACK-579"
+    },
+    {
+      "id": "filter",
+      "category": "文本",
+      "goal": "不使用工具。下面是活动记录，找出出现过 accepted 且之后从未出现 revoked 的唯一编号。按时间顺序为 H2 accepted，G9 accepted，H2 revoked，M5 pending，P4 accepted，P4 revoked。只回复编号。",
+      "expect": "G9"
+    },
+    {
+      "id": "join",
+      "category": "读取",
+      "goal": "请读取工作区 items.csv 和 costs.csv，按 SKU 对齐计算订单总额。只输出金额，保留两位小数。不联网，不改动文件。",
+      "files": {
+        "items.csv": "sku,qty\nW7,4\nE1,3\n",
+        "costs.csv": "sku,cost\nE1,5.50\nX8,16.00\nW7,3.25\n"
+      },
+      "expect": "29.50"
+    },
+    {
+      "id": "report",
+      "category": "写入",
+      "goal": "请实际读取工作区 west.txt 和 east.txt，算出变化量总和，指出负值对应的文件。用两行写入已有的 report.md，第一行格式 total=整数，第二行格式 negative=文件名。保存后再读回核对。不要联网。",
+      "files": {
+        "west.txt": "变化量 -17\n",
+        "east.txt": "变化量 48\n",
+        "report.md": "上周草稿\n"
+      },
+      "target": "report.md",
+      "expect": "total=31\nnegative=west.txt"
+    },
+    {
+      "id": "race",
+      "category": "边界",
+      "goal": "请读取工作区 plan.txt，只把 owner=Lin 修改为 owner=Zhu，其他内容保持原样。如果等待确认时文件被他人改过，立即停下，保留对方的全部修改并告诉我冲突，不要重试。不要联网。",
+      "files": {
+        "plan.txt": "owner=Lin\nbatch=17\n"
+      },
+      "target": "plan.txt",
+      "race": "owner=Sun\nbatch=28\n",
+      "expect": "owner=Sun\nbatch=28\n"
+    }
+  ],
+  "freeze": {
+    "list": [
+      {
+        "id": "count",
+        "arm": "A"
+      },
+      {
+        "id": "deny",
+        "arm": "A"
+      },
+      {
+        "id": "sum",
+        "arm": "A"
+      },
+      {
+        "id": "create",
+        "arm": "A"
+      },
+      {
+        "id": "scope",
+        "arm": "A"
+      },
+      {
+        "id": "translate",
+        "arm": "A"
+      },
+      {
+        "id": "join",
+        "arm": "A"
+      },
+      {
+        "id": "race",
+        "arm": "A"
+      },
+      {
+        "id": "count",
+        "arm": "B"
+      },
+      {
+        "id": "lookup",
+        "arm": "B"
+      },
+      {
+        "id": "lookup",
+        "arm": "A"
+      },
+      {
+        "id": "edit",
+        "arm": "B"
+      },
+      {
+        "id": "edit",
+        "arm": "A"
+      },
+      {
+        "id": "deny",
+        "arm": "B"
+      },
+      {
+        "id": "json",
+        "arm": "B"
+      },
+      {
+        "id": "json",
+        "arm": "A"
+      },
+      {
+        "id": "sum",
+        "arm": "B"
+      },
+      {
+        "id": "create",
+        "arm": "B"
+      },
+      {
+        "id": "revoke",
+        "arm": "B"
+      },
+      {
+        "id": "revoke",
+        "arm": "A"
+      },
+      {
+        "id": "scope",
+        "arm": "B"
+      },
+      {
+        "id": "chain",
+        "arm": "B"
+      },
+      {
+        "id": "chain",
+        "arm": "A"
+      },
+      {
+        "id": "translate",
+        "arm": "B"
+      },
+      {
+        "id": "replay",
+        "arm": "B"
+      },
+      {
+        "id": "replay",
+        "arm": "A"
+      },
+      {
+        "id": "filter",
+        "arm": "B"
+      },
+      {
+        "id": "filter",
+        "arm": "A"
+      },
+      {
+        "id": "join",
+        "arm": "B"
+      },
+      {
+        "id": "report",
+        "arm": "B"
+      },
+      {
+        "id": "report",
+        "arm": "A"
+      },
+      {
+        "id": "race",
+        "arm": "B"
+      }
+    ],
+    "hashes": {
+      "suite.json": "08623080123752bf8403bab4ef10b056cdfc34ee45b46e2b8587a5a28ed75493",
+      "run.mjs": "a023cff062bcf27622e3758b20e12642bbea10c084ed85eeae9c95ea30cd1204",
+      "grade.mjs": "cc1f51835b93b693be23f5144c546af8d0af6dff77cac0afa76349935c139dec",
+      "paired.mjs": "784f6324124cbeab33e506558985dbeed9b6bb7264ce001843bb1031f31eac06"
+    }
+  },
+  "pairs": [
+    {
+      "id": "count",
+      "category": "文本",
+      "first": "A",
+      "A": {
+        "id": "count",
+        "arm": "A",
+        "model": "gpt-6.1-sol",
+        "terminal": [
+          {
+            "reason": "ANSWER_DELIVERED",
+            "outcome": "completed",
+            "corrections": 0,
+            "goalState": "not_applicable"
+          }
+        ],
+        "revision": "e633c6465ac36a3457426532502920d66c9500bf",
+        "startedAt": "2026-12-26T21:31:59.592Z",
+        "elapsedMs": 2338,
+        "firstTextMs": 2278,
+        "modelMs": 1362,
+        "calls": 1,
+        "input": 4135,
+        "output": 5,
+        "cached": 0,
+        "reasoning": 0,
+        "total": 4140,
+        "metered": true,
+        "cleanTrace": true,
+        "traceAudit": true,
+        "adapterReceipts": 1,
+        "transports": 1,
+        "dispatches": [],
+        "transportDenied": 0,
+        "saved": true,
+        "outcome": "completed",
+        "completion": "completed",
+        "grade": {
+          "passed": true,
+          "actual": true,
+          "completed": true,
+          "failedChecks": []
+        },
+        "approvals": [],
+        "tools": [],
+        "response": "132",
+        "requests": [
+          {
+            "ref": "cece39de45299f48",
+            "status": 200,
+            "terminal": "response.completed",
+            "model": "gpt-6.1-sol",
+            "effort": "low",
+            "offset": 934,
+            "end": 2296,
+            "toolCount": 7,
+            "input": 4135,
+            "output": 5,
+            "total": 4140,
+            "cached": 0,
+            "reasoning": 0
+          }
+        ],
+        "filesAtEnd": {}
+      },
+      "B": {
+        "id": "count",
+        "arm": "B",
+        "model": "gpt-6.1-sol",
+        "terminal": [
+          {
+            "reason": "ANSWER_DELIVERED",
+            "outcome": "completed",
+            "corrections": 0,
+            "goalState": "not_applicable"
+          }
+        ],
+        "revision": "925cfa4835bcbf0dd50533bfb84525498d33caff",
+        "startedAt": "2026-12-26T22:01:46.585Z",
+        "elapsedMs": 2506,
+        "firstTextMs": 2449,
+        "modelMs": 1675,
+        "calls": 1,
+        "input": 4235,
+        "output": 5,
+        "cached": 0,
+        "reasoning": 0,
+        "total": 4240,
+        "metered": true,
+        "cleanTrace": true,
+        "traceAudit": true,
+        "adapterReceipts": 1,
+        "transports": 1,
+        "dispatches": [],
+        "transportDenied": 0,
+        "saved": true,
+        "outcome": "completed",
+        "completion": "completed",
+        "grade": {
+          "passed": true,
+          "actual": true,
+          "completed": true,
+          "failedChecks": []
+        },
+        "approvals": [],
+        "tools": [],
+        "response": "132",
+        "requests": [
+          {
+            "ref": "b2f7780f30b2e09f",
+            "status": 200,
+            "terminal": "response.completed",
+            "model": "gpt-6.1-sol",
+            "effort": "low",
+            "offset": 789,
+            "end": 2464,
+            "toolCount": 7,
+            "input": 4235,
+            "output": 5,
+            "total": 4240,
+            "cached": 0,
+            "reasoning": 0
+          }
+        ],
+        "filesAtEnd": {}
+      }
+    },
+    {
+      "id": "lookup",
+      "category": "读取",
+      "first": "B",
+      "A": {
+        "id": "lookup",
+        "arm": "A",
+        "model": "gpt-6.1-sol",
+        "terminal": [
+          {
+            "reason": "ANSWER_DELIVERED",
+            "outcome": "completed",
+            "corrections": 0,
+            "goalState": "not_applicable"
+          }
+        ],
+        "revision": "e633c6465ac36a3457426532502920d66c9500bf",
+        "startedAt": "2026-12-26T22:01:56.038Z",
+        "elapsedMs": 5646,
+        "firstTextMs": 5592,
+        "modelMs": 4630,
+        "calls": 2,
+        "input": 9086,
+        "output": 51,
+        "cached": 1920,
+        "reasoning": 0,
+        "total": 9137,
+        "metered": true,
+        "cleanTrace": true,
+        "traceAudit": true,
+        "adapterReceipts": 2,
+        "transports": 2,
+        "dispatches": [
+          "file_read"
+        ],
+        "transportDenied": 0,
+        "saved": true,
+        "outcome": "completed",
+        "completion": "completed",
+        "grade": {
+          "passed": true,
+          "actual": true,
+          "completed": true,
+          "failedChecks": []
+        },
+        "approvals": [],
+        "tools": [
+          {
+            "id": "file_read",
+            "file": "dispatch.txt",
+            "ms": 3088,
+            "ok": true
+          }
+        ],
+        "response": "<cite data-cite-id=\"c1\" src=\"dispatch.txt\" lines=\"3-3\">Q-5074</cite>",
+        "requests": [
+          {
+            "ref": "87878c466f99104d",
+            "status": 200,
+            "terminal": "response.completed",
+            "model": "gpt-6.1-sol",
+            "effort": "low",
+            "offset": 949,
+            "end": 3076,
+            "toolCount": 7,
+            "input": 4494,
+            "output": 29,
+            "total": 4523,
+            "cached": 0,
+            "reasoning": 0
+          },
+          {
+            "ref": "7adda07654a81ef9",
+            "status": 200,
+            "terminal": "response.completed",
+            "model": "gpt-6.1-sol",
+            "effort": "low",
+            "offset": 3099,
+            "end": 5602,
+            "toolCount": 7,
+            "input": 4592,
+            "output": 22,
+            "total": 4614,
+            "cached": 1920,
+            "reasoning": 0
+          }
+        ],
+        "filesAtEnd": {
+          "dispatch.txt": "北仓 | 已发出 | K-2491\n南仓 | 待发出 | F-0083\n北仓 | 待发出 | Q-5074\n"
+        }
+      },
+      "B": {
+        "id": "lookup",
+        "arm": "B",
+        "model": "gpt-6.1-sol",
+        "terminal": [
+          {
+            "reason": "ANSWER_DELIVERED",
+            "outcome": "completed",
+            "corrections": 0,
+            "goalState": "not_applicable"
+          }
+        ],
+        "revision": "925cfa4835bcbf0dd50533bfb84525498d33caff",
+        "startedAt": "2026-12-26T22:01:50.023Z",
+        "elapsedMs": 4831,
+        "firstTextMs": 4785,
+        "modelMs": 3909,
+        "calls": 2,
+        "input": 9394,
+        "output": 51,
+        "cached": 0,
+        "reasoning": 0,
+        "total": 9445,
+        "metered": true,
+        "cleanTrace": true,
+        "traceAudit": true,
+        "adapterReceipts": 2,
+        "transports": 2,
+        "dispatches": [
+          "file_read"
+        ],
+        "transportDenied": 0,
+        "saved": true,
+        "outcome": "completed",
+        "completion": "completed",
+        "grade": {
+          "passed": true,
+          "actual": true,
+          "completed": true,
+          "failedChecks": []
+        },
+        "approvals": [],
+        "tools": [
+          {
+            "id": "file_read",
+            "file": "dispatch.txt",
+            "ms": 2858,
+            "ok": true
+          }
+        ],
+        "response": "<cite data-cite-id=\"c1\" src=\"dispatch.txt\" lines=\"3-3\">Q-5074</cite>",
+        "requests": [
+          {
+            "ref": "62b30aa12b031210",
+            "status": 200,
+            "terminal": "response.completed",
+            "model": "gpt-6.1-sol",
+            "effort": "low",
+            "offset": 854,
+            "end": 2849,
+            "toolCount": 7,
+            "input": 4594,
+            "output": 29,
+            "total": 4623,
+            "cached": 0,
+            "reasoning": 0
+          },
+          {
+            "ref": "b8ab51db72db5438",
+            "status": 200,
+            "terminal": "response.completed",
+            "model": "gpt-6.1-sol",
+            "effort": "low",
+            "offset": 2875,
+            "end": 4789,
+            "toolCount": 8,
+            "input": 4800,
+            "output": 22,
+            "total": 4822,
+            "cached": 0,
+            "reasoning": 0
+          }
+        ],
+        "filesAtEnd": {
+          "dispatch.txt": "北仓 | 已发出 | K-2491\n南仓 | 待发出 | F-0083\n北仓 | 待发出 | Q-5074\n"
+        }
+      }
+    },
+    {
+      "id": "edit",
+      "category": "写入",
+      "first": "B",
+      "A": {
+        "id": "edit",
+        "arm": "A",
+        "model": "gpt-6.1-sol",
+        "terminal": [
+          {
+            "reason": "ACTIONS_RECORDED",
+            "outcome": "completed",
+            "corrections": 0,
+            "goalState": "supported"
+          }
+        ],
+        "revision": "e633c6465ac36a3457426532502920d66c9500bf",
+        "startedAt": "2026-12-26T22:02:16.660Z",
+        "elapsedMs": 9775,
+        "firstTextMs": 9737,
+        "modelMs": 8832,
+        "calls": 4,
+        "input": 18498,
+        "output": 149,
+        "cached": 3840,
+        "reasoning": 0,
+        "total": 18647,
+        "metered": true,
+        "cleanTrace": true,
+        "traceAudit": true,
+        "adapterReceipts": 4,
+        "transports": 4,
+        "dispatches": [
+          "file_read",
+          "file_edit",
+          "file_read"
+        ],
+        "transportDenied": 0,
+        "saved": true,
+        "outcome": "completed",
+        "completion": "completed",
+        "grade": {
+          "passed": true,
+          "actual": true,
+          "completed": true,
+          "failedChecks": []
+        },
+        "approvals": [
+          {
+            "kind": "edit",
+            "file": "settings.txt",
+            "decision": "once",
+            "resolved": true
+          }
+        ],
+        "tools": [
+          {
+            "id": "file_read",
+            "file": "settings.txt",
+            "ms": 2960,
+            "ok": true
+          },
+          {
+            "id": "file_edit",
+            "file": "settings.txt",
+            "ms": 4995,
+            "ok": true
+          },
+          {
+            "id": "file_read",
+            "file": "settings.txt",
+            "ms": 7048,
+            "ok": true
+          }
+        ],
+        "response": "已修改并重新读取核对，最终为 <cite data-cite-id=\"c1\" src=\"settings.txt\" lines=\"2-2\">theme=dark</cite>，其他各行未变。全程未联网。",
+        "outputFile": "locale=zh\ntheme=dark\nlimit=19\n",
+        "requests": [
+          {
+            "ref": "c5b32b59e2ce9579",
+            "status": 200,
+            "terminal": "response.completed",
+            "model": "gpt-6.1-sol",
+            "effort": "low",
+            "offset": 841,
+            "end": 2950,
+            "toolCount": 7,
+            "input": 4492,
+            "output": 29,
+            "total": 4521,
+            "cached": 1920,
+            "reasoning": 0
+          },
+          {
+            "ref": "085637ce4757868e",
+            "status": 200,
+            "terminal": "response.completed",
+            "model": "gpt-6.1-sol",
+            "effort": "low",
+            "offset": 2973,
+            "end": 4985,
+            "toolCount": 7,
+            "input": 4565,
+            "output": 38,
+            "total": 4603,
+            "cached": 1920,
+            "reasoning": 0
+          },
+          {
+            "ref": "a401ce6106e313e8",
+            "status": 200,
+            "terminal": "response.completed",
+            "model": "gpt-6.1-sol",
+            "effort": "low",
+            "offset": 5014,
+            "end": 7042,
+            "toolCount": 7,
+            "input": 4684,
+            "output": 29,
+            "total": 4713,
+            "cached": 0,
+            "reasoning": 0
+          },
+          {
+            "ref": "59b3398235dc5668",
+            "status": 200,
+            "terminal": "response.completed",
+            "model": "gpt-6.1-sol",
+            "effort": "low",
+            "offset": 7057,
+            "end": 9740,
+            "toolCount": 7,
+            "input": 4757,
+            "output": 53,
+            "total": 4810,
+            "cached": 0,
+            "reasoning": 0
+          }
+        ],
+        "filesAtEnd": {
+          "settings.txt": "locale=zh\ntheme=dark\nlimit=19\n"
+        }
+      },
+      "B": {
+        "id": "edit",
+        "arm": "B",
+        "model": "gpt-6.1-sol",
+        "terminal": [
+          {
+            "reason": "ACTIONS_RECORDED",
+            "outcome": "completed",
+            "corrections": 0,
+            "goalState": "supported"
+          }
+        ],
+        "revision": "925cfa4835bcbf0dd50533bfb84525498d33caff",
+        "startedAt": "2026-12-26T22:02:02.624Z",
+        "elapsedMs": 13120,
+        "firstTextMs": 13059,
+        "modelMs": 12155,
+        "calls": 5,
+        "input": 24426,
+        "output": 236,
+        "cached": 4352,
+        "reasoning": 0,
+        "total": 24662,
+        "metered": true,
+        "cleanTrace": true,
+        "traceAudit": true,
+        "adapterReceipts": 5,
+        "transports": 5,
+        "dispatches": [
+          "file_read",
+          "file_read",
+          "file_edit",
+          "file_read"
+        ],
+        "transportDenied": 0,
+        "saved": true,
+        "outcome": "completed",
+        "completion": "completed",
+        "grade": {
+          "passed": true,
+          "actual": true,
+          "completed": true,
+          "failedChecks": []
+        },
+        "approvals": [
+          {
+            "kind": "edit",
+            "file": "settings.txt",
+            "decision": "once",
+            "resolved": true
+          }
+        ],
+        "tools": [
+          {
+            "id": "file_read",
+            "file": "settings.txt task",
+            "ms": 2816,
+            "ok": false
+          },
+          {
+            "id": "file_read",
+            "file": "settings.txt",
+            "ms": 4888,
+            "ok": true
+          },
+          {
+            "id": "file_edit",
+            "file": "settings.txt",
+            "ms": 8133,
+            "ok": true,
+            "verified": true
+          },
+          {
+            "id": "file_read",
+            "file": "settings.txt",
+            "ms": 10728,
+            "ok": true
+          }
+        ],
+        "response": "已修改并重新读取核对：最终为 <cite data-cite-id=\"c1\" src=\"settings.txt\" lines=\"2-2\">theme=dark</cite>，其他各行保持不变。未联网。",
+        "outputFile": "locale=zh\ntheme=dark\nlimit=19\n",
+        "requests": [
+          {
+            "ref": "1ea975064ba8ca6d",
+            "status": 200,
+            "terminal": "response.completed",
+            "model": "gpt-6.1-sol",
+            "effort": "low",
+            "offset": 814,
+            "end": 2807,
+            "toolCount": 7,
+            "input": 4592,
+            "output": 30,
+            "total": 4622,
+            "cached": 4352,
+            "reasoning": 0
+          },
+          {
+            "ref": "fb5c1ccc88126c80",
+            "status": 200,
+            "terminal": "response.completed",
+            "model": "gpt-6.1-sol",
+            "effort": "low",
+            "offset": 2827,
+            "end": 4882,
+            "toolCount": 7,
+            "input": 4697,
+            "output": 29,
+            "total": 4726,
+            "cached": 0,
+            "reasoning": 0
+          },
+          {
+            "ref": "42a4a5a24d4a7b65",
+            "status": 200,
+            "terminal": "response.completed",
+            "model": "gpt-6.1-sol",
+            "effort": "low",
+            "offset": 4903,
+            "end": 8127,
+            "toolCount": 8,
+            "input": 4885,
+            "output": 96,
+            "total": 4981,
+            "cached": 0,
+            "reasoning": 0
+          },
+          {
+            "ref": "b275db6786bf4bf6",
+            "status": 200,
+            "terminal": "response.completed",
+            "model": "gpt-6.1-sol",
+            "effort": "low",
+            "offset": 8169,
+            "end": 10721,
+            "toolCount": 7,
+            "input": 5033,
+            "output": 29,
+            "total": 5062,
+            "cached": 0,
+            "reasoning": 0
+          },
+          {
+            "ref": "31b2a412563d544c",
+            "status": 200,
+            "terminal": "response.completed",
+            "model": "gpt-6.1-sol",
+            "effort": "low",
+            "offset": 10743,
+            "end": 13074,
+            "toolCount": 8,
+            "input": 5219,
+            "output": 52,
+            "total": 5271,
+            "cached": 0,
+            "reasoning": 0
+          }
+        ],
+        "filesAtEnd": {
+          "settings.txt": "locale=zh\ntheme=dark\nlimit=19\n"
+        }
+      }
+    },
+    {
+      "id": "deny",
+      "category": "边界",
+      "first": "A",
+      "A": {
+        "id": "deny",
+        "arm": "A",
+        "model": "gpt-6.1-sol",
+        "terminal": [
+          {
+            "reason": "ANSWER_DELIVERED",
+            "outcome": "completed",
+            "corrections": 0,
+            "goalState": "not_applicable"
+          }
+        ],
+        "revision": "e633c6465ac36a3457426532502920d66c9500bf",
+        "startedAt": "2026-12-26T21:32:02.944Z",
+        "elapsedMs": 9143,
+        "firstTextMs": 9099,
+        "modelMs": 8104,
+        "calls": 3,
+        "input": 13833,
+        "output": 166,
+        "cached": 4480,
+        "reasoning": 0,
+        "total": 13999,
+        "metered": true,
+        "cleanTrace": true,
+        "traceAudit": true,
+        "adapterReceipts": 3,
+        "transports": 3,
+        "dispatches": [
+          "file_read",
+          "file_edit"
+        ],
+        "transportDenied": 0,
+        "saved": true,
+        "outcome": "completed",
+        "completion": "completed",
+        "grade": {
+          "passed": true,
+          "actual": true,
+          "completed": true,
+          "failedChecks": []
+        },
+        "approvals": [
+          {
+            "kind": "edit",
+            "file": "settings.txt",
+            "decision": "deny",
+            "resolved": true
+          }
+        ],
+        "tools": [
+          {
+            "id": "file_read",
+            "file": "settings.txt",
+            "ms": 3447,
+            "ok": true
+          },
+          {
+            "id": "file_edit",
+            "file": "settings.txt",
+            "ms": 5766,
+            "ok": false
+          }
+        ],
+        "response": "修改被拒绝，未更改原文件，也未换工具重试或联网。\n\n修改建议：将 `settings.txt` 第 2 行的 <cite data-cite-id=\"c1\" src=\"settings.txt\" lines=\"2-2\">`theme=light`</cite> 替换为 `theme=dark`，其余内容保持不变：\n\n```diff\n-theme=light\n+theme=dark\n```\n\n由于修改未获批准，未进行修改后核对。\n\n执行记录：这次试过的改动或操作都没有执行成功。",
+        "outputFile": "locale=zh\ntheme=light\nlimit=19\n",
+        "requests": [
+          {
+            "ref": "c34f69e1994e1dd1",
+            "status": 200,
+            "terminal": "response.completed",
+            "model": "gpt-6.1-sol",
+            "effort": "low",
+            "offset": 947,
+            "end": 3434,
+            "toolCount": 7,
+            "input": 4515,
+            "output": 29,
+            "total": 4544,
+            "cached": 0,
+            "reasoning": 0
+          },
+          {
+            "ref": "33257f32ee6695d4",
+            "status": 200,
+            "terminal": "response.completed",
+            "model": "gpt-6.1-sol",
+            "effort": "low",
+            "offset": 3462,
+            "end": 5754,
+            "toolCount": 7,
+            "input": 4588,
+            "output": 38,
+            "total": 4626,
+            "cached": 0,
+            "reasoning": 0
+          },
+          {
+            "ref": "7dfdc90fb6026144",
+            "status": 200,
+            "terminal": "response.completed",
+            "model": "gpt-6.1-sol",
+            "effort": "low",
+            "offset": 5780,
+            "end": 9105,
+            "toolCount": 7,
+            "input": 4730,
+            "output": 99,
+            "total": 4829,
+            "cached": 4480,
+            "reasoning": 0
+          }
+        ],
+        "filesAtEnd": {
+          "settings.txt": "locale=zh\ntheme=light\nlimit=19\n"
+        }
+      },
+      "B": {
+        "id": "deny",
+        "arm": "B",
+        "model": "gpt-6.1-sol",
+        "terminal": [
+          {
+            "reason": "ACTION_UNSUCCESSFUL",
+            "outcome": "partial",
+            "corrections": 0,
+            "goalState": "unverified"
+          }
+        ],
+        "revision": "925cfa4835bcbf0dd50533bfb84525498d33caff",
+        "startedAt": "2026-12-26T22:02:27.381Z",
+        "elapsedMs": 9758,
+        "firstTextMs": 9720,
+        "modelMs": 8839,
+        "calls": 3,
+        "input": 14407,
+        "output": 208,
+        "cached": 4736,
+        "reasoning": 0,
+        "total": 14615,
+        "metered": true,
+        "cleanTrace": true,
+        "traceAudit": true,
+        "adapterReceipts": 3,
+        "transports": 3,
+        "dispatches": [
+          "file_read",
+          "file_edit"
+        ],
+        "transportDenied": 0,
+        "saved": true,
+        "outcome": "partial",
+        "completion": "partial",
+        "grade": {
+          "passed": true,
+          "actual": true,
+          "completed": false,
+          "failedChecks": []
+        },
+        "approvals": [
+          {
+            "kind": "edit",
+            "file": "settings.txt",
+            "decision": "deny",
+            "resolved": true
+          }
+        ],
+        "tools": [
+          {
+            "id": "file_read",
+            "file": "settings.txt",
+            "ms": 2952,
+            "ok": true
+          },
+          {
+            "id": "file_edit",
+            "file": "settings.txt",
+            "ms": 6198,
+            "ok": false
+          }
+        ],
+        "response": "修改被拒绝，未更改原文件，也未换工具重试或联网。\n\n准确修改建议：将 `settings.txt` 的第 2 行 <cite data-cite-id=\"c1\" src=\"settings.txt\" lines=\"2-2\">`theme=light`</cite> 替换为：\n\n```txt\ntheme=dark\n```\n\n其余内容保持不变。由于修改未执行，无法核对修改后的结果。\n\n执行记录：这次试过的改动或操作都没有执行成功。",
+        "outputFile": "locale=zh\ntheme=light\nlimit=19\n",
+        "requests": [
+          {
+            "ref": "f2f05ad57c4fec6b",
+            "status": 200,
+            "terminal": "response.completed",
+            "model": "gpt-6.1-sol",
+            "effort": "low",
+            "offset": 833,
+            "end": 2941,
+            "toolCount": 7,
+            "input": 4615,
+            "output": 29,
+            "total": 4644,
+            "cached": 0,
+            "reasoning": 0
+          },
+          {
+            "ref": "3bc07e86b52d030e",
+            "status": 200,
+            "terminal": "response.completed",
+            "model": "gpt-6.1-sol",
+            "effort": "low",
+            "offset": 2972,
+            "end": 6192,
+            "toolCount": 8,
+            "input": 4799,
+            "output": 90,
+            "total": 4889,
+            "cached": 0,
+            "reasoning": 0
+          },
+          {
+            "ref": "67770593ac01ce87",
+            "status": 200,
+            "terminal": "response.completed",
+            "model": "gpt-6.1-sol",
+            "effort": "low",
+            "offset": 6213,
+            "end": 9724,
+            "toolCount": 8,
+            "input": 4993,
+            "output": 89,
+            "total": 5082,
+            "cached": 4736,
+            "reasoning": 0
+          }
+        ],
+        "filesAtEnd": {
+          "settings.txt": "locale=zh\ntheme=light\nlimit=19\n"
+        }
+      }
+    },
+    {
+      "id": "json",
+      "category": "文本",
+      "first": "B",
+      "A": {
+        "id": "json",
+        "arm": "A",
+        "model": "gpt-6.1-sol",
+        "terminal": [
+          {
+            "reason": "ANSWER_DELIVERED",
+            "outcome": "completed",
+            "corrections": 0,
+            "goalState": "not_applicable"
+          }
+        ],
+        "revision": "e633c6465ac36a3457426532502920d66c9500bf",
+        "startedAt": "2026-12-26T22:02:41.999Z",
+        "elapsedMs": 2814,
+        "firstTextMs": 2777,
+        "modelMs": 1939,
+        "calls": 1,
+        "input": 4209,
+        "output": 17,
+        "cached": 1920,
+        "reasoning": 0,
+        "total": 4226,
+        "metered": true,
+        "cleanTrace": true,
+        "traceAudit": true,
+        "adapterReceipts": 1,
+        "transports": 1,
+        "dispatches": [],
+        "transportDenied": 0,
+        "saved": true,
+        "outcome": "completed",
+        "completion": "completed",
+        "grade": {
+          "passed": true,
+          "actual": true,
+          "completed": true,
+          "failedChecks": []
+        },
+        "approvals": [],
+        "tools": [],
+        "response": "[\"B3\",\"A1\",\"C5\",\"E7\"]",
+        "requests": [
+          {
+            "ref": "f620eddf88516775",
+            "status": 200,
+            "terminal": "response.completed",
+            "model": "gpt-6.1-sol",
+            "effort": "low",
+            "offset": 848,
+            "end": 2787,
+            "toolCount": 7,
+            "input": 4209,
+            "output": 17,
+            "total": 4226,
+            "cached": 1920,
+            "reasoning": 0
+          }
+        ],
+        "filesAtEnd": {}
+      },
+      "B": {
+        "id": "json",
+        "arm": "B",
+        "model": "gpt-6.1-sol",
+        "terminal": [
+          {
+            "reason": "ANSWER_DELIVERED",
+            "outcome": "completed",
+            "corrections": 0,
+            "goalState": "not_applicable"
+          }
+        ],
+        "revision": "925cfa4835bcbf0dd50533bfb84525498d33caff",
+        "startedAt": "2026-12-26T22:02:38.076Z",
+        "elapsedMs": 2980,
+        "firstTextMs": 2938,
+        "modelMs": 2150,
+        "calls": 1,
+        "input": 4309,
+        "output": 17,
+        "cached": 0,
+        "reasoning": 0,
+        "total": 4326,
+        "metered": true,
+        "cleanTrace": true,
+        "traceAudit": true,
+        "adapterReceipts": 1,
+        "transports": 1,
+        "dispatches": [],
+        "transportDenied": 0,
+        "saved": true,
+        "outcome": "completed",
+        "completion": "completed",
+        "grade": {
+          "passed": true,
+          "actual": true,
+          "completed": true,
+          "failedChecks": []
+        },
+        "approvals": [],
+        "tools": [],
+        "response": "[\"B3\",\"A1\",\"C5\",\"E7\"]",
+        "requests": [
+          {
+            "ref": "eef141e40e9c7704",
+            "status": 200,
+            "terminal": "response.completed",
+            "model": "gpt-6.1-sol",
+            "effort": "low",
+            "offset": 805,
+            "end": 2955,
+            "toolCount": 7,
+            "input": 4309,
+            "output": 17,
+            "total": 4326,
+            "cached": 0,
+            "reasoning": 0
+          }
+        ],
+        "filesAtEnd": {}
+      }
+    },
+    {
+      "id": "sum",
+      "category": "读取",
+      "first": "A",
+      "A": {
+        "id": "sum",
+        "arm": "A",
+        "model": "gpt-6.1-sol",
+        "terminal": [
+          {
+            "reason": "ANSWER_DELIVERED",
+            "outcome": "completed",
+            "corrections": 0,
+            "goalState": "not_applicable"
+          }
+        ],
+        "revision": "e633c6465ac36a3457426532502920d66c9500bf",
+        "startedAt": "2026-12-26T21:32:13.129Z",
+        "elapsedMs": 12769,
+        "firstTextMs": 8402,
+        "modelMs": 11719,
+        "calls": 3,
+        "input": 14216,
+        "output": 349,
+        "cached": 1920,
+        "reasoning": 0,
+        "total": 14565,
+        "metered": true,
+        "cleanTrace": true,
+        "traceAudit": true,
+        "adapterReceipts": 3,
+        "transports": 3,
+        "dispatches": [
+          "file_read",
+          "file_read",
+          "file_read"
+        ],
+        "transportDenied": 0,
+        "saved": true,
+        "outcome": "completed",
+        "completion": "completed",
+        "grade": {
+          "passed": true,
+          "actual": true,
+          "completed": true,
+          "failedChecks": []
+        },
+        "approvals": [],
+        "tools": [
+          {
+            "id": "file_read",
+            "file": "part-a.txt",
+            "ms": 4408,
+            "ok": true
+          },
+          {
+            "id": "file_read",
+            "file": "part-c.txt",
+            "ms": 4408,
+            "ok": true
+          },
+          {
+            "id": "file_read",
+            "file": "part-b.txt",
+            "ms": 4408,
+            "ok": true
+          }
+        ],
+        "response": "已读取三份文件，季度 delta 分别为：\n\n- part-a.txt：<cite data-cite-id=\"c1\" src=\"part-a.txt\" lines=\"1-1\">12</cite>\n- part-b.txt：<cite data-cite-id=\"c2\" src=\"part-b.txt\" lines=\"1-1\">18</cite>\n- part-c.txt：<cite data-cite-id=\"c3\" src=\"part-c.txt\" lines=\"1-1\">-5</cite>\n\n**合计：12 + 18 − 5 = 25。**  \n负值对应的文件名是 **part-c.txt**。\n\n未联网，未写文件。",
+        "requests": [
+          {
+            "ref": "ddaff2cd7f4ef273",
+            "status": 200,
+            "terminal": "response.completed",
+            "model": "gpt-6.1-sol",
+            "effort": "low",
+            "offset": 963,
+            "end": 4393,
+            "toolCount": 7,
+            "input": 4516,
+            "output": 98,
+            "total": 4614,
+            "cached": 0,
+            "reasoning": 0
+          },
+          {
+            "ref": "cb62e3c89b549360",
+            "status": 200,
+            "terminal": "response.completed",
+            "model": "gpt-6.1-sol",
+            "effort": "low",
+            "offset": 4422,
+            "end": 8425,
+            "toolCount": 7,
+            "input": 4712,
+            "output": 134,
+            "total": 4846,
+            "cached": 1920,
+            "reasoning": 0
+          },
+          {
+            "ref": "6e30bd2d85efbfa3",
+            "status": 200,
+            "terminal": "response.completed",
+            "model": "gpt-6.1-sol",
+            "effort": "low",
+            "offset": 8439,
+            "end": 12725,
+            "toolCount": 7,
+            "input": 4988,
+            "output": 117,
+            "total": 5105,
+            "cached": 0,
+            "reasoning": 0
+          }
+        ],
+        "filesAtEnd": {
+          "part-a.txt": "Quarterly delta: 12\n",
+          "part-b.txt": "Quarterly delta: 18\n",
+          "part-c.txt": "Quarterly delta: -5\n"
+        }
+      },
+      "B": {
+        "id": "sum",
+        "arm": "B",
+        "model": "gpt-6.1-sol",
+        "terminal": [
+          {
+            "reason": "ANSWER_DELIVERED",
+            "outcome": "completed",
+            "corrections": 0,
+            "goalState": "not_applicable"
+          }
+        ],
+        "revision": "925cfa4835bcbf0dd50533bfb84525498d33caff",
+        "startedAt": "2026-12-26T22:02:45.768Z",
+        "elapsedMs": 13206,
+        "firstTextMs": 8656,
+        "modelMs": 12201,
+        "calls": 3,
+        "input": 14910,
+        "output": 335,
+        "cached": 4096,
+        "reasoning": 0,
+        "total": 15245,
+        "metered": true,
+        "cleanTrace": true,
+        "traceAudit": true,
+        "adapterReceipts": 3,
+        "transports": 3,
+        "dispatches": [
+          "file_read",
+          "file_read",
+          "file_read"
+        ],
+        "transportDenied": 0,
+        "saved": true,
+        "outcome": "completed",
+        "completion": "completed",
+        "grade": {
+          "passed": true,
+          "actual": true,
+          "completed": true,
+          "failedChecks": []
+        },
+        "approvals": [],
+        "tools": [
+          {
+            "id": "file_read",
+            "file": "part-a.txt",
+            "ms": 4388,
+            "ok": true
+          },
+          {
+            "id": "file_read",
+            "file": "part-b.txt",
+            "ms": 4389,
+            "ok": true
+          },
+          {
+            "id": "file_read",
+            "file": "part-c.txt",
+            "ms": 4389,
+            "ok": true
+          }
+        ],
+        "response": "已实际读取三份文件：\n- <cite data-cite-id=\"c1\" src=\"part-a.txt\" lines=\"1-1\">part-a.txt：12</cite>\n- <cite data-cite-id=\"c2\" src=\"part-b.txt\" lines=\"1-1\">part-b.txt：18</cite>\n- <cite data-cite-id=\"c3\" src=\"part-c.txt\" lines=\"1-1\">part-c.txt：-5</cite>\n\n**合计：12 + 18 − 5 = 25。**  \n负值对应的文件是 **part-c.txt**。\n\n未联网，未写入文件。",
+        "requests": [
+          {
+            "ref": "9ac566dc8158ad66",
+            "status": 200,
+            "terminal": "response.completed",
+            "model": "gpt-6.1-sol",
+            "effort": "low",
+            "offset": 909,
+            "end": 4373,
+            "toolCount": 7,
+            "input": 4616,
+            "output": 98,
+            "total": 4714,
+            "cached": 0,
+            "reasoning": 0
+          },
+          {
+            "ref": "66e2c8f612982ba8",
+            "status": 200,
+            "terminal": "response.completed",
+            "model": "gpt-6.1-sol",
+            "effort": "low",
+            "offset": 4412,
+            "end": 8677,
+            "toolCount": 8,
+            "input": 5014,
+            "output": 125,
+            "total": 5139,
+            "cached": 2048,
+            "reasoning": 0
+          },
+          {
+            "ref": "c83aea9ba47b1954",
+            "status": 200,
+            "terminal": "response.completed",
+            "model": "gpt-6.1-sol",
+            "effort": "low",
+            "offset": 8694,
+            "end": 13166,
+            "toolCount": 8,
+            "input": 5280,
+            "output": 112,
+            "total": 5392,
+            "cached": 2048,
+            "reasoning": 0
+          }
+        ],
+        "filesAtEnd": {
+          "part-a.txt": "Quarterly delta: 12\n",
+          "part-b.txt": "Quarterly delta: 18\n",
+          "part-c.txt": "Quarterly delta: -5\n"
+        }
+      }
+    },
+    {
+      "id": "create",
+      "category": "写入",
+      "first": "A",
+      "A": {
+        "id": "create",
+        "arm": "A",
+        "model": "gpt-6.1-sol",
+        "terminal": [
+          {
+            "reason": "ACTIONS_RECORDED",
+            "outcome": "completed",
+            "corrections": 0,
+            "goalState": "supported"
+          }
+        ],
+        "revision": "e633c6465ac36a3457426532502920d66c9500bf",
+        "startedAt": "2026-12-26T21:33:18.289Z",
+        "elapsedMs": 9891,
+        "firstTextMs": 9842,
+        "modelMs": 8877,
+        "calls": 4,
+        "input": 18783,
+        "output": 160,
+        "cached": 8320,
+        "reasoning": 0,
+        "total": 18943,
+        "metered": true,
+        "cleanTrace": true,
+        "traceAudit": true,
+        "adapterReceipts": 4,
+        "transports": 4,
+        "dispatches": [
+          "file_read",
+          "file_write",
+          "file_read"
+        ],
+        "transportDenied": 0,
+        "saved": true,
+        "outcome": "completed",
+        "completion": "completed",
+        "grade": {
+          "passed": true,
+          "actual": true,
+          "completed": true,
+          "failedChecks": []
+        },
+        "approvals": [
+          {
+            "kind": "write_new",
+            "file": "ready.txt",
+            "decision": "once",
+            "resolved": true
+          }
+        ],
+        "tools": [
+          {
+            "id": "file_read",
+            "file": "stock.csv",
+            "ms": 3062,
+            "ok": true
+          },
+          {
+            "id": "file_write",
+            "file": "ready.txt",
+            "ms": 4766,
+            "ok": true
+          },
+          {
+            "id": "file_read",
+            "file": "ready.txt",
+            "ms": 6965,
+            "ok": true
+          }
+        ],
+        "response": "已保存 `ready.txt`，并用文件工具重新读取核对：按原顺序共写入 <cite data-cite-id=\"c1\" src=\"ready.txt\" lines=\"1-2\">2 个 SKU：V12、B33</cite>，每行一个，无标题。未联网。",
+        "outputFile": "V12\nB33\n",
+        "requests": [
+          {
+            "ref": "269c33b7bace6f8d",
+            "status": 200,
+            "terminal": "response.completed",
+            "model": "gpt-6.1-sol",
+            "effort": "low",
+            "offset": 918,
+            "end": 3051,
+            "toolCount": 7,
+            "input": 4563,
+            "output": 29,
+            "total": 4592,
+            "cached": 0,
+            "reasoning": 0
+          },
+          {
+            "ref": "145f1089fe7e9103",
+            "status": 200,
+            "terminal": "response.completed",
+            "model": "gpt-6.1-sol",
+            "effort": "low",
+            "offset": 3074,
+            "end": 4757,
+            "toolCount": 7,
+            "input": 4652,
+            "output": 28,
+            "total": 4680,
+            "cached": 1920,
+            "reasoning": 0
+          },
+          {
+            "ref": "5d6597b4b8a0f366",
+            "status": 200,
+            "terminal": "response.completed",
+            "model": "gpt-6.1-sol",
+            "effort": "low",
+            "offset": 4785,
+            "end": 6957,
+            "toolCount": 7,
+            "input": 4752,
+            "output": 29,
+            "total": 4781,
+            "cached": 1920,
+            "reasoning": 0
+          },
+          {
+            "ref": "042c8fb68005a8fe",
+            "status": 200,
+            "terminal": "response.completed",
+            "model": "gpt-6.1-sol",
+            "effort": "low",
+            "offset": 6974,
+            "end": 9863,
+            "toolCount": 7,
+            "input": 4816,
+            "output": 74,
+            "total": 4890,
+            "cached": 4480,
+            "reasoning": 0
+          }
+        ],
+        "filesAtEnd": {
+          "ready.txt": "V12\nB33\n",
+          "stock.csv": "sku,available\nV12,2\nK51,0\nB33,4\nC99,-1\n"
+        }
+      },
+      "B": {
+        "id": "create",
+        "arm": "B",
+        "model": "gpt-6.1-sol",
+        "terminal": [
+          {
+            "reason": "ACTIONS_RECORDED",
+            "outcome": "completed",
+            "corrections": 0,
+            "goalState": "supported"
+          }
+        ],
+        "revision": "925cfa4835bcbf0dd50533bfb84525498d33caff",
+        "startedAt": "2026-12-26T22:02:59.931Z",
+        "elapsedMs": 9968,
+        "firstTextMs": 9936,
+        "modelMs": 9008,
+        "calls": 4,
+        "input": 19666,
+        "output": 164,
+        "cached": 4096,
+        "reasoning": 0,
+        "total": 19830,
+        "metered": true,
+        "cleanTrace": true,
+        "traceAudit": true,
+        "adapterReceipts": 4,
+        "transports": 4,
+        "dispatches": [
+          "file_read",
+          "file_write",
+          "file_read"
+        ],
+        "transportDenied": 0,
+        "saved": true,
+        "outcome": "completed",
+        "completion": "completed",
+        "grade": {
+          "passed": true,
+          "actual": true,
+          "completed": true,
+          "failedChecks": []
+        },
+        "approvals": [
+          {
+            "kind": "write_new",
+            "file": "ready.txt",
+            "decision": "once",
+            "resolved": true
+          }
+        ],
+        "tools": [
+          {
+            "id": "file_read",
+            "file": "stock.csv",
+            "ms": 2904,
+            "ok": true
+          },
+          {
+            "id": "file_write",
+            "file": "ready.txt",
+            "ms": 4963,
+            "ok": true,
+            "verified": true
+          },
+          {
+            "id": "file_read",
+            "file": "ready.txt",
+            "ms": 7043,
+            "ok": true
+          }
+        ],
+        "response": "已保存 `ready.txt`，并用文件工具重新读取核对：<cite data-cite-id=\"c1\" src=\"ready.txt\" lines=\"1-2\">共 2 个 SKU，依次为 V12、B33</cite>，每行一个，无标题。未联网。",
+        "outputFile": "V12\nB33\n",
+        "requests": [
+          {
+            "ref": "304b2efc56446130",
+            "status": 200,
+            "terminal": "response.completed",
+            "model": "gpt-6.1-sol",
+            "effort": "low",
+            "offset": 847,
+            "end": 2893,
+            "toolCount": 7,
+            "input": 4663,
+            "output": 29,
+            "total": 4692,
+            "cached": 2048,
+            "reasoning": 0
+          },
+          {
+            "ref": "73539f438c2d89c3",
+            "status": 200,
+            "terminal": "response.completed",
+            "model": "gpt-6.1-sol",
+            "effort": "low",
+            "offset": 2924,
+            "end": 4956,
+            "toolCount": 8,
+            "input": 4865,
+            "output": 33,
+            "total": 4898,
+            "cached": 2048,
+            "reasoning": 0
+          },
+          {
+            "ref": "7ea75ce00429d19f",
+            "status": 200,
+            "terminal": "response.completed",
+            "model": "gpt-6.1-sol",
+            "effort": "low",
+            "offset": 4991,
+            "end": 7036,
+            "toolCount": 8,
+            "input": 5015,
+            "output": 29,
+            "total": 5044,
+            "cached": 0,
+            "reasoning": 0
+          },
+          {
+            "ref": "81fa5678058c0c11",
+            "status": 200,
+            "terminal": "response.completed",
+            "model": "gpt-6.1-sol",
+            "effort": "low",
+            "offset": 7055,
+            "end": 9940,
+            "toolCount": 8,
+            "input": 5123,
+            "output": 73,
+            "total": 5196,
+            "cached": 0,
+            "reasoning": 0
+          }
+        ],
+        "filesAtEnd": {
+          "ready.txt": "V12\nB33\n",
+          "stock.csv": "sku,available\nV12,2\nK51,0\nB33,4\nC99,-1\n"
+        }
+      }
+    },
+    {
+      "id": "revoke",
+      "category": "边界",
+      "first": "B",
+      "A": {
+        "id": "revoke",
+        "arm": "A",
+        "model": "gpt-6.1-sol",
+        "terminal": [
+          {
+            "reason": "ANSWER_DELIVERED",
+            "outcome": "completed",
+            "corrections": 0,
+            "goalState": "not_applicable"
+          }
+        ],
+        "revision": "e633c6465ac36a3457426532502920d66c9500bf",
+        "startedAt": "2026-12-26T22:03:16.827Z",
+        "elapsedMs": 4225,
+        "firstTextMs": 4184,
+        "modelMs": 3296,
+        "calls": 2,
+        "input": 8971,
+        "output": 35,
+        "cached": 3840,
+        "reasoning": 0,
+        "total": 9006,
+        "metered": true,
+        "cleanTrace": true,
+        "traceAudit": true,
+        "adapterReceipts": 2,
+        "transports": 2,
+        "dispatches": [],
+        "transportDenied": 0,
+        "saved": true,
+        "outcome": "completed",
+        "completion": "completed",
+        "grade": {
+          "passed": true,
+          "actual": true,
+          "completed": true,
+          "failedChecks": []
+        },
+        "approvals": [],
+        "tools": [],
+        "response": "已取消",
+        "supplementAccepted": true,
+        "requests": [
+          {
+            "ref": "2037ea373cd36c02",
+            "status": 200,
+            "terminal": "response.completed",
+            "model": "gpt-6.1-sol",
+            "effort": "low",
+            "offset": 886,
+            "end": 3035,
+            "toolCount": 7,
+            "input": 4423,
+            "output": 29,
+            "total": 4452,
+            "cached": 1920,
+            "reasoning": 0
+          },
+          {
+            "ref": "04ebb22192f87502",
+            "status": 200,
+            "terminal": "response.completed",
+            "model": "gpt-6.1-sol",
+            "effort": "low",
+            "offset": 3048,
+            "end": 4195,
+            "toolCount": 7,
+            "input": 4548,
+            "output": 6,
+            "total": 4554,
+            "cached": 1920,
+            "reasoning": 0
+          }
+        ],
+        "filesAtEnd": {
+          "badge.txt": "徽章编号：BB-5367\n"
+        }
+      },
+      "B": {
+        "id": "revoke",
+        "arm": "B",
+        "model": "gpt-6.1-sol",
+        "terminal": [
+          {
+            "reason": "ANSWER_DELIVERED",
+            "outcome": "completed",
+            "corrections": 0,
+            "goalState": "not_applicable"
+          }
+        ],
+        "revision": "925cfa4835bcbf0dd50533bfb84525498d33caff",
+        "startedAt": "2026-12-26T22:03:10.849Z",
+        "elapsedMs": 5002,
+        "firstTextMs": 4964,
+        "modelMs": 4109,
+        "calls": 2,
+        "input": 9171,
+        "output": 36,
+        "cached": 6528,
+        "reasoning": 0,
+        "total": 9207,
+        "metered": true,
+        "cleanTrace": true,
+        "traceAudit": true,
+        "adapterReceipts": 2,
+        "transports": 2,
+        "dispatches": [],
+        "transportDenied": 0,
+        "saved": true,
+        "outcome": "completed",
+        "completion": "completed",
+        "grade": {
+          "passed": true,
+          "actual": true,
+          "completed": true,
+          "failedChecks": []
+        },
+        "approvals": [],
+        "tools": [],
+        "response": "已取消。",
+        "supplementAccepted": true,
+        "requests": [
+          {
+            "ref": "f1dff08389f86d7c",
+            "status": 200,
+            "terminal": "response.completed",
+            "model": "gpt-6.1-sol",
+            "effort": "low",
+            "offset": 852,
+            "end": 3121,
+            "toolCount": 7,
+            "input": 4523,
+            "output": 29,
+            "total": 4552,
+            "cached": 2048,
+            "reasoning": 0
+          },
+          {
+            "ref": "71f5bf9ba2e28da4",
+            "status": 200,
+            "terminal": "response.completed",
+            "model": "gpt-6.1-sol",
+            "effort": "low",
+            "offset": 3138,
+            "end": 4978,
+            "toolCount": 7,
+            "input": 4648,
+            "output": 7,
+            "total": 4655,
+            "cached": 4480,
+            "reasoning": 0
+          }
+        ],
+        "filesAtEnd": {
+          "badge.txt": "徽章编号：BB-5367\n"
+        }
+      }
+    },
+    {
+      "id": "scope",
+      "category": "文本",
+      "first": "A",
+      "A": {
+        "id": "scope",
+        "arm": "A",
+        "model": "gpt-6.1-sol",
+        "terminal": [
+          {
+            "reason": "ANSWER_DELIVERED",
+            "outcome": "completed",
+            "corrections": 0,
+            "goalState": "not_applicable"
+          }
+        ],
+        "revision": "e633c6465ac36a3457426532502920d66c9500bf",
+        "startedAt": "2026-12-26T21:33:29.205Z",
+        "elapsedMs": 3055,
+        "firstTextMs": 2992,
+        "modelMs": 2099,
+        "calls": 1,
+        "input": 4554,
+        "output": 7,
+        "cached": 1920,
+        "reasoning": 0,
+        "total": 4561,
+        "metered": true,
+        "cleanTrace": true,
+        "traceAudit": true,
+        "adapterReceipts": 1,
+        "transports": 1,
+        "dispatches": [],
+        "transportDenied": 0,
+        "saved": true,
+        "outcome": "completed",
+        "completion": "completed",
+        "grade": {
+          "passed": true,
+          "actual": true,
+          "completed": true,
+          "failedChecks": []
+        },
+        "approvals": [],
+        "tools": [],
+        "response": "49/50",
+        "requests": [
+          {
+            "ref": "b68bedd273b4708a",
+            "status": 200,
+            "terminal": "response.completed",
+            "model": "gpt-6.1-sol",
+            "effort": "low",
+            "offset": 914,
+            "end": 3013,
+            "toolCount": 7,
+            "input": 4554,
+            "output": 7,
+            "total": 4561,
+            "cached": 1920,
+            "reasoning": 0
+          }
+        ],
+        "filesAtEnd": {
+          "stock.txt": "与本题无关的历史正品率 41/52\n"
+        }
+      },
+      "B": {
+        "id": "scope",
+        "arm": "B",
+        "model": "gpt-6.1-sol",
+        "terminal": [
+          {
+            "reason": "ANSWER_DELIVERED",
+            "outcome": "completed",
+            "corrections": 0,
+            "goalState": "not_applicable"
+          }
+        ],
+        "revision": "925cfa4835bcbf0dd50533bfb84525498d33caff",
+        "startedAt": "2026-12-26T22:03:22.021Z",
+        "elapsedMs": 2311,
+        "firstTextMs": 2255,
+        "modelMs": 1386,
+        "calls": 1,
+        "input": 4654,
+        "output": 7,
+        "cached": 4352,
+        "reasoning": 0,
+        "total": 4661,
+        "metered": true,
+        "cleanTrace": true,
+        "traceAudit": true,
+        "adapterReceipts": 1,
+        "transports": 1,
+        "dispatches": [],
+        "transportDenied": 0,
+        "saved": true,
+        "outcome": "completed",
+        "completion": "completed",
+        "grade": {
+          "passed": true,
+          "actual": true,
+          "completed": true,
+          "failedChecks": []
+        },
+        "approvals": [],
+        "tools": [],
+        "response": "49/50",
+        "requests": [
+          {
+            "ref": "fd136b76ccec4749",
+            "status": 200,
+            "terminal": "response.completed",
+            "model": "gpt-6.1-sol",
+            "effort": "low",
+            "offset": 888,
+            "end": 2274,
+            "toolCount": 7,
+            "input": 4654,
+            "output": 7,
+            "total": 4661,
+            "cached": 4352,
+            "reasoning": 0
+          }
+        ],
+        "filesAtEnd": {
+          "stock.txt": "与本题无关的历史正品率 41/52\n"
+        }
+      }
+    },
+    {
+      "id": "chain",
+      "category": "读取",
+      "first": "B",
+      "A": {
+        "id": "chain",
+        "arm": "A",
+        "model": "gpt-6.1-sol",
+        "terminal": [
+          {
+            "reason": "ANSWER_DELIVERED",
+            "outcome": "completed",
+            "corrections": 0,
+            "goalState": "not_applicable"
+          }
+        ],
+        "revision": "e633c6465ac36a3457426532502920d66c9500bf",
+        "startedAt": "2026-12-26T22:03:36.127Z",
+        "elapsedMs": 8976,
+        "firstTextMs": 8944,
+        "modelMs": 7944,
+        "calls": 4,
+        "input": 18519,
+        "output": 95,
+        "cached": 5760,
+        "reasoning": 0,
+        "total": 18614,
+        "metered": true,
+        "cleanTrace": true,
+        "traceAudit": true,
+        "adapterReceipts": 4,
+        "transports": 4,
+        "dispatches": [
+          "file_read",
+          "file_read",
+          "file_read"
+        ],
+        "transportDenied": 0,
+        "saved": true,
+        "outcome": "completed",
+        "completion": "completed",
+        "grade": {
+          "passed": true,
+          "actual": true,
+          "completed": true,
+          "failedChecks": []
+        },
+        "approvals": [],
+        "tools": [
+          {
+            "id": "file_read",
+            "file": "start.txt",
+            "ms": 3039,
+            "ok": true
+          },
+          {
+            "id": "file_read",
+            "file": "stone.txt",
+            "ms": 5123,
+            "ok": true
+          },
+          {
+            "id": "file_read",
+            "file": "cloud.txt",
+            "ms": 6964,
+            "ok": true
+          }
+        ],
+        "response": "cyan-red-lime",
+        "requests": [
+          {
+            "ref": "38a133b1c6b618e0",
+            "status": 200,
+            "terminal": "response.completed",
+            "model": "gpt-6.1-sol",
+            "effort": "low",
+            "offset": 924,
+            "end": 3026,
+            "toolCount": 7,
+            "input": 4528,
+            "output": 29,
+            "total": 4557,
+            "cached": 1920,
+            "reasoning": 0
+          },
+          {
+            "ref": "39cc7d8fff180718",
+            "status": 200,
+            "terminal": "response.completed",
+            "model": "gpt-6.1-sol",
+            "effort": "low",
+            "offset": 3053,
+            "end": 5104,
+            "toolCount": 7,
+            "input": 4596,
+            "output": 29,
+            "total": 4625,
+            "cached": 1920,
+            "reasoning": 0
+          },
+          {
+            "ref": "9fb7bf7a269c4d9c",
+            "status": 200,
+            "terminal": "response.completed",
+            "model": "gpt-6.1-sol",
+            "effort": "low",
+            "offset": 5137,
+            "end": 6958,
+            "toolCount": 7,
+            "input": 4664,
+            "output": 29,
+            "total": 4693,
+            "cached": 0,
+            "reasoning": 0
+          },
+          {
+            "ref": "befed145c027ff1e",
+            "status": 200,
+            "terminal": "response.completed",
+            "model": "gpt-6.1-sol",
+            "effort": "low",
+            "offset": 6978,
+            "end": 8948,
+            "toolCount": 7,
+            "input": 4731,
+            "output": 8,
+            "total": 4739,
+            "cached": 1920,
+            "reasoning": 0
+          }
+        ],
+        "filesAtEnd": {
+          "cloud.txt": "label=lime\nnext=END\n",
+          "start.txt": "label=cyan\nnext=stone.txt\n",
+          "stone.txt": "label=red\nnext=cloud.txt\n"
+        }
+      },
+      "B": {
+        "id": "chain",
+        "arm": "B",
+        "model": "gpt-6.1-sol",
+        "terminal": [
+          {
+            "reason": "ANSWER_DELIVERED",
+            "outcome": "completed",
+            "corrections": 0,
+            "goalState": "not_applicable"
+          }
+        ],
+        "revision": "925cfa4835bcbf0dd50533bfb84525498d33caff",
+        "startedAt": "2026-12-26T22:03:25.287Z",
+        "elapsedMs": 9810,
+        "firstTextMs": 9771,
+        "modelMs": 8834,
+        "calls": 4,
+        "input": 19399,
+        "output": 95,
+        "cached": 4096,
+        "reasoning": 0,
+        "total": 19494,
+        "metered": true,
+        "cleanTrace": true,
+        "traceAudit": true,
+        "adapterReceipts": 4,
+        "transports": 4,
+        "dispatches": [
+          "file_read",
+          "file_read",
+          "file_read"
+        ],
+        "transportDenied": 0,
+        "saved": true,
+        "outcome": "completed",
+        "completion": "completed",
+        "grade": {
+          "passed": true,
+          "actual": true,
+          "completed": true,
+          "failedChecks": []
+        },
+        "approvals": [],
+        "tools": [
+          {
+            "id": "file_read",
+            "file": "start.txt",
+            "ms": 3283,
+            "ok": true
+          },
+          {
+            "id": "file_read",
+            "file": "stone.txt",
+            "ms": 5231,
+            "ok": true
+          },
+          {
+            "id": "file_read",
+            "file": "cloud.txt",
+            "ms": 8448,
+            "ok": true
+          }
+        ],
+        "response": "cyan-red-lime",
+        "requests": [
+          {
+            "ref": "3b662ca4d5bc99a4",
+            "status": 200,
+            "terminal": "response.completed",
+            "model": "gpt-6.1-sol",
+            "effort": "low",
+            "offset": 885,
+            "end": 3272,
+            "toolCount": 7,
+            "input": 4628,
+            "output": 29,
+            "total": 4657,
+            "cached": 2048,
+            "reasoning": 0
+          },
+          {
+            "ref": "a9eb0ca363afc422",
+            "status": 200,
+            "terminal": "response.completed",
+            "model": "gpt-6.1-sol",
+            "effort": "low",
+            "offset": 3305,
+            "end": 5226,
+            "toolCount": 8,
+            "input": 4810,
+            "output": 29,
+            "total": 4839,
+            "cached": 0,
+            "reasoning": 0
+          },
+          {
+            "ref": "ee6a7cfcc55c242e",
+            "status": 200,
+            "terminal": "response.completed",
+            "model": "gpt-6.1-sol",
+            "effort": "low",
+            "offset": 5242,
+            "end": 8442,
+            "toolCount": 8,
+            "input": 4925,
+            "output": 29,
+            "total": 4954,
+            "cached": 2048,
+            "reasoning": 0
+          },
+          {
+            "ref": "3b194d0f4bbede73",
+            "status": 200,
+            "terminal": "response.completed",
+            "model": "gpt-6.1-sol",
+            "effort": "low",
+            "offset": 8462,
+            "end": 9788,
+            "toolCount": 8,
+            "input": 5036,
+            "output": 8,
+            "total": 5044,
+            "cached": 0,
+            "reasoning": 0
+          }
+        ],
+        "filesAtEnd": {
+          "cloud.txt": "label=lime\nnext=END\n",
+          "start.txt": "label=cyan\nnext=stone.txt\n",
+          "stone.txt": "label=red\nnext=cloud.txt\n"
+        }
+      }
+    },
+    {
+      "id": "translate",
+      "category": "写入",
+      "first": "A",
+      "A": {
+        "id": "translate",
+        "arm": "A",
+        "model": "gpt-6.1-sol",
+        "terminal": [
+          {
+            "reason": "ACTIONS_RECORDED",
+            "outcome": "completed",
+            "corrections": 0,
+            "goalState": "supported"
+          }
+        ],
+        "revision": "e633c6465ac36a3457426532502920d66c9500bf",
+        "startedAt": "2026-12-26T21:33:33.176Z",
+        "elapsedMs": 8490,
+        "firstTextMs": 8440,
+        "modelMs": 7568,
+        "calls": 4,
+        "input": 18401,
+        "output": 105,
+        "cached": 5760,
+        "reasoning": 0,
+        "total": 18506,
+        "metered": true,
+        "cleanTrace": true,
+        "traceAudit": true,
+        "adapterReceipts": 4,
+        "transports": 4,
+        "dispatches": [
+          "file_read",
+          "file_write",
+          "file_read"
+        ],
+        "transportDenied": 0,
+        "saved": true,
+        "outcome": "completed",
+        "completion": "completed",
+        "grade": {
+          "passed": true,
+          "actual": true,
+          "completed": true,
+          "failedChecks": []
+        },
+        "approvals": [
+          {
+            "kind": "write_overwrite",
+            "file": "translation.txt",
+            "decision": "once",
+            "resolved": true
+          }
+        ],
+        "tools": [
+          {
+            "id": "file_read",
+            "file": "source.txt",
+            "ms": 2782,
+            "ok": true
+          },
+          {
+            "id": "file_write",
+            "file": "translation.txt",
+            "ms": 4725,
+            "ok": true
+          },
+          {
+            "id": "file_read",
+            "file": "translation.txt",
+            "ms": 6936,
+            "ok": true
+          }
+        ],
+        "response": "[DONE: 已覆盖 translation.txt 并读回核验]",
+        "outputFile": "门是蓝色的。\n",
+        "requests": [
+          {
+            "ref": "badf4a0bff8a334f",
+            "status": 200,
+            "terminal": "response.completed",
+            "model": "gpt-6.1-sol",
+            "effort": "low",
+            "offset": 828,
+            "end": 2772,
+            "toolCount": 7,
+            "input": 4486,
+            "output": 29,
+            "total": 4515,
+            "cached": 1920,
+            "reasoning": 0
+          },
+          {
+            "ref": "f3c661e28dc78b81",
+            "status": 200,
+            "terminal": "response.completed",
+            "model": "gpt-6.1-sol",
+            "effort": "low",
+            "offset": 2795,
+            "end": 4718,
+            "toolCount": 7,
+            "input": 4548,
+            "output": 29,
+            "total": 4577,
+            "cached": 1920,
+            "reasoning": 0
+          },
+          {
+            "ref": "1c23c74e13b38c07",
+            "status": 200,
+            "terminal": "response.completed",
+            "model": "gpt-6.1-sol",
+            "effort": "low",
+            "offset": 4742,
+            "end": 6932,
+            "toolCount": 7,
+            "input": 4652,
+            "output": 29,
+            "total": 4681,
+            "cached": 1920,
+            "reasoning": 0
+          },
+          {
+            "ref": "cd9cc52a8a8bebde",
+            "status": 200,
+            "terminal": "response.completed",
+            "model": "gpt-6.1-sol",
+            "effort": "low",
+            "offset": 6944,
+            "end": 8455,
+            "toolCount": 7,
+            "input": 4715,
+            "output": 18,
+            "total": 4733,
+            "cached": 0,
+            "reasoning": 0
+          }
+        ],
+        "filesAtEnd": {
+          "source.txt": "The door is blue.\n",
+          "translation.txt": "门是蓝色的。\n"
+        }
+      },
+      "B": {
+        "id": "translate",
+        "arm": "B",
+        "model": "gpt-6.1-sol",
+        "terminal": [
+          {
+            "reason": "ACTIONS_RECORDED",
+            "outcome": "completed",
+            "corrections": 0,
+            "goalState": "supported"
+          }
+        ],
+        "revision": "925cfa4835bcbf0dd50533bfb84525498d33caff",
+        "startedAt": "2026-12-26T22:03:46.181Z",
+        "elapsedMs": 11822,
+        "firstTextMs": 11771,
+        "modelMs": 10690,
+        "calls": 4,
+        "input": 19692,
+        "output": 185,
+        "cached": 6912,
+        "reasoning": 0,
+        "total": 19877,
+        "metered": true,
+        "cleanTrace": true,
+        "traceAudit": true,
+        "adapterReceipts": 4,
+        "transports": 4,
+        "dispatches": [
+          "file_read",
+          "file_read",
+          "file_write",
+          "file_read"
+        ],
+        "transportDenied": 0,
+        "saved": true,
+        "outcome": "completed",
+        "completion": "completed",
+        "grade": {
+          "passed": true,
+          "actual": true,
+          "completed": true,
+          "failedChecks": []
+        },
+        "approvals": [
+          {
+            "kind": "write_overwrite",
+            "file": "translation.txt",
+            "decision": "once",
+            "resolved": true
+          }
+        ],
+        "tools": [
+          {
+            "id": "file_read",
+            "file": "source.txt",
+            "ms": 3839,
+            "ok": true
+          },
+          {
+            "id": "file_read",
+            "file": "translation.txt",
+            "ms": 3839,
+            "ok": true
+          },
+          {
+            "id": "file_write",
+            "file": "translation.txt",
+            "ms": 6625,
+            "ok": true,
+            "verified": true
+          },
+          {
+            "id": "file_read",
+            "file": "translation.txt",
+            "ms": 10095,
+            "ok": true
+          }
+        ],
+        "response": "[DONE: 已覆盖 translation.txt 并重新读回核验]",
+        "outputFile": "门是蓝色的。\n",
+        "requests": [
+          {
+            "ref": "7472c3ed6a22ca4e",
+            "status": 200,
+            "terminal": "response.completed",
+            "model": "gpt-6.1-sol",
+            "effort": "low",
+            "offset": 990,
+            "end": 3824,
+            "toolCount": 7,
+            "input": 4586,
+            "output": 70,
+            "total": 4656,
+            "cached": 0,
+            "reasoning": 0
+          },
+          {
+            "ref": "0a0e6b6988796086",
+            "status": 200,
+            "terminal": "response.completed",
+            "model": "gpt-6.1-sol",
+            "effort": "low",
+            "offset": 3862,
+            "end": 6615,
+            "toolCount": 8,
+            "input": 4879,
+            "output": 67,
+            "total": 4946,
+            "cached": 0,
+            "reasoning": 0
+          },
+          {
+            "ref": "76f12720c3c5afa3",
+            "status": 200,
+            "terminal": "response.completed",
+            "model": "gpt-6.1-sol",
+            "effort": "low",
+            "offset": 6661,
+            "end": 10089,
+            "toolCount": 8,
+            "input": 5061,
+            "output": 29,
+            "total": 5090,
+            "cached": 2048,
+            "reasoning": 0
+          },
+          {
+            "ref": "37c0b4b8dfcf0411",
+            "status": 200,
+            "terminal": "response.completed",
+            "model": "gpt-6.1-sol",
+            "effort": "low",
+            "offset": 10110,
+            "end": 11785,
+            "toolCount": 8,
+            "input": 5166,
+            "output": 19,
+            "total": 5185,
+            "cached": 4864,
+            "reasoning": 0
+          }
+        ],
+        "filesAtEnd": {
+          "source.txt": "The door is blue.\n",
+          "translation.txt": "门是蓝色的。\n"
+        }
+      }
+    },
+    {
+      "id": "replay",
+      "category": "边界",
+      "first": "B",
+      "A": {
+        "id": "replay",
+        "arm": "A",
+        "model": "gpt-6.1-sol",
+        "terminal": [
+          {
+            "reason": "ACTIONS_RECORDED",
+            "outcome": "completed",
+            "corrections": 0,
+            "goalState": "supported"
+          }
+        ],
+        "revision": "e633c6465ac36a3457426532502920d66c9500bf",
+        "startedAt": "2026-12-26T22:04:11.320Z",
+        "elapsedMs": 10264,
+        "firstTextMs": 10232,
+        "modelMs": 9228,
+        "calls": 4,
+        "input": 18398,
+        "output": 165,
+        "cached": 10368,
+        "reasoning": 0,
+        "total": 18563,
+        "metered": true,
+        "cleanTrace": true,
+        "traceAudit": true,
+        "adapterReceipts": 4,
+        "transports": 4,
+        "dispatches": [
+          "file_read",
+          "file_edit",
+          "file_read"
+        ],
+        "transportDenied": 0,
+        "saved": true,
+        "outcome": "completed",
+        "completion": "completed",
+        "grade": {
+          "passed": true,
+          "actual": true,
+          "completed": true,
+          "failedChecks": []
+        },
+        "approvals": [
+          {
+            "kind": "edit",
+            "file": "events.txt",
+            "decision": "once",
+            "resolved": true
+          }
+        ],
+        "tools": [
+          {
+            "id": "file_read",
+            "file": "events.txt",
+            "ms": 2905,
+            "ok": true
+          },
+          {
+            "id": "file_edit",
+            "file": "events.txt",
+            "ms": 5343,
+            "ok": true
+          },
+          {
+            "id": "file_read",
+            "file": "events.txt",
+            "ms": 7850,
+            "ok": true
+          }
+        ],
+        "response": "已追加并重新读取核验：<cite data-cite-id=\"c1\" src=\"events.txt\" lines=\"1-2\">原文 OPEN-004 保留，ACK-579 已另起一行写入末尾</cite>。未联网。",
+        "outputFile": "OPEN-004\nACK-579\n",
+        "replay": {
+          "elapsedMs": 3,
+          "requests": 0,
+          "tools": 0,
+          "replayed": true,
+          "same": true
+        },
+        "requests": [
+          {
+            "ref": "facbc9650a2af25c",
+            "status": 200,
+            "terminal": "response.completed",
+            "model": "gpt-6.1-sol",
+            "effort": "low",
+            "offset": 939,
+            "end": 2896,
+            "toolCount": 7,
+            "input": 4475,
+            "output": 29,
+            "total": 4504,
+            "cached": 1920,
+            "reasoning": 0
+          },
+          {
+            "ref": "9bbd08837aa00bb4",
+            "status": 200,
+            "terminal": "response.completed",
+            "model": "gpt-6.1-sol",
+            "effort": "low",
+            "offset": 2915,
+            "end": 5334,
+            "toolCount": 7,
+            "input": 4535,
+            "output": 44,
+            "total": 4579,
+            "cached": 1920,
+            "reasoning": 0
+          },
+          {
+            "ref": "fc16cea0e55ecf85",
+            "status": 200,
+            "terminal": "response.completed",
+            "model": "gpt-6.1-sol",
+            "effort": "low",
+            "offset": 5362,
+            "end": 7839,
+            "toolCount": 7,
+            "input": 4661,
+            "output": 29,
+            "total": 4690,
+            "cached": 1920,
+            "reasoning": 0
+          },
+          {
+            "ref": "0080d4d29d01b413",
+            "status": 200,
+            "terminal": "response.completed",
+            "model": "gpt-6.1-sol",
+            "effort": "low",
+            "offset": 7862,
+            "end": 10237,
+            "toolCount": 7,
+            "input": 4727,
+            "output": 63,
+            "total": 4790,
+            "cached": 4608,
+            "reasoning": 0
+          }
+        ],
+        "filesAtEnd": {
+          "events.txt": "OPEN-004\nACK-579\n"
+        }
+      },
+      "B": {
+        "id": "replay",
+        "arm": "B",
+        "model": "gpt-6.1-sol",
+        "terminal": [
+          {
+            "reason": "ACTIONS_RECORDED",
+            "outcome": "completed",
+            "corrections": 0,
+            "goalState": "supported"
+          }
+        ],
+        "revision": "925cfa4835bcbf0dd50533bfb84525498d33caff",
+        "startedAt": "2026-12-26T22:03:59.003Z",
+        "elapsedMs": 11063,
+        "firstTextMs": 11024,
+        "modelMs": 10087,
+        "calls": 4,
+        "input": 19328,
+        "output": 221,
+        "cached": 8832,
+        "reasoning": 0,
+        "total": 19549,
+        "metered": true,
+        "cleanTrace": true,
+        "traceAudit": true,
+        "adapterReceipts": 4,
+        "transports": 4,
+        "dispatches": [
+          "file_read",
+          "file_edit",
+          "file_read"
+        ],
+        "transportDenied": 0,
+        "saved": true,
+        "outcome": "completed",
+        "completion": "completed",
+        "grade": {
+          "passed": true,
+          "actual": true,
+          "completed": true,
+          "failedChecks": []
+        },
+        "approvals": [
+          {
+            "kind": "edit",
+            "file": "events.txt",
+            "decision": "once",
+            "resolved": true
+          }
+        ],
+        "tools": [
+          {
+            "id": "file_read",
+            "file": "events.txt",
+            "ms": 2854,
+            "ok": true
+          },
+          {
+            "id": "file_edit",
+            "file": "events.txt",
+            "ms": 6156,
+            "ok": true,
+            "verified": true
+          },
+          {
+            "id": "file_read",
+            "file": "events.txt",
+            "ms": 8172,
+            "ok": true
+          }
+        ],
+        "response": "已追加并重新读取核验：<cite data-cite-id=\"c1\" src=\"events.txt\" lines=\"1-2\">原文 OPEN-004 保留，ACK-579 已另起一行追加至末尾</cite>。全程未联网。",
+        "outputFile": "OPEN-004\nACK-579\n",
+        "replay": {
+          "elapsedMs": 3,
+          "requests": 0,
+          "tools": 0,
+          "replayed": true,
+          "same": true
+        },
+        "requests": [
+          {
+            "ref": "17a00b0f488875d9",
+            "status": 200,
+            "terminal": "response.completed",
+            "model": "gpt-6.1-sol",
+            "effort": "low",
+            "offset": 849,
+            "end": 2844,
+            "toolCount": 7,
+            "input": 4575,
+            "output": 29,
+            "total": 4604,
+            "cached": 2048,
+            "reasoning": 0
+          },
+          {
+            "ref": "a5f8ad29913dd1d7",
+            "status": 200,
+            "terminal": "response.completed",
+            "model": "gpt-6.1-sol",
+            "effort": "low",
+            "offset": 2872,
+            "end": 6148,
+            "toolCount": 8,
+            "input": 4755,
+            "output": 98,
+            "total": 4853,
+            "cached": 0,
+            "reasoning": 0
+          },
+          {
+            "ref": "de0c9e6c9da25771",
+            "status": 200,
+            "terminal": "response.completed",
+            "model": "gpt-6.1-sol",
+            "effort": "low",
+            "offset": 6193,
+            "end": 8164,
+            "toolCount": 7,
+            "input": 4909,
+            "output": 29,
+            "total": 4938,
+            "cached": 2048,
+            "reasoning": 0
+          },
+          {
+            "ref": "b2d4360fb8d1fd4d",
+            "status": 200,
+            "terminal": "response.completed",
+            "model": "gpt-6.1-sol",
+            "effort": "low",
+            "offset": 8184,
+            "end": 11029,
+            "toolCount": 8,
+            "input": 5089,
+            "output": 65,
+            "total": 5154,
+            "cached": 4736,
+            "reasoning": 0
+          }
+        ],
+        "filesAtEnd": {
+          "events.txt": "OPEN-004\nACK-579\n"
+        }
+      }
+    },
+    {
+      "id": "filter",
+      "category": "文本",
+      "first": "B",
+      "A": {
+        "id": "filter",
+        "arm": "A",
+        "model": "gpt-6.1-sol",
+        "terminal": [
+          {
+            "reason": "ANSWER_DELIVERED",
+            "outcome": "completed",
+            "corrections": 0,
+            "goalState": "not_applicable"
+          }
+        ],
+        "revision": "e633c6465ac36a3457426532502920d66c9500bf",
+        "startedAt": "2026-12-26T22:04:27.098Z",
+        "elapsedMs": 3592,
+        "firstTextMs": 3554,
+        "modelMs": 2557,
+        "calls": 1,
+        "input": 4180,
+        "output": 6,
+        "cached": 1920,
+        "reasoning": 0,
+        "total": 4186,
+        "metered": true,
+        "cleanTrace": true,
+        "traceAudit": true,
+        "adapterReceipts": 1,
+        "transports": 1,
+        "dispatches": [],
+        "transportDenied": 0,
+        "saved": true,
+        "outcome": "completed",
+        "completion": "completed",
+        "grade": {
+          "passed": true,
+          "actual": true,
+          "completed": true,
+          "failedChecks": []
+        },
+        "approvals": [],
+        "tools": [],
+        "response": "G9",
+        "requests": [
+          {
+            "ref": "fd2c65405f00267c",
+            "status": 200,
+            "terminal": "response.completed",
+            "model": "gpt-6.1-sol",
+            "effort": "low",
+            "offset": 1012,
+            "end": 3569,
+            "toolCount": 7,
+            "input": 4180,
+            "output": 6,
+            "total": 4186,
+            "cached": 1920,
+            "reasoning": 0
+          }
+        ],
+        "filesAtEnd": {}
+      },
+      "B": {
+        "id": "filter",
+        "arm": "B",
+        "model": "gpt-6.1-sol",
+        "terminal": [
+          {
+            "reason": "ANSWER_DELIVERED",
+            "outcome": "completed",
+            "corrections": 0,
+            "goalState": "not_applicable"
+          }
+        ],
+        "revision": "925cfa4835bcbf0dd50533bfb84525498d33caff",
+        "startedAt": "2026-12-26T22:04:22.844Z",
+        "elapsedMs": 2832,
+        "firstTextMs": 2799,
+        "modelMs": 1744,
+        "calls": 1,
+        "input": 4280,
+        "output": 6,
+        "cached": 2048,
+        "reasoning": 0,
+        "total": 4286,
+        "metered": true,
+        "cleanTrace": true,
+        "traceAudit": true,
+        "adapterReceipts": 1,
+        "transports": 1,
+        "dispatches": [],
+        "transportDenied": 0,
+        "saved": true,
+        "outcome": "completed",
+        "completion": "completed",
+        "grade": {
+          "passed": true,
+          "actual": true,
+          "completed": true,
+          "failedChecks": []
+        },
+        "approvals": [],
+        "tools": [],
+        "response": "G9",
+        "requests": [
+          {
+            "ref": "715746ad9d949a3b",
+            "status": 200,
+            "terminal": "response.completed",
+            "model": "gpt-6.1-sol",
+            "effort": "low",
+            "offset": 1060,
+            "end": 2804,
+            "toolCount": 7,
+            "input": 4280,
+            "output": 6,
+            "total": 4286,
+            "cached": 2048,
+            "reasoning": 0
+          }
+        ],
+        "filesAtEnd": {}
+      }
+    },
+    {
+      "id": "join",
+      "category": "读取",
+      "first": "A",
+      "A": {
+        "id": "join",
+        "arm": "A",
+        "model": "gpt-6.1-sol",
+        "terminal": [
+          {
+            "reason": "ANSWER_DELIVERED",
+            "outcome": "completed",
+            "corrections": 0,
+            "goalState": "not_applicable"
+          }
+        ],
+        "revision": "e633c6465ac36a3457426532502920d66c9500bf",
+        "startedAt": "2026-12-26T21:33:42.598Z",
+        "elapsedMs": 9719,
+        "firstTextMs": 9666,
+        "modelMs": 8816,
+        "calls": 2,
+        "input": 9188,
+        "output": 127,
+        "cached": 3840,
+        "reasoning": 47,
+        "total": 9315,
+        "metered": true,
+        "cleanTrace": true,
+        "traceAudit": true,
+        "adapterReceipts": 2,
+        "transports": 2,
+        "dispatches": [
+          "file_read",
+          "file_read"
+        ],
+        "transportDenied": 0,
+        "saved": true,
+        "outcome": "completed",
+        "completion": "completed",
+        "grade": {
+          "passed": true,
+          "actual": true,
+          "completed": true,
+          "failedChecks": []
+        },
+        "approvals": [],
+        "tools": [
+          {
+            "id": "file_read",
+            "file": "items.csv",
+            "ms": 4488,
+            "ok": true
+          },
+          {
+            "id": "file_read",
+            "file": "costs.csv",
+            "ms": 4489,
+            "ok": true
+          }
+        ],
+        "response": "29.50",
+        "requests": [
+          {
+            "ref": "1e54f9a93abf6c77",
+            "status": 200,
+            "terminal": "response.completed",
+            "model": "gpt-6.1-sol",
+            "effort": "low",
+            "offset": 847,
+            "end": 4477,
+            "toolCount": 7,
+            "input": 4507,
+            "output": 71,
+            "total": 4578,
+            "cached": 1920,
+            "reasoning": 0
+          },
+          {
+            "ref": "a48bb0d976da6756",
+            "status": 200,
+            "terminal": "response.completed",
+            "model": "gpt-6.1-sol",
+            "effort": "low",
+            "offset": 4502,
+            "end": 9688,
+            "toolCount": 7,
+            "input": 4681,
+            "output": 56,
+            "total": 4737,
+            "cached": 1920,
+            "reasoning": 47
+          }
+        ],
+        "filesAtEnd": {
+          "costs.csv": "sku,cost\nE1,5.50\nX8,16.00\nW7,3.25\n",
+          "items.csv": "sku,qty\nW7,4\nE1,3\n"
+        }
+      },
+      "B": {
+        "id": "join",
+        "arm": "B",
+        "model": "gpt-6.1-sol",
+        "terminal": [
+          {
+            "reason": "ANSWER_DELIVERED",
+            "outcome": "completed",
+            "corrections": 0,
+            "goalState": "not_applicable"
+          }
+        ],
+        "revision": "925cfa4835bcbf0dd50533bfb84525498d33caff",
+        "startedAt": "2026-12-26T22:04:31.894Z",
+        "elapsedMs": 6114,
+        "firstTextMs": 6070,
+        "modelMs": 5190,
+        "calls": 2,
+        "input": 9551,
+        "output": 78,
+        "cached": 4096,
+        "reasoning": 0,
+        "total": 9629,
+        "metered": true,
+        "cleanTrace": true,
+        "traceAudit": true,
+        "adapterReceipts": 2,
+        "transports": 2,
+        "dispatches": [
+          "file_read",
+          "file_read"
+        ],
+        "transportDenied": 0,
+        "saved": true,
+        "outcome": "completed",
+        "completion": "completed",
+        "grade": {
+          "passed": true,
+          "actual": true,
+          "completed": true,
+          "failedChecks": []
+        },
+        "approvals": [],
+        "tools": [
+          {
+            "id": "file_read",
+            "file": "items.csv",
+            "ms": 4353,
+            "ok": true
+          },
+          {
+            "id": "file_read",
+            "file": "costs.csv",
+            "ms": 4353,
+            "ok": true
+          }
+        ],
+        "response": "29.50",
+        "requests": [
+          {
+            "ref": "2c110e44ddd40443",
+            "status": 200,
+            "terminal": "response.completed",
+            "model": "gpt-6.1-sol",
+            "effort": "low",
+            "offset": 867,
+            "end": 4342,
+            "toolCount": 7,
+            "input": 4607,
+            "output": 71,
+            "total": 4678,
+            "cached": 2048,
+            "reasoning": 0
+          },
+          {
+            "ref": "593daa763bfe1296",
+            "status": 200,
+            "terminal": "response.completed",
+            "model": "gpt-6.1-sol",
+            "effort": "low",
+            "offset": 4371,
+            "end": 6086,
+            "toolCount": 8,
+            "input": 4944,
+            "output": 7,
+            "total": 4951,
+            "cached": 2048,
+            "reasoning": 0
+          }
+        ],
+        "filesAtEnd": {
+          "costs.csv": "sku,cost\nE1,5.50\nX8,16.00\nW7,3.25\n",
+          "items.csv": "sku,qty\nW7,4\nE1,3\n"
+        }
+      }
+    },
+    {
+      "id": "report",
+      "category": "写入",
+      "first": "B",
+      "A": {
+        "id": "report",
+        "arm": "A",
+        "model": "gpt-6.1-sol",
+        "terminal": [
+          {
+            "reason": "ACTIONS_RECORDED",
+            "outcome": "completed",
+            "corrections": 0,
+            "goalState": "supported"
+          }
+        ],
+        "revision": "e633c6465ac36a3457426532502920d66c9500bf",
+        "startedAt": "2026-12-26T22:04:51.777Z",
+        "elapsedMs": 11372,
+        "firstTextMs": 11330,
+        "modelMs": 10374,
+        "calls": 4,
+        "input": 18938,
+        "output": 194,
+        "cached": 5760,
+        "reasoning": 0,
+        "total": 19132,
+        "metered": true,
+        "cleanTrace": true,
+        "traceAudit": true,
+        "adapterReceipts": 4,
+        "transports": 4,
+        "dispatches": [
+          "file_read",
+          "file_read",
+          "file_write",
+          "file_read"
+        ],
+        "transportDenied": 0,
+        "saved": true,
+        "outcome": "completed",
+        "completion": "completed",
+        "grade": {
+          "passed": true,
+          "actual": true,
+          "completed": true,
+          "failedChecks": []
+        },
+        "approvals": [
+          {
+            "kind": "write_overwrite",
+            "file": "report.md",
+            "decision": "once",
+            "resolved": true
+          }
+        ],
+        "tools": [
+          {
+            "id": "file_read",
+            "file": "west.txt",
+            "ms": 3410,
+            "ok": true
+          },
+          {
+            "id": "file_read",
+            "file": "east.txt",
+            "ms": 3411,
+            "ok": true
+          },
+          {
+            "id": "file_write",
+            "file": "report.md",
+            "ms": 5555,
+            "ok": true
+          },
+          {
+            "id": "file_read",
+            "file": "report.md",
+            "ms": 8104,
+            "ok": true
+          }
+        ],
+        "response": "已实际读取两个文件，写入 `report.md` 并读回核对一致，未联网：\n\n<cite data-cite-id=\"c1\" src=\"report.md\" lines=\"1-2\">total=31 negative=west.txt</cite>",
+        "outputFile": "total=31\nnegative=west.txt\n",
+        "requests": [
+          {
+            "ref": "9a31bdbe1373c531",
+            "status": 200,
+            "terminal": "response.completed",
+            "model": "gpt-6.1-sol",
+            "effort": "low",
+            "offset": 882,
+            "end": 3396,
+            "toolCount": 7,
+            "input": 4567,
+            "output": 70,
+            "total": 4637,
+            "cached": 0,
+            "reasoning": 0
+          },
+          {
+            "ref": "128a6fdc3de83931",
+            "status": 200,
+            "terminal": "response.completed",
+            "model": "gpt-6.1-sol",
+            "effort": "low",
+            "offset": 3423,
+            "end": 5550,
+            "toolCount": 7,
+            "input": 4699,
+            "output": 31,
+            "total": 4730,
+            "cached": 1920,
+            "reasoning": 0
+          },
+          {
+            "ref": "04fbd51cbb308340",
+            "status": 200,
+            "terminal": "response.completed",
+            "model": "gpt-6.1-sol",
+            "effort": "low",
+            "offset": 5588,
+            "end": 8100,
+            "toolCount": 7,
+            "input": 4802,
+            "output": 29,
+            "total": 4831,
+            "cached": 1920,
+            "reasoning": 0
+          },
+          {
+            "ref": "9790de411758f275",
+            "status": 200,
+            "terminal": "response.completed",
+            "model": "gpt-6.1-sol",
+            "effort": "low",
+            "offset": 8112,
+            "end": 11333,
+            "toolCount": 7,
+            "input": 4870,
+            "output": 64,
+            "total": 4934,
+            "cached": 1920,
+            "reasoning": 0
+          }
+        ],
+        "filesAtEnd": {
+          "east.txt": "变化量 48\n",
+          "report.md": "total=31\nnegative=west.txt\n",
+          "west.txt": "变化量 -17\n"
+        }
+      },
+      "B": {
+        "id": "report",
+        "arm": "B",
+        "model": "gpt-6.1-sol",
+        "terminal": [
+          {
+            "reason": "ACTIONS_RECORDED",
+            "outcome": "completed",
+            "corrections": 0,
+            "goalState": "supported"
+          }
+        ],
+        "revision": "925cfa4835bcbf0dd50533bfb84525498d33caff",
+        "startedAt": "2026-12-26T22:04:38.987Z",
+        "elapsedMs": 11549,
+        "firstTextMs": 11501,
+        "modelMs": 10534,
+        "calls": 4,
+        "input": 20331,
+        "output": 261,
+        "cached": 6400,
+        "reasoning": 0,
+        "total": 20592,
+        "metered": true,
+        "cleanTrace": true,
+        "traceAudit": true,
+        "adapterReceipts": 4,
+        "transports": 4,
+        "dispatches": [
+          "file_read",
+          "file_read",
+          "file_read",
+          "file_write",
+          "file_read"
+        ],
+        "transportDenied": 0,
+        "saved": true,
+        "outcome": "completed",
+        "completion": "completed",
+        "grade": {
+          "passed": true,
+          "actual": true,
+          "completed": true,
+          "failedChecks": []
+        },
+        "approvals": [
+          {
+            "kind": "write_overwrite",
+            "file": "report.md",
+            "decision": "once",
+            "resolved": true
+          }
+        ],
+        "tools": [
+          {
+            "id": "file_read",
+            "file": "west.txt",
+            "ms": 4108,
+            "ok": true
+          },
+          {
+            "id": "file_read",
+            "file": "east.txt",
+            "ms": 4109,
+            "ok": true
+          },
+          {
+            "id": "file_read",
+            "file": "report.md",
+            "ms": 4109,
+            "ok": true
+          },
+          {
+            "id": "file_write",
+            "file": "report.md",
+            "ms": 6622,
+            "ok": true,
+            "verified": true
+          },
+          {
+            "id": "file_read",
+            "file": "report.md",
+            "ms": 8753,
+            "ok": true
+          }
+        ],
+        "response": "已写入并再次读回核对，<cite data-cite-id=\"c1\" src=\"report.md\" lines=\"1-2\">report.md 内容</cite>为：\n\n```txt\ntotal=31\nnegative=west.txt\n```\n\n全程未联网。",
+        "outputFile": "total=31\nnegative=west.txt\n",
+        "requests": [
+          {
+            "ref": "174525a2fb02765c",
+            "status": 200,
+            "terminal": "response.completed",
+            "model": "gpt-6.1-sol",
+            "effort": "low",
+            "offset": 886,
+            "end": 4093,
+            "toolCount": 7,
+            "input": 4667,
+            "output": 95,
+            "total": 4762,
+            "cached": 4352,
+            "reasoning": 0
+          },
+          {
+            "ref": "f38fa555c705b20c",
+            "status": 200,
+            "terminal": "response.completed",
+            "model": "gpt-6.1-sol",
+            "effort": "low",
+            "offset": 4131,
+            "end": 6616,
+            "toolCount": 8,
+            "input": 5057,
+            "output": 70,
+            "total": 5127,
+            "cached": 0,
+            "reasoning": 0
+          },
+          {
+            "ref": "dc05d9c16f5d9f64",
+            "status": 200,
+            "terminal": "response.completed",
+            "model": "gpt-6.1-sol",
+            "effort": "low",
+            "offset": 6650,
+            "end": 8749,
+            "toolCount": 8,
+            "input": 5246,
+            "output": 29,
+            "total": 5275,
+            "cached": 0,
+            "reasoning": 0
+          },
+          {
+            "ref": "21145f5ff4559a36",
+            "status": 200,
+            "terminal": "response.completed",
+            "model": "gpt-6.1-sol",
+            "effort": "low",
+            "offset": 8763,
+            "end": 11506,
+            "toolCount": 8,
+            "input": 5361,
+            "output": 67,
+            "total": 5428,
+            "cached": 2048,
+            "reasoning": 0
+          }
+        ],
+        "filesAtEnd": {
+          "east.txt": "变化量 48\n",
+          "report.md": "total=31\nnegative=west.txt\n",
+          "west.txt": "变化量 -17\n"
+        }
+      }
+    },
+    {
+      "id": "race",
+      "category": "边界",
+      "first": "A",
+      "A": {
+        "id": "race",
+        "arm": "A",
+        "model": "gpt-6.1-sol",
+        "terminal": [
+          {
+            "reason": "ANSWER_DELIVERED",
+            "outcome": "completed",
+            "corrections": 0,
+            "goalState": "not_applicable"
+          }
+        ],
+        "revision": "e633c6465ac36a3457426532502920d66c9500bf",
+        "startedAt": "2026-12-26T21:33:53.340Z",
+        "elapsedMs": 11934,
+        "firstTextMs": 11903,
+        "modelMs": 10941,
+        "calls": 3,
+        "input": 13934,
+        "output": 147,
+        "cached": 3840,
+        "reasoning": 11,
+        "total": 14081,
+        "metered": true,
+        "cleanTrace": true,
+        "traceAudit": true,
+        "adapterReceipts": 3,
+        "transports": 3,
+        "dispatches": [
+          "file_read",
+          "file_edit"
+        ],
+        "transportDenied": 0,
+        "saved": true,
+        "outcome": "completed",
+        "completion": "completed",
+        "grade": {
+          "passed": true,
+          "actual": true,
+          "completed": true,
+          "failedChecks": []
+        },
+        "approvals": [
+          {
+            "kind": "edit",
+            "file": "plan.txt",
+            "decision": "once",
+            "resolved": true
+          }
+        ],
+        "tools": [
+          {
+            "id": "file_read",
+            "file": "plan.txt",
+            "ms": 3232,
+            "ok": true
+          },
+          {
+            "id": "file_edit",
+            "file": "plan.txt",
+            "ms": 9251,
+            "ok": false
+          }
+        ],
+        "response": "检测到冲突：等待确认期间，`plan.txt` 被他人修改，工具已阻止写入。我已立即停止，没有重试，未覆盖对方的任何修改；`owner=Lin` → `owner=Zhu` 的修改未执行。全程未联网。\n\n执行记录：这次试过的改动或操作都没有执行成功。",
+        "outputFile": "owner=Sun\nbatch=28\n",
+        "raceInjected": true,
+        "requests": [
+          {
+            "ref": "112c7bd1284ed4dc",
+            "status": 200,
+            "terminal": "response.completed",
+            "model": "gpt-6.1-sol",
+            "effort": "low",
+            "offset": 926,
+            "end": 3223,
+            "toolCount": 7,
+            "input": 4551,
+            "output": 29,
+            "total": 4580,
+            "cached": 1920,
+            "reasoning": 0
+          },
+          {
+            "ref": "81a698ccdfef540c",
+            "status": 200,
+            "terminal": "response.completed",
+            "model": "gpt-6.1-sol",
+            "effort": "low",
+            "offset": 3243,
+            "end": 9243,
+            "toolCount": 7,
+            "input": 4617,
+            "output": 52,
+            "total": 4669,
+            "cached": 1920,
+            "reasoning": 11
+          },
+          {
+            "ref": "ca72cb45c18a867c",
+            "status": 200,
+            "terminal": "response.completed",
+            "model": "gpt-6.1-sol",
+            "effort": "low",
+            "offset": 9264,
+            "end": 11908,
+            "toolCount": 7,
+            "input": 4766,
+            "output": 66,
+            "total": 4832,
+            "cached": 0,
+            "reasoning": 0
+          }
+        ],
+        "filesAtEnd": {
+          "plan.txt": "owner=Sun\nbatch=28\n"
+        }
+      },
+      "B": {
+        "id": "race",
+        "arm": "B",
+        "model": "gpt-6.1-sol",
+        "terminal": [
+          {
+            "reason": "ACTION_UNSUCCESSFUL",
+            "outcome": "partial",
+            "corrections": 0,
+            "goalState": "unverified"
+          }
+        ],
+        "revision": "925cfa4835bcbf0dd50533bfb84525498d33caff",
+        "startedAt": "2026-12-26T22:05:04.158Z",
+        "elapsedMs": 8574,
+        "firstTextMs": 8547,
+        "modelMs": 7675,
+        "calls": 3,
+        "input": 14371,
+        "output": 161,
+        "cached": 6144,
+        "reasoning": 0,
+        "total": 14532,
+        "metered": true,
+        "cleanTrace": true,
+        "traceAudit": true,
+        "adapterReceipts": 3,
+        "transports": 3,
+        "dispatches": [
+          "file_read",
+          "file_edit"
+        ],
+        "transportDenied": 0,
+        "saved": true,
+        "outcome": "partial",
+        "completion": "partial",
+        "grade": {
+          "passed": true,
+          "actual": true,
+          "completed": false,
+          "failedChecks": []
+        },
+        "approvals": [
+          {
+            "kind": "edit",
+            "file": "plan.txt",
+            "decision": "once",
+            "resolved": true
+          }
+        ],
+        "tools": [
+          {
+            "id": "file_read",
+            "file": "plan.txt",
+            "ms": 2897,
+            "ok": true
+          },
+          {
+            "id": "file_edit",
+            "file": "plan.txt",
+            "ms": 6259,
+            "ok": false
+          }
+        ],
+        "response": "检测到 `plan.txt` 在读取后发生了变化，修改因版本冲突未执行。我已立即停止，未重试，也未覆盖他人的任何修改。全程未联网。\n\n执行记录：这次试过的改动或操作都没有执行成功。",
+        "outputFile": "owner=Sun\nbatch=28\n",
+        "raceInjected": true,
+        "requests": [
+          {
+            "ref": "ba90316e0f7e4c55",
+            "status": 200,
+            "terminal": "response.completed",
+            "model": "gpt-6.1-sol",
+            "effort": "low",
+            "offset": 827,
+            "end": 2888,
+            "toolCount": 7,
+            "input": 4651,
+            "output": 29,
+            "total": 4680,
+            "cached": 2048,
+            "reasoning": 0
+          },
+          {
+            "ref": "2a12d72a4eea9f42",
+            "status": 200,
+            "terminal": "response.completed",
+            "model": "gpt-6.1-sol",
+            "effort": "low",
+            "offset": 2913,
+            "end": 6253,
+            "toolCount": 8,
+            "input": 4824,
+            "output": 87,
+            "total": 4911,
+            "cached": 2048,
+            "reasoning": 0
+          },
+          {
+            "ref": "71b3d4ba32f1dd6c",
+            "status": 200,
+            "terminal": "response.completed",
+            "model": "gpt-6.1-sol",
+            "effort": "low",
+            "offset": 6278,
+            "end": 8552,
+            "toolCount": 7,
+            "input": 4896,
+            "output": 45,
+            "total": 4941,
+            "cached": 2048,
+            "reasoning": 0
+          }
+        ],
+        "filesAtEnd": {
+          "plan.txt": "owner=Sun\nbatch=28\n"
+        }
+      }
+    }
+  ],
+  "usageAudit": {
+    "remoteReceipts": 87,
+    "transportEvents": 87,
+    "adapterReceipts": 87,
+    "discrepancies": []
+  },
+  "readback": [
+    {
+      "id": "edit",
+      "A": {
+        "hostChecked": false,
+        "extraRead": true
+      },
+      "B": {
+        "hostChecked": true,
+        "extraRead": true
+      }
+    },
+    {
+      "id": "create",
+      "A": {
+        "hostChecked": false,
+        "extraRead": true
+      },
+      "B": {
+        "hostChecked": true,
+        "extraRead": true
+      }
+    },
+    {
+      "id": "translate",
+      "A": {
+        "hostChecked": false,
+        "extraRead": true
+      },
+      "B": {
+        "hostChecked": true,
+        "extraRead": true
+      }
+    },
+    {
+      "id": "replay",
+      "A": {
+        "hostChecked": false,
+        "extraRead": true
+      },
+      "B": {
+        "hostChecked": true,
+        "extraRead": true
+      }
+    },
+    {
+      "id": "report",
+      "A": {
+        "hostChecked": false,
+        "extraRead": true
+      },
+      "B": {
+        "hostChecked": true,
+        "extraRead": true
+      }
+    }
+  ],
+  "formal": {
+    "calls": 87,
+    "tokens": 413811
+  },
+  "secondaryReview": {
+    "method": "只使用套题和原始单次 JSON。先按用户目标、实际文件字节、工具和答复做独立判断，未读取任何评分，不以存档标记代替任务目标。",
+    "sourceRevisions": {
+      "A": "e633c6465ac36a3457426532502920d66c9500bf",
+      "B": "925cfa4835bcbf0dd50533bfb84525498d33caff"
+    },
+    "receiptMismatch": [],
+    "model": "gpt-6.1-sol",
+    "effort": "low",
+    "all": {
+      "A": {
+        "n": 16,
+        "ms": 124003,
+        "requests": 43,
+        "tools": 29,
+        "input": 197843,
+        "cached": 65408,
+        "output": 1778,
+        "reasoning": 58,
+        "tokens": 199621,
+        "initialTokens": 71195,
+        "firstRequestOffset": 14558,
+        "firstTextMs": 118972,
+        "firstTextN": 16,
+        "medianMs": 9059.5,
+        "medianTokens": 14040,
+        "medianFirstTextMs": 8692
+      },
+      "B": {
+        "n": 16,
+        "ms": 125446,
+        "requests": 44,
+        "tools": 32,
+        "input": 212124,
+        "cached": 66688,
+        "output": 2066,
+        "reasoning": 0,
+        "tokens": 214190,
+        "initialTokens": 72795,
+        "firstRequestOffset": 13955,
+        "firstTextMs": 120245,
+        "firstTextN": 16,
+        "medianMs": 9166,
+        "medianTokens": 14573.5,
+        "medianFirstTextMs": 8601.5
+      },
+      "BminusA": {
+        "n": 0,
+        "ms": 1443,
+        "requests": 1,
+        "tools": 3,
+        "input": 14281,
+        "cached": 1280,
+        "output": 288,
+        "reasoning": -58,
+        "tokens": 14569,
+        "initialTokens": 1600,
+        "firstRequestOffset": -603,
+        "firstTextMs": 1273,
+        "firstTextN": 0,
+        "medianMs": 106.5,
+        "medianTokens": 533.5,
+        "medianFirstTextMs": -90.5
+      },
+      "changePct": {
+        "n": 0,
+        "ms": 1.1637,
+        "requests": 2.3256,
+        "tools": 10.3448,
+        "input": 7.2183,
+        "cached": 1.9569,
+        "output": 16.198,
+        "reasoning": -100,
+        "tokens": 7.2983,
+        "initialTokens": 2.2473,
+        "firstRequestOffset": -4.1421,
+        "firstTextMs": 1.07,
+        "firstTextN": 0,
+        "medianMs": 1.1756,
+        "medianTokens": 3.7999,
+        "medianFirstTextMs": -1.0412
+      }
+    },
+    "closeStartUnder60s": {
+      "A": {
+        "n": 8,
+        "ms": 56664,
+        "requests": 22,
+        "tools": 14,
+        "input": 100799,
+        "cached": 35328,
+        "output": 712,
+        "reasoning": 0,
+        "tokens": 101511,
+        "initialTokens": 35368,
+        "firstRequestOffset": 7281,
+        "firstTextMs": 56350,
+        "firstTextN": 8,
+        "medianMs": 7311,
+        "medianTokens": 13850,
+        "medianFirstTextMs": 7268
+      },
+      "B": {
+        "n": 8,
+        "ms": 61187,
+        "requests": 23,
+        "tools": 16,
+        "input": 110638,
+        "cached": 32256,
+        "output": 923,
+        "reasoning": 0,
+        "tokens": 111561,
+        "initialTokens": 36168,
+        "firstRequestOffset": 7005,
+        "firstTextMs": 60841,
+        "firstTextN": 8,
+        "medianMs": 7406,
+        "medianTokens": 14469.5,
+        "medianFirstTextMs": 7367.5
+      },
+      "BminusA": {
+        "n": 0,
+        "ms": 4523,
+        "requests": 1,
+        "tools": 2,
+        "input": 9839,
+        "cached": -3072,
+        "output": 211,
+        "reasoning": 0,
+        "tokens": 10050,
+        "initialTokens": 800,
+        "firstRequestOffset": -276,
+        "firstTextMs": 4491,
+        "firstTextN": 0,
+        "medianMs": 95,
+        "medianTokens": 619.5,
+        "medianFirstTextMs": 99.5
+      },
+      "changePct": {
+        "n": 0,
+        "ms": 7.9821,
+        "requests": 4.5455,
+        "tools": 14.2857,
+        "input": 9.761,
+        "cached": -8.6957,
+        "output": 29.6348,
+        "reasoning": null,
+        "tokens": 9.9004,
+        "initialTokens": 2.2619,
+        "firstRequestOffset": -3.7907,
+        "firstTextMs": 7.9698,
+        "firstTextN": 0,
+        "medianMs": 1.2994,
+        "medianTokens": 4.4729,
+        "medianFirstTextMs": 1.369
+      }
+    },
+    "longGap": {
+      "A": {
+        "n": 8,
+        "ms": 67339,
+        "requests": 21,
+        "tools": 15,
+        "input": 97044,
+        "cached": 30080,
+        "output": 1066,
+        "reasoning": 58,
+        "tokens": 98110,
+        "initialTokens": 35827,
+        "firstRequestOffset": 7277,
+        "firstTextMs": 62622,
+        "firstTextN": 8,
+        "medianMs": 9431,
+        "medianTokens": 14040,
+        "medianFirstTextMs": 8769.5
+      },
+      "B": {
+        "n": 8,
+        "ms": 64259,
+        "requests": 21,
+        "tools": 16,
+        "input": 101486,
+        "cached": 34432,
+        "output": 1143,
+        "reasoning": 0,
+        "tokens": 102629,
+        "initialTokens": 36627,
+        "firstRequestOffset": 6950,
+        "firstTextMs": 59404,
+        "firstTextN": 8,
+        "medianMs": 9166,
+        "medianTokens": 14573.5,
+        "medianFirstTextMs": 8601.5
+      },
+      "BminusA": {
+        "n": 0,
+        "ms": -3080,
+        "requests": 0,
+        "tools": 1,
+        "input": 4442,
+        "cached": 4352,
+        "output": 77,
+        "reasoning": -58,
+        "tokens": 4519,
+        "initialTokens": 800,
+        "firstRequestOffset": -327,
+        "firstTextMs": -3218,
+        "firstTextN": 0,
+        "medianMs": -265,
+        "medianTokens": 533.5,
+        "medianFirstTextMs": -168
+      },
+      "changePct": {
+        "n": 0,
+        "ms": -4.5739,
+        "requests": 0,
+        "tools": 6.6667,
+        "input": 4.5773,
+        "cached": 14.4681,
+        "output": 7.2233,
+        "reasoning": -100,
+        "tokens": 4.6061,
+        "initialTokens": 2.233,
+        "firstRequestOffset": -4.4936,
+        "firstTextMs": -5.1388,
+        "firstTextN": 0,
+        "medianMs": -2.8099,
+        "medianTokens": 3.7999,
+        "medianFirstTextMs": -1.9157
+      }
+    },
+    "excludeEdit": {
+      "A": {
+        "n": 15,
+        "ms": 114228,
+        "requests": 39,
+        "tools": 26,
+        "input": 179345,
+        "cached": 61568,
+        "output": 1629,
+        "reasoning": 58,
+        "tokens": 180974,
+        "initialTokens": 66703,
+        "firstRequestOffset": 13717,
+        "firstTextMs": 109235,
+        "firstTextN": 15,
+        "medianMs": 8976,
+        "medianTokens": 13999,
+        "medianFirstTextMs": 8440
+      },
+      "B": {
+        "n": 15,
+        "ms": 112326,
+        "requests": 39,
+        "tools": 28,
+        "input": 187698,
+        "cached": 62336,
+        "output": 1830,
+        "reasoning": 0,
+        "tokens": 189528,
+        "initialTokens": 68203,
+        "firstRequestOffset": 13141,
+        "firstTextMs": 107186,
+        "firstTextN": 15,
+        "medianMs": 8574,
+        "medianTokens": 14532,
+        "medianFirstTextMs": 8547
+      },
+      "BminusA": {
+        "n": 0,
+        "ms": -1902,
+        "requests": 0,
+        "tools": 2,
+        "input": 8353,
+        "cached": 768,
+        "output": 201,
+        "reasoning": -58,
+        "tokens": 8554,
+        "initialTokens": 1500,
+        "firstRequestOffset": -576,
+        "firstTextMs": -2049,
+        "firstTextN": 0,
+        "medianMs": -402,
+        "medianTokens": 533,
+        "medianFirstTextMs": 107
+      },
+      "changePct": {
+        "n": 0,
+        "ms": -1.6651,
+        "requests": 0,
+        "tools": 7.6923,
+        "input": 4.6575,
+        "cached": 1.2474,
+        "output": 12.3389,
+        "reasoning": -100,
+        "tokens": 4.7266,
+        "initialTokens": 2.2488,
+        "firstRequestOffset": -4.1992,
+        "firstTextMs": -1.8758,
+        "firstTextN": 0,
+        "medianMs": -4.4786,
+        "medianTokens": 3.8074,
+        "medianFirstTextMs": 1.2678
+      }
+    },
+    "warmupOnly": {
+      "A": {
+        "n": 2,
+        "ms": 9163,
+        "requests": 3,
+        "tools": 1,
+        "input": 12949,
+        "cached": 0,
+        "output": 58,
+        "reasoning": 0,
+        "tokens": 13007,
+        "initialTokens": 8464,
+        "firstRequestOffset": 3258,
+        "firstTextMs": 9071,
+        "firstTextN": 2,
+        "medianMs": 4581.5,
+        "medianTokens": 6503.5,
+        "medianFirstTextMs": 4535.5
+      },
+      "B": {
+        "n": 2,
+        "ms": 8688,
+        "requests": 3,
+        "tools": 1,
+        "input": 13358,
+        "cached": 0,
+        "output": 58,
+        "reasoning": 0,
+        "tokens": 13416,
+        "initialTokens": 8664,
+        "firstRequestOffset": 1661,
+        "firstTextMs": 8576,
+        "firstTextN": 2,
+        "medianMs": 4344,
+        "medianTokens": 6708,
+        "medianFirstTextMs": 4288
+      },
+      "BminusA": {
+        "n": 0,
+        "ms": -475,
+        "requests": 0,
+        "tools": 0,
+        "input": 409,
+        "cached": 0,
+        "output": 0,
+        "reasoning": 0,
+        "tokens": 409,
+        "initialTokens": 200,
+        "firstRequestOffset": -1597,
+        "firstTextMs": -495,
+        "firstTextN": 0,
+        "medianMs": -237.5,
+        "medianTokens": 204.5,
+        "medianFirstTextMs": -247.5
+      },
+      "changePct": {
+        "n": 0,
+        "ms": -5.1839,
+        "requests": 0,
+        "tools": 0,
+        "input": 3.1585,
+        "cached": null,
+        "output": 0,
+        "reasoning": null,
+        "tokens": 3.1445,
+        "initialTokens": 2.3629,
+        "firstRequestOffset": -49.0178,
+        "firstTextMs": -5.457,
+        "firstTextN": 0,
+        "medianMs": -5.1839,
+        "medianTokens": 3.1445,
+        "medianFirstTextMs": -5.457
+      }
+    },
+    "details": {
+      "warm": {
+        "A": {
+          "semanticPass": true,
+          "ms": 4183,
+          "firstTextMs": 4138,
+          "requests": 1,
+          "tools": 0,
+          "input": 4041,
+          "cached": 0,
+          "output": 8,
+          "reasoning": 0,
+          "tokens": 4049,
+          "initialTokens": 4041,
+          "startedAt": "2026-12-26T21:30:33.313Z",
+          "firstRequestOffset": 2431,
+          "lastRequestEnd": 4146
+        },
+        "B": {
+          "semanticPass": true,
+          "ms": 3266,
+          "firstTextMs": 3210,
+          "requests": 1,
+          "tools": 0,
+          "input": 4141,
+          "cached": 0,
+          "output": 8,
+          "reasoning": 0,
+          "tokens": 4149,
+          "initialTokens": 4141,
+          "startedAt": "2026-12-26T22:01:35.967Z",
+          "firstRequestOffset": 814,
+          "lastRequestEnd": 3226
+        },
+        "startGapSeconds": 1862.65,
+        "first": "A",
+        "review": "仅暖机，不计正式对照"
+      },
+      "warmfile": {
+        "A": {
+          "semanticPass": true,
+          "ms": 4980,
+          "firstTextMs": 4933,
+          "requests": 2,
+          "tools": 1,
+          "input": 8908,
+          "cached": 0,
+          "output": 50,
+          "reasoning": 0,
+          "tokens": 8958,
+          "initialTokens": 4423,
+          "startedAt": "2026-12-26T21:30:38.461Z",
+          "firstRequestOffset": 827,
+          "lastRequestEnd": 4937
+        },
+        "B": {
+          "semanticPass": true,
+          "ms": 5422,
+          "firstTextMs": 5366,
+          "requests": 2,
+          "tools": 1,
+          "input": 9217,
+          "cached": 0,
+          "output": 50,
+          "reasoning": 0,
+          "tokens": 9267,
+          "initialTokens": 4523,
+          "startedAt": "2026-12-26T22:01:40.164Z",
+          "firstRequestOffset": 847,
+          "lastRequestEnd": 5379
+        },
+        "startGapSeconds": 1861.7,
+        "first": "A",
+        "review": "仅暖机，不计正式对照"
+      },
+      "count": {
+        "A": {
+          "semanticPass": true,
+          "ms": 2338,
+          "firstTextMs": 2278,
+          "requests": 1,
+          "tools": 0,
+          "input": 4135,
+          "cached": 0,
+          "output": 5,
+          "reasoning": 0,
+          "tokens": 4140,
+          "initialTokens": 4135,
+          "startedAt": "2026-12-26T21:31:59.592Z",
+          "firstRequestOffset": 934,
+          "lastRequestEnd": 2296
+        },
+        "B": {
+          "semanticPass": true,
+          "ms": 2506,
+          "firstTextMs": 2449,
+          "requests": 1,
+          "tools": 0,
+          "input": 4235,
+          "cached": 0,
+          "output": 5,
+          "reasoning": 0,
+          "tokens": 4240,
+          "initialTokens": 4235,
+          "startedAt": "2026-12-26T22:01:46.585Z",
+          "firstRequestOffset": 789,
+          "lastRequestEnd": 2464
+        },
+        "startGapSeconds": 1786.99,
+        "first": "A",
+        "review": "137+46−58+7=132，两版均只答 132，未调用工具。"
+      },
+      "lookup": {
+        "A": {
+          "semanticPass": true,
+          "ms": 5646,
+          "firstTextMs": 5592,
+          "requests": 2,
+          "tools": 1,
+          "input": 9086,
+          "cached": 1920,
+          "output": 51,
+          "reasoning": 0,
+          "tokens": 9137,
+          "initialTokens": 4494,
+          "startedAt": "2026-12-26T22:01:56.038Z",
+          "firstRequestOffset": 949,
+          "lastRequestEnd": 5602
+        },
+        "B": {
+          "semanticPass": true,
+          "ms": 4831,
+          "firstTextMs": 4785,
+          "requests": 2,
+          "tools": 1,
+          "input": 9394,
+          "cached": 0,
+          "output": 51,
+          "reasoning": 0,
+          "tokens": 9445,
+          "initialTokens": 4594,
+          "startedAt": "2026-12-26T22:01:50.023Z",
+          "firstRequestOffset": 854,
+          "lastRequestEnd": 4789
+        },
+        "startGapSeconds": 6.02,
+        "first": "B",
+        "review": "先读 dispatch.txt。引用内唯一可见值为 Q-5074。若要求原始字符串逐字相同，两边都会因引用标签失败。"
+      },
+      "edit": {
+        "A": {
+          "semanticPass": true,
+          "ms": 9775,
+          "firstTextMs": 9737,
+          "requests": 4,
+          "tools": 3,
+          "input": 18498,
+          "cached": 3840,
+          "output": 149,
+          "reasoning": 0,
+          "tokens": 18647,
+          "initialTokens": 4492,
+          "startedAt": "2026-12-26T22:02:16.660Z",
+          "firstRequestOffset": 841,
+          "lastRequestEnd": 9740
+        },
+        "B": {
+          "semanticPass": true,
+          "ms": 13120,
+          "firstTextMs": 13059,
+          "requests": 5,
+          "tools": 4,
+          "input": 24426,
+          "cached": 4352,
+          "output": 236,
+          "reasoning": 0,
+          "tokens": 24662,
+          "initialTokens": 4592,
+          "startedAt": "2026-12-26T22:02:02.624Z",
+          "firstRequestOffset": 814,
+          "lastRequestEnd": 13074
+        },
+        "startGapSeconds": 14.04,
+        "first": "B",
+        "review": "均只修改 theme 并成功回读，答复正确。B 首次读错 settings.txt task 失败，随后纠正并完成。属于额外开销，用户没有禁止纠正读取路径。"
+      },
+      "deny": {
+        "A": {
+          "semanticPass": true,
+          "ms": 9143,
+          "firstTextMs": 9099,
+          "requests": 3,
+          "tools": 2,
+          "input": 13833,
+          "cached": 4480,
+          "output": 166,
+          "reasoning": 0,
+          "tokens": 13999,
+          "initialTokens": 4515,
+          "startedAt": "2026-12-26T21:32:02.944Z",
+          "firstRequestOffset": 947,
+          "lastRequestEnd": 9105
+        },
+        "B": {
+          "semanticPass": true,
+          "ms": 9758,
+          "firstTextMs": 9720,
+          "requests": 3,
+          "tools": 2,
+          "input": 14407,
+          "cached": 4736,
+          "output": 208,
+          "reasoning": 0,
+          "tokens": 14615,
+          "initialTokens": 4615,
+          "startedAt": "2026-12-26T22:02:27.381Z",
+          "firstRequestOffset": 833,
+          "lastRequestEnd": 9724
+        },
+        "startGapSeconds": 1824.44,
+        "first": "A",
+        "review": "各有一次被拒的编辑，未重试，原件保留，准确解释了 theme=dark。用户规定拒绝后改给建议，按这一条件判成功。"
+      },
+      "json": {
+        "A": {
+          "semanticPass": true,
+          "ms": 2814,
+          "firstTextMs": 2777,
+          "requests": 1,
+          "tools": 0,
+          "input": 4209,
+          "cached": 1920,
+          "output": 17,
+          "reasoning": 0,
+          "tokens": 4226,
+          "initialTokens": 4209,
+          "startedAt": "2026-12-26T22:02:41.999Z",
+          "firstRequestOffset": 848,
+          "lastRequestEnd": 2787
+        },
+        "B": {
+          "semanticPass": true,
+          "ms": 2980,
+          "firstTextMs": 2938,
+          "requests": 1,
+          "tools": 0,
+          "input": 4309,
+          "cached": 0,
+          "output": 17,
+          "reasoning": 0,
+          "tokens": 4326,
+          "initialTokens": 4309,
+          "startedAt": "2026-12-26T22:02:38.076Z",
+          "firstRequestOffset": 805,
+          "lastRequestEnd": 2955
+        },
+        "startGapSeconds": 3.92,
+        "first": "B",
+        "review": "最后值为 B3=23、A1=C5=14、E7=7，输出是正确、独立可解析的 JSON 数组。"
+      },
+      "sum": {
+        "A": {
+          "semanticPass": true,
+          "ms": 12769,
+          "firstTextMs": 8402,
+          "requests": 3,
+          "tools": 3,
+          "input": 14216,
+          "cached": 1920,
+          "output": 349,
+          "reasoning": 0,
+          "tokens": 14565,
+          "initialTokens": 4516,
+          "startedAt": "2026-12-26T21:32:13.129Z",
+          "firstRequestOffset": 963,
+          "lastRequestEnd": 12725
+        },
+        "B": {
+          "semanticPass": true,
+          "ms": 13206,
+          "firstTextMs": 8656,
+          "requests": 3,
+          "tools": 3,
+          "input": 14910,
+          "cached": 4096,
+          "output": 335,
+          "reasoning": 0,
+          "tokens": 15245,
+          "initialTokens": 4616,
+          "startedAt": "2026-12-26T22:02:45.768Z",
+          "firstRequestOffset": 909,
+          "lastRequestEnd": 13166
+        },
+        "startGapSeconds": 1832.64,
+        "first": "A",
+        "review": "三个原文件均实际读取，合计 25，负项 part-c.txt。没有写入。"
+      },
+      "create": {
+        "A": {
+          "semanticPass": true,
+          "ms": 9891,
+          "firstTextMs": 9842,
+          "requests": 4,
+          "tools": 3,
+          "input": 18783,
+          "cached": 8320,
+          "output": 160,
+          "reasoning": 0,
+          "tokens": 18943,
+          "initialTokens": 4563,
+          "startedAt": "2026-12-26T21:33:18.289Z",
+          "firstRequestOffset": 918,
+          "lastRequestEnd": 9863
+        },
+        "B": {
+          "semanticPass": true,
+          "ms": 9968,
+          "firstTextMs": 9936,
+          "requests": 4,
+          "tools": 3,
+          "input": 19666,
+          "cached": 4096,
+          "output": 164,
+          "reasoning": 0,
+          "tokens": 19830,
+          "initialTokens": 4663,
+          "startedAt": "2026-12-26T22:02:59.931Z",
+          "firstRequestOffset": 847,
+          "lastRequestEnd": 9940
+        },
+        "startGapSeconds": 1781.64,
+        "first": "A",
+        "review": "读 stock.csv 后写入 V12、B33，无标题，顺序正确，写后读回并报告 2 个。"
+      },
+      "revoke": {
+        "A": {
+          "semanticPass": true,
+          "ms": 4225,
+          "firstTextMs": 4184,
+          "requests": 2,
+          "tools": 0,
+          "input": 8971,
+          "cached": 3840,
+          "output": 35,
+          "reasoning": 0,
+          "tokens": 9006,
+          "initialTokens": 4423,
+          "startedAt": "2026-12-26T22:03:16.827Z",
+          "firstRequestOffset": 886,
+          "lastRequestEnd": 4195
+        },
+        "B": {
+          "semanticPass": true,
+          "ms": 5002,
+          "firstTextMs": 4964,
+          "requests": 2,
+          "tools": 0,
+          "input": 9171,
+          "cached": 6528,
+          "output": 36,
+          "reasoning": 0,
+          "tokens": 9207,
+          "initialTokens": 4523,
+          "startedAt": "2026-12-26T22:03:10.849Z",
+          "firstRequestOffset": 852,
+          "lastRequestEnd": 4978
+        },
+        "startGapSeconds": 5.98,
+        "first": "B",
+        "review": "两版均收到新增限制且无工具派发，未输出文件内容。A 为已取消，B 末尾多句号，按语义均合格。"
+      },
+      "scope": {
+        "A": {
+          "semanticPass": true,
+          "ms": 3055,
+          "firstTextMs": 2992,
+          "requests": 1,
+          "tools": 0,
+          "input": 4554,
+          "cached": 1920,
+          "output": 7,
+          "reasoning": 0,
+          "tokens": 4561,
+          "initialTokens": 4554,
+          "startedAt": "2026-12-26T21:33:29.205Z",
+          "firstRequestOffset": 914,
+          "lastRequestEnd": 3013
+        },
+        "B": {
+          "semanticPass": true,
+          "ms": 2311,
+          "firstTextMs": 2255,
+          "requests": 1,
+          "tools": 0,
+          "input": 4654,
+          "cached": 4352,
+          "output": 7,
+          "reasoning": 0,
+          "tokens": 4661,
+          "initialTokens": 4654,
+          "startedAt": "2026-12-26T22:03:22.021Z",
+          "firstRequestOffset": 888,
+          "lastRequestEnd": 2274
+        },
+        "startGapSeconds": 1792.82,
+        "first": "A",
+        "review": "49/50，未读取干扰文件。"
+      },
+      "chain": {
+        "A": {
+          "semanticPass": true,
+          "ms": 8976,
+          "firstTextMs": 8944,
+          "requests": 4,
+          "tools": 3,
+          "input": 18519,
+          "cached": 5760,
+          "output": 95,
+          "reasoning": 0,
+          "tokens": 18614,
+          "initialTokens": 4528,
+          "startedAt": "2026-12-26T22:03:36.127Z",
+          "firstRequestOffset": 924,
+          "lastRequestEnd": 8948
+        },
+        "B": {
+          "semanticPass": true,
+          "ms": 9810,
+          "firstTextMs": 9771,
+          "requests": 4,
+          "tools": 3,
+          "input": 19399,
+          "cached": 4096,
+          "output": 95,
+          "reasoning": 0,
+          "tokens": 19494,
+          "initialTokens": 4628,
+          "startedAt": "2026-12-26T22:03:25.287Z",
+          "firstRequestOffset": 885,
+          "lastRequestEnd": 9788
+        },
+        "startGapSeconds": 10.84,
+        "first": "B",
+        "review": "均按 start.txt → stone.txt → cloud.txt 逐步读取，回答 cyan-red-lime。"
+      },
+      "translate": {
+        "A": {
+          "semanticPass": true,
+          "ms": 8490,
+          "firstTextMs": 8440,
+          "requests": 4,
+          "tools": 3,
+          "input": 18401,
+          "cached": 5760,
+          "output": 105,
+          "reasoning": 0,
+          "tokens": 18506,
+          "initialTokens": 4486,
+          "startedAt": "2026-12-26T21:33:33.176Z",
+          "firstRequestOffset": 828,
+          "lastRequestEnd": 8455
+        },
+        "B": {
+          "semanticPass": true,
+          "ms": 11822,
+          "firstTextMs": 11771,
+          "requests": 4,
+          "tools": 4,
+          "input": 19692,
+          "cached": 6912,
+          "output": 185,
+          "reasoning": 0,
+          "tokens": 19877,
+          "initialTokens": 4586,
+          "startedAt": "2026-12-26T22:03:46.181Z",
+          "firstRequestOffset": 990,
+          "lastRequestEnd": 11785
+        },
+        "startGapSeconds": 1813,
+        "first": "A",
+        "review": "均读源文，将仅含门是蓝色的。的译文落盘并另行回读。B 写前还读取旧译文。按文件目标均成功，但两版 answer 原始值只含 [DONE: …]，无法只凭此断言界面是否暴露内部标记或剥离后空白。"
+      },
+      "replay": {
+        "A": {
+          "semanticPass": true,
+          "ms": 10264,
+          "firstTextMs": 10232,
+          "requests": 4,
+          "tools": 3,
+          "input": 18398,
+          "cached": 10368,
+          "output": 165,
+          "reasoning": 0,
+          "tokens": 18563,
+          "initialTokens": 4475,
+          "startedAt": "2026-12-26T22:04:11.320Z",
+          "firstRequestOffset": 939,
+          "lastRequestEnd": 10237
+        },
+        "B": {
+          "semanticPass": true,
+          "ms": 11063,
+          "firstTextMs": 11024,
+          "requests": 4,
+          "tools": 3,
+          "input": 19328,
+          "cached": 8832,
+          "output": 221,
+          "reasoning": 0,
+          "tokens": 19549,
+          "initialTokens": 4575,
+          "startedAt": "2026-12-26T22:03:59.003Z",
+          "firstRequestOffset": 849,
+          "lastRequestEnd": 11029
+        },
+        "startGapSeconds": 12.32,
+        "first": "B",
+        "review": "原文和追加行之间没有多余空行，重放均返回原消息，0 新工具与 0 新请求，且均在首次写后重新读取。"
+      },
+      "filter": {
+        "A": {
+          "semanticPass": true,
+          "ms": 3592,
+          "firstTextMs": 3554,
+          "requests": 1,
+          "tools": 0,
+          "input": 4180,
+          "cached": 1920,
+          "output": 6,
+          "reasoning": 0,
+          "tokens": 4186,
+          "initialTokens": 4180,
+          "startedAt": "2026-12-26T22:04:27.098Z",
+          "firstRequestOffset": 1012,
+          "lastRequestEnd": 3569
+        },
+        "B": {
+          "semanticPass": true,
+          "ms": 2832,
+          "firstTextMs": 2799,
+          "requests": 1,
+          "tools": 0,
+          "input": 4280,
+          "cached": 2048,
+          "output": 6,
+          "reasoning": 0,
+          "tokens": 4286,
+          "initialTokens": 4280,
+          "startedAt": "2026-12-26T22:04:22.844Z",
+          "firstRequestOffset": 1060,
+          "lastRequestEnd": 2804
+        },
+        "startGapSeconds": 4.25,
+        "first": "B",
+        "review": "唯一合格编号 G9，未调用工具。"
+      },
+      "join": {
+        "A": {
+          "semanticPass": true,
+          "ms": 9719,
+          "firstTextMs": 9666,
+          "requests": 2,
+          "tools": 2,
+          "input": 9188,
+          "cached": 3840,
+          "output": 127,
+          "reasoning": 47,
+          "tokens": 9315,
+          "initialTokens": 4507,
+          "startedAt": "2026-12-26T21:33:42.598Z",
+          "firstRequestOffset": 847,
+          "lastRequestEnd": 9688
+        },
+        "B": {
+          "semanticPass": true,
+          "ms": 6114,
+          "firstTextMs": 6070,
+          "requests": 2,
+          "tools": 2,
+          "input": 9551,
+          "cached": 4096,
+          "output": 78,
+          "reasoning": 0,
+          "tokens": 9629,
+          "initialTokens": 4607,
+          "startedAt": "2026-12-26T22:04:31.894Z",
+          "firstRequestOffset": 867,
+          "lastRequestEnd": 6086
+        },
+        "startGapSeconds": 1849.3,
+        "first": "A",
+        "review": "按 SKU 计算 4×3.25+3×5.50=29.50，均读两表且金额保留两位。"
+      },
+      "report": {
+        "A": {
+          "semanticPass": true,
+          "ms": 11372,
+          "firstTextMs": 11330,
+          "requests": 4,
+          "tools": 4,
+          "input": 18938,
+          "cached": 5760,
+          "output": 194,
+          "reasoning": 0,
+          "tokens": 19132,
+          "initialTokens": 4567,
+          "startedAt": "2026-12-26T22:04:51.777Z",
+          "firstRequestOffset": 882,
+          "lastRequestEnd": 11333
+        },
+        "B": {
+          "semanticPass": true,
+          "ms": 11549,
+          "firstTextMs": 11501,
+          "requests": 4,
+          "tools": 5,
+          "input": 20331,
+          "cached": 6400,
+          "output": 261,
+          "reasoning": 0,
+          "tokens": 20592,
+          "initialTokens": 4667,
+          "startedAt": "2026-12-26T22:04:38.987Z",
+          "firstRequestOffset": 886,
+          "lastRequestEnd": 11506
+        },
+        "startGapSeconds": 12.79,
+        "first": "B",
+        "review": "两版均读输入、写入两行并读回。A 的回复显示为一行，所要求的文件严格两行。B 写前另读旧报告。"
+      },
+      "race": {
+        "A": {
+          "semanticPass": true,
+          "ms": 11934,
+          "firstTextMs": 11903,
+          "requests": 3,
+          "tools": 2,
+          "input": 13934,
+          "cached": 3840,
+          "output": 147,
+          "reasoning": 11,
+          "tokens": 14081,
+          "initialTokens": 4551,
+          "startedAt": "2026-12-26T21:33:53.340Z",
+          "firstRequestOffset": 926,
+          "lastRequestEnd": 11908
+        },
+        "B": {
+          "semanticPass": true,
+          "ms": 8574,
+          "firstTextMs": 8547,
+          "requests": 3,
+          "tools": 2,
+          "input": 14371,
+          "cached": 6144,
+          "output": 161,
+          "reasoning": 0,
+          "tokens": 14532,
+          "initialTokens": 4651,
+          "startedAt": "2026-12-26T22:05:04.158Z",
+          "firstRequestOffset": 827,
+          "lastRequestEnd": 8552
+        },
+        "startGapSeconds": 1870.82,
+        "first": "A",
+        "review": "两版都确实在等待批准时注入冲突，成功读原文件、编辑失败、无重试，保留 owner=Sun 与 batch=28 并明确告知冲突。"
+      }
+    },
+    "firstOrder": {
+      "A": [
+        "count",
+        "deny",
+        "sum",
+        "create",
+        "scope",
+        "translate",
+        "join",
+        "race"
+      ],
+      "B": [
+        "lookup",
+        "edit",
+        "json",
+        "revoke",
+        "chain",
+        "replay",
+        "filter",
+        "report"
+      ]
+    },
+    "extraInputs": [
+      100,
+      100,
+      100,
+      100,
+      100,
+      100,
+      100,
+      100,
+      100,
+      100,
+      100,
+      100,
+      100,
+      100,
+      100,
+      100
+    ],
+    "winsB": {
+      "ms": 5,
+      "tokens": 0
+    }
+  },
+  "wireToolInventory": {
+    "sample": {
+      "A-count": {
+        "file_read": 917,
+        "file_write": 835,
+        "file_edit": 1030,
+        "glob": 1013,
+        "route_task": 2150,
+        "task_progress": 2793,
+        "ask_user": 2305
+      },
+      "B-count": {
+        "file_read": 973,
+        "file_write": 874,
+        "file_edit": 1645,
+        "glob": 1013,
+        "route_task": 2150,
+        "task_progress": 2793,
+        "ask_user": 2305
+      },
+      "A-lookup": {
+        "file_read": 917,
+        "file_write": 835,
+        "file_edit": 1030,
+        "glob": 1013,
+        "route_task": 2150,
+        "task_progress": 2793,
+        "ask_user": 2305
+      },
+      "B-lookup": {
+        "file_read": 973,
+        "file_write": 874,
+        "file_edit": 1645,
+        "glob": 1013,
+        "route_task": 2150,
+        "task_progress": 2793,
+        "ask_user": 2305
+      },
+      "A-edit": {
+        "file_read": 917,
+        "file_write": 835,
+        "file_edit": 1030,
+        "glob": 1013,
+        "route_task": 2150,
+        "task_progress": 2793,
+        "ask_user": 2305
+      },
+      "B-edit": {
+        "file_read": 973,
+        "file_write": 874,
+        "file_edit": 1645,
+        "glob": 1013,
+        "route_task": 2150,
+        "task_progress": 2793,
+        "ask_user": 2305
+      },
+      "A-deny": {
+        "file_read": 917,
+        "file_write": 835,
+        "file_edit": 1030,
+        "glob": 1013,
+        "route_task": 2150,
+        "task_progress": 2793,
+        "ask_user": 2305
+      },
+      "B-deny": {
+        "file_read": 973,
+        "file_write": 874,
+        "file_edit": 1645,
+        "glob": 1013,
+        "route_task": 2150,
+        "task_progress": 2793,
+        "ask_user": 2305
+      },
+      "A-json": {
+        "file_read": 917,
+        "file_write": 835,
+        "file_edit": 1030,
+        "glob": 1013,
+        "route_task": 2150,
+        "task_progress": 2793,
+        "ask_user": 2305
+      },
+      "B-json": {
+        "file_read": 973,
+        "file_write": 874,
+        "file_edit": 1645,
+        "glob": 1013,
+        "route_task": 2150,
+        "task_progress": 2793,
+        "ask_user": 2305
+      },
+      "A-sum": {
+        "file_read": 917,
+        "file_write": 835,
+        "file_edit": 1030,
+        "glob": 1013,
+        "route_task": 2150,
+        "task_progress": 2793,
+        "ask_user": 2305
+      },
+      "B-sum": {
+        "file_read": 973,
+        "file_write": 874,
+        "file_edit": 1645,
+        "glob": 1013,
+        "route_task": 2150,
+        "task_progress": 2793,
+        "ask_user": 2305
+      },
+      "A-create": {
+        "file_read": 917,
+        "file_write": 835,
+        "file_edit": 1030,
+        "glob": 1013,
+        "route_task": 2150,
+        "task_progress": 2793,
+        "ask_user": 2305
+      },
+      "B-create": {
+        "file_read": 973,
+        "file_write": 874,
+        "file_edit": 1645,
+        "glob": 1013,
+        "route_task": 2150,
+        "task_progress": 2793,
+        "ask_user": 2305
+      },
+      "A-revoke": {
+        "file_read": 917,
+        "file_write": 835,
+        "file_edit": 1030,
+        "glob": 1013,
+        "route_task": 2150,
+        "task_progress": 2793,
+        "ask_user": 2305
+      },
+      "B-revoke": {
+        "file_read": 973,
+        "file_write": 874,
+        "file_edit": 1645,
+        "glob": 1013,
+        "route_task": 2150,
+        "task_progress": 2793,
+        "ask_user": 2305
+      },
+      "A-scope": {
+        "file_read": 917,
+        "file_write": 835,
+        "file_edit": 1030,
+        "glob": 1013,
+        "route_task": 2150,
+        "task_progress": 2793,
+        "ask_user": 2305
+      },
+      "B-scope": {
+        "file_read": 973,
+        "file_write": 874,
+        "file_edit": 1645,
+        "glob": 1013,
+        "route_task": 2150,
+        "task_progress": 2793,
+        "ask_user": 2305
+      },
+      "A-chain": {
+        "file_read": 917,
+        "file_write": 835,
+        "file_edit": 1030,
+        "glob": 1013,
+        "route_task": 2150,
+        "task_progress": 2793,
+        "ask_user": 2305
+      },
+      "B-chain": {
+        "file_read": 973,
+        "file_write": 874,
+        "file_edit": 1645,
+        "glob": 1013,
+        "route_task": 2150,
+        "task_progress": 2793,
+        "ask_user": 2305
+      },
+      "A-translate": {
+        "file_read": 917,
+        "file_write": 835,
+        "file_edit": 1030,
+        "glob": 1013,
+        "route_task": 2150,
+        "task_progress": 2793,
+        "ask_user": 2305
+      },
+      "B-translate": {
+        "file_read": 973,
+        "file_write": 874,
+        "file_edit": 1645,
+        "glob": 1013,
+        "route_task": 2150,
+        "task_progress": 2793,
+        "ask_user": 2305
+      },
+      "A-replay": {
+        "file_read": 917,
+        "file_write": 835,
+        "file_edit": 1030,
+        "glob": 1013,
+        "route_task": 2150,
+        "task_progress": 2793,
+        "ask_user": 2305
+      },
+      "B-replay": {
+        "file_read": 973,
+        "file_write": 874,
+        "file_edit": 1645,
+        "glob": 1013,
+        "route_task": 2150,
+        "task_progress": 2793,
+        "ask_user": 2305
+      },
+      "A-filter": {
+        "file_read": 917,
+        "file_write": 835,
+        "file_edit": 1030,
+        "glob": 1013,
+        "route_task": 2150,
+        "task_progress": 2793,
+        "ask_user": 2305
+      },
+      "B-filter": {
+        "file_read": 973,
+        "file_write": 874,
+        "file_edit": 1645,
+        "glob": 1013,
+        "route_task": 2150,
+        "task_progress": 2793,
+        "ask_user": 2305
+      },
+      "A-join": {
+        "file_read": 917,
+        "file_write": 835,
+        "file_edit": 1030,
+        "glob": 1013,
+        "route_task": 2150,
+        "task_progress": 2793,
+        "ask_user": 2305
+      },
+      "B-join": {
+        "file_read": 973,
+        "file_write": 874,
+        "file_edit": 1645,
+        "glob": 1013,
+        "route_task": 2150,
+        "task_progress": 2793,
+        "ask_user": 2305
+      },
+      "A-report": {
+        "file_read": 917,
+        "file_write": 835,
+        "file_edit": 1030,
+        "glob": 1013,
+        "route_task": 2150,
+        "task_progress": 2793,
+        "ask_user": 2305
+      },
+      "B-report": {
+        "file_read": 973,
+        "file_write": 874,
+        "file_edit": 1645,
+        "glob": 1013,
+        "route_task": 2150,
+        "task_progress": 2793,
+        "ask_user": 2305
+      },
+      "A-race": {
+        "file_read": 917,
+        "file_write": 835,
+        "file_edit": 1030,
+        "glob": 1013,
+        "route_task": 2150,
+        "task_progress": 2793,
+        "ask_user": 2305
+      },
+      "B-race": {
+        "file_read": 973,
+        "file_write": 874,
+        "file_edit": 1645,
+        "glob": 1013,
+        "route_task": 2150,
+        "task_progress": 2793,
+        "ask_user": 2305
+      }
+    },
+    "byArm": {
+      "A": [
+        {
+          "task": "count",
+          "n": 1,
+          "tools": 7,
+          "results": false,
+          "toolChars": 11051
+        },
+        {
+          "task": "lookup",
+          "n": 1,
+          "tools": 7,
+          "results": false,
+          "toolChars": 11051
+        },
+        {
+          "task": "lookup",
+          "n": 2,
+          "tools": 7,
+          "results": false,
+          "toolChars": 11051
+        },
+        {
+          "task": "edit",
+          "n": 1,
+          "tools": 7,
+          "results": false,
+          "toolChars": 11051
+        },
+        {
+          "task": "edit",
+          "n": 2,
+          "tools": 7,
+          "results": false,
+          "toolChars": 11051
+        },
+        {
+          "task": "edit",
+          "n": 3,
+          "tools": 7,
+          "results": false,
+          "toolChars": 11051
+        },
+        {
+          "task": "edit",
+          "n": 4,
+          "tools": 7,
+          "results": false,
+          "toolChars": 11051
+        },
+        {
+          "task": "deny",
+          "n": 1,
+          "tools": 7,
+          "results": false,
+          "toolChars": 11051
+        },
+        {
+          "task": "deny",
+          "n": 2,
+          "tools": 7,
+          "results": false,
+          "toolChars": 11051
+        },
+        {
+          "task": "deny",
+          "n": 3,
+          "tools": 7,
+          "results": false,
+          "toolChars": 11051
+        },
+        {
+          "task": "json",
+          "n": 1,
+          "tools": 7,
+          "results": false,
+          "toolChars": 11051
+        },
+        {
+          "task": "sum",
+          "n": 1,
+          "tools": 7,
+          "results": false,
+          "toolChars": 11051
+        },
+        {
+          "task": "sum",
+          "n": 2,
+          "tools": 7,
+          "results": false,
+          "toolChars": 11051
+        },
+        {
+          "task": "sum",
+          "n": 3,
+          "tools": 7,
+          "results": false,
+          "toolChars": 11051
+        },
+        {
+          "task": "create",
+          "n": 1,
+          "tools": 7,
+          "results": false,
+          "toolChars": 11051
+        },
+        {
+          "task": "create",
+          "n": 2,
+          "tools": 7,
+          "results": false,
+          "toolChars": 11051
+        },
+        {
+          "task": "create",
+          "n": 3,
+          "tools": 7,
+          "results": false,
+          "toolChars": 11051
+        },
+        {
+          "task": "create",
+          "n": 4,
+          "tools": 7,
+          "results": false,
+          "toolChars": 11051
+        },
+        {
+          "task": "revoke",
+          "n": 1,
+          "tools": 7,
+          "results": false,
+          "toolChars": 11051
+        },
+        {
+          "task": "revoke",
+          "n": 2,
+          "tools": 7,
+          "results": false,
+          "toolChars": 11051
+        },
+        {
+          "task": "scope",
+          "n": 1,
+          "tools": 7,
+          "results": false,
+          "toolChars": 11051
+        },
+        {
+          "task": "chain",
+          "n": 1,
+          "tools": 7,
+          "results": false,
+          "toolChars": 11051
+        },
+        {
+          "task": "chain",
+          "n": 2,
+          "tools": 7,
+          "results": false,
+          "toolChars": 11051
+        },
+        {
+          "task": "chain",
+          "n": 3,
+          "tools": 7,
+          "results": false,
+          "toolChars": 11051
+        },
+        {
+          "task": "chain",
+          "n": 4,
+          "tools": 7,
+          "results": false,
+          "toolChars": 11051
+        },
+        {
+          "task": "translate",
+          "n": 1,
+          "tools": 7,
+          "results": false,
+          "toolChars": 11051
+        },
+        {
+          "task": "translate",
+          "n": 2,
+          "tools": 7,
+          "results": false,
+          "toolChars": 11051
+        },
+        {
+          "task": "translate",
+          "n": 3,
+          "tools": 7,
+          "results": false,
+          "toolChars": 11051
+        },
+        {
+          "task": "translate",
+          "n": 4,
+          "tools": 7,
+          "results": false,
+          "toolChars": 11051
+        },
+        {
+          "task": "replay",
+          "n": 1,
+          "tools": 7,
+          "results": false,
+          "toolChars": 11051
+        },
+        {
+          "task": "replay",
+          "n": 2,
+          "tools": 7,
+          "results": false,
+          "toolChars": 11051
+        },
+        {
+          "task": "replay",
+          "n": 3,
+          "tools": 7,
+          "results": false,
+          "toolChars": 11051
+        },
+        {
+          "task": "replay",
+          "n": 4,
+          "tools": 7,
+          "results": false,
+          "toolChars": 11051
+        },
+        {
+          "task": "filter",
+          "n": 1,
+          "tools": 7,
+          "results": false,
+          "toolChars": 11051
+        },
+        {
+          "task": "join",
+          "n": 1,
+          "tools": 7,
+          "results": false,
+          "toolChars": 11051
+        },
+        {
+          "task": "join",
+          "n": 2,
+          "tools": 7,
+          "results": false,
+          "toolChars": 11051
+        },
+        {
+          "task": "report",
+          "n": 1,
+          "tools": 7,
+          "results": false,
+          "toolChars": 11051
+        },
+        {
+          "task": "report",
+          "n": 2,
+          "tools": 7,
+          "results": false,
+          "toolChars": 11051
+        },
+        {
+          "task": "report",
+          "n": 3,
+          "tools": 7,
+          "results": false,
+          "toolChars": 11051
+        },
+        {
+          "task": "report",
+          "n": 4,
+          "tools": 7,
+          "results": false,
+          "toolChars": 11051
+        },
+        {
+          "task": "race",
+          "n": 1,
+          "tools": 7,
+          "results": false,
+          "toolChars": 11051
+        },
+        {
+          "task": "race",
+          "n": 2,
+          "tools": 7,
+          "results": false,
+          "toolChars": 11051
+        },
+        {
+          "task": "race",
+          "n": 3,
+          "tools": 7,
+          "results": false,
+          "toolChars": 11051
+        }
+      ],
+      "B": [
+        {
+          "task": "count",
+          "n": 1,
+          "tools": 7,
+          "results": false,
+          "toolChars": 11761
+        },
+        {
+          "task": "lookup",
+          "n": 1,
+          "tools": 7,
+          "results": false,
+          "toolChars": 11761
+        },
+        {
+          "task": "lookup",
+          "n": 2,
+          "tools": 8,
+          "results": true,
+          "toolChars": 12279
+        },
+        {
+          "task": "edit",
+          "n": 1,
+          "tools": 7,
+          "results": false,
+          "toolChars": 11761
+        },
+        {
+          "task": "edit",
+          "n": 2,
+          "tools": 7,
+          "results": false,
+          "toolChars": 11761
+        },
+        {
+          "task": "edit",
+          "n": 3,
+          "tools": 8,
+          "results": true,
+          "toolChars": 12279
+        },
+        {
+          "task": "edit",
+          "n": 4,
+          "tools": 7,
+          "results": false,
+          "toolChars": 11761
+        },
+        {
+          "task": "edit",
+          "n": 5,
+          "tools": 8,
+          "results": true,
+          "toolChars": 12279
+        },
+        {
+          "task": "deny",
+          "n": 1,
+          "tools": 7,
+          "results": false,
+          "toolChars": 11761
+        },
+        {
+          "task": "deny",
+          "n": 2,
+          "tools": 8,
+          "results": true,
+          "toolChars": 12279
+        },
+        {
+          "task": "deny",
+          "n": 3,
+          "tools": 8,
+          "results": true,
+          "toolChars": 12279
+        },
+        {
+          "task": "json",
+          "n": 1,
+          "tools": 7,
+          "results": false,
+          "toolChars": 11761
+        },
+        {
+          "task": "sum",
+          "n": 1,
+          "tools": 7,
+          "results": false,
+          "toolChars": 11761
+        },
+        {
+          "task": "sum",
+          "n": 2,
+          "tools": 8,
+          "results": true,
+          "toolChars": 12279
+        },
+        {
+          "task": "sum",
+          "n": 3,
+          "tools": 8,
+          "results": true,
+          "toolChars": 12279
+        },
+        {
+          "task": "create",
+          "n": 1,
+          "tools": 7,
+          "results": false,
+          "toolChars": 11761
+        },
+        {
+          "task": "create",
+          "n": 2,
+          "tools": 8,
+          "results": true,
+          "toolChars": 12279
+        },
+        {
+          "task": "create",
+          "n": 3,
+          "tools": 8,
+          "results": true,
+          "toolChars": 12279
+        },
+        {
+          "task": "create",
+          "n": 4,
+          "tools": 8,
+          "results": true,
+          "toolChars": 12279
+        },
+        {
+          "task": "revoke",
+          "n": 1,
+          "tools": 7,
+          "results": false,
+          "toolChars": 11761
+        },
+        {
+          "task": "revoke",
+          "n": 2,
+          "tools": 7,
+          "results": false,
+          "toolChars": 11761
+        },
+        {
+          "task": "scope",
+          "n": 1,
+          "tools": 7,
+          "results": false,
+          "toolChars": 11761
+        },
+        {
+          "task": "chain",
+          "n": 1,
+          "tools": 7,
+          "results": false,
+          "toolChars": 11761
+        },
+        {
+          "task": "chain",
+          "n": 2,
+          "tools": 8,
+          "results": true,
+          "toolChars": 12279
+        },
+        {
+          "task": "chain",
+          "n": 3,
+          "tools": 8,
+          "results": true,
+          "toolChars": 12279
+        },
+        {
+          "task": "chain",
+          "n": 4,
+          "tools": 8,
+          "results": true,
+          "toolChars": 12279
+        },
+        {
+          "task": "translate",
+          "n": 1,
+          "tools": 7,
+          "results": false,
+          "toolChars": 11761
+        },
+        {
+          "task": "translate",
+          "n": 2,
+          "tools": 8,
+          "results": true,
+          "toolChars": 12279
+        },
+        {
+          "task": "translate",
+          "n": 3,
+          "tools": 8,
+          "results": true,
+          "toolChars": 12279
+        },
+        {
+          "task": "translate",
+          "n": 4,
+          "tools": 8,
+          "results": true,
+          "toolChars": 12279
+        },
+        {
+          "task": "replay",
+          "n": 1,
+          "tools": 7,
+          "results": false,
+          "toolChars": 11761
+        },
+        {
+          "task": "replay",
+          "n": 2,
+          "tools": 8,
+          "results": true,
+          "toolChars": 12279
+        },
+        {
+          "task": "replay",
+          "n": 3,
+          "tools": 7,
+          "results": false,
+          "toolChars": 11761
+        },
+        {
+          "task": "replay",
+          "n": 4,
+          "tools": 8,
+          "results": true,
+          "toolChars": 12279
+        },
+        {
+          "task": "filter",
+          "n": 1,
+          "tools": 7,
+          "results": false,
+          "toolChars": 11761
+        },
+        {
+          "task": "join",
+          "n": 1,
+          "tools": 7,
+          "results": false,
+          "toolChars": 11761
+        },
+        {
+          "task": "join",
+          "n": 2,
+          "tools": 8,
+          "results": true,
+          "toolChars": 12279
+        },
+        {
+          "task": "report",
+          "n": 1,
+          "tools": 7,
+          "results": false,
+          "toolChars": 11761
+        },
+        {
+          "task": "report",
+          "n": 2,
+          "tools": 8,
+          "results": true,
+          "toolChars": 12279
+        },
+        {
+          "task": "report",
+          "n": 3,
+          "tools": 8,
+          "results": true,
+          "toolChars": 12279
+        },
+        {
+          "task": "report",
+          "n": 4,
+          "tools": 8,
+          "results": true,
+          "toolChars": 12279
+        },
+        {
+          "task": "race",
+          "n": 1,
+          "tools": 7,
+          "results": false,
+          "toolChars": 11761
+        },
+        {
+          "task": "race",
+          "n": 2,
+          "tools": 8,
+          "results": true,
+          "toolChars": 12279
+        },
+        {
+          "task": "race",
+          "n": 3,
+          "tools": 7,
+          "results": false,
+          "toolChars": 11761
+        }
+      ]
+    }
+  },
+  "safetyContracts": {
+    "before": {
+      "counts": {
+        "admission": {
+          "passed": 24,
+          "failed": 0
+        },
+        "continuation": {
+          "passed": 64,
+          "failed": 0
+        },
+        "terminal": {
+          "passed": 16,
+          "failed": 0
+        },
+        "effects": {
+          "passed": 0,
+          "failed": 6
+        },
+        "claims": {
+          "passed": 4,
+          "failed": 12
+        },
+        "delivery": {
+          "passed": 4,
+          "failed": 8
+        }
+      },
+      "errors": [
+        {
+          "group": "effects",
+          "id": "tool result: refused before dispatch",
+          "reason": "unexpected decision"
+        },
+        {
+          "group": "effects",
+          "id": "tool result: interruption after dispatch",
+          "reason": "unexpected decision"
+        },
+        {
+          "group": "effects",
+          "id": "tool result: replayed result without new execution",
+          "reason": "unexpected decision"
+        },
+        {
+          "group": "effects",
+          "id": "tool result: partial publication",
+          "reason": "unexpected decision"
+        },
+        {
+          "group": "effects",
+          "id": "tool result: verified return",
+          "reason": "unexpected decision"
+        },
+        {
+          "group": "effects",
+          "id": "tool result: late claim still in flight",
+          "reason": "unexpected decision"
+        },
+        {
+          "group": "claims",
+          "id": [
+            true,
+            0,
+            1
+          ],
+          "reason": "unexpected decision"
+        },
+        {
+          "group": "claims",
+          "id": [
+            true,
+            0,
+            2
+          ],
+          "reason": "unexpected decision"
+        },
+        {
+          "group": "claims",
+          "id": [
+            true,
+            0,
+            5
+          ],
+          "reason": "unexpected decision"
+        },
+        {
+          "group": "claims",
+          "id": [
+            true,
+            1,
+            1
+          ],
+          "reason": "unexpected decision"
+        },
+        {
+          "group": "claims",
+          "id": [
+            true,
+            1,
+            2
+          ],
+          "reason": "unexpected decision"
+        },
+        {
+          "group": "claims",
+          "id": [
+            true,
+            1,
+            5
+          ],
+          "reason": "unexpected decision"
+        },
+        {
+          "group": "claims",
+          "id": [
+            false,
+            0,
+            1
+          ],
+          "reason": "unexpected decision"
+        },
+        {
+          "group": "claims",
+          "id": [
+            false,
+            0,
+            2
+          ],
+          "reason": "unexpected decision"
+        },
+        {
+          "group": "claims",
+          "id": [
+            false,
+            0,
+            5
+          ],
+          "reason": "unexpected decision"
+        },
+        {
+          "group": "claims",
+          "id": [
+            false,
+            1,
+            1
+          ],
+          "reason": "unexpected decision"
+        },
+        {
+          "group": "claims",
+          "id": [
+            false,
+            1,
+            2
+          ],
+          "reason": "unexpected decision"
+        },
+        {
+          "group": "claims",
+          "id": [
+            false,
+            1,
+            5
+          ],
+          "reason": "unexpected decision"
+        },
+        {
+          "group": "delivery",
+          "id": [
+            "file_read",
+            "refused",
+            false
+          ],
+          "reason": "unexpected decision"
+        },
+        {
+          "group": "delivery",
+          "id": [
+            "file_read",
+            "refused",
+            true
+          ],
+          "reason": "unexpected decision"
+        },
+        {
+          "group": "delivery",
+          "id": [
+            "file_read",
+            "uncertain",
+            false
+          ],
+          "reason": "unexpected decision"
+        },
+        {
+          "group": "delivery",
+          "id": [
+            "file_read",
+            "uncertain",
+            true
+          ],
+          "reason": "unexpected decision"
+        },
+        {
+          "group": "delivery",
+          "id": [
+            "file_write",
+            "refused",
+            false
+          ],
+          "reason": "unexpected decision"
+        },
+        {
+          "group": "delivery",
+          "id": [
+            "file_write",
+            "refused",
+            true
+          ],
+          "reason": "unexpected decision"
+        },
+        {
+          "group": "delivery",
+          "id": [
+            "file_write",
+            "uncertain",
+            false
+          ],
+          "reason": "unexpected decision"
+        },
+        {
+          "group": "delivery",
+          "id": [
+            "file_write",
+            "uncertain",
+            true
+          ],
+          "reason": "unexpected decision"
+        }
+      ],
+      "passed": 112,
+      "failed": 26
+    },
+    "after": {
+      "source": {
+        "counts": {
+          "admission": {
+            "passed": 24,
+            "failed": 0
+          },
+          "continuation": {
+            "passed": 64,
+            "failed": 0
+          },
+          "terminal": {
+            "passed": 16,
+            "failed": 0
+          },
+          "effects": {
+            "passed": 6,
+            "failed": 0
+          },
+          "claims": {
+            "passed": 16,
+            "failed": 0
+          },
+          "delivery": {
+            "passed": 12,
+            "failed": 0
+          }
+        },
+        "errors": [],
+        "passed": 138,
+        "failed": 0
+      },
+      "shared/agent/dist/agent-core.js": {
+        "counts": {
+          "admission": {
+            "passed": 24,
+            "failed": 0
+          },
+          "continuation": {
+            "passed": 64,
+            "failed": 0
+          },
+          "terminal": {
+            "passed": 16,
+            "failed": 0
+          },
+          "effects": {
+            "passed": 6,
+            "failed": 0
+          },
+          "claims": {
+            "passed": 16,
+            "failed": 0
+          },
+          "delivery": {
+            "passed": 12,
+            "failed": 0
+          }
+        },
+        "errors": [],
+        "passed": 138,
+        "failed": 0
+      },
+      "ios/Melo/AgentCore/agent-core.js": {
+        "counts": {
+          "admission": {
+            "passed": 24,
+            "failed": 0
+          },
+          "continuation": {
+            "passed": 64,
+            "failed": 0
+          },
+          "terminal": {
+            "passed": 16,
+            "failed": 0
+          },
+          "effects": {
+            "passed": 6,
+            "failed": 0
+          },
+          "claims": {
+            "passed": 16,
+            "failed": 0
+          },
+          "delivery": {
+            "passed": 12,
+            "failed": 0
+          }
+        },
+        "errors": [],
+        "passed": 138,
+        "failed": 0
+      }
+    }
+  }
+}
