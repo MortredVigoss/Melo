@@ -27,7 +27,7 @@ async function setup(t, options) {
   t.after(async () => { disconnectMcpServer(id); await rm(home, { recursive: true, force: true }); });
   const connect = () => inHome(() => connectMcpServer(id, { url: service.url }));
   const view = async () => (await inHome(mcpServerStates))[id];
-  return { home, id, service, output, connect, view, step: (action, more) => inHome(() => mcpSignIn(id, { action, ...more })),
+  return { home, id, service, output, connect, view, inHome, step: (action, more) => inHome(() => mcpSignIn(id, { action, ...more })),
     note: (args = {}) => inHome(() => getMcpTool(`mcp:${id}:note`).run(args, { chatId: 'c' })),
     signIn: async () => { const { url } = await inHome(() => mcpSignIn(id, { action: 'start' })); const page = await service.visit(url); await eventually(async () => (await view()).status === 'connected' && (await view()).signIn.status === 'signed-in'); return { url: new URL(url), page }; } };
 }
@@ -98,6 +98,77 @@ test("an application of the user's own is used where the service registers nobod
   assert.deepEqual([url.searchParams.get('client_id'), url.searchParams.get('scope'), service.state.registrations], ['mine', 'read extra', 0]);
   const shown = (await view()).signIn;
   assert.deepEqual([shown.clientId, shown.hasSecret, JSON.stringify(shown).includes('app-secret')], ['mine', true, false]);
+});
+
+for (const [what, leave] of [
+  ['signing out', async ({ step }) => { await step('sign-out'); }],
+  ['naming another application', async ({ step }) => { await step('app', { clientId: 'other' }); }],
+]) test(`${what} while the token is being renewed is final: nothing comes back, and the late token is ended too`, async t => {
+  const setting = await setup(t), { home, service, connect, view, note, signIn } = setting, renewal = Promise.withResolvers();
+  await connect(); await signIn();
+  service.state.hold = renewal.promise;
+  service.expire();
+  const running = note({ text: 'late' });
+  await eventually(() => service.state.refreshes === 1);
+  await leave(setting);
+  renewal.resolve();
+  assert.equal((await running).ok, false);
+  await eventually(() => service.live() === 0);
+  assert.deepEqual([(await view()).signIn.status, (await view()).signIn.signedIn, service.state.calls], ['needed', false, []]);
+  assert.equal(Object.values(JSON.parse(await readFile(join(home, 'mcp-sign-ins.json'), 'utf8')).servers)[0].plain.tokens, undefined);
+});
+
+test('a service the user disconnected stays off, whatever happens to its sign-in', async t => {
+  const { id, service, connect, view, step, signIn } = await setup(t, { anonymous: true });
+  await connect();
+  const { url } = await step('start');
+  disconnectMcpServer(id);
+  await service.visit(url).catch(() => {}); // the page is still open in the browser
+  assert.equal((await view()).status, 'disconnected');
+  await signIn(); // asked for again, so it is wanted
+  disconnectMcpServer(id);
+  await step('sign-out');
+  assert.deepEqual([(await view()).status, service.live()], ['disconnected', 0]);
+});
+
+test('a service that has forgotten the registration gets a new one', async t => {
+  const { service, connect, step, note, signIn } = await setup(t);
+  await connect(); await signIn();
+  // It says so when the token is renewed ...
+  service.clients.clear(); service.expire();
+  assert.equal((await note()).error, 'MCP_SIGN_IN_REQUIRED');
+  await signIn();
+  assert.equal(service.state.registrations, 2);
+  // ... or only on its own page, from which the browser never returns.
+  await step('sign-out');
+  service.clients.clear();
+  assert.equal((await service.visit((await step('start')).url)).status, 400);
+  await signIn();
+  assert.deepEqual([service.state.registrations, (await note()).ok], [3, true]);
+});
+
+test('after the sign-in the service is connected with the configuration it has now', async t => {
+  const { id, service, connect, inHome, signIn } = await setup(t);
+  await connect();
+  await inHome(() => connectMcpServer(id, { url: service.url, headers: { 'x-team': 'new' } }));
+  await signIn();
+  assert.equal(service.state.headers['x-team'], 'new');
+});
+
+test('one refused call does not turn a good sign-in into a missing one', async t => {
+  const { service, connect, view, note, signIn } = await setup(t), shown = async () => { const { signIn } = await view(); return [signIn.status, signIn.signedIn]; };
+  await connect(); await signIn();
+  service.state.needScope = 'write';
+  assert.equal((await note()).error, 'MCP_SIGN_IN_REQUIRED');
+  assert.deepEqual(await shown(), ['more', true], 'signed in, and one action wants more');
+  await signIn();
+  assert.deepEqual(await shown(), ['signed-in', true]);
+  service.state.refuse = true;
+  assert.equal((await note()).error, 'MCP_SIGN_IN_REQUIRED');
+  assert.deepEqual(await shown(), ['needed', true]);
+  service.state.refuse = false;
+  assert.equal((await note()).ok, true);
+  assert.deepEqual(await shown(), ['signed-in', true], 'the service takes it again');
 });
 
 test('a refusal, a foreign answer and a cancelled sign-in save nothing', async t => {

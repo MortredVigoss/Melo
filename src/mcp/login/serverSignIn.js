@@ -40,9 +40,9 @@ function signInFetch(serverUrl, signal) {
 }
 
 export class ServerSignIn {
-  #name; #url; #store; #saved = null; #loading = null; #renewing = null; #refusal = {}; #needed = false; #flow = null; #failure = null;
+  #name; #url; #store; #saved = null; #loading = null; #renewing = null; #refusal = {}; #needed = false; #more = false; #flow = null; #failure = null;
   #sentWith = new WeakMap(); // response → the token its request carried
-  /** Called after the user signed in or out: the connection has to be opened again. */
+  /** Called after the user signed in (`signedIn`) or out: the connection has to be opened again. */
   onChange = async () => {};
 
   constructor({ name, url, store }) { this.#name = name; this.#url = new URL(url).href; this.#store = store; }
@@ -52,8 +52,8 @@ export class ServerSignIn {
   /** What the settings page shows. Holds no token and no secret. */
   async view() {
     const { tokens, app } = await this.#load();
-    const status = this.#flow ? 'pending' : this.#needed ? 'needed' : tokens ? 'signed-in' : app ? 'needed' : 'none';
-    return { status, ...(this.#failure && !this.#flow ? { problem: this.#failure } : {}), clientId: app?.client_id || '', hasSecret: !!app?.client_secret, scope: app?.scope || '', callbackUrl: CALLBACK_URL };
+    const status = this.#flow ? 'pending' : this.#needed ? 'needed' : tokens ? this.#more ? 'more' : 'signed-in' : app ? 'needed' : 'none';
+    return { status, signedIn: !!tokens, ...(this.#failure && !this.#flow ? { problem: this.#failure } : {}), clientId: app?.client_id || '', hasSecret: !!app?.client_secret, scope: app?.scope || '', callbackUrl: CALLBACK_URL };
   }
 
   // ── Requests to the server ──────────────────────────────────────────────
@@ -86,18 +86,26 @@ export class ServerSignIn {
   explain(error) {
     if (error instanceof SignInRequired) return error;
     if (error instanceof InsufficientScopeError) {
+      // One operation lacks a permission. The sign-in itself is good, and everything else goes on.
       this.#refusal = { ...this.#refusal, scope: error.requiredScope };
-      return this.#require('This service needs further permission. The user has to sign in again and allow it.');
+      this.#more = true;
+      return new SignInRequired('This service needs further permission. The user has to sign in again and allow it.');
     }
     if (error instanceof UnauthorizedError || (error instanceof SdkHttpError && error.status === 401)) return this.#require();
     return error;
   }
   #require(message) { this.#needed = true; return new SignInRequired(message); }
+  /** The service carried out a call: whatever it said about this sign-in before no longer holds. */
+  accepted() { if (this.#saved?.tokens) this.#needed = false; }
 
   /** One renewal at a time: many services accept a refresh token only once. */
   #renew() { return this.#renewing ??= this.#renewNow().finally(() => { this.#renewing = null; }); }
   async #renewNow() {
     const { discovery, client, resource, tokens } = this.#saved;
+    // While the request is on its way the user may sign out, sign in again or name another application. What
+    // comes back then belongs to a sign-in that is over: it changes nothing here and is ended at the service.
+    const replaced = () => this.#saved.tokens !== tokens;
+    const goOn = () => { if (!this.#saved.tokens) throw new SignInRequired('The user signed out of this service.'); };
     let next;
     try {
       next = await refreshAuthorization(discovery.authorizationServerUrl, { metadata: discovery.authorizationServerMetadata,
@@ -106,10 +114,12 @@ export class ServerSignIn {
       if (!(error instanceof OAuthError) || ![OAuthErrorCode.InvalidGrant, OAuthErrorCode.InvalidClient, OAuthErrorCode.UnauthorizedClient].includes(error.code)) throw error;
       // Another Melo process with the same data may have used this refresh token first.
       const other = await this.#store.get(this.#name);
+      if (replaced()) return goOn();
       if (other?.url === this.#url && other.tokens?.refresh_token && other.tokens.refresh_token !== tokens.refresh_token) { this.#saved = other; return; }
-      await this.#save({ tokens: undefined });
+      await this.#save({ tokens: undefined, ...(error.code === OAuthErrorCode.InvalidGrant ? {} : { client: undefined }) });
       throw this.#require('The sign-in to this service has ended.');
     }
+    if (replaced()) { void this.#revoke(next, client, discovery); return goOn(); }
     // The new token works even when the disk does not take it.
     await this.#save(received(next, tokens)).catch(error => console.warn(`[mcp] ${this.#name}: the renewed sign-in was not saved (${error.code || error.message})`));
   }
@@ -136,8 +146,8 @@ export class ServerSignIn {
       flow.close = () => { clearTimeout(timer); callback.close(); };
       if (this.#flow !== flow) { callback.close(); throw new SignInFailed('cancelled'); }
 
-      // A registration is reused as long as it names the same return address.
-      const kept = saved.client?.redirect_uris?.includes(callback.url) ? saved.client : undefined;
+      // A registration is reused as long as it names the same return address and still leads back here.
+      const kept = !saved.doubted && saved.client?.redirect_uris?.includes(callback.url) ? saved.client : undefined;
       // The user's own application belongs to the service it was first used with; its secret goes nowhere else.
       let client = app ? { client_id: app.client_id, client_secret: app.client_secret, issuer: app.issuer || metadata.issuer } : kept, verifier, page;
       const got = {
@@ -166,12 +176,13 @@ export class ServerSignIn {
       flow.finish = async params => {
         await auth(flow.provider, { serverUrl: this.#url, authorizationCode: params.get('code'), iss: params.get('iss') ?? undefined, fetchFn });
         control.signal.throwIfAborted();
-        await this.#save({ ...received(got.tokens), discovery: got.discovery, resource: got.resource, client, ...(app ? { app: { ...app, issuer: client.issuer } } : {}) });
+        await this.#save({ ...received(got.tokens), discovery: got.discovery, resource: got.resource, client, doubted: undefined, ...(app ? { app: { ...app, issuer: client.issuer } } : {}) });
       };
       const wanted = app?.scope || computeScopeUnion(saved.tokens?.scope, this.#refusal.scope) || undefined;
       await auth(flow.provider, { serverUrl: this.#url, scope: wanted, fetchFn });
       if (this.#flow !== flow) throw new SignInFailed('cancelled');
       if (!page || !(page.protocol === 'https:' || (page.protocol === 'http:' && loopback(page) && loopback(new URL(this.#url))))) throw new SignInFailed('address');
+      flow.reused = !app && !!kept;
       return { url: page.href };
     } catch (error) {
       const reason = failureOf(error);
@@ -184,9 +195,10 @@ export class ServerSignIn {
     if (params.has('error') || params.getAll('code').length !== 1) { this.#end(flow, params.get('error') === 'access_denied' ? 'denied' : 'refused'); return false; }
     try { await flow.finish(params); }
     catch (error) { this.#end(flow, failureOf(error)); return false; }
-    this.#needed = false; this.#refusal = {};
+    this.#needed = this.#more = false; this.#refusal = {};
+    if (this.#flow !== flow) return true; // stopped at the last moment: signed in, but nothing is to be connected
     this.#end(flow);
-    void Promise.resolve(this.onChange()).catch(() => {});
+    void Promise.resolve(this.onChange({ signedIn: true })).catch(() => {});
     return true;
   }
   #end(flow, problem = null) {
@@ -194,30 +206,33 @@ export class ServerSignIn {
     this.#flow = null;
     this.#failure = problem === 'cancelled' ? null : problem;
     flow.control.abort();
+    // A service that has forgotten Melo's registration says so on its own page, and the browser never comes back.
+    // Nobody can tell that from a page the user closed, so the next sign-in registers anew.
+    if (flow.reused && ['expired', 'cancelled', 'refused'].includes(problem)) this.#save({ doubted: true }).catch(() => {});
     // The page that came back still gets its answer.
     setImmediate(() => flow.close());
   }
   cancel() { if (this.#flow) this.#end(this.#flow, 'cancelled'); }
 
   /** Forgets the sign-in here and asks the service to end it there. The registration stays for the next time. */
-  async signOut() {
+  async signOut() { await this.#leave(); await this.onChange({ signedIn: false }); }
+  async #leave(change = {}) {
     this.cancel();
     const { tokens, client, discovery } = await this.#load();
-    await this.#save({ tokens: undefined, expiresAt: undefined });
-    this.#failure = null;
-    const endpoint = discovery?.authorizationServerMetadata?.revocation_endpoint, token = tokens?.refresh_token || tokens?.access_token;
-    if (endpoint && token) {
-      const body = new URLSearchParams({ token, client_id: client.client_id, ...(client.client_secret ? { client_secret: client.client_secret } : {}) });
-      await signInFetch(this.#url)(endpoint, { method: 'POST', redirect: 'error', body }).then(response => response.body?.cancel(), () => {});
-    }
-    await this.onChange();
+    this.#failure = null; this.#more = false;
+    await this.#save({ tokens: undefined, expiresAt: undefined, ...change });
+    if (tokens) await this.#revoke(tokens, client, discovery);
+  }
+  async #revoke({ refresh_token: refresh, access_token: access }, client, discovery) {
+    const endpoint = discovery?.authorizationServerMetadata?.revocation_endpoint;
+    if (!endpoint || !client) return;
+    const body = new URLSearchParams({ token: refresh || access, client_id: client.client_id, ...(client.client_secret ? { client_secret: client.client_secret } : {}) });
+    await signInFetch(this.#url)(endpoint, { method: 'POST', redirect: 'error', body }).then(response => response.body?.cancel(), () => {});
   }
   /** An application the user registered at the service. An empty id goes back to automatic registration. */
   async useApp({ clientId = '', clientSecret, scope = '' }) {
-    this.cancel();
     const { app } = await this.#load(), secret = clientSecret || (app?.client_id === clientId ? app.client_secret : undefined);
-    this.#failure = null;
-    await this.#save({ tokens: undefined, expiresAt: undefined, client: undefined,
+    await this.#leave({ client: undefined, doubted: undefined,
       app: clientId ? { client_id: clientId, ...(secret ? { client_secret: secret } : {}), ...(scope ? { scope } : {}) } : undefined });
   }
 

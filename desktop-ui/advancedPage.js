@@ -104,9 +104,10 @@ export function renderAdvancedPage({
     const signIn = adv.mcpStates?.[name]?.signIn;
     if (!signIn) return '';
     const button = (action, label) => `<button type="button" class="small-button" data-action="manage-mcp-sign-in" data-server-name="${escapeHtml(name)}" data-sign-in-action="${action}">${t(label)}</button>`;
-    const actions = buttons => `<div class="inline-actions">${buttons}</div>`, page = adv.signInPages?.[name];
+    const actions = buttons => `<div class="inline-actions">${buttons}</div>`, page = adv.signInPages?.[name], leave = signIn.signedIn ? button('sign-out', '退出登录') : '';
     const now = { pending: () => ui`<div class="list-row-meta">请在浏览器里完成登录。</div>${page ? ui`<div class="list-row-meta"><a href="${escapeHtml(page)}" target="_blank" rel="noopener noreferrer">打开登录页面</a></div>` : ''}${actions(button('cancel', '取消登录'))}`,
-      needed: () => actions(button('start', '登录')), 'signed-in': () => ui`<div class="list-row-meta">已登录</div>${actions(button('sign-out', '退出登录'))}` }[signIn.status]?.() || '';
+      needed: () => actions(button('start', '登录') + leave), more: () => ui`<div class="list-row-meta">已登录。有的操作还需要更多权限，再登录一次并同意就能用。</div>${actions(button('start', '登录') + leave)}`,
+      'signed-in': () => ui`<div class="list-row-meta">已登录</div>${actions(button('sign-out', '退出登录'))}` }[signIn.status]?.() || '';
     return `<div data-mcp-sign-in="${escapeHtml(signIn.status)}"><div aria-live="polite">${signIn.problem ? ui`<div class="list-row-meta">${t(signInProblems[signIn.problem] || signInProblems.unreachable)}</div>` : ''}${now}</div>
       ${signIn.callbackUrl ? ui`<details data-mcp-app ${signIn.problem === 'own-app' ? 'open' : ''}><summary>用自己注册的应用登录</summary>
         <div class="list-row-meta">有的服务要求先注册应用。注册时把回调地址填成：<code>${escapeHtml(signIn.callbackUrl)}</code></div>

@@ -11,10 +11,12 @@ const random = prefix => `${prefix}-${randomBytes(12).toString('hex')}`;
  * `anonymous`     true: anybody may connect and list tools, only a call needs the sign-in (as Google's servers do)
  * `metadata`      false: nothing says where to sign in; the service knows tokens only
  * `lifetime`      seconds an access token is valid
+ *
+ * In `state`: `hold` is awaited before a token is renewed, `refuse` answers every call with 401.
  */
 export async function startOAuthMcpServer(t, { registration = true, apps = {}, anonymous = false, metadata = true, lifetime = 3600, methods = ['none', 'client_secret_post'], scopes = ['read'], port = 0 } = {}) {
   const clients = new Map(Object.entries(apps)), codes = new Map(), access = new Map(), refresh = new Map();
-  const state = { registrations: 0, refreshes: 0, revoked: [], calls: [], requests: [], needScope: null, authorizeQuery: null, down: false };
+  const state = { registrations: 0, refreshes: 0, revoked: [], calls: [], requests: [], needScope: null, authorizeQuery: null, hold: null, refuse: false, headers: null };
   let origin;
   const server = createServer(async (request, response) => {
     let raw = ''; for await (const chunk of request) raw += chunk;
@@ -58,6 +60,7 @@ export async function startOAuthMcpServer(t, { registration = true, apps = {}, a
         const grant = refresh.get(q.get('refresh_token'));
         if (!grant || grant.client !== q.get('client_id')) return send(400, { error: 'invalid_grant' });
         refresh.delete(q.get('refresh_token'));
+        await state.hold;
         return issue(grant.scope);
       }
       const code = codes.get(q.get('code')); codes.delete(q.get('code'));
@@ -70,7 +73,9 @@ export async function startOAuthMcpServer(t, { registration = true, apps = {}, a
     if (request.method !== 'POST') return send(405, {});
     const message = JSON.parse(raw), token = access.get(request.headers.authorization?.replace('Bearer ', ''));
     const refused = extra => send(401, { error: 'unauthorized' }, { 'www-authenticate': `Bearer resource_metadata="${origin}/.well-known/oauth-protected-resource/mcp"${extra}` });
+    state.headers = request.headers;
     if (!(token && token.until > Date.now()) && !(anonymous && message.method !== 'tools/call')) return refused('');
+    if (message.method === 'tools/call' && state.refuse) return refused('');
     if (message.method === 'tools/call' && state.needScope && !token.scope?.split(' ').includes(state.needScope)) {
       return send(403, { error: 'insufficient_scope' }, { 'www-authenticate': `Bearer error="insufficient_scope", scope="${state.needScope}"` });
     }
@@ -85,6 +90,7 @@ export async function startOAuthMcpServer(t, { registration = true, apps = {}, a
   origin = `http://127.0.0.1:${server.address().port}`;
   t.after(() => { server.closeAllConnections(); server.close(); });
   return { url: `${origin}/mcp`, origin, state, clients, expire: () => { for (const row of access.values()) row.until = 0; }, forget: () => { access.clear(); refresh.clear(); },
+    /** Sign-ins the service still accepts. */ live: () => refresh.size,
     /** What the user does in the browser: opens the page, agrees, is sent back to Melo. */
     visit: async page => { const response = await fetch(page); return { status: response.status, text: await response.text(), url: response.url }; } };
 }

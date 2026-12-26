@@ -64191,6 +64191,41 @@
         }
       }
     },
+    "已登录。有的操作还需要更多权限，再登录一次并同意就能用。": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已登录。有的操作还需要更多权限，再登录一次并同意就能用。"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Signed in. Some actions need more permission. Sign in again and allow it to use them."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ログイン済みです。一部の操作には追加の権限が必要です。もう一度ログインして許可すると使えます。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "로그인되었습니다. 일부 작업에는 추가 권한이 필요합니다. 다시 로그인하여 허용하면 사용할 수 있습니다."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sesión iniciada. Algunas acciones necesitan más permisos. Vuelve a iniciar sesión y acéptalos para usarlas."
+          }
+        }
+      }
+    },
     "请在浏览器里完成登录。": {
       "extractionState": "manual",
       "localizations": {

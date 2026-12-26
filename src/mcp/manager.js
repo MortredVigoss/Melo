@@ -136,10 +136,11 @@ function signInOf(name, config) {
   const home = getMeloHome();
   if (!_signInStores.has(home)) _signInStores.set(home, new SignInStore(home));
   const store = _signInStores.get(home);
-  if (previous?.url === url && previous.store === store) return previous;
-  previous?.cancel();
-  const signIn = new ServerSignIn({ name, url, store });
-  signIn.onChange = () => connectMcpServer(name, config);
+  const same = previous?.url === url && previous.store === store;
+  if (!same) previous?.cancel();
+  const signIn = same ? previous : new ServerSignIn({ name, url, store });
+  // With the configuration of the last connection. Signing out does not bring back a service the user disconnected.
+  signIn.onChange = async ({ signedIn }) => { if (signedIn || _states.get(name) !== 'disconnected') await connectMcpServer(name, config); };
   _signIns.set(name, signIn);
   return signIn;
 }
@@ -232,7 +233,7 @@ export async function connectMcpServer(serverName, serverConfig, {reuse=false} =
     return previous.connection.link().then(() => ({connected:true,toolCount:toolsOf(serverName).length}),
       error => ({connected:false,toolCount:0,error:error.message}));
   }
-  if (previous) disconnectMcpServer(serverName);
+  if (previous) closeServer(serverName);
 
   if (cwd) {
     try { mkdirSync(cwd, { recursive: true }); } catch (err) {
@@ -337,7 +338,7 @@ async function openMcpServer(serverName,entry,builtinMedia) {
   } catch(error) {
     const missing=error?.missingVariables || [];
     // A server that never started is not kept: reloading or connecting again starts afresh.
-    if(current()) { disconnectMcpServer(serverName); _states.set(serverName,'unavailable'); _missing.set(serverName,missing); }
+    if(current()) { closeServer(serverName); _states.set(serverName,'unavailable'); _missing.set(serverName,missing); }
     return {connected:false,toolCount:0,error:(error?.message || String(error))+missingNote(missing)};
   }
 }
@@ -345,10 +346,15 @@ async function openMcpServer(serverName,entry,builtinMedia) {
 // ─── Disconnect a single server ───────────────────────────────────────────────
 
 /**
- * Disconnect from a server and unregister its tools.
+ * Disconnect from a server and unregister its tools. It stays off: a sign-in in progress ends, so that finishing
+ * it in the browser does not bring the server back.
  * @param {string} serverName
  */
 export function disconnectMcpServer(serverName) {
+  _signIns.get(serverName)?.cancel();
+  closeServer(serverName);
+}
+function closeServer(serverName) {
   const owner=_entries.get(serverName);
   _entries.delete(serverName);
   _states.set(serverName,'disconnected');

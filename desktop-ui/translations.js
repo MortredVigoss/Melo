@@ -1733,6 +1733,7 @@ const rows = [
 ["退出登录","Sign out","ログアウト","로그아웃","Cerrar sesión"],
 ["取消登录","Cancel sign-in","ログインを中止","로그인 취소","Cancelar acceso"],
 ["打开登录页面","Open the sign-in page","ログインページを開く","로그인 페이지 열기","Abrir la página de inicio de sesión"],
+["已登录。有的操作还需要更多权限，再登录一次并同意就能用。","Signed in. Some actions need more permission. Sign in again and allow it to use them.","ログイン済みです。一部の操作には追加の権限が必要です。もう一度ログインして許可すると使えます。","로그인되었습니다. 일부 작업에는 추가 권한이 필요합니다. 다시 로그인하여 허용하면 사용할 수 있습니다.","Sesión iniciada. Algunas acciones necesitan más permisos. Vuelve a iniciar sesión y acéptalos para usarlas."],
 ["请在浏览器里完成登录。","Finish signing in in your browser.","ブラウザでログインを完了してください。","브라우저에서 로그인을 완료해 주세요.","Termina de iniciar sesión en el navegador."],
 ["你在登录页面上没有同意授权。","You did not allow access on the sign-in page.","ログインページでアクセスが許可されませんでした。","로그인 페이지에서 액세스를 허용하지 않았습니다.","No permitiste el acceso en la página de inicio de sesión."],
 ["登录超时了，请再试一次。","The sign-in took too long. Try again.","ログインの時間が切れました。もう一度お試しください。","로그인 시간이 초과되었습니다. 다시 시도해 주세요.","El inicio de sesión tardó demasiado. Inténtalo de nuevo."],

@@ -73,9 +73,11 @@ export class McpStdioClient {
     }
     return tools;
   }
-  callTool(name, args = {}, signal) {
+  async callTool(name, args = {}, signal) {
     signal?.throwIfAborted();
-    return this.#explained(this.client.callTool({ name, arguments: args }, { signal, timeout: 60000 }));
+    const result = await this.#explained(this.client.callTool({ name, arguments: args }, { signal, timeout: 60000 }));
+    this.signIn?.accepted();
+    return result;
   }
   async disconnect() {
     let timer;

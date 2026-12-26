@@ -248,6 +248,10 @@ test('a remote service shows the step of its sign-in, the reason when it failed,
   assert.deepEqual(steps(pending), ['cancel', 'app']);
   assert.match(pending, /href="https:\/\/a\.example\/authorize\?x=1&amp;y=&quot;"/);
   assert.deepEqual(steps(page(signIn({ status: 'signed-in' }))), ['sign-out', 'app']);
+  const more = page(signIn({ status: 'more', signedIn: true }));
+  assert.deepEqual(steps(more), ['start', 'sign-out', 'app']);
+  assert.match(more, /还需要更多权限/);
+  assert.deepEqual(steps(page(signIn({ signedIn: true }))), ['start', 'sign-out', 'app'], 'a sign-in that is there can be left');
   const own = page(signIn({ problem: 'own-app', hasSecret: true, clientId: '"id' }));
   assert.match(own, /data-mcp-app open/);
   assert.match(own, /不让 Melo 自动登记/);
