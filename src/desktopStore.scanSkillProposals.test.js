@@ -5,8 +5,8 @@
  * proposal store. These tests exercise:
  *   - Empty state: returns zero counts without throwing.
  *   - Chat with too-few tool calls: ignored by the proposer → no adds.
- *   - Chat with connector-heavy workflow: produces at least one proposal
- *     and adds it to a stub store.
+ *   - A connector workflow: proposed and added to a stub store once it came
+ *     back in a second conversation, not before.
  *   - Recency ordering: most recently updated chats scanned first (limit 1
  *     should pick the newest, even if older chats have stronger workflows).
  */
@@ -32,8 +32,7 @@ function makeStore() {
 }
 
 function makeConnectorChat(id, { whenIso } = {}) {
-  // 3 assistant turns each carrying a <tool_call> block for a connector
-  // hint (`slack`/`gmail`/`telegram`) — meets the proposer's threshold.
+  // 3 connector calls in the record a conversation keeps of them — meets the proposer's threshold.
   return {
     id,
     title: `Chat ${id}`,
@@ -42,15 +41,8 @@ function makeConnectorChat(id, { whenIso } = {}) {
       { role: 'user', content: 'ping the team and check inbox' },
       {
         role: 'assistant',
-        content: '<tool_call>{"name":"slack.send","arguments":{"ch":"ops"}}</tool_call>',
-      },
-      {
-        role: 'assistant',
-        content: '<tool_call>{"name":"gmail.list","arguments":{"q":"unread"}}</tool_call>',
-      },
-      {
-        role: 'assistant',
-        content: '<tool_call>{"name":"telegram.send","arguments":{}}</tool_call>',
+        content: 'done',
+        metadata: { toolChain: { turns: [{ toolCalls: ['mcp__slack__send', 'mcp__gmail__list', 'mcp__telegram__send'].map(name => ({ name, arguments: '{}' })) }] } },
       },
     ],
   };
@@ -88,16 +80,11 @@ test('scan: plain-chat conversation below threshold proposes nothing', async () 
   assert.equal(result.added, 0);
 });
 
-test('scan: connector-heavy chat yields a proposal', async () => {
-  const store = makeStore();
-  const state = { chats: [makeConnectorChat('c1')] };
-  const result = await scanRecentChatsForSkillProposals({
-    _loadStateFn: async () => state,
-    _store: store,
-  });
-  assert.equal(result.scanned, 1);
-  assert.ok(result.proposed >= 1, 'at least one proposal produced');
-  assert.ok(result.added >= 1, 'proposals forwarded to store');
+test('scan: a connector workflow is proposed when it came back in a second conversation', async () => {
+  const store = makeStore(), scan = chats => scanRecentChatsForSkillProposals({ _loadStateFn: async () => ({ chats }), _store: store });
+  assert.deepEqual(await scan([makeConnectorChat('c1')]), { scanned: 1, proposed: 0, added: 0, upgradeCount: 0, createCount: 0 });
+  assert.deepEqual(await scan([makeConnectorChat('c1'), makeConnectorChat('c2')]), { scanned: 2, proposed: 1, added: 1, upgradeCount: 0, createCount: 1 });
+  assert.equal(store.added[0].occurrences, 2);
   assert.ok(store.added[0].seedId, 'proposal carries a seedId');
 });
 
