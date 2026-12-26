@@ -58,6 +58,10 @@ test('static, dynamic, re-export and URL references resolve while unknown dynami
   const p=moduleReferences('// import(fake)\nexport { x } from "./a.js";\nconst b=await import(`./b.js?v=${version}`);\nconst c=new URL("../c.js",import.meta.url);\nawait import(variable);');
   assert.deepEqual(p.refs,['../c.js','./a.js','./b.js']);assert.equal(p.opaque,true);
   assert.equal(moduleReferences('/* import(fake) */\n// import(fake)\nimport("./ok.js")').opaque,false);
+  // A private method of that name loads nothing; the loaders beside it still count.
+  const own='class A { #require(why) { return why; } f(why) { throw this.#require(why) || this.#require("./no.js"); } }';
+  assert.deepEqual(moduleReferences(own),{refs:[],opaque:false});
+  for(const load of ['require(name)','module.require(name)','import(name)'])assert.equal(moduleReferences(`${own}\n${load};`).opaque,true,load);
 });
 test('documentation and tooling metadata do not run product/native suites',()=>{
   for(const path of ['AGENTS.md','CLAUDE.md','desktop-ui/features/README.md'])assert.equal(plan(path).files.length,0);

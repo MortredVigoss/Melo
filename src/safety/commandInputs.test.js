@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { chmod, link, mkdir, mkdtemp, realpath, rm, symlink, writeFile } from 'node:fs/promises';
+import { chmod, link, mkdir, mkdtemp, realpath, rm, stat, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { commandInputs } from './commandInputs.js';
@@ -50,7 +50,10 @@ test('output that could be loaded, started or reached by another name stays an i
   await chmod(join(root, 'started'), 0o755);
   await symlink(join(root, 'real.log'), join(root, 'alias.log'));
   await link(join(root, 'first.log'), join(root, 'second.log'));
-  const extra = async command => (await names(command)).filter(name => !['Makefile', 'main.sh'].includes(name));
+  // The build file is always an input, under every name that opens it: a Mac's folder finds it as `makefile` too.
+  const build = ['Makefile', ...await stat(join(root, 'makefile')).then(() => ['makefile'], () => [])];
+  assert.deepEqual(await names('date'), build);
+  const extra = async command => (await names(command)).filter(name => ![...build, 'main.sh'].includes(name));
   assert.deepEqual(await extra('python3 -m module >> module.py'), ['module.py']);
   assert.deepEqual(await extra('date >> started'), ['started']);
   assert.deepEqual(await extra('date >> alias.log'), ['alias.log']);

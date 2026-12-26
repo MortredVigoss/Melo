@@ -147,11 +147,6 @@ class AndroidFlowTest {
         MockWebServer().use { server ->
             server.enqueue(MockResponse().setSocketPolicy(SocketPolicy.NO_RESPONSE))
             server.enqueue(MockResponse().setHeader("Content-Type", "application/json").setBody("""{"model":"local-fixture","choices":[{"message":{"role":"assistant","content":"Controlled retry completed"},"finish_reason":"stop"}]}"""))
-            // An answer is followed by its completion check whenever the turn holds tools (2026-10-27).
-            server.enqueue(MockResponse().setHeader("Content-Type", "application/json").setBody(buildJsonObject { put("model", "local-fixture"); put("choices", buildJsonArray { add(buildJsonObject { put("finish_reason", "stop"); put("message", buildJsonObject { put("role", "assistant"); put("content", buildJsonObject {
-                put("decision", "complete"); put("turnKind", "answer"); put("reasonType", "self_contained"); put("reason", "Fixture answer"); put("nextStep", "")
-                put("requirements", buildJsonArray { add(buildJsonObject { put("text", "answer"); put("kind", "response"); put("status", "met"); put("evidenceIds", buildJsonArray {}) }) })
-            }.toString()) }) }) }) }.toString()))
             server.start()
             runBlocking {
                 val controlled = Connection(id = "controlled-cancellation", name = "Controlled local HTTP", endpoint = server.url("/model").toString(), model = "local-fixture", protocol = "chat-completions", stream = false)
@@ -169,7 +164,10 @@ class AndroidFlowTest {
             val final = app.repository.data.value.chats.first { it.id == chat.id }
             assertEquals(1, final.messages.count { it.content == retryPrompt })
             assertEquals(2, final.messages.count { it.role == "assistant" })
-            assertEquals(3, server.requestCount)
+            assertEquals("Controlled retry completed", final.messages.last().content)
+            // The stopped request and the retry: an ordinary answer is delivered as it was written, and only one on
+            // a high-risk matter is read by a reviewer (2026-12-26, shared/agent/goal.js:goalCandidate).
+            assertEquals(2, server.requestCount)
         }
     }
     @Test fun projectDeletionConfirmationRestoreAndOfflineMergePreserveOriginals() {

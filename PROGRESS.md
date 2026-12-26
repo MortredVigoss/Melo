@@ -1,3 +1,14 @@
+## 2026-12-26 — 主线 CI 的四处失败 · claude/ci-green-20261226
+
+用户要求把 master 的 CI 修绿，写清每处是产品问题还是测试问题。在 #100 合入后的 `c44f2b9b` 上核对过，四处仍然红。
+①选测回退全量（检测规则的问题，#98 起）：`src/mcp/login/serverSignIn.js` 有个私有方法叫 `#require`，`scripts/test-impact.js:moduleReferences` 把 `this.#require(…)` 当成加载模块，认不出加载什么，就让每次改动都跑全部测试。现在带 `#` 的不算，`require(变量)`、`module.require(变量)`、`import(变量)` 照旧算。
+②iPhone 编译失败（产品代码，#99 起）：CI 是 Xcode 26.6 / Swift 6.3.3，本机是 27.2 / 6.4.2。`ChatGPTAccount.swift:round` 在声明常量 `stream` 的同一句里，闭包又调用了同名方法，旧编译器认成那个常量。改成 `self.stream(…)`，行为不变。iPhone UI flow 的失败是同一个编译错误。
+③`commandInputs.test.js`（测试问题，12-25 加入起在 Mac 上一直红）：Mac 的文件夹不分大小写，`Makefile` 也能用 `makefile` 打开，产品把两个名字都列为命令的输入。多列一个更严，产品没改。测试改为按所在文件夹算出应有的名字，并新增一句核对完整清单。
+④Android `fixtureChatCancellationRetryAndActivityRecreation`（测试问题，#95 起，与 #99 的自动重发无关）：普通回答不再多发一次“交付核对”请求是 #95 有意改的，这条测试漏改。去掉没人来取的第三条假回复，请求数 3 改为 2，并新增核对重试后显示的回答。
+验证：三个 JS 测试文件在 Mac 和 Linux 容器里都通过（34 项），③另在区分大小写的磁盘上通过；快查 9 项通过。②用本机的 Swift 5.10 复现出与 CI 相同位置的两个错误，改后 0 个；Swift 6.4.2 编译并通过 `CodexOAuthTests`。④在本机无窗口模拟器上通过，CI 同一组核心流程 15 条也全部通过。
+未验：Xcode 26.6 的真实编译和它之后的 Swift 测试、iPhone UI flow、Linux 三个分片全量，都要等 CI。改了选测脚本，CI 会跑全部测试。
+发现未改：Android 每晚全量里的 `NotificationFlowTest` 从 12-25 加入起就红，本机也稳定失败。第 35 行用的 `waitUntil` 不推进 Compose 的时钟，页面不会更新；试着换成 `compose.waitUntil` 就通过，是测试写法的问题。
+
 ## 2026-12-26 — 需要用户决定时给选项，回答后给下一句 · claude/choice-buttons-20261226
 
 用户选定：提问用“存好再停”，出方案时一定给可点的选项，点了直接执行，也能加条件；下一句用“末尾隐藏一行”；点了直接发出，下一句默认开、可以关，定时任务停下等用户并提醒一次，三端一起做。看过第一版截图后又定：按钮紧跟正文，不显示 1、2、3，下一句自动露出来。
