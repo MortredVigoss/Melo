@@ -14,9 +14,9 @@ const eventually = async (read, message) => { for (let n = 0; n < 300; n++) { if
 const text = value => ({ content: [{ type: 'text', text: value }] });
 const status = id => mcpConnectionStates()[id]?.status;
 
-/** An HTTP server with sessions. `act(name)` decides what one call does: an answer, 'cut' or 'late'. */
-async function httpServer(t, id, act = () => 'ok') {
-  const seen = { calls: [], sessions: 0 };
+/** An HTTP server with sessions. `act(name)` decides what one call does: an answer, 'cut' or 'refuse', now or later. `list()` may do the same to a listing. */
+async function httpServer(t, id, act = () => 'ok', list = () => {}) {
+  const seen = { calls: [], lists: 0, sessions: 0 };
   let valid = new Set(), port = 0, server;
   const listen = async () => {
     server = createServer(async (request, response) => {
@@ -31,9 +31,10 @@ async function httpServer(t, id, act = () => 'ok') {
       }
       if (!valid.has(request.headers['mcp-session-id'])) return response.writeHead(404).end();
       if (message.id === undefined) return response.writeHead(202).end();
+      if (message.method === 'tools/list' && await list(++seen.lists) === 'cut') return request.socket.destroy();
       if (message.method === 'tools/list') return answer({ tools: [{ name: 'send', inputSchema: { type: 'object' } }, { name: 'look', inputSchema: { type: 'object' }, annotations: { readOnlyHint: true } }] });
       seen.calls.push(message.params.name);
-      const outcome = act(message.params.name, seen.calls.length);
+      const outcome = await act(message.params.name, seen.calls.length);
       if (outcome === 'cut') return request.socket.destroy();
       if (outcome === 'refuse') return response.writeHead(401).end();
       answer(text(outcome));
@@ -68,6 +69,36 @@ test('a read whose answer is lost is read again once', async t => {
   const server = await httpServer(t, 'net-read', (_name, count) => count === 1 ? 'cut' : 'seen');
   assert.equal((await server.tool('look').run({}, {})).output, 'seen');
   assert.deepEqual(server.seen.calls, ['look', 'look']);
+});
+
+test('a call that takes long is not disturbed by the settings page asking how the server is', async t => {
+  const call = Promise.withResolvers(), listing = Promise.withResolvers();
+  const server = await httpServer(t, 'net-long', () => call.promise, count => count > 1 ? listing.promise : undefined);
+  t.mock.method(Date, 'now', (now => () => now() + 40_000)(Date.now.bind(Date))); // quiet for long
+  const asked = checkMcpConnections({ patience: 5000 }), again = checkMcpConnections({ patience: 5000 });
+  await eventually(() => server.seen.lists > 1);
+  const running = server.tool('send').run({}, {});
+  await eventually(() => server.seen.calls.length === 1);
+  listing.resolve('cut');
+  await Promise.all([asked, again]);
+  await checkMcpConnections({ patience: 5000 });
+  call.resolve('sent');
+  assert.equal((await running).output, 'sent');
+  assert.equal(status('net-long'), 'connected');
+  assert.equal(server.seen.lists, 2, 'one question at a time, and none while it works on a call');
+  assert.deepEqual([server.seen.calls, server.seen.sessions], [['send'], 1]);
+});
+
+test('a call that is cut off does not take the one beside it along', async t => {
+  const slow = Promise.withResolvers();
+  const server = await httpServer(t, 'net-beside', (_name, count) => count === 1 ? slow.promise : count === 2 ? 'cut' : 'sent');
+  const send = server.tool('send'), beside = send.run({}, {});
+  await eventually(() => server.seen.calls.length === 1);
+  assert.equal((await send.run({}, {})).error, 'OPERATION_UNCERTAIN');
+  assert.equal((await send.run({}, {})).output, 'sent', 'over a new connection');
+  slow.resolve('done');
+  assert.equal((await beside).output, 'done');
+  assert.equal(server.seen.sessions, 2);
 });
 
 test('a call the server refuses ran nothing, and is not repeated', async t => {

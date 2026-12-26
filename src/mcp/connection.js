@@ -29,7 +29,7 @@ export class McpConnection {
   }
   async #connect() {
     this.#signal.throwIfAborted();
-    const link = { control: new AbortController(), client: null, closed: false, since: 0, heard: 0, answered: false };
+    const link = { control: new AbortController(), client: null, closed: false, since: 0, heard: 0, answered: false, calls: 0, asking: null };
     this.#triedAt = Date.now();
     this.#onState(this.#opened ? 'reconnecting' : 'connecting');
     const end = AbortSignal.any([this.#signal, link.control.signal]);
@@ -56,7 +56,8 @@ export class McpConnection {
     link.closed = true;
     if (this.#link !== link) return; // still being opened: #connect reports it
     this.#link = null;
-    link.control.abort();
+    // What is wrong with one request says nothing about the others: calls in progress end on the old connection.
+    if (!link.calls) link.control.abort();
     if (this.#signal.aborted) return;
     this.#onState('unavailable');
     if (this.#revive && (link.answered || Date.now() - link.since > STEADY_MS)) this.link().catch(() => {});
@@ -75,6 +76,7 @@ export class McpConnection {
         let link;
         try { link = await untilAborted(this.link(), signal); }
         catch (error) { signal?.throwIfAborted(); throw Object.assign(asError(error), { executionStarted: false }); }
+        link.calls++;
         try {
           const result = await link.client.callTool(name, args, signal);
           link.answered = true;
@@ -88,22 +90,29 @@ export class McpConnection {
           if (failure.lost && !again && (!failure.started || readOnly)) continue;
           if (!failure.started) error.executionStarted = false; else if (!readOnly) error.uncertain = true;
           throw error;
-        }
+        } finally { if (!--link.calls && link.closed) link.control.abort(); }
       }
     } finally { this.busy--; this.usedAt = Date.now(); }
   }
 
   /**
    * Make the reported state true: HTTP gives no sign when a server goes away, so one that has been quiet is
-   * asked. One that is down is tried again.
+   * asked. One that is down is tried again. A server at work on a call is not asked: it may take one request
+   * at a time, and the call itself tells how it went.
    */
-  async check({ quiet = QUIET_MS, timeout = 5000 } = {}) {
+  async check({ quiet = QUIET_MS } = {}) {
     const link = this.#link;
     if (!link) return void (Date.now() - this.#triedAt > quiet && await this.link().catch(() => {}));
-    if (link.client.transportKind !== 'http' || Date.now() - link.heard < quiet) return;
-    try { await link.client.listTools({ timeout }); link.heard = Date.now(); }
+    if (link.client.transportKind !== 'http' || link.calls || Date.now() - link.heard < quiet) return;
+    await (link.asking ??= this.#ask(link).finally(() => { link.asking = null; }));
+  }
+  async #ask(link) {
+    const before = link.heard;
+    // It has as long as it had when it was connected.
+    try { await link.client.listTools(); link.heard = Date.now(); }
     catch (error) {
       if (callFailure(error).answered) { link.heard = Date.now(); return; }
+      if (link.calls || link.heard !== before) return; // a call came in between: slow, or already heard from
       this.#lose(link);
       await this.#opening?.catch(() => {});
     }
