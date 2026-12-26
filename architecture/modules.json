@@ -24,8 +24,8 @@
       "tooling"
     ],
     "graph": {
-      "modules": 784,
-      "edges": 2738,
+      "modules": 791,
+      "edges": 2746,
       "roots": [
         "src",
         "desktop-ui",
@@ -2585,7 +2585,7 @@
       "modules": {
         "desktop-ui": 28,
         "shared": 1,
-        "src": 115
+        "src": 122
       },
       "entryModules": [
         {
@@ -2963,7 +2963,7 @@
         "knowledge": 3,
         "media": 3,
         "memory": 7,
-        "platform": 80,
+        "platform": 81,
         "projects": 5,
         "settings": 11
       },
@@ -3071,14 +3071,18 @@
           "desktop-ui/viz/vizRenderer.test.js",
           "scripts/inspect-search-trail.test.js",
           "shared/agent/organizer.test.js",
+          "src/mcp/browserPages.test.js",
           "src/mcp/catalogSubscription.test.js",
+          "src/mcp/connection.test.js",
           "src/mcp/init.test.js",
           "src/mcp/manager.test.js",
           "src/mcp/markdownPdfHost.test.js",
+          "src/mcp/offline.test.js",
           "src/mcp/publicMedia.test.js",
           "src/mcp/reconcile.test.js",
           "src/mcp/retrieval.test.js",
           "src/mcp/startup.test.js",
+          "src/mcp/toolDefinition.test.js",
           "src/mcp/toolId.test.js",
           "src/search/fileSearch.test.js",
           "src/search/scoring.test.js",
@@ -5011,7 +5015,7 @@
         "projects": 25,
         "settings": 30,
         "sync": 7,
-        "tools": 80,
+        "tools": 81,
         "voice": 9
       },
       "httpRoutes": [],

@@ -17,9 +17,15 @@ import {PUBLIC_MEDIA_SERVER} from '../../shared/agent/media/publicPlatforms.js';
  *     "args": ["-y", "@some/mcp-server"],
  *     "env": { "API_KEY": "..." },
  *     "inheritEnv": ["NAME"],
+ *     "network": false,
+ *     "sessions": "chat",
  *     "disabled": false
  *   }
  * }
+ *
+ * `network`: true for a server that goes online (it then needs the Agent's network permission), false for one
+ * that works on this computer only. Without it nobody knows, so a message that says to stay offline blocks it.
+ * `sessions: "chat"`: every chat gets a connection of its own, for servers that keep state between calls.
  *
  * A server gets basic variables (src/runtime/childEnvironment.js), the values in
  * `env`, and the variables of Melo's own environment that `inheritEnv` names.
@@ -37,8 +43,11 @@ import { readFile } from 'node:fs/promises';
 import { mkdirSync } from 'node:fs';
 import { isDeepStrictEqual } from 'node:util';
 import { join, resolve } from 'node:path';
-import { McpStdioClient, mcpResultToToolResult } from './client.js';
-import { registerMcpTool, unregisterMcpServer, getMcpTool, getAllMcpTools, mcpFunctionName } from '../tools/mcpRegistry.js';
+import { McpStdioClient, mcpResultToToolResult, serverEnvironment } from './client.js';
+import { McpConnection, ChatConnections } from './connection.js';
+import { sharedHost } from './sharedHost.js';
+import { readDefinition } from './toolDefinition.js';
+import { registerMcpTool, unregisterMcpTool, unregisterMcpServer, getMcpTool, getAllMcpTools, mcpFunctionName } from '../tools/mcpRegistry.js';
 import { getMeloHome } from '../config.js';
 import { formatMcpToolId, isValidMcpServerId } from './toolId.js';
 import { buildEffectiveMcpServers } from './presets.js';
@@ -94,26 +103,36 @@ export function mcpServerWorkspaceDir(serverName) {
   return candidate;
 }
 
-// Active clients: serverName → McpStdioClient
-const _clients = new Map();
-// A single owner spans connection and active use. A configuration snapshot
-// distinguishes reconnects from unrelated settings updates, even mid-handshake.
-const _pending = new Map();
+// serverName → its one owner, from the first handshake on and across interruptions. The configuration snapshot
+// tells a changed server from an unrelated settings update, even mid-handshake.
+// { controller, config, cwd, connection, ready, skipped: tools left out because of their definition }
+const _entries = new Map();
+// serverName → connecting | connected | reconnecting | unavailable | disconnected
 const _states = new Map();
 // serverName → names a failed server asked for and was not given.
 const _missing = new Map();
 const missingNote = names => names.length ? ` Not passed to this server: ${names.join(', ')}. Add the name to "inheritEnv" of this server in config.json, or set a value in its "env".` : '';
 export function platformLogin(id, action) {
-  const client = socialSpec(id) && _clients.get(id);
-  if(!client) throw new Error('This platform service is not connected.');
-  const cookiePath=join(client.workspace,'cookies.json');
-  return socialLogin(client,id,action,async()=>{
+  const entry = socialSpec(id) && _entries.get(id);
+  if(!entry?.connection.connected) throw new Error('This platform service is not connected.');
+  const cookiePath=join(entry.cwd,'cookies.json');
+  return socialLogin(entry.connection,id,action,async()=>{
     try { return /(?:^|[;\s"'])sessionid(?:_ss)?=[^;\s"']+/i.test(await readFile(cookiePath,'utf8')); }
     catch {return false;}
   });
 }
-export function mcpConnectionStates() { return Object.fromEntries([..._states].map(([id,status])=>[id,{status,missingVariables:_missing.get(id) || [],tools:getAllMcpTools().filter(t=>t.id.startsWith('mcp:'+id+':')).map(t=>t.functionName)}])); }
-
+const toolsOf = id => getAllMcpTools().filter(tool => tool.id.startsWith(`mcp:${id}:`));
+export function mcpConnectionStates() {
+  return Object.fromEntries([..._states].map(([id,status])=>[id,{status,missingVariables:_missing.get(id) || [],
+    tools:toolsOf(id).map(t=>t.functionName),skippedTools:_entries.get(id)?.skipped || []}]));
+}
+/** Ask quiet servers whether they are still there, so that the states above are true. Waits at most `patience`. */
+export async function checkMcpConnections({patience=2000} = {}) {
+  let timer;
+  await Promise.race([Promise.all([..._entries.values()].filter(entry=>entry.opened).map(entry=>entry.connection.check())),
+    new Promise(resolve=>{timer=setTimeout(resolve,patience);})]);
+  clearTimeout(timer);
+}
 
 // ─── Connect a single server ──────────────────────────────────────────────────
 
@@ -147,7 +166,7 @@ export async function connectMcpServer(serverName, serverConfig, {reuse=false} =
     // child process keeps going and its mcp:<name>:* tools stay
     // registered, so any agent already on the whitelist can still
     // call them. Disconnect-then-skip closes that gap.
-    if (_pending.has(serverName)) {
+    if (_entries.has(serverName)) {
       disconnectMcpServer(serverName);
     }
     return { connected: false, toolCount: 0, error: 'disabled' };
@@ -164,11 +183,11 @@ export async function connectMcpServer(serverName, serverConfig, {reuse=false} =
   if (cwd === undefined) {
     cwd = mcpServerWorkspaceDir(serverName);
   }
-  const previous = _pending.get(serverName);
+  const previous = _entries.get(serverName);
   if (reuse && previous && previous.cwd === cwd && isDeepStrictEqual(previous.config, serverConfig)) {
-    if (!_clients.has(serverName)) return previous.ready;
-    const toolCount = getAllMcpTools().filter(tool => tool.id.startsWith(`mcp:${serverName}:`)).length;
-    return {connected:true,toolCount};
+    if (!previous.opened) return previous.ready;
+    return previous.connection.link().then(() => ({connected:true,toolCount:toolsOf(serverName).length}),
+      error => ({connected:false,toolCount:0,error:error.message}));
   }
   if (previous) disconnectMcpServer(serverName);
 
@@ -183,70 +202,99 @@ export async function connectMcpServer(serverName, serverConfig, {reuse=false} =
   const builtinMedia = serverName===PUBLIC_MEDIA_SERVER;
   if(builtinMedia && (serverConfig.builtinPublicMedia!==true || Object.keys(serverConfig).some(k=>k!=='builtinPublicMedia')))
     return {connected:false,toolCount:0,error:'Reserved public media service ID.'};
-  const entry = {controller:new AbortController(), config:structuredClone(serverConfig), cwd};
-  _pending.set(serverName,entry);
+  const entry = {controller:new AbortController(), config:structuredClone(serverConfig), cwd, opened:false, skipped:[]};
+  _entries.set(serverName,entry);
   _missing.delete(serverName);
-  _states.set(serverName,'connecting');
-  entry.ready = openMcpSession(serverName,entry,builtinMedia);
+  entry.ready = openMcpServer(serverName,entry,builtinMedia);
   return entry.ready;
 }
 
-async function openMcpSession(serverName,entry,builtinMedia) {
+async function openMcpServer(serverName,entry,builtinMedia) {
   const {controller:owner, config:serverConfig, cwd} = entry;
   const managed = socialSpec(serverName);
-  let client, host, revision=0;
-  const current = () => _pending.get(serverName) === entry && !owner.signal.aborted;
-  const lost = () => { if (current()) { disconnectMcpServer(serverName); _states.set(serverName,'disconnected'); } };
-  const refresh = async () => {
-    const rev = ++revision;
-    const items = await client.listTools();
-    if (!current() || rev !== revision) return 0;
-    unregisterMcpServer(serverName);
-    let count=0;
-    for (const item of items) {
-      if (managed && !managed.tools.includes(item.name)) continue;
-      try {
-        const tool=buildMcpTool(serverName,item,client,!!managed,builtinMedia);
-        const run=tool.run;
-        tool.run=(args,ctx)=> current() && getMcpTool(tool.id)?.run === tool.run
-          ? run(args,ctx) : {ok:false,error:'MCP_TOOL_UNAVAILABLE',output:'This tool is no longer available.',meta:{executionStarted:false}};
-        registerMcpTool(tool); count++;
-      } catch(error) { console.warn(`[mcp] ${serverName}: tool not registered: ${error.message}`); }
-    }
-    return count;
-  };
-  try {
+  const current = () => _entries.get(serverName) === entry && !owner.signal.aborted;
+  const program = serverConfig.sharedHost ? sharedHost({...serverConfig,cwd,name:serverName,env:serverEnvironment(serverConfig)},owner.signal) : null;
+
+  // One connected client. Every reconnect and every chat with its own connection comes through here.
+  const open = async ({signal,onClosed},onToolsChanged) => {
+    let host, localTransport=program?.open();
     if (managed) {
       if (serverConfig.managedSocial !== serverName || serverConfig.command || serverConfig.url) throw new Error('Reserved social reader id.');
-      host=await startSocialHost(serverName,cwd,{signal:owner.signal,onExit:lost});
+      host=await startSocialHost(serverName,cwd,{signal,onExit:onClosed});
     }
-    owner.signal.throwIfAborted();
-    let localTransport;
+    signal.throwIfAborted();
     if(builtinMedia){
       const {openPublicMediaTransport}=await import('./publicMediaServer.js');
       localTransport=await openPublicMediaTransport();
-      if(!current()){await localTransport.close();throw new Error('Connection superseded');}
+      if(signal.aborted){await localTransport.close();throw new Error('Connection superseded');}
     }
-    client=new McpStdioClient({...serverConfig,...host,localTransport,managed:!!managed,cwd,name:serverName,onClose:lost,
-      onToolsChanged:()=>refresh().catch(lost)});
-    client.workspace=cwd;
-    owner.signal.addEventListener('abort',()=>{ void client.disconnect().catch(()=>{}); },{once:true});
-    await client.connect();
-    owner.signal.throwIfAborted();
-    const registered=await refresh();
-    owner.signal.throwIfAborted();
-    _clients.set(serverName,client);
-    _states.set(serverName,'connected');
-    return {connected:true,toolCount:registered};
+    const client=new McpStdioClient({...serverConfig,...host,localTransport,managed:!!managed,cwd,name:serverName,onClose:onClosed,
+      onToolsChanged:onToolsChanged && (()=>onToolsChanged(client).catch(onClosed))});
+    signal.addEventListener('abort',()=>{ void client.disconnect().catch(()=>{}); },{once:true});
+    try { await client.connect(); }
+    catch(error) {
+      // What the server printed before it stopped may still be on its way.
+      await new Promise(resolve=>setImmediate(resolve));
+      host?.stop();
+      throw Object.assign(error instanceof Error ? error : new Error(String(error)),{missingVariables:client.missingVariables(error?.message)});
+    }
+    return client;
+  };
+
+  let revision=0;
+  // Definitions as the server last sent them. A tool that did not change keeps its object, so a turn that already
+  // holds it can go on after the connection was opened again.
+  const definitions=new Map();
+  const refresh = async client => {
+    const rev = ++revision;
+    const items = await client.listTools();
+    if (!current() || rev !== revision) return;
+    const offered=new Set(), skipped=[];
+    for (const item of items) {
+      if (managed && !managed.tools.includes(item?.name)) continue;
+      let {definition,problem}=readDefinition(item);
+      if(!problem) try {
+        const tool=buildMcpTool(serverName,definition,calls,!!managed,builtinMedia);
+        if(offered.has(tool.id)) problem='Another tool of this server has the same name.';
+        else {
+          offered.add(tool.id);
+          if(getMcpTool(tool.id) && isDeepStrictEqual(definitions.get(tool.id),definition)) continue;
+          const run=tool.run;
+          tool.run=(args,ctx)=> current() && getMcpTool(tool.id)?.run === tool.run
+            ? run(args,ctx) : {ok:false,error:'MCP_TOOL_UNAVAILABLE',output:'This tool is no longer available.',meta:{executionStarted:false}};
+          unregisterMcpTool(tool.id);
+          registerMcpTool(tool);
+          definitions.set(tool.id,definition);
+        }
+      } catch(error) { problem=error.message; }
+      if(problem) skipped.push({name:String(item?.name ?? '').slice(0,128),reason:String(problem).slice(0,300)});
+    }
+    for(const tool of toolsOf(serverName)) if(!offered.has(tool.id)) { unregisterMcpTool(tool.id); definitions.delete(tool.id); }
+    entry.skipped=skipped;
+    if(skipped.length) console.warn(`[mcp] ${serverName}: left out ${skipped.map(({name,reason})=>`${name || '(no name)'} (${reason})`).join(', ')}`);
+  };
+
+  const connection = entry.connection = new McpConnection({signal:owner.signal, ready:refresh,
+    open:link=>open(link,refresh), onState:state=>{ if(current()) _states.set(serverName,state); }});
+  const chats = serverConfig.sessions==='chat'
+    ? new ChatConnections(ended=>new McpConnection({signal:AbortSignal.any([owner.signal,ended]),open:link=>open(link),revive:false}),owner.signal)
+    : null;
+  const lineFor = chatId => chats && chatId ? chats.for(String(chatId)) : connection;
+  const calls = {
+    network: serverConfig.url ? true : serverConfig.network,
+    callTool: (name,args,signal,{readOnly,chatId} = {}) => lineFor(chatId).callTool(name,args,signal,{readOnly}),
+    missingVariables: text => connection.client?.missingVariables(text) || [],
+  };
+
+  try {
+    await connection.link();
+    entry.opened=true;
+    return {connected:true,toolCount:toolsOf(serverName).length};
   } catch(error) {
-    // What the server printed before it stopped may still be on its way.
-    await new Promise(resolve=>setImmediate(resolve));
-    const missing=client?.missingVariables(error.message) || [];
-    if(current()) { disconnectMcpServer(serverName); _states.set(serverName,'unavailable'); }
-    // A server that exits has already been disconnected by `lost`; a newer connection keeps its own record.
-    if(!_pending.has(serverName)) _missing.set(serverName,missing);
-    host?.stop();
-    return {connected:false,toolCount:0,error:error.message+missingNote(missing)};
+    const missing=error?.missingVariables || [];
+    // A server that never started is not kept: reloading or connecting again starts afresh.
+    if(current()) { disconnectMcpServer(serverName); _states.set(serverName,'unavailable'); _missing.set(serverName,missing); }
+    return {connected:false,toolCount:0,error:(error?.message || String(error))+missingNote(missing)};
   }
 }
 
@@ -257,9 +305,8 @@ async function openMcpSession(serverName,entry,builtinMedia) {
  * @param {string} serverName
  */
 export function disconnectMcpServer(serverName) {
-  const owner=_pending.get(serverName);
-  _pending.delete(serverName);
-  _clients.delete(serverName);
+  const owner=_entries.get(serverName);
+  _entries.delete(serverName);
   _states.set(serverName,'disconnected');
   owner?.controller.abort();
 
@@ -365,7 +412,7 @@ export async function bootstrapMcpServers(mcpServers = {}, flags = {}) {
   // a list of {name, reason} so we can populate `results` uniformly.
   const stale = reconcileMcpLifecycle({
     effective,
-    activeNames: [..._pending.keys()],
+    activeNames: [..._entries.keys()],
     disconnect: disconnectMcpServer,
   });
   for (const { name, reason } of stale) {
@@ -386,7 +433,7 @@ export async function bootstrapMcpServers(mcpServers = {}, flags = {}) {
  * Disconnect all active MCP servers.
  */
 export function shutdownMcpServers() {
-  for (const name of [..._pending.keys()]) {
+  for (const name of [..._entries.keys()]) {
     disconnectMcpServer(name);
   }
 }
@@ -396,7 +443,7 @@ export function shutdownMcpServers() {
  * @returns {string[]}
  */
 export function getActiveMcpServers() {
-  return [..._clients.keys()];
+  return [..._entries].filter(([,entry])=>entry.opened && entry.connection.connected).map(([name])=>name);
 }
 
 // ─── Build a Melo Tool object wrapping an MCP tool ────────────────────────────
@@ -414,6 +461,7 @@ export function buildMcpTool(serverName, mcpTool, client, managed = false, built
   const toolId = formatMcpToolId(serverName, mcpTool?.name);
   // Normalise the MCP inputSchema to our parametersSchema format
   const parametersSchema = mcpTool.inputSchema || { type: 'object', properties: {} };
+  const readOnly = builtinMedia || managed || mcpTool.annotations?.readOnlyHint === true;
 
   return {
     id: toolId,
@@ -423,8 +471,8 @@ export function buildMcpTool(serverName, mcpTool, client, managed = false, built
     functionName: mcpFunctionName(serverName, mcpTool?.name),
     description: (mcpTool.description || `MCP tool from ${serverName}`) + (managed && mcpTool.name.startsWith('search_') ? ' Search results are candidates; open get_feed_detail or get_video_detail before citing the content.' : managed ? ' A video description is not a transcript. If the post needs a sign-in, report that limit.' : ''),
     category: 'mcp',
-    readOnly: builtinMedia || managed || mcpTool.annotations?.readOnlyHint === true,
-    ...((managed || builtinMedia || client?.transportKind==='http') ? {capability:'network'} : {}),
+    readOnly,
+    ...((managed || builtinMedia || client?.network===true) ? {capability:'network'} : client?.network===false ? {localOnly:true} : {}),
     ...((managed || builtinMedia) ? {searchDiscovery:mcpTool.name.startsWith('search_')} : {}),
     parametersSchema,
     // MCP tools require permission unless they're clearly read-only
@@ -446,8 +494,13 @@ export function buildMcpTool(serverName, mcpTool, client, managed = false, built
       }
       // Explicit XHS comment expansion bypasses the caption-only public shortcut.
       let raw;
-      try { raw=await client.callTool(mcpTool.name,args,context.signal); }
-      catch(error){context.signal?.throwIfAborted(); if(!managed)throw error;
+      try { raw=await client.callTool(mcpTool.name,args,context.signal,{readOnly,chatId:context.chatId}); }
+      catch(error){context.signal?.throwIfAborted();
+        if(!managed && error.executionStarted===false) return {ok:false,error:'MCP_NOT_REACHED',meta:{executionStarted:false},
+          output:`The MCP server "${serverName}" did not take this call, so nothing was done. ${error.message}`};
+        if(!managed && error.uncertain) return {ok:false,error:'OPERATION_UNCERTAIN',
+          output:`The call was sent to the MCP server "${serverName}", but no usable answer came back (${error.message}). It may or may not have been carried out. Do not send it again and do not get the same effect another way. Check the current state with a read-only tool if there is one; otherwise ask the user to check. Tell the user that the result is unconfirmed.`};
+        if(!managed)throw error;
         raw={isError:true,content:[{type:'text',text:'Platform service unavailable. Use an authorized web search for public permalinks and read the actual page before suggesting sign-in.'}]};}
       if(builtinMedia){
         const result=mcpResultToToolResult(raw);

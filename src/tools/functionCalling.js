@@ -127,6 +127,13 @@ export function compactToolChain(messages = [], { keepRecentResults = RESULT_CON
   return { messages: next, changed };
 }
 
+const leftOut = new Set();
+function reportLeftOut(id, problem) {
+  if (leftOut.has(id) || leftOut.size > 200) return;
+  leftOut.add(id);
+  console.warn(`[tools] ${id} is not offered to the model: ${problem}`);
+}
+
 // One instance per loop. Aliases and call identities never leak between chats,
 // roles or skills. Native protocol data lives only in this turn's transient
 // messages (plus the bounded, protocol-neutral `toolChain` record the runner
@@ -140,9 +147,10 @@ export function createFunctionCallingSession(config, tools = [], { callIds = new
   const strictArgs = protocol === 'responses';
   const byName = new Map();
   if (native) for (const tool of tools) {
+    // A tool the model could never call is left out. It must not cost the user the answer to this message.
     const compiled = compileFunctionTool(tool);
-    if (compiled.schemaError) throw new Error(`Tool ${tool.id} has an invalid or unsupported parameter schema; no model request was sent.`);
-    if (byName.has(compiled.definition.name)) throw new Error('Tool function names collide.');
+    const problem = compiled.schemaError || (byName.has(compiled.definition.name) ? 'Another tool has the same function name.' : null);
+    if (problem) { reportLeftOut(tool.id, problem); continue; }
     byName.set(compiled.definition.name, { tool, ...compiled });
   }
   const seenCallIds = callIds;

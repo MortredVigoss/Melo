@@ -18,7 +18,7 @@ import { renderAdvancedPage } from '../../advancedPage.js';
 import { credentialChipState } from '../../credentialChip.js';
 import { agentsFeature, approvalsFeature, effectiveModelSetupDraft, escapeHtml, getBootstrap, memoryFeature, modelSetupDraft, renderApprovalPanel, renderProjectArtifactShelf, renderTaskPanel, schedulesFeature } from './context.js';
 import { customizeState } from './state.js';
-import { refreshAdvancedStatus, refreshDomainCookies, refreshSafetyAllowlist, refreshSkillMarkdown } from './controller.js';
+import { watchMcpStates, refreshAdvancedStatus, refreshDomainCookies, refreshSafetyAllowlist, refreshSkillMarkdown } from './controller.js';
 
 function selectedCustomizeItem() {
   if (!getBootstrap()) return null;
@@ -974,7 +974,7 @@ function renderCustomizePage() {
 
         ${
           section === 'advanced'
-            ? renderAdvancedPage({
+            ? (watchMcpStates(), renderAdvancedPage({
                 data: getBootstrap(),
                 adv: customizeState.advanced,
                 escapeHtml,
@@ -983,7 +983,7 @@ function renderCustomizePage() {
                 mcpPresets: getBootstrap()?.customize?.mcpPresets || [],
                 taskPanelHtml: renderTaskPanel(),
                 approvalPanelHtml: renderApprovalPanel(),
-              })
+              }))
             : section === 'schedules'
               ? schedulesFeature.renderPane()
             : section === 'memory'

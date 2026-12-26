@@ -23696,6 +23696,41 @@
         }
       }
     },
+    "有 {0} 个工具的定义写错了，没有载入。其他工具照常可用。": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "有 {0} 个工具的定义写错了，没有载入。其他工具照常可用。"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "{0} tools have a faulty definition and were not loaded. The other tools work as usual."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "{0} 個のツールは定義に誤りがあるため読み込まれていません。ほかのツールは通常どおり使えます。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "정의가 잘못된 도구 {0}개를 불러오지 않았습니다. 다른 도구는 평소대로 사용할 수 있습니다."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "{0} herramientas tienen una definición incorrecta y no se cargaron. Las demás funcionan con normalidad."
+          }
+        }
+      }
+    },
     "没有传给它的环境变量：": {
       "extractionState": "manual",
       "localizations": {
@@ -63977,6 +64012,41 @@
           "stringUnit": {
             "state": "translated",
             "value": "Servidores MCP (stdio / HTTP)"
+          }
+        }
+      }
+    },
+    "正在重新连接": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在重新连接"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Reconnecting"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "再接続中"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "다시 연결 중"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Volviendo a conectar"
           }
         }
       }

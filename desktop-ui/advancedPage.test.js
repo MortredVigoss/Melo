@@ -202,18 +202,19 @@ test('cliServers render with mono name + Disconnect button', () => {
 });
 
 test('each MCP service shows its own state: a failed start is not shown as merely disconnected', () => {
-  const surface = ['up', 'starting', 'failed', 'stopped', 'never'].map(id => ({ id, enabled: true }));
+  const surface = ['up', 'starting', 'returning', 'failed', 'stopped', 'never'].map(id => ({ id, enabled: true }));
   const html = renderAdvancedPage(freshState({
     data: { customize: { mcpAuthSurface: surface } },
     adv: {
       cliServers: ['up'],
-      mcpStates: { up: { status: 'connected' }, starting: { status: 'connecting' }, failed: { status: 'unavailable' }, stopped: { status: 'disconnected' } },
+      mcpStates: { up: { status: 'connected' }, starting: { status: 'connecting' }, returning: { status: 'reconnecting' }, failed: { status: 'unavailable' }, stopped: { status: 'disconnected' } },
     },
   }));
   const shown = Object.fromEntries([...html.matchAll(/list-row-title mono">([a-z]+)<\/div>[\s\S]*?<div class="list-row-meta" data-mcp-status="([a-z]+)">([^<]+)<\/div>/g)].map(match => [match[1], [match[2], match[3]]]));
   assert.deepEqual(shown, {
     up: ['connected', '已连接'],
     starting: ['connecting', '正在连接'],
+    returning: ['reconnecting', '正在重新连接'],
     failed: ['unavailable', '连接失败'],
     stopped: ['disconnected', '未连接'],
     never: ['disconnected', '未连接'],
@@ -221,6 +222,16 @@ test('each MCP service shows its own state: a failed start is not shown as merel
   // A failed or stopped service offers "重新连接"; a running one "断开连接".
   assert.match(html, /data-action="manage-reconnect-mcp" data-server-name="failed"/);
   assert.match(html, /data-action="disconnect-mcp-server" data-server-name="up"/);
+});
+
+test('tools left out for a faulty definition are named with the reason, escaped', () => {
+  const html = renderAdvancedPage(freshState({
+    data: { customize: { mcpAuthSurface: [{ id: 'up', enabled: true }] } },
+    adv: { cliServers: ['up'], mcpStates: { up: { status: 'connected', tools: ['mcp__up__ok'], skippedTools: [{ name: '<b>', reason: 'type: "strin"' }, { name: '', reason: 'name: empty' }] } } },
+  }));
+  assert.match(html, /data-mcp-skipped><summary>有 2 个工具的定义写错了，没有载入。其他工具照常可用。/);
+  assert.match(html, /<code>&lt;b&gt;<\/code> type: &quot;strin&quot;/);
+  assert.match(html, /<code>未命名<\/code> name: empty/);
 });
 
 // ─── Loading + error transitions ────────────────────────────────────────────

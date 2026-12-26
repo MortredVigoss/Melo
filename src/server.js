@@ -60,7 +60,7 @@ import { resolvePermission, getPendingPermissions, getSessionPermissions, clearS
 import { resolveFileSafety } from './safety/fileSafetyGate.js';
 import { httpEndpoint } from './mcp/client.js';
 import { isValidMcpServerId } from './mcp/toolId.js';
-import { platformLogin, mcpConnectionStates, getBuiltinMcpPresets, buildEffectiveMcpServers, connectMcpServer, disconnectMcpServer, getActiveMcpServers, shutdownMcpServers } from './mcp/manager.js';
+import { platformLogin, mcpConnectionStates, checkMcpConnections, getBuiltinMcpPresets, buildEffectiveMcpServers, connectMcpServer, disconnectMcpServer, getActiveMcpServers, shutdownMcpServers } from './mcp/manager.js';
 import { getReminderScheduler } from './reminders/scheduler.js';
 import { createReminderDelivery } from './reminders/delivery.js';
 import { createUnattendedRunner } from './services/task/unattendedRun.js';
@@ -729,6 +729,7 @@ await finishChatDeletions(runtimePaths.home);
       return;
     } },
   { method: 'GET', paths: ["/api/mcp/servers"], auth: 'local-read', handler: async ({request,response,url,requireLocalOrigin}) => {
+      await checkMcpConnections();
       sendJson(response, 200, { servers: getActiveMcpServers(), states:mcpConnectionStates() });
       return;
     } },

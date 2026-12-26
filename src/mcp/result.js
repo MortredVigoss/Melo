@@ -37,8 +37,9 @@ export function mcpResultToToolResult(result) {
     if (!chunks.includes(json)) add(json);
   }
   const body = chunks.join('\n');
-  const ok = !!result && !result.isError && !!(body || images.length);
-  return { ok, output: body + (truncated ? '\n[Partial result: content limit reached.]' : '') || '(no output)',
+  // Whether it worked is the server's to say. Many tools that change something answer with nothing at all.
+  const ok = !!result && !result.isError;
+  return { ok, output: body + (truncated ? '\n[Partial result: content limit reached.]' : '') || (ok ? '(The tool finished and returned no text.)' : '(no output)'),
     ...(!ok ? {error:'MCP_TOOL_FAILED'} : {}), completionSources: ok ? sources : [],
     meta: { ...(images.length ? {modelImage:images[0],modelImages:images} : {}), truncated } };
 }

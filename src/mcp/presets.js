@@ -15,9 +15,11 @@ import { isValidMcpServerId } from './toolId.js';
  * Built-in MCP server preset for browser automation.
  * Enable via a config flag instead of manual mcpServers config:
  *
- *   config.enablePlaywrightMcp   = true  → @playwright/mcp (official, full browser)
+ *   config.enablePlaywrightMcp   = true  → the official Playwright MCP tools
  *
- * It spins up via npx — no install needed (npx handles it).
+ * They come from the playwright-core that ships with Melo (browserHost.js), so
+ * nothing is downloaded and one browser can serve several chats: `sessions`
+ * gives every chat a connection, and pages, of its own.
  * Playwright covers: JS rendering, form fill, click-through, screenshot, PDF.
  *
  * There used to be a second entry, `browserless` (@browserless/mcp). That npm
@@ -29,14 +31,17 @@ import { isValidMcpServerId } from './toolId.js';
  */
 const BROWSER_MCP_PRESETS = {
   playwright: {
-    command: 'npx',
-    args: ['-y', '@playwright/mcp@latest'],
+    command: process.execPath,
+    args: [fileURLToPath(new URL('./browserHost.js', import.meta.url))],
     inheritEnv: ['PLAYWRIGHT_BROWSERS_PATH', 'PLAYWRIGHT_DOWNLOAD_HOST'],
+    sharedHost: true,
+    sessions: 'chat',
+    network: true,
     description: '完整的 Chromium 浏览器：运行网页脚本、填表、截图、导出 PDF。',
   },
 };
 
-// Pinned versions for the args above. We DON'T inline `@version` into
+// Pinned versions for the npx presets below. We DON'T inline `@version` into
 // `args` directly because every callsite that wants to spawn one of
 // these presets reuses the array — pinning lives here so a single
 // place stays the source of truth, with a sweep applied below to
@@ -47,7 +52,6 @@ const BROWSER_MCP_PRESETS = {
 // closes (Codex 二轮 audit 2026-04-29). presets.test.js fails the gate for a
 // preset whose package is missing from this map or not an exact version.
 export const PINNED_VERSIONS = Object.freeze({
-  '@playwright/mcp':         '0.0.86',
   '@antv/mcp-server-chart':  '0.9.10',
   'mcp-mermaid':             '0.4.1',
 });
@@ -69,10 +73,6 @@ function pinPackageArg(arg) {
   return `${baseName}@${pinned}`;
 }
 
-for (const preset of Object.values(BROWSER_MCP_PRESETS)) {
-  preset.args = preset.args.map(pinPackageArg);
-}
-
 /**
  * Built-in MCP server presets for productivity tools (charts, document
  * conversion).  Same flag-driven on/off model as `BROWSER_MCP_PRESETS`;
@@ -86,6 +86,7 @@ const BUILTIN_MCP_PRESETS = {
     command: 'npx',
     args: ['-y', '@antv/mcp-server-chart'],
     inheritEnv: ['VIS_REQUEST_SERVER', 'SERVICE_ID', 'DISABLED_TOOLS'],
+    network: true,
     description: '用 AntV 生成图表，支持 25 种以上。',
     flag: 'enableAntvChartMcp',
   },
@@ -93,6 +94,7 @@ const BUILTIN_MCP_PRESETS = {
     command: process.execPath,
     args: [fileURLToPath(new URL('./markdownPdfHost.js', import.meta.url))],
     inheritEnv: ['MELO_HOME', 'MELO_CHROME_BINARY', 'PUPPETEER_EXECUTABLE_PATH', 'PUPPETEER_CACHE_DIR', 'M2P_OUTPUT_DIR'],
+    network: false,
     description: '把 Markdown 转成 PDF，代码带高亮。',
     flag: 'enableMarkdown2PdfMcp',
   },
@@ -108,13 +110,14 @@ const BUILTIN_MCP_PRESETS = {
     command: 'npx',
     args: ['-y', 'mcp-mermaid'],
     inheritEnv: ['PLAYWRIGHT_BROWSERS_PATH', 'PLAYWRIGHT_DOWNLOAD_HOST'],
+    // It can hand the diagram to a public drawing service (the *_url formats).
+    network: true,
     description: '把 Mermaid 流程图、时序图、ER 图、状态图等画成 PNG。',
     flag: 'enableMermaidMcp',
   },
 };
 
-// Apply the same version-pin sweep as BROWSER_MCP_PRESETS (Codex
-// 2026-04-29). The pin map (PINNED_VERSIONS, defined above this preset
+// Codex 2026-04-29: the pin map (PINNED_VERSIONS, defined above this preset
 // block) is the single source of truth.
 for (const preset of Object.values(BUILTIN_MCP_PRESETS)) {
   preset.args = preset.args.map(pinPackageArg);
@@ -132,6 +135,8 @@ export function getBuiltinMcpPresets() {
     id: 'playwright',
     flag: 'enablePlaywrightMcp',
     ...BROWSER_MCP_PRESETS.playwright,
+    transport: 'bundled-stdio',
+    version: product.dependencies['playwright-core'],
   });
   for (const [id, preset] of Object.entries(BUILTIN_MCP_PRESETS)) {
     out.push(id === 'markdown2pdf'
@@ -164,8 +169,7 @@ export function buildEffectiveMcpServers(mcpServers = {}, flags = {}) {
   // branching here.  User-supplied entries with the same id always win.
   for (const [id, preset] of Object.entries(BUILTIN_MCP_PRESETS)) {
     if (flags[preset.flag] && !effective[id]) {
-      // Strip the preset-only `flag` field before merging — server config
-      // shape only knows about `command` / `args` / `env` / `disabled`.
+      // Strip the preset-only `flag` and `description` before merging.
       const { flag: _flag, description: _desc, ...serverConfig } = preset;
       effective[id] = serverConfig;
     }

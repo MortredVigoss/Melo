@@ -84,7 +84,8 @@ export function createTurnToolPolicy({ livePolicy = value => value, graphState, 
     initial.add(LOAD_TOOLS_NAME);
     tools = [...deferral.active, deferral.loaderTool];
   }
-  const initialToolIds = Object.freeze([...initial].filter(id => !revoked.has(id) && requestAllowsTool(id, policy)));
+  const declared = new Map([...declaredTools, ...extras].map(tool => [tool.id, tool]));
+  const initialToolIds = Object.freeze([...initial].filter(id => !revoked.has(id) && requestAllowsTool(declared.get(id) || id, policy)));
   let cached;
   let loaded = false;
   function closeRouting() {

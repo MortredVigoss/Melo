@@ -58,7 +58,28 @@ test('local references preserve nested optional semantics and invalid schemas fa
   }, required: ['value'] } });
   assert.deepEqual(recursive.parse('{"value":"A","child":{"value":"B","child":null}}').args, { value: 'A', child: { value: 'B' } });
   assert.equal(compileFunctionTool({ ...tool, parametersSchema: { type: 'object', properties: { x: { $ref: 'https://invalid.example/schema' } } } }).parse('{}').error, 'INVALID_TOOL_SCHEMA');
-  assert.throws(() => createFunctionCallingSession({ authMode: 'codex' }, [{ ...tool, parametersSchema: { type: 'object', properties: { x: { $ref: 'https://invalid.example/schema' } } } }]), /unsupported parameter schema/);
+});
+
+test('a tool that cannot be offered is left out and the others stay callable', t => {
+  const warnings = t.mock.method(console, 'warn', () => {});
+  const broken = { ...tool, id: 'broken', parametersSchema: { type: 'object', properties: { x: { $ref: 'https://invalid.example/schema' } } } };
+  const session = createFunctionCallingSession({ authMode: 'codex' }, [broken, tool, { ...tool }]);
+  assert.equal(session.definitions.length, 1, 'the broken one and the second of two with one name');
+  assert.equal(session.parse(envelope([call()])).toolCalls[0].name, tool.id);
+  assert.match(warnings.mock.calls[0].arguments[0], /broken is not offered to the model/);
+});
+
+test('valid schemas the model services refuse are widened for the model and still enforced on the arguments', () => {
+  const alternatives = compileFunctionTool({ ...tool, parametersSchema: { type: 'object', properties: { id: { type: 'string' } },
+    anyOf: [{ required: ['id'] }, { properties: { url: { type: 'string' } }, required: ['url'] }] } });
+  for (const { parameters } of [alternatives.definition, alternatives.looseDefinition]) {
+    assert.deepEqual(parameters, { type: 'object', properties: { id: { type: 'string' }, url: { type: 'string' } } });
+  }
+  assert.deepEqual(alternatives.parse('{"url":"a"}', { strict: false }).args, { url: 'a' });
+  assert.equal(alternatives.parse('{}', { strict: false }).error, 'INVALID_TOOL_ARGUMENTS');
+  const open = compileFunctionTool({ ...tool, parametersSchema: { type: 'object', properties: { rows: { type: 'array' }, deep: { type: 'object', properties: { list: { type: ['array', 'null'] } } } } } });
+  assert.deepEqual(open.looseDefinition.parameters.properties, { rows: { type: 'array', items: {} }, deep: { type: 'object', properties: { list: { type: ['array', 'null'], items: {} } } } });
+  assert.deepEqual(compileFunctionTool({ ...tool, parametersSchema: { type: 'object' } }).looseDefinition.parameters, { type: 'object', properties: {} });
 });
 
 test('aliases are bounded, stable, distinct and resolved only inside the current role', () => {
