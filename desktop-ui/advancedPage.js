@@ -109,7 +109,7 @@ export function renderAdvancedPage({
     const now = { pending: () => ui`<div class="list-row-meta">请在浏览器里完成登录。</div>${page ? ui`<div class="list-row-meta"><a href="${escapeHtml(page)}" target="_blank" rel="noopener noreferrer">打开登录页面</a></div>` : ''}${actions(button('cancel', '取消登录'))}`,
       needed: () => actions(button('start', '登录') + leave), more: () => ui`<div class="list-row-meta">已登录。有的操作还需要更多权限，再登录一次并同意就能用。</div>${actions(button('start', '登录') + leave)}`,
       'signed-in': () => ui`<div class="list-row-meta">已登录</div>${actions(button('sign-out', '退出登录'))}` }[signIn.status]?.() || '';
-    return `<div data-mcp-sign-in="${escapeHtml(signIn.status)}"><div aria-live="polite">${signIn.problem ? ui`<div class="list-row-meta">${t(signInProblems[signIn.problem] || signInProblems.unreachable)}</div>` : ''}${now}</div>
+    return `<div data-mcp-sign-in="${escapeHtml(signIn.status)}" data-neural-key="mcp-sign-in"><div aria-live="polite">${signIn.problem ? ui`<div class="list-row-meta">${t(signInProblems[signIn.problem] || signInProblems.unreachable)}</div>` : ''}${now}</div>
       ${signIn.callbackUrl ? ui`<details data-mcp-app ${signIn.problem === 'own-app' ? 'open' : ''}><summary>用自己注册的应用登录</summary>
         <div class="list-row-meta">有的服务要求先注册应用。注册时把回调地址填成：<code>${escapeHtml(signIn.callbackUrl)}</code></div>
         <label class="label"><span>应用 ID（Client ID）</span><input name="clientId" autocomplete="off" value="${escapeHtml(signIn.clientId)}" class="input"></label>

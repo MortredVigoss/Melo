@@ -18,7 +18,7 @@
 
 - **模型服务临时出错** 12-26 起，三端自动重发同一个请求，最多两次，由共用核心 `shared/agent/modelRetry.js` 按状态码和错误码决定，额度用完、密钥不对这类不重试。额度用完按错误码里的词判断（`spentWords`）。只重发没有得到回答的那次请求，做过的操作不会再做。服务拒绝或没送到的请求不扣这一轮的用量（`shared/agent/runBudget.js:settleModel`）。仍失败时，桌面对话里列出这一轮已经做过什么。一次要求超过 32 个工具调用时，先做前 32 个，其余请模型下一批再发。生成图片的请求不重发。
 
-- **MCP 服务的授权、时限和失败原因** 12-26 起，添加时可勾选给哪些现有 Agent 用，之后随时改（`src/services/agent/mcpAccess.js`）。一次调用默认 5 分钟没有动静才停，有进度就重新计时，每个服务可单独改（`src/mcp/callTime.js`），远程请求走自己的连接池，不受 Node 300 秒静默限制（`src/mcp/serverFetch.js`）。连不上时写明原因，先遮掉 Melo 给过它的值再截短（`src/mcp/connectionProblem.js`）。[规则](docs/mcp-connections-20261226.md)。
+- **MCP 服务的授权、时限和失败原因** 12-26 起，添加时可勾选给哪些现有 Agent 用，之后随时改（`src/services/agent/mcpAccess.js`）。一次调用默认 5 分钟没有动静才停，有进度就重新计时，每个服务可单独改（`src/mcp/callTime.js`），远程请求走自己的连接池，不受 Node 300 秒静默限制（`src/mcp/serverFetch.js`）。连不上时写明原因，先遮掉 Melo 给过它的值再截短（`src/mcp/connectionProblem.js`）。设置页会自己重绘，正在编辑的设置靠 `data-neural-key` 认出原来的那一块，一行里会增减的内容要带上它（`desktop-ui/neuralDom.js`）。[规则](docs/mcp-connections-20261226.md)。
 
 - **远程外部工具的登录** 12-26 起，要网页登录的远程服务在「自定义 → 高级 → MCP 服务」里点登录，标准 OAuth 流程，不分哪一家。令牌在 Mac 上加密，密钥在系统钥匙串，自动续期。谷歌、GitHub、Slack 要用户自己注册应用，Adobe 现在不能接。入口 `src/mcp/login/serverSignIn.js`。真实账号还没登录过。[规则和各家情况](docs/mcp-connections-20261226.md)。
 
