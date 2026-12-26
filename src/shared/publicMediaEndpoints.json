@@ -8,6 +8,7 @@
   "weiboStatus": "https://weibo.com/ajax/statuses/show",
   "kuaishouVideo": "https://www.kuaishou.com/short-video/",
   "xiaohongshuNote": "https://www.xiaohongshu.com/explore/",
+  "douyinSharePage": "https://www.iesdouyin.com/share/video/",
   "douyinPublicVideo": "https://jingxuan.douyin.com/m/video/",
   "githubOrigin": "https://github.com",
   "oEmbed": {

@@ -1,4 +1,4 @@
-import { ownSearchRefused } from '../../search/engineRefusals.js';
+import { requestSearches } from '../../search/requestSearches.js';
 import { hasNewLimits, narrowTurnPolicy } from '../../../../shared/agent/turnAccess.js';
 import { amendmentLimits } from '../../../../shared/agent/interpretation/limits.js';
 import { readFlag } from '../../../../shared/agent/interpretation/reading.js';
@@ -63,9 +63,10 @@ export function createTurnToolPolicy({ livePolicy = value => value, graphState, 
   });
   // The connection's own search stands in while the engines refuse this computer's (engineRefusals.js). That can
   // begin in the middle of a turn, so each round looks again.
-  const standsIn = () => searchPlan.nativeSearchFallback === true && ownSearchRefused();
-  const hosted = () => (searchPlan.nativeSearchAvailable === true || standsIn()) && !revoked.has('native_web_search');
-  const memberHosted = hosted() && (standsIn() || !searchPlan.availableTools?.includes('web_search'));
+  const known = searchPlan.nativeSearchAvailable === true ? 'verified' : searchPlan.nativeSearchFallback === true ? 'builtin' : 'unknown';
+  const searches = () => revoked.has('native_web_search') ? { connection: false, ownPutAway: false } : requestSearches({ hosted: known });
+  const atStart = searches();
+  const memberHosted = atStart.connection && (atStart.ownPutAway || !searchPlan.availableTools?.includes('web_search'));
   let catalog = teamTask || teamPlan || routingClosed(policy) ? null : internalRouteCatalog(
     [...tools.map(t => t.id), ...(memberHosted ? ['native_web_search'] : [])], internalRoleSuggestions(tools));
   if (catalog) {
@@ -125,21 +126,21 @@ export function createTurnToolPolicy({ livePolicy = value => value, graphState, 
       if (routingClosed(policy)) closeRouting();
       cached = null;
     }
-    const leadNativeSearch = hosted();
-    if (cached && cached.leadNativeSearch === leadNativeSearch) return cached;
-    const excluded = new Set(revoked);
+    const { connection: leadNativeSearch, ownPutAway } = searches();
+    if (cached && cached.leadNativeSearch === leadNativeSearch && cached.ownPutAway === ownPutAway) return cached;
+    const barred = new Set(revoked), excluded = new Set(ownPutAway ? [...revoked, 'web_search'] : revoked);
     const visible = new Set(initialToolIds.filter(id => !excluded.has(id)));
     const offered = tools.filter(t => !excluded.has(t.id));
     const roundSession = createFunctionCallingSession(sessionConfig, offered, callIdScope);
     const sections = present(promptSections, activeAgentProfile, policy, offered, roundSession, guidance, !!catalog);
     cached = Object.freeze({
       roundSession, sections, catalog, routeGoal, policy: current,
-      leadNativeSearch,
+      leadNativeSearch, ownPutAway,
       ledgerOffered: offered.some(t => t.id === TASK_PROGRESS_NAME),
       dispatchContext: Object.freeze({ ...ambient, requestToolPolicy: current }),
       extraTools: Object.freeze(extras.filter(t => !excluded.has(t.id) && requestAllowsTool(t, policy))),
       allowedToolIdList: Object.freeze([...visible]), excludedTools: Object.freeze([...excluded]),
-      isVisible: id => visible.has(id), isRestricted: id => excluded.has(id),
+      isVisible: id => visible.has(id), isRestricted: id => barred.has(id),
     });
     return cached;
   }

@@ -269,6 +269,15 @@ func json(_ text: String) -> [String: Any] { (try? JSONSerialization.jsonObject(
         do { _ = try await Network.reply(messages: [ChatMessage(role: "user", content: "x")], endpoint: "https://example.invalid/v1/messages", model: "claude", token: "test-key", apiProtocol: "anthropic", tools: toolSet, session: session); fatalError("truncated tool_use executed") }
         catch { assert(performed.isEmpty && MockProtocol.requestBodies.count == 1) }
 
+        // 2026-12-26: a server that ends a turn with calls as `stop`, or without a reason. The calls run.
+        for reason in ["\"stop\"", "null"] {
+            MockProtocol.anthropic = false; MockProtocol.requestBodies = []; performed = []
+            MockProtocol.payloads = ["{\"choices\":[{\"finish_reason\":\(reason),\"message\":{\"role\":\"assistant\",\"content\":null,\"tool_calls\":[{\"id\":\"call_s\",\"type\":\"function\",\"function\":{\"name\":\"open_url\",\"arguments\":\"{\\\"url\\\":\\\"https://a.example\\\"}\"}}]}}]}",
+                "{\"choices\":[{\"finish_reason\":\"stop\",\"message\":{\"role\":\"assistant\",\"content\":\"读到了\"}}]}"]
+            let ordinary = try await Network.reply(messages: [ChatMessage(role: "user", content: "看看 https://a.example")], endpoint: "https://example.invalid/chat", model: "fixture", token: "test-key", tools: toolSet, session: session)
+            assert(ordinary.text == "读到了" && performed.map(\.callID) == ["call_s"], reason)
+        }
+
         // 2026-11-10: a server that sends tool calls without ids, in two successive rounds. Such a call
         // used to be dropped and the reply ended as "模型未完成回复（tool_calls）". Each one is given an id
         // that is unique within the reply (counted across the rounds, as on the desktop), the call runs,

@@ -377,3 +377,17 @@ test('a skill keeps every request inside the window of the model that runs it', 
   const { inputLimit } = resolveContextBudget({}, { config });
   assert.ok(sizes.length > 8 && Math.max(...sizes) <= inputLimit, `${Math.max(...sizes)} > ${inputLimit}`);
 });
+
+test('a result too large for a small model is condensed and the skill goes on, as in a member', async () => {
+  const reply = makeFakeReply();
+  let reads = 0;
+  const tool = { id: 'big_read', name: 'big_read', description: 'Reads', category: 'compute', effect: 'read', capability: null, requiresPermission: false, isConcurrencySafe: true,
+    parametersSchema: { type: 'object', properties: {} }, run: async () => ({ ok: true, output: `read ${++reads} ` + 'word '.repeat(1500) }) };
+  registerTool(tool);
+  try {
+    reply.queue.push('<tool_call>{"id":"r1","name":"big_read","arguments":{}}</tool_call>', 'done');
+    const result = await runSkill({ skill: executableSkill({ toolWhitelist: ['big_read'] }), task: 'read it', config: { ...validConfig(), routingContextWindow: 4096 }, replyFn: reply });
+    assert.deepEqual([reads, result.output], [1, 'done']);
+    assert.match(JSON.stringify(reply.callLog[1].messages), /condensed to fit the context budget/);
+  } finally { unregisterTool('big_read'); }
+});

@@ -42,11 +42,11 @@ test('committed save re-fetches GET /api/bootstrap; ordinary failures still reje
   const fresh = page({ marker: 'after' });
   const h = harness([
     { status: 200, body: receiptBody() }, { status: 200, body: fresh },
-    { status: 400, body: { error: 'Invalid name' } }, { status: 200, body: fresh },
+    { status: 400, body: { error: 'Invalid name', code: 'NAME_INVALID' } }, { status: 200, body: fresh },
   ]);
   const options = { method: 'POST', body: { name: 'x' } };
   assert.equal(await h.api('/api/projects', options), fresh);
-  await assert.rejects(h.api('/api/projects', options), /Invalid name/);
+  await assert.rejects(h.api('/api/projects', options), { message: 'Invalid name', code: 'NAME_INVALID' });
   assert.equal(await h.api('/api/projects', options), fresh);
   assert.deepEqual(h.requests.map(([path, method]) => [path, method]), [
     ['/api/projects', 'POST'], ['/api/bootstrap', 'GET'], ['/api/projects', 'POST'], ['/api/projects', 'POST'],

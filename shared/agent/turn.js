@@ -205,7 +205,8 @@ export function advanceTurn(previous, event, now) {
       if (executed && toolName && !state.successfulTools.includes(toolName)) state.successfulTools.push(toolName);
       delete state.pendingTools[event.callId];
       state.roundSucceeded = state.roundSucceeded || (event.ok && permitted);
-      if (!state.pending.length) state.errors = state.roundSucceeded ? 0 : state.errors + 1;
+      // A search the provider ran in the same response is a success of this round, too.
+      if (!state.pending.length) state.errors = state.roundSucceeded || state.nativeRound ? 0 : state.errors + 1;
       if (event.ok && permitted && typeof event.progressKey === 'string' && event.progressKey.length <= 256 && event.progressKey) {
         // A round with one new observation made progress, regardless of
         // sibling order. A host-only catalog update can advance the loop

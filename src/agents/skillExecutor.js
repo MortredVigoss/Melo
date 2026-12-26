@@ -37,8 +37,11 @@ import { parseModelResponse } from '../tools/parser.js';
 import { buildToolsSystemPrompt } from '../tools/systemPrompt.js';
 import { recordSkillRun } from './skillRuns.js';
 import { createFunctionCallingSession } from '../tools/functionCalling.js';
-import { fitRequestContext, resolveContextBudget } from '../services/chat/contextBudget.js';
+import { resolveContextBudget } from '../services/chat/contextBudget.js';
+import { fitMemberRequest } from './memberRequest.js';
 import { requestEnvironment } from '../runtime/requestScope.js';
+import { announceStandIn, hostedObservation, requestSearches } from '../services/search/requestSearches.js';
+import { resolveHostedSearchCapability } from '../services/search/hostedSearchCapability.js';
 
 // Hard ceiling so a misconfigured skill can't burn the whole budget.
 const ABSOLUTE_ITERATION_CAP = 16;
@@ -244,6 +247,11 @@ async function runSkillLoop({
   let iterations = 0;
   const runBudget = currentRequestContext().budget;
   const createReply = budgetedMemberReply(replyFn, runBudget);
+  const connectionSearch = (await resolveHostedSearchCapability(config)).status;
+  // As the conversation decides it. A skill used to carry the connection's search beside Melo's own always, also on
+  // a connection where nobody had tested it and whose service then refused the whole request.
+  const searchesNow = () => nativeFeaturesForScope(currentRequestContext().capabilityScope,currentRequestContext().requestToolPolicy).nativeWebSearchEnabled
+    ? requestSearches({ hosted: connectionSearch }) : { connection: false, ownPutAway: false };
   let terminalReason = '';
 
   try { for (let iteration = 0; ; iteration++) {
@@ -258,11 +266,13 @@ async function runSkillLoop({
     if (budgetExhausted(runBudget)) { terminalReason = 'BUDGET_EXHAUSTED'; break; }
     if (coreTurn.update('request') !== 'running') break;
     iterations = coreTurn.routingProgress.rounds;
-    const allowedTools = initialTools.filter(tool => requestAllowsTool(tool,currentRequestContext().requestToolPolicy));
+    const searches = searchesNow();
+    const allowedTools = initialTools.filter(tool => requestAllowsTool(tool,currentRequestContext().requestToolPolicy) && !(searches.ownPutAway && tool.id === 'web_search'));
     const functionSession = createFunctionCallingSession(providerConfig, allowedTools, callIdScope);
     const systemPrompt = buildSkillSystemPrompt(skill, allowedTools, { native: functionSession.native, protocol: functionSession.protocol });
-    const request = fitRequestContext({ sections: [{ id: 'instructions', text: systemPrompt, required: true }],
-      messages: loopMessages, toolDefinitions: functionSession.definitions, ...contextBudget });
+    const fitted = fitMemberRequest({ systemPrompt, messages: loopMessages, toolDefinitions: functionSession.definitions, contextBudget, started: iteration > 0 });
+    const { request } = fitted;
+    loopMessages = fitted.messages;
     let rawReply;
     try { rawReply = await createReply({
       ...functionSession.requestOptions(),
@@ -273,7 +283,7 @@ async function runSkillLoop({
       model: providerConfig.model,
       systemPrompt,
       messages: request.messages,
-      nativeWebSearchEnabled: nativeFeaturesForScope(currentRequestContext().capabilityScope,currentRequestContext().requestToolPolicy).nativeWebSearchEnabled,
+      nativeWebSearchEnabled: searches.connection,
       onExecutionEvent: event => { if (coreTurn.observeNative(event)) recordUsage(runBudget, { toolCalls: 1 }); },
       signal,
     }); }
@@ -283,13 +293,15 @@ async function runSkillLoop({
       throw error;
     }
 
+    const hostedSearch = searches.connection ? hostedObservation(rawReply, `hosted:${iteration}`) : null;
+    if (hostedSearch && coreTurn.observeNative(hostedSearch)) recordUsage(runBudget, { toolCalls: 1 });
 
     const turn = functionSession.parse(rawReply);
     const { toolCalls } = turn;
 
     if (!toolCalls.length) {
       // As for a member (subAgent.js): it goes on once when it left something open itself.
-      coreTurn.candidate(turn.text, { nativeSearch: nativeFeaturesForScope(currentRequestContext().capabilityScope,currentRequestContext().requestToolPolicy).nativeWebSearchEnabled });
+      coreTurn.candidate(turn.text, { nativeSearch: searches.connection });
       if (coreTurn.repairPending) {
         coreTurn.update('feedback', { repair: true });
         loopMessages.push({ role: 'assistant', content: coreTurn.candidateReply }, { role: 'user', content: coreTurn.repairFeedback });
@@ -397,7 +409,7 @@ async function runSkillLoop({
       });
     }
 
-    loopMessages = functionSession.append(loopMessages, turn, allResults);
+    loopMessages = functionSession.append(loopMessages, turn, announceStandIn(allResults, searchesNow()));
     traceEvent('tool.feedback.appended', { callIds: allResults.map(pair => pair.call.id) }, loopMessages.slice(-Math.min(80, allResults.length * 2 + 1)));
     if (coreTurn.results(allResults) !== 'running') break;
   } } catch (error) {
@@ -433,6 +445,21 @@ async function runSkillLoop({
   return finalResult;
 }
 
+/** A prompt skill the message did not name: the model asks for its instructions when the task is what it is for. */
+function instructionsTool(skill, identity) {
+  const instructions = String(skill.systemPrompt || '').trim();
+  if (!instructions) return null;
+  const about = [skill.description, skill.triggers?.length ? `For: ${skill.triggers.join(', ')}.` : ''].map(text => String(text || '').trim()).filter(Boolean).join(' ');
+  return {
+    ...identity,
+    description: `[Skill] ${about || skill.name} Returns the instructions of this skill; read them before you start on such a task.`,
+    category: 'skill', effect: 'read', allowedAgentIds: skill.allowedAgentIds || [], requiresPermission: false, isConcurrencySafe: true,
+    parametersSchema: { type: 'object', properties: {}, required: [] },
+    // It tells the model how to work. That is no evidence for an answer and no work on the user's behalf.
+    run: async () => ({ ok: true, output: `Skill: ${skill.name}\n${instructions}`, meta: { bookkeeping: true } }),
+  };
+}
+
 /**
  * Build a Tool object that wraps an executable skill, so it can be
  * registered in the tool registry and invoked by the model via
@@ -440,9 +467,11 @@ async function runSkillLoop({
  * with the regular tool namespace.
  */
 export function buildSkillTool(skill) {
-  if (!skill || skill.type !== 'executable') return null;
-  const toolId = `skill:${skill.id}`;
+  if (!skill) return null;
+  const toolId = `skill:${skill.id}`, deferrable = skill.deferrable === true;
+  if (skill.type !== 'executable') return instructionsTool(skill, { id: toolId, name: toolId, deferrable });
   return {
+    deferrable,
     id: toolId,
     name: toolId,
     description:

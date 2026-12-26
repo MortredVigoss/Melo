@@ -167,6 +167,13 @@ test('public search sends only explicit site-qualified web searches; drops ads, 
  const req=async(u,opts)=>{calls++;assert.equal(opts.credentials,'omit');return new Response(doc);};
  assert.deepEqual(await searchPublicIndex('上海公园',5,undefined,req),[]);assert.equal(calls,0);
  assert.deepEqual(await searchPublicIndex('site:douyin.com 上海公园',5,undefined,req),[{title:'Post',url,snippet:'card'}]);
+ // Asked and empty, could not be asked, and refused are three answers; after a refusal it is left alone.
+ assert.deepEqual(await searchPublicIndex('site:douyin.com x',5,undefined,async()=>new Response('<div>No results.</div>')),[]);
+ await assert.rejects(searchPublicIndex('site:douyin.com x',5,undefined,async()=>{throw new TypeError('fetch failed');}),{code:'SEARCH_UNREACHABLE'});
+ const {clearRefusals}=await import('../services/search/engineRefusals.js');
+ await assert.rejects(searchPublicIndex('site:douyin.com x',5,undefined,async()=>new Response('<form>prove it</form>',{status:202})),{code:'SEARCH_REFUSED'});
+ await assert.rejects(searchPublicIndex('site:douyin.com x',5,undefined,()=>assert.fail('asked again')),{code:'SEARCH_REFUSED'});
+ clearRefusals();
 });
 test('fetch_url retains the end of a long non-HTML response across actual HTTP pages',async t=>{
  const {fetchUrlTool}=await import('../tools/builtins/fetchUrlTool.js');

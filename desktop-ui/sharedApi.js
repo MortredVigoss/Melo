@@ -42,7 +42,8 @@ export function createSharedApi({ getBootstrap, onRecoveryChange = () => {}, req
 
     const payload = await response.json().catch(() => ({}));
     if (!response.ok) {
-      throw new Error(payload.error || t('请求失败。'));
+      // What went wrong is the service's code; its sentence is for reading and depends on the language.
+      throw Object.assign(new Error(payload.error || t('请求失败。')), payload.code ? { code: payload.code } : {});
     }
 
     // A project/Agent save that committed but could not rebuild the page data

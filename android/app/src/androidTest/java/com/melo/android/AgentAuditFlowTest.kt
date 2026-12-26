@@ -57,7 +57,7 @@ class AgentAuditFlowTest {
         val seen = java.util.concurrent.CopyOnWriteArrayList<Pair<String, String>>()
         fun role(body: String) = when {
             body.contains("You are the independent reviewer") || body.contains("answer to a high-risk matter was reviewed") -> "review"
-            body.contains("The execution allowance is ending") -> "delivery"
+            body.contains("The work on this request ends here") -> "delivery"
             body.contains("internal research specialist") -> "member"
             else -> "lead"
         }
@@ -208,9 +208,9 @@ class AgentAuditFlowTest {
     private fun calls(items: List<Pair<String, JsonObject>>, prefix: String) = MockResponse().setBody(buildJsonObject { put("choices", buildJsonArray { add(buildJsonObject { put("finish_reason", "tool_calls"); put("message", buildJsonObject { put("role", "assistant"); put("tool_calls", buildJsonArray {
         items.forEachIndexed { index, (name, args) -> add(buildJsonObject { put("id", "$prefix-$index"); put("type", "function"); put("function", buildJsonObject { put("name", name); put("arguments", args.toString()) }) }) }
     }) }) }) }) }.toString())
-    private fun pages(missing: String) = object : Dispatcher() {
+    private fun pages(vararg missing: String) = object : Dispatcher() {
         override fun dispatch(request: RecordedRequest): MockResponse =
-            if (request.path == missing) MockResponse().setResponseCode(404) else MockResponse().setHeader("Content-Type", "text/plain").setBody("Fixture page ${request.path}: nineteen degrees and partly cloudy.")
+            if (request.path in missing) MockResponse().setResponseCode(404) else MockResponse().setHeader("Content-Type", "text/plain").setBody("Fixture page ${request.path}: nineteen degrees and partly cloudy.")
     }
 
     // What the user forbids is the model's to follow: until 2026-12-26 a pattern took the tools away, also from
@@ -345,6 +345,21 @@ class AgentAuditFlowTest {
             val told = roles.of("member")[3]
             assertTrue("the refusal carries the Core's own account", told.contains("REPEATED_FAILURE") && told.contains("already failed 2 times"))
             assertFalse("and no instruction to search first", told.contains("前置检索"))
+        } }
+    }
+
+    // Three lookups that failed ended the reply with "本轮已停止", whatever the Agent could have said by then.
+    @Test fun toolsThatKeepFailingEndInAnAnswer() = runBlocking {
+        MockWebServer().use { model -> MockWebServer().use { backend ->
+            backend.dispatcher = pages("/none", "/gone", "/lost"); backend.start()
+            val urls = listOf("/none", "/gone", "/lost").map { backend.url(it).toString() }
+            val roles = Roles { role, round, _ -> if (role == "delivery") say("三个页面都打不开，这次没有查到。") else call("fetch_url", "try-$round", buildJsonObject { put("url", urls[round - 1]) }) }
+            model.dispatcher = roles; model.start()
+            val run = send(chat(model), "读一下这三个页面：${urls.joinToString(" ")}")
+            assertEquals(listOf("lead", "lead", "lead", "delivery"), roles.roles())
+            assertTrue(run.partial, run.partial.startsWith("三个页面都打不开") && !run.partial.contains("本轮已停止"))
+            assertEquals("REPEATED_TOOL_FAILURE", completion(run).text("limitReason"))
+            assertTrue("the record still says why the work ended", stages(run).any { it.text("id") == "core:stop" })
         } }
     }
 

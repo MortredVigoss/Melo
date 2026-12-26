@@ -23,7 +23,7 @@ import { startGoal } from '../../shared/agent/goal.js';
 // which endpoint each one reached.
 
 const DELIVERY = 'Confirmed: the harbour forecast is 19 C. Unverified: the wind. Next: read the wind page.';
-const kindOf = systemText => /execution allowance is ending/.test(systemText) ? 'delivery' : 'work';
+const kindOf = systemText => /The work on this request ends here/.test(systemText) ? 'delivery' : 'work';
 
 async function startProvider(t) {
   const hits = [];

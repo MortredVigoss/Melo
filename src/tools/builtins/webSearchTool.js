@@ -393,7 +393,7 @@ function decodeDdgUrl(ddgRedirectUrl) {
 
 async function searchViaDdg(query, numResults, signal) {
   if(platformSite(query)){
-    const publicLinks=await searchPublicIndex(query,numResults,signal);
+    const publicLinks=await searchPublicIndex(query,numResults,signal).catch(error=>{signal?.throwIfAborted();debugWarn('web_search','public index:',error?.message);return [];});
     if(publicLinks.length)return publicLinks;
   }
   const ddgUrl = `https://lite.duckduckgo.com/lite/?q=${encodeURIComponent(query)}`;
@@ -2342,9 +2342,9 @@ export const webSearchTool = {
       return {
         ok: false,
         output: ownSearchRefused()
-          ? `Web search could not run for "${q}": the search engines take this computer for a robot and refuse it for now. This is not "no results", and other words will not help. Use the connection's own web search if it is among your tools; otherwise open a site that is likely to have the answer with fetch_url.`
+          ? `Web search could not run for "${q}": the search engines take this computer for a robot and refuse it for now. This is not "no results", and other words will not help. Open a site that is likely to have the answer with fetch_url.`
           : `Web search failed for "${q}". Errors: ${errors.join('; ')}`,
-        error: 'PROVIDER_DOWN',
+        error: ownSearchRefused() ? 'SEARCH_REFUSED' : 'PROVIDER_DOWN',
         meta: {
           query: q,
           timings: {

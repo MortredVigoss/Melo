@@ -110,10 +110,10 @@ test('evidenceTrail: social-link success path emits social-link.ok with via meth
   assert.equal(typeof entry.extra?.hasExplicitCookies, 'boolean');
 });
 
-test('evidenceTrail: social-link miss (login wall) emits social-link.fail with reason=login-wall', async () => {
+test('evidenceTrail: a social-link miss carries what happened, and the answer says no more than that', async () => {
   const result = await fetchUrlTool.run(
     { url: 'https://v.douyin.com/abc' },
-    { _readSocialLink: async () => ({ body: '' }) },
+    { _readSocialLink: async () => ({ body: '', miss: { reason: 'post-not-shown', landedUrl: 'https://www.douyin.com/video/1' } }) },
   );
   assert.equal(result.ok, false);
   assert.equal(result.error, 'SOCIAL_LINK_BLOCKED');
@@ -123,7 +123,11 @@ test('evidenceTrail: social-link miss (login wall) emits social-link.fail with r
   assertTrailShape(entry);
   assert.equal(entry.tier, 'social-link');
   assert.equal(entry.outcome, 'fail');
-  assert.equal(entry.reason, 'login-wall');
+  assert.equal(entry.reason, 'post-not-shown');
+  assert.match(result.output, /never showed a post with this number/);
+  const noNumber = await fetchUrlTool.run({ url: 'https://www.douyin.com/video/' }, { _readSocialLink: async () => ({ body: '', miss: { reason: 'no-post-in-address' } }) });
+  assert.match(noNumber.output, /names no post/);
+  assert.doesNotMatch(noNumber.output, /cookie|signed in/);
 });
 
 test('evidenceTrail: social-link extractor throw emits social-link.fail with reason=extractor-throw', async () => {

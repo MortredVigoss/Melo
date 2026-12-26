@@ -187,11 +187,22 @@ test('main chat never executes calls from a truncated stream or a cancelled turn
 test('shared Core ends the production loop after repeated permanent failure receipts', async t => {
   const h = await harness(t, round => done([fn('failure-' + round, 'A')]), { outcome: { ok: false, output: 'fixture unavailable', error: 'FIXTURE_UNAVAILABLE' } });
   const result = await h.run();
-  assert.equal(h.requests.length, 3);
+  // The fourth request asks for the answer, without tools (2026-12-26). This model calls one all the same.
+  assert.equal(h.requests.length, 4); assert.deepEqual(h.requests[3].body.tools || [], []);
   assert.equal(h.executions.length, 2, 'existing repeat guard suppresses the third identical failing effect');
   // The reply says why in words; the code stays in the receipt (2026-11-10: it used to be printed in the reply).
   assert.match(result.normalizedReply.content, /工具连续几轮失败/); assert.doesNotMatch(result.normalizedReply.content, /REPEATED_TOOL_FAILURE/);
   assert.equal(result.normalizedReply.completion.reason, 'REPEATED_TOOL_FAILURE');
+});
+
+test('three different lookups that fail end in an answer, not in "this turn has stopped"', async t => {
+  const h = await harness(t, round => round <= 3 ? done([fn('try-' + round, 'entry-' + round)]) : textReply('三处都打不开，这次没有查到链接。'),
+    { toolResult: () => ({ ok: false, error: 'NOT_FOUND', output: 'missing' }) });
+  const { normalizedReply: { content, completion } } = await h.run();
+  assert.deepEqual([h.executions.length, h.requests.length], [3, 4]);
+  assert.match(content, /^三处都打不开/); assert.doesNotMatch(content, /本轮已停止/);
+  assert.deepEqual([completion.outcome, completion.reason, completion.limitReason], ['partial', 'LIMIT_DELIVERED', 'REPEATED_TOOL_FAILURE']);
+  assert.ok(h.events.some(row => row.event?.id === 'core:stop'), 'the record still says why the work ended');
 });
 
 // From codex/reply-latency-20261109 (merged 2026-11-14), with master's bound. That branch let a response whose
@@ -211,7 +222,7 @@ test('responses whose assignments are all refused end the turn without running a
   const result = await h.run();
   assert.ok(h.requests[0].body.tools.some(tool => tool.name === 'route_task'), 'The real router must be offered by the host');
   assert.equal(searches, 0);
-  assert.equal(h.requests.length, 6, 'three refused responses close routing, three more identical failed calls end the turn');
+  assert.equal(h.requests.length, 7, 'three refused responses close routing, three more identical failed calls end the work, one asks for the answer');
   assert.equal(h.executions.length, 0);
   assert.equal(h.permissions.length, 0);
   assert.equal(result.normalizedReply.completion.outcome, 'blocked'); assert.equal(result.normalizedReply.completion.reason, 'REPEATED_TOOL_FAILURE');
@@ -220,7 +231,7 @@ test('responses whose assignments are all refused end the turn without running a
 test('shared Core ends identical successful reads before the old ten-round cap', async t => {
   const h = await harness(t, round => done([fn('read-' + round, 'A')]));
   const result = await h.run();
-  assert.equal(h.requests.length, 6); assert.equal(h.executions.length, 6);
+  assert.equal(h.requests.length, 7); assert.equal(h.executions.length, 6);
   assert.match(result.normalizedReply.content, /连续几轮没有新进展/); assert.doesNotMatch(result.normalizedReply.content, /NO_PROGRESS/);
   assert.equal(result.normalizedReply.completion.reason, 'NO_PROGRESS');
 });
@@ -318,11 +329,11 @@ test('disabled native capabilities are absent from the actual main-turn provider
  assert.equal(h.executions.length,0);assert.equal(h.permissions.length,0);
 });
 
-for (const failing of [false, true]) test(`shared main loop bounds ${failing ? 'permanent failures' : 'unchanged successful reads'} before another model or permission request`, async t => {
+for (const failing of [false, true]) test(`shared main loop bounds ${failing ? 'permanent failures' : 'unchanged successful reads'} before another tool or permission request`, async t => {
   const h = await harness(t, round => done([fn(`repeat-${round}`, 'A')]), failing
     ? { toolResult: () => ({ ok: false, error: 'NOT_FOUND', output: 'missing' }) } : {});
   const result = await h.run();
-  assert.equal(h.requests.length, failing ? 3 : 6);
+  assert.equal(h.requests.length, failing ? 4 : 7, 'the last one asks for the answer and offers no tool');
   assert.equal(h.executions.length, failing ? 2 : 6);
   assert.equal(h.permissions.length, failing ? 2 : 6);
   assert.match(result.normalizedReply.content, failing ? /工具连续几轮失败/ : /连续几轮没有新进展/);
@@ -457,7 +468,7 @@ test('partial team member returns findings and the lead continues missing work t
   let memberWork = 0, leadWork = 0, deliveries = 0;
   const h = await harness(t, (_n, body) => {
     const member = body.model === 'research-model';
-    if (JSON.stringify(body).includes('execution allowance is ending')) {deliveries++; return textReply('Found A. C remains unread.');}
+    if (JSON.stringify(body).includes('The work on this request ends here')) {deliveries++; return textReply('Found A. C remains unread.');}
     if (member) {memberWork++;return done([fn('member-read','A')]);}
     leadWork++;
     assert.match(JSON.stringify(body), /Found A|found A/);

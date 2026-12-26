@@ -33,11 +33,10 @@ import { nowIso } from '../../../shared/helpers.js';
 import { findProjectById } from '../../../state/stateLookups.js';
 import { effectiveAgentProfile } from '../../../state/agentProfiles.js';
 import { updateStateAtomically } from '../../../state/stateStore.js';
-import { filterConnectorsForAgent, filterSkillsForAgent, filterMcpToolsForAgent, createSharedSkillIndexFactory } from '../../../domain/agent/agentTools.js';
+import { filterConnectorsForAgent, filterSkillsForAgent, filterMcpToolsForAgent } from '../../../domain/agent/agentTools.js';
 import { buildAgentMemoryNodeContext } from '../../agent/agentMemoryContext.js';
 import { buildToolRoutingPrompt } from '../../agent/toolRoutingPrompt.js';
 import { buildChannelRoutePrompt } from '../../remote/channelRoutePrompt.js';
-import { buildMatcherContextFromChat } from '../matcherContext.js';
 import { buildModelMessagesFromChat, modelMessageSourceIds, planningMessages } from '../messageBuilder.js';
 import { hydrateMessagesForModel } from '../../../media/attachments.js';
 import { buildDynamicContext } from '../dynamicContext.js';
@@ -46,7 +45,6 @@ import { buildReActPromptSections, buildLanguageConstraint, TOOLS_PROHIBITED_PRO
 import { MODE_DEFS } from '../../../domain/chat/modeDefs.js';
 import { summarizeConnectorPrompts } from '../../connector/connectorPrompts.js';
 import { summarizeSkillsPrompts } from '../../skill/skillPrompts.js';
-import { listExecutableSkills } from '../../../domain/skill/skillService.js';
 import { buildProjectContextSection } from '../../project/projectContext.js';
 import { readRepositoryGuidance, repositoryGuidanceSection } from '../../project/repositoryGuidance.js';
 import { applyCodingBudget, codingPracticeInstructions } from '../codingProject.js';
@@ -54,10 +52,9 @@ import { completionSummary } from '../../../../shared/agent/completion.js';
 import { normalizeApproval, normalizeApprovals } from '../../../domain/approval/approvalService.js';
 import { normalizeAssistantReplyForConversation } from '../../../domain/message/messageBlocks.js';
 import { buildCitationInstructions } from '../../viz/citation.js';
-import { buildSkillIndex, defaultSkillMatchCache, selectTurnSkills } from '../../../agents/skillMatcher.js';
+import { selectTurnSkills } from '../../../agents/skillMatcher.js';
 import { recallSkills } from '../../../agents/skillRecall.js';
 import { localFamilyDecides } from '../../../../shared/agent/interpretation/modes.js';
-import { getSkillLastRunMap } from '../../../agents/skillRuns.js';
 import { wantedToolGroups, nextActivatedGroups, selectStableTools } from '../../../tools/toolGroups.js';
 import { buildSkillTool } from '../../../agents/skillExecutor.js';
 import { planIncrementalCompact, compactConversationDetailed, formatCompactContextBlock, buildRecentWindow } from '../../../memory/contextCompact.js';
@@ -70,15 +67,6 @@ import { getAllTools } from '../../../tools/registry.js';
 import { toolsForAgent as mcpToolsForAgent } from '../../../tools/mcpRegistry.js';
 import { fitRequestContext, requiredPromptTokens, effectiveHistoryWindow } from '../contextBudget.js';
 import { createFunctionCallingSession, toolProtocolFor } from '../../../tools/functionCalling.js';
-
-// `getSharedSkillIndex(skills)` — module-private factory bound to the
-// `buildSkillIndex` implementation imported above. It returns a stable
-// per-skill-list cache so repeated turns over the same skill set don't
-// re-index every time. The factory was originally module-private to
-// desktopStore; moving it here keeps the singleton scoped to its sole
-// caller (this runner). Node's module cache keeps the binding stable
-// across imports.
-const getSharedSkillIndex = createSharedSkillIndexFactory({ buildSkillIndex });
 
 // ── prepare ────────────────────────────────────────────────────────────
 // Combines the old classify-intent / resolve-agent / resolve-channel-route
@@ -115,23 +103,15 @@ export function createPrepareNode(turn) {
       ?? (readFlag(asked, 'continuation', 'continuesPrevious') === false ? latestUserMessage : withEarlierRequest(latestUserMessage, chat.messages));
     const recalled = agentScopedSkills.length && skillsByMeaning
       ? await measureStage('skills.recall', () => recallSkills(agentScopedSkills, skillText)) : [];
-    const enabledSkills = !agentScopedSkills.length ? [] : selectTurnSkills(agentScopedSkills, skillText, buildMatcherContextFromChat(chat, latestUserMessage), {
-      skillIndex: getSharedSkillIndex(agentScopedSkills),
-      cache: defaultSkillMatchCache,
-      recencyByIdMap: getSkillLastRunMap({ windowDays: 30 }),
-      recalled,
-      byMeaning: skillsByMeaning,
-    });
+    const turnSkills = selectTurnSkills(agentScopedSkills, skillText, { recalled, byMeaning: skillsByMeaning });
     const channelPrompt = buildChannelRoutePrompt({ chat, channelContext, profile: activeAgentProfile });
 
     const toolRoutingPrompt = buildToolRoutingPrompt({ activeAgentProfile, agentConnectors });
 
-    // Sync context assembly (remote channels skip project/connector detail
-    // but DO get a lean skills summary — the desktop owner's skills should
-    // be usable from Telegram/Discord as well).
+    // Sync context assembly. Remote channels skip project and connector detail; the owner's skills are theirs too.
     const projectContext = isRemoteChannel ? '' : buildProjectContextSection(project, activeAgentProfile);
     const connectorPrompts = isRemoteChannel ? '' : summarizeConnectorPrompts(agentConnectors);
-    const skillsPrompts = summarizeSkillsPrompts(enabledSkills, { remote: isRemoteChannel });
+    const skillsPrompts = summarizeSkillsPrompts(turnSkills.inPrompt);
     // Attachment externalization (design §2.3): file-backed attachments are
     // read back into data URLs once per turn for the model window only. The
     // view spreads `chat` lazily so compaction fields set later in this
@@ -335,12 +315,11 @@ export function createPrepareNode(turn) {
       if (topicExcerpts.cards.length) sseEmitter?.('execution_event', { kind: 'pipeline', id: 'history:excerpts', module: 'compute', messageId: 'stage.history', status: 'completed', output: topicExcerpts.cards.map(card => `${card.title} (#${card.fromMessageId.slice(0, 8)}…#${card.toMessageId.slice(0, 8)})`).join('\n') });
     };
 
-    // Build per-request skill tools for all enabled executable skills this
-    // agent has access to. They are NOT registered globally — we pass them
+    // Every skill of this Agent that is not in the prompt already. They are NOT registered globally — we pass them
     // through graph state so the invoke-model loop can resolve them by
     // name alongside the registry. This keeps concurrent chats isolated
     // (each chat sees only its own agent's skills).
-    const skillTools = listExecutableSkills(enabledSkills)
+    const skillTools = turnSkills.asTools
       .map(buildSkillTool)
       .filter(Boolean);
     // F3 (design 2026-10-17): stdio MCP tools live in their own registry

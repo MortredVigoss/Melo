@@ -14,7 +14,7 @@
 
 ## 2. 当前事实
 
-- **搜索和交付** 12-26 起，谁查谁答：普通问题不再找第二个模型核对，写好的回答一定送到用户手里，没查实的一点由 Agent 自己标出，显示成“没能查实：……”。只有三种情况提醒 Agent 接着做，各一次：要的操作没有工具做过、有一点没查过、找到的比用户点名的数量少。规则在 `shared/agent/goal.js`，三端同源。搜索引擎拒绝这台电脑时明确报“被拒绝”，改用连接自带的搜索（`src/services/search/engineRefusals.js`）。时效由模型说明，不再按关键词猜。向量组件自带的上报在 `src/memory/embedProviders/nativeInference.js` 关掉。[原因、规则和实测](docs/answer-delivery-20261226.md)
+- **搜索和交付** 12-26 起，谁查谁答：普通问题不再找第二个模型核对，写好的回答一定送到用户手里，没查实的一点由 Agent 自己标出，显示成“没能查实：……”。只有三种情况提醒 Agent 接着做，各一次：要的操作没有工具做过、有一点没查过、找到的比用户点名的数量少。规则在 `shared/agent/goal.js`，三端同源。搜索引擎拒绝这台电脑时明确报“被拒绝”，对话、成员和技能都改用连接自带的搜索（`src/services/search/engineRefusals.js`、`requestSearches.js`）。工具连续失败或没有进展时，三端都让模型把已有内容写成回答再结束（`shared/agent/limitDelivery.js`）。抖音、小红书链接只认页面里带这个帖子编号的内容（`src/services/search/socialPost.js`）。技能由模型自己从工具列里选，写了触发词或点了名的直接用（`src/agents/skillMatcher.js`）。时效由模型说明，不再按关键词猜。向量组件自带的上报在 `src/memory/embedProviders/nativeInference.js` 关掉。[原因、规则和实测](docs/answer-delivery-20261226.md)
 
 - **定位** 12-26 起全应用一个开关，默认开，不再按 Agent 设置。电脑在系统设置「通用与外观」（`src/domain/settings/localPreferences.js` 的 `location`，工具 `deviceLocationTool.js`，仍需 Agent 的「联网」）；手机在设置 > 手机数据（`ios/Melo/DeviceTools.swift` 的 `DeviceToolPolicy.initializeAtLaunch` 首次启动打开一次，之后关了就一直关）。系统权限仍由 macOS / iOS 在首次使用时询问。
 

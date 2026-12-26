@@ -33,13 +33,13 @@ test('texts are read once', async () => {
 
 test('a related skill joins the ones the words name', () => {
   const skills = [skill('alpha'), skill('beta'), skill('off', { enabled: false })];
-  const ids = (text, options) => selectTurnSkills(skills, text, [], options).map(row => row.id);
+  const ids = (text, options) => selectTurnSkills(skills, text, options).inPrompt.map(row => row.id);
   assert.deepEqual(ids('use alpha now'), ['alpha']);
   assert.deepEqual(ids('use alpha now', { recalled: ['beta', 'off'] }), ['alpha', 'beta']);
   const meant = { byMeaning: true, recalled: ['beta'] };
   assert.deepEqual(ids('use alpha now', { ...meant, recalled: [] }), ['alpha'], 'a skill that is named is asked for');
   const quiet = [skill('alpha', { name: 'Alpha skill', id: 'id-1', triggers: ['weekly'] }), skill('beta')];
-  assert.deepEqual([undefined, { byMeaning: true }, meant].map(options => selectTurnSkills(quiet, 'my weekly thing', [], options).map(row => row.name)), [['Alpha skill'], [], ['beta']], 'by meaning, trigger words load nothing');
+  assert.deepEqual([undefined, { byMeaning: true }, meant].map(options => selectTurnSkills(quiet, 'my weekly thing', options).inPrompt.map(row => row.name)), [['Alpha skill'], [], ['beta']], 'by meaning, trigger words load nothing');
   const crowd = Array.from({ length: 20 }, (_, index) => skill('s' + index, { tags: ['always-on'], triggers: [] }));
-  assert.equal(selectTurnSkills(crowd, 'something', [], { recalled: ['s19'] })[0].id, 's19', 'a long list of defaults does not displace it');
+  assert.equal(selectTurnSkills(crowd, 'something', { recalled: ['s19'] }).inPrompt[0].id, 's19', 'a long list of defaults does not displace it');
 });

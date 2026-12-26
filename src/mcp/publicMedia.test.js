@@ -67,6 +67,23 @@ test('real MCP protocol roundtrip returns graded public sources and respects SDK
   for(let i=0;i<20&&!cancelled;i++)await new Promise(r=>setTimeout(r,5));
   assert.ok(cancelled);
 });
+test('a video whose own page says it is not there has no text, whatever its description repeats',async()=>{
+  const url='https://www.bilibili.com/video/BV1GJ411x7h7';
+  const page=data=>'<meta property="og:url" content="'+url+'/"><meta property="og:description" content="{$0}, 视频播放量 undefined、弹幕量 {$1}"><script>window.__INITIAL_STATE__={"error":{},"videoData":'+JSON.stringify(data)+'};(function(){})</script>';
+  const read=data=>readMediaPost(url,{request:async u=>String(u).startsWith('https://api.')?new Response('',{status:412}):new Response(page(data),{headers:{'content-type':'text/html'}})});
+  assert.equal(await read({stat:{},owner:{}}),null);
+  assert.equal((await read({bvid:'BV1GJ411x7h7',title:'标题',desc:'简介'})).text,'简介');
+  assert.equal((await read({bvid:'BV1GJ411x7h7',title:'标题',desc:''})).text,'标题');
+});
+test('a search nobody could make is not reported as posts that do not exist',async t=>{
+  let failure;const transport=await openPublicMediaTransport({search:async()=>{throw failure;}});
+  const client=new Client({name:'gate',version:'1'});t.after(()=>client.close());await client.connect(transport);
+  for(const code of ['SEARCH_REFUSED','SEARCH_UNREACHABLE']){
+    failure=Object.assign(new Error('index said no'),{code});
+    const answer=await client.callTool({name:'search_posts',arguments:{query:'museum',platform:'bilibili'}});
+    assert.equal(answer.isError,true);assert.equal(answer.structuredContent.error,code);assert.match(answer.structuredContent.next,/Nothing was searched/);
+  }
+});
 test('public readers inherit network and search limits; upgrades do not restore revoked v1 readers',()=>{
   const read='mcp:melo-public-media:read_post',find='mcp:melo-public-media:search_posts';
   assert.equal(requestAllowsTool(read,{fetchForbidden:true}),false);assert.equal(requestAllowsTool(find,{searchForbidden:true}),false);

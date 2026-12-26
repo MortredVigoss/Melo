@@ -434,9 +434,11 @@ final class APIChatTransport: AgentModelTransport, @unchecked Sendable {
         let usageObject = receipt?["usage"] as? [String: Any]
         let outputTokens = Network.usageNumber(usageObject?["output_tokens"]) ?? Network.usageNumber(usageObject?["completion_tokens"])
         meter.outputTokens = outputTokens ?? RequestSizeEstimate.tokens(data)
-        // Tool round: only a completed tool turn counts; calls cut off by `length` /
-        // `max_tokens` are never executed (the truncation is reported below).
-        if input.goalReview == nil, (offersTools || input.internalDefinition != nil || input.internalJob != nil), let receipt, finishReason == (anthropic ? "tool_use" : "tool_calls") {
+        // Tool round: only a completed turn counts; calls cut off by `length` / `max_tokens` are never
+        // executed (the truncation is reported below). Some servers end a turn with calls as an ordinary
+        // one (`stop`, `end_turn`) or give no reason. The calls are in the reply, so they run, as in the
+        // other two apps; until 2026-12-26 such a reply ended here as "模型没有返回文字内容".
+        if input.goalReview == nil, (offersTools || input.internalDefinition != nil || input.internalJob != nil), let receipt, (anthropic ? ["tool_use", "end_turn"] : ["tool_calls", "stop", ""]).contains(finishReason ?? "") {
             var assistantMessage = ((receipt["choices"] as? [[String: Any]])?.first?["message"] as? [String: Any]) ?? [:]
             if !anthropic { assistantMessage = Network.identifiedToolCalls(assistantMessage, used: &toolCallIDs) }
             let assistantContent = receipt["content"] as? [[String: Any]] ?? []

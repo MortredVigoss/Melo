@@ -173,6 +173,11 @@ const REASON_VOCABULARY = Object.freeze({
   'low-score': ERROR_CODES.NO_RESULTS,
   'no-match': ERROR_CODES.NO_RESULTS,
   'no-preview': ERROR_CODES.NO_RESULTS,
+  // A post's address that did not lead to the post; whether signing in would help is not known.
+  'sent-elsewhere': ERROR_CODES.NO_RESULTS,
+  'post-not-shown': ERROR_CODES.NO_RESULTS,
+  'no-post-in-address': ERROR_CODES.NO_RESULTS,
+  'not-read': ERROR_CODES.NO_RESULTS,
   'serp-strong-no-retry-needed': ERROR_CODES.NO_RESULTS,
   // Login wall / auth required
   'login-wall': ERROR_CODES.LOGIN_REQUIRED,

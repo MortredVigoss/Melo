@@ -23,7 +23,13 @@ export async function openPublicMediaTransport({search=discoverPlatformPosts,rea
       const platform=MEDIA_PLATFORMS.find(p=>p.id===args.platform);
       if(!platform || typeof args.query!=='string' || !args.query.trim() || args.query.length>500)
         return textResult({error:'INVALID_PLATFORM_QUERY'},true);
-      const rows=await search(platform,args.query.trim(),signal);
+      let rows;
+      try{rows=await search(platform,args.query.trim(),signal);}
+      catch(error){
+        signal?.throwIfAborted();
+        if(!['SEARCH_REFUSED','SEARCH_UNREACHABLE'].includes(error?.code))throw error;
+        return textResult({error:error.code,next:error.message+'. Nothing was searched, so this does not say whether such posts exist. Use web_search or a public post URL.'},true);
+      }
       if(!rows.length)return textResult({error:'NO_PUBLIC_INDEX_RESULTS',next:'Try the authorized web_search tool or a public post URL.'},true);
       return textResult({kind:'search-cards',sources:rows.map(r=>({url:r.url,text:r.title+' '+r.snippet,reading:'snippet'}))});
     }

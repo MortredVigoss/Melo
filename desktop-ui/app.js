@@ -3261,6 +3261,8 @@ async function handleComposerCommand(consumeCommand) {
   }
 
   const [name = '', ...parts] = commandLine.split(/\s+/);
+  // No command has a slash in its name: `/Users/me/notes.txt 总结一下` is a message about a file.
+  if (name.includes('/')) return false;
   const lowerName = name.toLowerCase();
   const remainder = parts.join(' ').trim();
 
@@ -3291,7 +3293,7 @@ async function handleComposerCommand(consumeCommand) {
       });
       break;
     case 'project': {
-      const project = (uiState.bootstrap?.projects || []).find(item =>
+      const project = remainder && (uiState.bootstrap?.projects || []).find(item =>
         item.name.toLowerCase().includes(remainder.toLowerCase()),
       );
       if (!project) {
@@ -3305,7 +3307,7 @@ async function handleComposerCommand(consumeCommand) {
       break;
     }
     case 'file': {
-      const file = (uiState.bootstrap?.workspace?.entries || []).find(
+      const file = remainder && (uiState.bootstrap?.workspace?.entries || []).find(
         entry =>
           entry.type === 'file' && entry.path.toLowerCase().includes(remainder.toLowerCase()),
       );

@@ -742,7 +742,7 @@ final class AgentLoop: @unchecked Sendable {
             }
             try await saveBoundary()
             if try !core.event("request", goal.checking ? ["mode": "review"] : [:]) {
-                if ["ROUND_LIMIT", "DEADLINE_EXCEEDED"].contains(core.reason) { return try await deliverLimit(core.reason, fallback: core.reply(latestUserMessage), pending: candidateRound, transport: transport, sources: sources, searched: searched, records: records, iteration: iteration) }
+                if Self.writesUp(core.reason) { return try await deliverLimit(core.reason, fallback: core.reply(latestUserMessage), pending: candidateRound, transport: transport, sources: sources, searched: searched, records: records, iteration: iteration) }
                 return try stoppedOutcome()
             }
             var round = AgentRound()
@@ -1091,10 +1091,14 @@ final class AgentLoop: @unchecked Sendable {
             // 2026-11-10 the whole reply ended here with the member's stop reason.
             if !core.active && job == nil {
                 await hooks.onStage?("core:stop", "执行已停止", "failed", RunProgress.stopReason(core.reason))
-                if ["ROUND_LIMIT", "DEADLINE_EXCEEDED"].contains(core.reason) { return try await deliverLimit(core.reason, fallback: core.reply(latestUserMessage), pending: candidateRound, transport: transport, sources: sources, searched: searched, records: records, iteration: iteration) }
+                if Self.writesUp(core.reason) { return try await deliverLimit(core.reason, fallback: core.reply(latestUserMessage), pending: candidateRound, transport: transport, sources: sources, searched: searched, records: records, iteration: iteration) }
                 return try stoppedOutcome()
             }
         }
+    }
+    /// Whether a turn that ended for this reason still hands over what it has (shared limitDelivery.js).
+    private static func writesUp(_ reason: String) -> Bool {
+        SharedLoopPolicy.value("delivery", ["action": "due", "reason": reason]) as? Bool == true
     }
     /// `pending` is the answer the Agent wrote last; the caller passes it at every stop.
     private func deliverLimit(_ reason: String, fallback: String, pending: AgentRound? = nil, transport: AgentModelTransport, sources: [WebSource], searched: Bool, records: [ExecutionToolCall], iteration: Int) async throws -> AgentLoopOutcome {
@@ -1104,7 +1108,7 @@ final class AgentLoop: @unchecked Sendable {
         let defaultFallback = reason == "ROUND_LIMIT" ? (SharedLoopPolicy.value("stopReply", ["reason": reason, "text": latestUserMessage, "locale": locale]) as? String ?? fallback) : fallback
         func fallbackOutcome(_ text: String) -> AgentLoopOutcome {
             let value = SharedLoopPolicy.value("delivery", ["action": "fallback", "reply": text, "observations": completionObservations, "locale": locale]) as? String ?? text
-            return AgentLoopOutcome(text: value, stop: reason == "ROUND_LIMIT" ? .toolLimit : .budget, finalRound: nil, sources: sources, searched: searched, calls: records)
+            return AgentLoopOutcome(text: value, stop: ["BUDGET_EXHAUSTED", "DEADLINE_EXCEEDED", "TOKEN_LIMIT", "TASK_EVALUATION_LIMIT"].contains(reason) ? .budget : .toolLimit, finalRound: nil, sources: sources, searched: searched, calls: records)
         }
         guard let goal = goalState else { return fallbackOutcome(defaultFallback) }
         // An answer that is already written is the delivery, exactly as it was written (desktop

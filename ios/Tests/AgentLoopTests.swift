@@ -724,7 +724,8 @@ func pageFixture(_ call: ResponsesFunctionCall, text: String) -> PhoneToolResult
             let outcome = try await AgentLoop(transport: transport, tools: loopTools(log), budget: PhoneRunBudget(), latestUserMessage: "keep reading", hooks: hooks(log)).run()
             // The stop reply says why in words since 2026-11-10; the code is no longer printed in it.
             assert(outcome.stop == .toolLimit && outcome.text.contains("several rounds brought nothing new") && !outcome.text.contains("NO_PROGRESS"), outcome.text)
-            assert(transport.requests.count == 6 && log.performed.count == 6 && log.records.count == 6)
+            // The seventh request asks for the answer, without tools; this model calls one all the same (2026-12-26).
+            assert(transport.requests.count == 7 && transport.requests[6].goalReview != nil && log.performed.count == 6 && log.records.count == 6)
         }
 
         // 2. 32 calls per response run; 33 are refused before any side effect; a reused call id is refused.
@@ -797,9 +798,10 @@ func pageFixture(_ call: ResponsesFunctionCall, text: String) -> PhoneToolResult
             var n = 0
             let transport = ScriptedTransport { _ in n += 1; return n <= 3 ? calls([fc("r\(n)")]) : answer("换个方法") }
             let outcome = try await AgentLoop(transport: transport, tools: loopTools(log) { _ in PhoneToolResult(output: PhoneToolEnvelope.failure("TIMEOUT", "slow")) }, budget: PhoneRunBudget(), latestUserMessage: "q", hooks: hooks(log)).run()
-            assert(outcome.stop == .toolLimit && (outcome.text.contains("工具连续几轮失败") || outcome.text.contains("tools failed several rounds in a row")) && !outcome.text.contains("REPEATED_TOOL_FAILURE"), outcome.text)
+            // Until 2026-12-26 the user got "this turn has stopped" here; now the model writes what it has.
+            assert(outcome.stop == .deliveredLimit && outcome.text.hasPrefix("换个方法") && outcome.completion?.limitReason == "REPEATED_TOOL_FAILURE", outcome.text)
             assert(log.performed.count == 2 && log.records.map(\.code) == ["TIMEOUT", "TIMEOUT", "REPEATED_FAILURE"])
-            assert(transport.requests.count == 3, "failure termination must not spend another model request")
+            assert(transport.requests.count == 4 && transport.requests[3].goalReview != nil, "one request for the answer, which offers no tool")
             // The stop is a step of the record that says why in words; it used to show the bare code (2026-11-10).
             assert(log.stages.last { $0.id == "core:stop" }?.output == "工具连续失败（REPEATED_TOOL_FAILURE）", "\(String(describing: log.stages.last { $0.id == "core:stop" }))")
         }
@@ -1138,7 +1140,7 @@ func pageFixture(_ call: ResponsesFunctionCall, text: String) -> PhoneToolResult
             assert(over.completion?.outcome != "completed" && noEffects.performed.isEmpty && overrun.requests.count == 1)
             var work = 0, reports = 0
             let partial = ScriptedTransport { request in
-                if (request.goalReview?["systemPrompt"] as? String ?? "").contains("execution allowance is ending") { reports += 1; return answer("Found the concert in Sydney. Ticket availability remains unknown.") }
+                if (request.goalReview?["systemPrompt"] as? String ?? "").contains("The work on this request ends here") { reports += 1; return answer("Found the concert in Sydney. Ticket availability remains unknown.") }
                 work += 1; return calls([fc("calendar")])
             }
             let done = try await PhoneMemberLimits.$current.withValue(.init(iterations: 1, tokens: 32000, timeoutMs: 180000)) {
@@ -1156,7 +1158,7 @@ func pageFixture(_ call: ResponsesFunctionCall, text: String) -> PhoneToolResult
             var h = hooks(log); h.internalRouting = true
             var leads = 0, memberRounds = 0, writeUps = 0, handoff = ""
             let transport = ScriptedTransport { request in
-                if (request.goalReview?["systemPrompt"] as? String ?? "").contains("execution allowance is ending") { writeUps += 1; return answer("None of the venue pages could be loaded.") }
+                if (request.goalReview?["systemPrompt"] as? String ?? "").contains("The work on this request ends here") { writeUps += 1; return answer("None of the venue pages could be loaded.") }
                 if request.internalJob != nil { memberRounds += 1; return calls([fc("read-\(memberRounds)", "open_url", #"{"url":"https://a.example/page-\#(memberRounds)"}"#)]) }
                 leads += 1
                 if leads == 1 { return calls([fc("route", "route_task", #"{"role":"research","task":"Read the venue page for today's hours","scope":"step","benefit":{"kind":"specialized_context","reason":"Use an isolated context for this independent fixture assignment."}}"#)]) }
@@ -1322,7 +1324,7 @@ func pageFixture(_ call: ResponsesFunctionCall, text: String) -> PhoneToolResult
             let log = Log(); var work = 0, reports = 0
             let transport = ScriptedTransport { input in
                 let system = input.goalReview?["systemPrompt"] as? String ?? ""
-                if system.contains("execution allowance is ending") {
+                if system.contains("The work on this request ends here") {
                     reports += 1; assert(input.outputLimit == 8192)
                     let rows = input.goalReview?["messages"] as? [[String: String]] ?? []
                     let evidence = object(rows.first?["content"] ?? "")["observations"] as? [[String: Any]] ?? []
@@ -1400,7 +1402,7 @@ func pageFixture(_ call: ResponsesFunctionCall, text: String) -> PhoneToolResult
         do {
             let written = "It scatters the short blue wavelengths of sunlight more than the long red ones.", open = "\n[UNCERTAIN: the exact wavelengths]"
             let question = "Explain in one sentence why the sky is blue."
-            func isDelivery(_ request: AgentLoopRequest) -> Bool { (request.goalReview?["systemPrompt"] as? String ?? "").hasPrefix("The execution allowance is ending") }
+            func isDelivery(_ request: AgentLoopRequest) -> Bool { (request.goalReview?["systemPrompt"] as? String ?? "").hasPrefix("The work on this request ends here") }
             func kinds(_ transport: ScriptedTransport) -> [String] { transport.requests.map { $0.goalReview == nil ? "loop" : isDelivery($0) ? "delivery" : "review" } }
             // The answer uses up the allowance for work; the delivery reserve is all that is left when the point it
             // left open would be looked up.

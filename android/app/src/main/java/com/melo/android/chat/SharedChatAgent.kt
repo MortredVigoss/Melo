@@ -526,7 +526,7 @@ class SharedChatAgent(private val context: Context, private val client: ModelCli
             }
         } catch (caught: Throwable) {
             var failure = caught
-            if (::budget.isInitialized && (caught is SharedBudgetExhausted || caught is SharedTurnStopped && caught.reason in setOf("TASK_EVALUATION_LIMIT", "ROUND_LIMIT", "DEADLINE_EXCEEDED", "TOKEN_LIMIT") || caught is TimeoutCancellationException)) {
+            if (::budget.isInitialized && (caught is SharedBudgetExhausted || caught is SharedTurnStopped && writesUp(caught.reason) || caught is TimeoutCancellationException)) {
                 val error = caught
                 val reason = when (error) { is SharedTurnStopped -> error.reason; is TimeoutCancellationException -> "DEADLINE_EXCEEDED"; else -> "BUDGET_EXHAUSTED" }
                 // A stop or an error inside the write-up must still close the receipt and the scene below.
@@ -568,6 +568,9 @@ class SharedChatAgent(private val context: Context, private val client: ModelCli
             journal.event("core:stop", "执行已停止", output = why, status = "failed")
             return finish(answer.text, answer.model)
         }
+
+        /** Whether a turn that ended for this reason still hands over what it has (shared limitDelivery.js). */
+        private suspend fun writesUp(reason: String) = !runtime.isClosed && runtime.value("delivery", buildJsonObject { put("action", "due"); put("reason", reason) }) == JsonPrimitive(true)
 
         private suspend fun deliverLimit(reason: String): ModelReply {
             currentCoroutineContext().ensureActive()
@@ -1041,7 +1044,10 @@ class SharedChatAgent(private val context: Context, private val client: ModelCli
                 }
                 // The lead's turn says why the reply ended. `turn` may still be the member that ran last (the
                 // lead can stop while a member hands back); its reason is another turn's, or none at all.
-                if (lead.reason in setOf("ROUND_LIMIT", "DEADLINE_EXCEEDED")) throw SharedTurnStopped(lead.reason)
+                if (writesUp(lead.reason)) {
+                    journal.event("core:stop", "执行已停止", output = stopped(lead.reason), status = "failed")
+                    throw SharedTurnStopped(lead.reason)
+                }
                 return deliverWritten(stopped(lead.reason)) ?: finish(stopped(lead.reason), connection.model, if (succeeded) "partial" else "blocked", lead.reason)
         }
     }

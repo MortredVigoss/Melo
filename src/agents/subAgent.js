@@ -40,9 +40,11 @@ import { executeToolCalls } from '../tools/executor.js';
 import { parseModelResponse } from '../tools/parser.js';
 import { buildToolsSystemPrompt } from '../tools/systemPrompt.js';
 import { createFunctionCallingSession, compactToolChain } from '../tools/functionCalling.js';
-import { fitRequestContext, resolveContextBudget } from '../services/chat/contextBudget.js';
+import { resolveContextBudget } from '../services/chat/contextBudget.js';
+import { fitMemberRequest } from './memberRequest.js';
 import { requestEnvironment } from '../runtime/requestScope.js';
-import { hostedSearchReceipt } from '../../shared/agent/hostedSearch.js';
+import { announceStandIn, hostedObservation, requestSearches } from '../services/search/requestSearches.js';
+import { resolveHostedSearchCapability } from '../services/search/hostedSearchCapability.js';
 
 const MAX_SUB_AGENT_ITERATIONS = AGENT_LOOP_CONTRACT.delegationLimits.iterations;
 // What a condensing member keeps in full between rounds: the newest result
@@ -150,12 +152,11 @@ async function runSubAgentLoop({
   // Host-authored system text for an internal routing job (trusted, unlike
   // the caller-supplied instructions which stay in the user turn).
   roleSystem = '',
-  // Provider-hosted search / image generation inside a member. Internal routing
-  // members turn them off: hosted search results carry no readable body for the
-  // member's own completion check and re-send tens of thousands of tokens per
-  // request (2026-11-04 probes), while local web_search / fetch_url give
-  // bounded, verifiable observations.
-  nativeWebSearch = true,
+  // The connection's own search inside a member. true: this job runs on it (internalMembers.js). false: only
+  // while Melo's own cannot run, because its results carry no readable body for the member's own completion
+  // check and re-send tens of thousands of tokens per request (2026-11-04 probes), while web_search / fetch_url
+  // give bounded, verifiable observations. Not given: as the conversation decides it (requestSearches.js).
+  nativeWebSearch = null,
   // Condense every earlier round's tool outputs after each round so a member's
   // context stays near the latest round instead of carrying every page read.
   condenseEachRound = false,
@@ -255,6 +256,9 @@ async function runSubAgentLoop({
   const coreTurn = createCoreTurn({ workspacePath, budget: runBudget, goal: task, tools: initialTools, allowedTools: initialTools.map(t => t.id), limits: { rounds: Math.min(20, maxIterations), timeoutMs: Math.max(1, Math.ceil(runBudget.deadlineAt - runBudget.now())) } });
   const toolResults = [];
   const createReply = budgetedMemberReply(replyFn, runBudget);
+  const connectionSearch = (await resolveHostedSearchCapability(config)).status;
+  const searchesNow = () => nativeFeaturesForScope(currentRequestContext().capabilityScope,currentRequestContext().requestToolPolicy).nativeWebSearchEnabled
+    ? requestSearches({ hosted: nativeWebSearch === true ? 'verified' : connectionSearch, standInOnly: nativeWebSearch === false }) : { connection: false, ownPutAway: false };
   let terminalReason = '';
 
   try { for (let iteration = 0; ; iteration++) {
@@ -268,32 +272,14 @@ async function runSubAgentLoop({
     if (budgetExhausted(runBudget)) { terminalReason = 'BUDGET_EXHAUSTED'; break; }
     if (coreTurn.update('request') !== 'running') break;
     iterations = coreTurn.routingProgress.rounds;
-    const allowedTools = initialTools.filter(tool => requestAllowsTool(tool,currentRequestContext().requestToolPolicy));
+    const searches = searchesNow();
+    const allowedTools = initialTools.filter(tool => requestAllowsTool(tool,currentRequestContext().requestToolPolicy) && !(searches.ownPutAway && tool.id === 'web_search'));
     const functionSession = createFunctionCallingSession(providerConfig, allowedTools, callIdScope);
     const systemPrompt = instructionsFor(memberPrompt(allowedTools, functionSession));
-    let request;
-    try { request = fitRequestContext({ sections: [{ id: 'instructions', text: systemPrompt, required: true }],
-      messages: loopMessages, toolDefinitions: functionSession.definitions, ...contextBudget }); } catch (error) {
-      // The lead's recovery (audit C-8), which a member lacked. The fitter drops older messages by itself,
-      // so what ends a member here is a result that does not fit a small model's context even alone: one
-      // page window on an 8 000-token model. The member used to end as an error after its tool had run.
-      // Condense the older results, then the newest one too, and go on with what fits; only then give up.
-      if (error?.code !== 'CONTEXT_BUDGET_EXCEEDED' || iteration === 0) throw error;
-      let fitted = null;
-      for (const keepRecentResults of [1, 0]) {
-        const condensed = compactToolChain(loopMessages, { keepRecentResults });
-        if (!condensed.changed) continue;
-        try {
-          fitted = fitRequestContext({ sections: [{ id: 'instructions', text: systemPrompt, required: true }], messages: condensed.messages, toolDefinitions: functionSession.definitions, ...contextBudget });
-          loopMessages = condensed.messages;
-          break;
-        } catch (again) { if (again?.code !== 'CONTEXT_BUDGET_EXCEEDED') throw again; }
-      }
-      if (!fitted) throw error;
-      request = fitted;
-    }
+    const fitted = fitMemberRequest({ systemPrompt, messages: loopMessages, toolDefinitions: functionSession.definitions, contextBudget, started: iteration > 0 });
+    const { request } = fitted;
+    loopMessages = fitted.messages;
     let rawReply;
-    const hostedRequested = nativeWebSearch !== false && nativeFeaturesForScope(currentRequestContext().capabilityScope,currentRequestContext().requestToolPolicy).nativeWebSearchEnabled;
     try { rawReply = await measureStage('member.model.request', () => createReply({
       ...functionSession.requestOptions(),
       ...(Number(providerConfig.maxOutputTokens || providerConfig.maxTokens) > 0 ? { maxTokens: Number(providerConfig.maxOutputTokens || providerConfig.maxTokens) } : {}),
@@ -306,7 +292,7 @@ async function runSubAgentLoop({
       modelCapabilities: resolvedModelCapabilities(connectionForModel(providerConfig), providerConfig.model),
       systemPrompt,
       messages: request.messages,
-      nativeWebSearchEnabled: hostedRequested,
+      nativeWebSearchEnabled: searches.connection,
       // Native events carry this round's prefix and reach the task space the
       // way the lead's do (2026-11-07 post-push review); the caller prefixes
       // a member's ids with its job.
@@ -330,12 +316,8 @@ async function runSubAgentLoop({
     // A hosted search becomes evidence as the lead records it: the provider's
     // completed search with its source URLs and answer, marked as
     // provider-reported. A search without any source is no evidence.
-    if (hostedRequested) {
-      const items = (rawReply?.responseItems || []).filter(item => ['message', 'web_search_call'].includes(item?.type));
-      const receipt = hostedSearchReceipt({ items, text: rawReply?.text });
-      if (receipt.verified && receipt.sources.length && coreTurn.observeNative({ id: `hosted:${iteration}`, name: 'native_web_search', status: 'completed', output: receipt.evidence + '\n' + receipt.answer,
-        sources: receipt.sources.map(source => ({ ...source, reading: 'provider', text: rawReply?.text || '' })) })) recordUsage(runBudget, { toolCalls: 1 });
-    }
+    const hostedSearch = searches.connection ? hostedObservation(rawReply, `hosted:${iteration}`) : null;
+    if (hostedSearch && coreTurn.observeNative(hostedSearch)) recordUsage(runBudget, { toolCalls: 1 });
 
     const turn = functionSession.parse(rawReply);
     const { toolCalls } = turn;
@@ -343,7 +325,7 @@ async function runSubAgentLoop({
     if (!toolCalls.length) {
       // The member that did the work says that it is finished. It goes on once when it left something open
       // itself (goal.js); the lead judges what it hands over.
-      coreTurn.candidate(turn.text, { nativeSearch: nativeFeaturesForScope(currentRequestContext().capabilityScope,currentRequestContext().requestToolPolicy).nativeWebSearchEnabled });
+      coreTurn.candidate(turn.text, { nativeSearch: searches.connection });
       if (coreTurn.repairPending) {
         coreTurn.update('feedback', { repair: true });
         // Part of the same turn, not a new request (see the lead loop).
@@ -467,7 +449,7 @@ async function runSubAgentLoop({
       allowSet.has(call.name) && !call.rejectedResult && result.ok === true && result.meta?.executionStarted !== false)) {
       wrongRole = false;
     }
-    loopMessages = functionSession.append(loopMessages, turn, allResults);
+    loopMessages = functionSession.append(loopMessages, turn, announceStandIn(allResults, searchesNow()));
     const simulatorImages = allResults.filter(({ call, result }) => call.name === 'candidate_simulator' && result.meta?.modelImage);
     if (simulatorImages.length && resolvedModelCapabilities(connectionForModel(providerConfig), providerConfig.model).vision === true) {
       loopMessages = functionSession.appendToolImages(loopMessages, functionSession.imagesOf(simulatorImages));

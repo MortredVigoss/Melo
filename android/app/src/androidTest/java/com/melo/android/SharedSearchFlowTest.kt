@@ -386,7 +386,7 @@ class SharedSearchFlowTest {
             assertFalse(run.error.orEmpty(), run.error.orEmpty().contains("CONTEXT_BUDGET_EXCEEDED")); assertNotEquals("failed", run.status)
             assertEquals("all three pages were read", 3, backend.requestCount)
             assertEquals("the request that would not fit was never sent", 3, routed.of("member").size)
-            assertTrue("the member wrote up what it had read", routed.bodies.any { it.contains("The execution allowance is ending") })
+            assertTrue("the member wrote up what it had read", routed.bodies.any { it.contains("The work on this request ends here") })
             assertTrue("and the lead received it as a limited handoff", routed.of("lead").any { it.contains("memberReport") && it.contains("GOAL_INCOMPLETE") })
             assertTrue(run.partial.contains("三个页面都是未来一周的预报")); assertEquals(run.error, "completed", run.status)
             val member = run.sharedScene!!.getValue("pipeline").jsonArray.map { it.jsonObject }.first { it.text("id") == "internal:1" }

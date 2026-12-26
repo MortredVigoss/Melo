@@ -25,7 +25,7 @@
     ],
     "graph": {
       "modules": 784,
-      "edges": 2730,
+      "edges": 2738,
       "roots": [
         "src",
         "desktop-ui",
@@ -280,7 +280,7 @@
       ],
       "modules": {
         "desktop-ui": 13,
-        "src": 45
+        "src": 44
       },
       "entryModules": [
         {
@@ -373,7 +373,6 @@
         {
           "module": "src/agents/skillRuns.js",
           "importedBy": [
-            "chat",
             "platform"
           ]
         },
@@ -572,17 +571,17 @@
       "dependsOn": {
         "approvals": 3,
         "channels": 3,
-        "chat": 42,
+        "chat": 43,
         "desktop-shell": 13,
         "memory": 12,
         "platform": 57,
         "settings": 3,
-        "tools": 21
+        "tools": 26
       },
       "usedBy": {
         "approvals": 2,
         "channels": 6,
-        "chat": 37,
+        "chat": 35,
         "desktop-shell": 13,
         "development": 4,
         "platform": 32,
@@ -768,7 +767,7 @@
       "modules": {
         "desktop-ui": 44,
         "shared": 63,
-        "src": 77
+        "src": 76
       },
       "entryModules": [
         {
@@ -843,7 +842,6 @@
         {
           "module": "shared/agent/hostedSearch.js",
           "importedBy": [
-            "agents",
             "tools"
           ]
         },
@@ -1280,7 +1278,7 @@
         }
       ],
       "dependsOn": {
-        "agents": 37,
+        "agents": 35,
         "approvals": 7,
         "channels": 2,
         "desktop-shell": 36,
@@ -1291,11 +1289,11 @@
         "projects": 10,
         "settings": 12,
         "sync": 2,
-        "tools": 51,
+        "tools": 52,
         "voice": 8
       },
       "usedBy": {
-        "agents": 42,
+        "agents": 43,
         "approvals": 12,
         "channels": 9,
         "desktop-shell": 18,
@@ -1307,7 +1305,7 @@
         "projects": 1,
         "settings": 15,
         "sync": 4,
-        "tools": 37,
+        "tools": 38,
         "voice": 3
       },
       "httpRoutes": [
@@ -2587,7 +2585,7 @@
       "modules": {
         "desktop-ui": 28,
         "shared": 1,
-        "src": 113
+        "src": 115
       },
       "entryModules": [
         {
@@ -2725,16 +2723,18 @@
           ]
         },
         {
-          "module": "src/services/search/engineRefusals.js",
+          "module": "src/services/search/hostedSearchCapability.js",
           "importedBy": [
-            "chat"
+            "agents",
+            "chat",
+            "settings"
           ]
         },
         {
-          "module": "src/services/search/hostedSearchCapability.js",
+          "module": "src/services/search/requestSearches.js",
           "importedBy": [
-            "chat",
-            "settings"
+            "agents",
+            "chat"
           ]
         },
         {
@@ -2957,7 +2957,7 @@
       "dependsOn": {
         "agents": 8,
         "approvals": 39,
-        "chat": 37,
+        "chat": 38,
         "desktop-shell": 24,
         "development": 1,
         "knowledge": 3,
@@ -2968,9 +2968,9 @@
         "settings": 11
       },
       "usedBy": {
-        "agents": 21,
+        "agents": 26,
         "approvals": 4,
-        "chat": 51,
+        "chat": 52,
         "desktop-shell": 13,
         "media": 5,
         "memory": 1,
@@ -3095,6 +3095,7 @@
           "src/services/search/apiDirect.test.js",
           "src/services/search/defaultSearch.test.js",
           "src/services/search/hostedSearchCapability.test.js",
+          "src/services/search/requestSearches.test.js",
           "src/services/search/searchLimits.test.js",
           "src/services/search/searchResultsBuilder.test.js",
           "src/services/search/searchService.test.js",
@@ -3103,6 +3104,7 @@
           "src/services/search/sharedSearchAdapter.test.js",
           "src/services/search/socialLinkReader.evidenceTrail.test.js",
           "src/services/search/socialLinkReader.test.js",
+          "src/services/search/socialPost.test.js",
           "src/services/search/trailLogger.test.js",
           "src/services/viz/citation.test.js",
           "src/services/viz/vizSpec.test.js",
@@ -3116,6 +3118,7 @@
           "src/tools/builtins/fetchUrlTool.hedge.test.js",
           "src/tools/builtins/fetchUrlTool.socialRoute.test.js",
           "src/tools/builtins/fileRestoreTool.test.js",
+          "src/tools/builtins/mediaApiTool.test.js",
           "src/tools/builtins/pdfTool.actions.test.js",
           "src/tools/builtins/pdfTool.fromspec.test.js",
           "src/tools/builtins/pdfTool.output.test.js",
@@ -4355,6 +4358,7 @@
           "desktop-ui/buttonStyles.test.js",
           "desktop-ui/committedSave.browser.test.js",
           "desktop-ui/committedSave.test.js",
+          "desktop-ui/composerCommand.browser.test.js",
           "desktop-ui/desktopReachability.browser.test.js",
           "desktop-ui/developmentPatch.browser.test.js",
           "desktop-ui/e2e/chatPage.browser.test.js",

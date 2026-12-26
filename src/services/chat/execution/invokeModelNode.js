@@ -19,6 +19,7 @@ import { chosenEffort } from '../../../shared/reasoningLevel.js';
 import { connectionForModel, resolvedModelCapabilities } from '../../../../shared/agent/modelCapabilities.js';
 import { teamCompletion } from '../../../../shared/agent/completion.js';
 import { hostedSearchReceipt } from '../../../../shared/agent/hostedSearch.js';
+import { announceStandIn } from '../../search/requestSearches.js';
 // Chat execution graph — `invoke-model` node (architecture B2, 2026-10-20).
 // Mechanical move out of chatExecutionRunner.js: the body below is the
 // original node body, unchanged except for one indentation level. The
@@ -697,7 +698,7 @@ export function createInvokeModelNode(turn) {
       // Append assistant turn (thinking + tool calls) and tool results.
       // Appending first lets the records below capture the exact
       // model-facing output string instead of re-deriving it.
-      const wireResults = allResults;
+      const wireResults = announceStandIn(allResults, turnTools.round());
       loopMessages = roundSession.append(loopMessages, turn, wireResults);
       const toolResultMessage = loopMessages[loopMessages.length - 1];
       // Tool images (web_screenshot `meta.modelImage`): shown to the model

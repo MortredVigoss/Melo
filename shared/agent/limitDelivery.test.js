@@ -15,7 +15,8 @@ const run = (options = {}) => runLimitDelivery({ task: goal, observations, reaso
 
 test('an answer that is already written goes out as it is: no request, no second reader, also past the deadline', async () => {
   const written = '当天有 Harbour Halloween Walk，18:00 开始。';
-  for (const reason of ['ROUND_LIMIT', 'TOKEN_LIMIT', 'DEADLINE_EXCEEDED', 'TASK_EVALUATION_LIMIT']) {
+  for (const reason of ['ROUND_LIMIT', 'TOKEN_LIMIT', 'DEADLINE_EXCEEDED', 'TASK_EVALUATION_LIMIT', 'REPEATED_TOOL_FAILURE', 'NO_PROGRESS']) {
+    assert.equal(deliveryOperation({ action: 'due', reason }), true, 'what a phone asks');
     let now = 0; const budget = reserveDelivery(createRunBudget({ now: () => now })); now = budget.deadlineAt;
     const result = await run({ candidate: written, reason, budget });
     assert.deepEqual([result.reply, result.terminalReason, result.task.answerWritten], [written, 'LIMIT_DELIVERED', true], reason);
@@ -33,6 +34,14 @@ test('without one the model writes it once, without any tool, from everything th
   assert.match(goalReply(result.task, result.reply, 'zh'), /^已确认：Harbour Halloween Walk。\n\n.*继续/s);
   const receipt = completionResult({ goal: goal.original, reply: result.reply, observations, task: goalSnapshot(result.task), terminalReason: result.terminalReason, locale: 'zh' });
   assert.deepEqual([receipt.outcome, receipt.reason], ['partial', 'LIMIT_DELIVERED']); assert.match(receipt.summary, /部分完成.*轮数上限/);
+});
+
+test('tools that keep failing end the work, not the answer: it is written and the record names the real reason', async () => {
+  const result = await run({ reason: 'REPEATED_TOOL_FAILURE', createReply: async () => '网页都打不开。就我所知，周末通常有集市，这一点没有查过。' });
+  assert.match(result.reply, /就我所知/);
+  const receipt = completionResult({ goal: goal.original, reply: result.reply, observations, task: goalSnapshot(result.task), terminalReason: result.terminalReason, locale: 'zh' });
+  assert.deepEqual([receipt.outcome, receipt.limitReason], ['partial', 'REPEATED_TOOL_FAILURE']); assert.match(receipt.summary, /部分完成 · 工具连续几轮失败/);
+  assert.equal(deliveryOperation({ action: 'due', reason: 'GOAL_CHECK_TOOLS' }), false);
 });
 
 test('a stop by the user, a hard deadline or a failed request gives the reason, never raw tool results', async () => {

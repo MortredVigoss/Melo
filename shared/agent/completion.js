@@ -1,6 +1,7 @@
 import { taskProgressResult, taskProgressPresentation, countMissed } from './taskEvaluation.js';
 import { resolveReplyLocale } from './locale.js';
-import { runtimeMessage } from './runtimeMessages.js';
+import { runtimeMessage, stopReasonText } from './runtimeMessages.js';
+import { STUCK_REASONS } from './limitDelivery.js';
 import { toolEffect } from './toolEffects.js';
 import { startGoal, goalSnapshot, goalText, goalRecord } from './goal.js';
 import { PAGE_WINDOW_CHARS } from './pageWindow.js';
@@ -147,7 +148,7 @@ export function completionSummary(receipt, text = '', locale) {
   }
   const message = key => runtimeMessage(key, language);
   const label = receipt?.outcome === 'unverified' ? message('deliveryUnverified') : message(['completed','partial','blocked','needs_user','cancelled','budget_exhausted','unverified'].includes(receipt?.outcome) ? receipt.outcome : 'unknown');
-  if (receipt?.reason === 'LIMIT_DELIVERED') return label + ' · ' + message(receipt.limitReason === 'ROUND_LIMIT' ? 'deliveryRounds' : 'deliveryBudget');
+  if (receipt?.reason === 'LIMIT_DELIVERED') return label + ' · ' + (STUCK_REASONS.includes(receipt.limitReason) ? stopReasonText(receipt.limitReason, language) : message(receipt.limitReason === 'ROUND_LIMIT' ? 'deliveryRounds' : 'deliveryBudget'));
   const summaries = { ANSWER_DELIVERED: 'delivered', SOURCES_READ: 'sourcesRead', ACTIONS_RECORDED: 'actionsRecorded', GOAL_DELIVERY_SUPPORTED: 'supported', INDEPENDENT_REVIEW_PASSED: 'reviewPassed', VERIFIED_TERMINAL_STATE: 'verified' };
   if (receipt?.outcome === 'completed' && summaries[receipt.reason]) return message(summaries[receipt.reason]);
   const why = { REQUESTED_ACTION_NOT_PERFORMED: 'actionNotPerformed', NO_TOOL_SUCCEEDED: 'noToolSucceeded', OPEN_CLAIM: 'openPoint', INDEPENDENT_REVIEW_DOUBTS: 'doubtsNoted', INDEPENDENT_REVIEW_UNAVAILABLE: 'reviewMissing' }[receipt?.reason];

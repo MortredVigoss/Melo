@@ -59,7 +59,7 @@ await test('a written answer survives the end of its turn', async t => {
       lookups = 0;
       const { output, completion, events } = await lead(script(ending));
       assert.equal(output, delivered);
-      assert.deepEqual([completion.outcome, completion.reason], ending === failing ? ['partial', 'NO_TOOL_SUCCEEDED'] : ['completed', 'OPEN_CLAIM']);
+      assert.deepEqual([completion.outcome, completion.reason], ending === failing ? ['partial', 'LIMIT_DELIVERED'] : ['completed', 'OPEN_CLAIM']);
       assert.ok(events.some(event => event.id === 'core:stop' && event.status === 'failed'), 'the record still says how the turn ended');
       if (ending === failing) assert.ok(lookups >= 8, 'the tool really failed again and again');
     });

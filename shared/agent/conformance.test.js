@@ -116,6 +116,17 @@ test('permanent failure stops after three executions and cannot burn ten model r
   assert.equal(state.rounds, 3);
   assert.throws(() => event(state, 'request'), { code: 'TURN_CLOSED' });
 });
+test('a round in which the search of the provider worked is no failed round', () => {
+  const failing = searched => { let state = turn();
+    for (let index = 0; index < 4 && state.status === 'running'; index++) {
+      state = event(state, 'request');
+      if (searched) state = event(state, 'hosted-call');
+      state = event(state, 'calls', { calls: [{ id: `c${index}`, name: 'read' }] });
+      state = event(state, 'result', { callId: `c${index}`, ok: false });
+    }
+    return [state.status, state.rounds]; };
+  assert.deepEqual([failing(true), failing(false)], [['running', 4], ['blocked', 3]]);
+});
 test('identical successful reads stop, new evidence allows progress, chats remain isolated', () => {
   let state = turn(), independent = turn();
   for (let index = 0; index < 6; index++) {

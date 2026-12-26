@@ -240,6 +240,16 @@ export async function hedgedRead({ jina, direct, hedgeMs, graceMs = 0, signal, l
 
 // ─── Tool definition ──────────────────────────────────────────────────────────
 
+const SIGN_IN = 'If the user can see the post when signed in, they can save the site\'s cookie under Customize → Safety → Web-fetch cookies.';
+/** What happened when a post could not be read: only what was seen, so that nobody is told to sign in to a post that is gone. */
+function describeSocialMiss({ reason = '', landedUrl = '' } = {}) {
+  if (reason === 'sent-elsewhere') return `The site opened ${landedUrl} instead of the post. It does this for a post that was deleted, is private or is only shown to someone signed in, and sometimes to an automatic reader; which of them it is, is not known. ${SIGN_IN}`;
+  if (reason === 'post-not-shown') return `The address opened, but the page never showed a post with this number: only the site's own frame. The post was deleted, is private, is only shown to someone signed in, or the site did not show it to an automatic reader; which of them it is, is not known. ${SIGN_IN}`;
+  if (reason === 'no-post-in-address') return 'The address names no post: there is no video or note number in it. A link to one post is needed.';
+  if (reason === 'out-of-time') return 'The page did not load in time. It may load on another try.';
+  return `The page could not be opened. ${SIGN_IN}`;
+}
+
 export const fetchUrlTool = {
   id: 'fetch_url',
   name: 'Fetch URL',
@@ -406,6 +416,8 @@ export const fetchUrlTool = {
           config,
           explicitCookies,
           signal,
+          // Ends before this call's own time limit (timeoutFor), which would throw away what was read.
+          budgetMs: Math.max(5000, searchLimits().fetchTimeoutMs + searchLimits().browserTimeoutMs - (Date.now() - tSocial)),
         });
         // Phase G-1b (2026-05-10): merge social sub-trail into our flat
         // trail with a `social-link.` tier prefix so downstream analytics
@@ -422,7 +434,7 @@ export const fetchUrlTool = {
           const body = socialResult.body;
           const part = readPart(body,{offset,find},searchLimits().fetchMaxChars);
           if(!part.body) return {ok:false,error:'OFFSET_OUT_OF_RANGE',output:'Requested offset exceeds the available page.',evidenceTrail:trail};
-          const preview = socialResult.via?.startsWith('share-preview:');
+          const preview = socialResult.via?.startsWith('share-preview:') && !socialResult.reading;
           const reading = preview ? 'snippet' : socialResult.reading==='partial' || part.truncated || socialResult.via==='yt-dlp' || socialResult.via?.startsWith('browser:') ? 'partial' : 'extracted';
           const truncated = part.body + part.suffix + (preview?'\n[Share preview only. Open the platform detail before citing the body.]':'');
           recordTrail(trail, 'social-link', 'ok', {
@@ -451,18 +463,13 @@ export const fetchUrlTool = {
         // miss and would just burn the budget).
         recordTrail(trail, 'social-link', 'fail', {
           latencyMs: Date.now() - tSocial,
-          reason: 'login-wall',
-          extra: { hasExplicitCookies: !!explicitCookies },
+          reason: socialResult?.miss?.reason || 'not-read',
+          extra: { hasExplicitCookies: !!explicitCookies, ...(socialResult?.miss?.landedUrl ? { landedUrl: socialResult.miss.landedUrl } : {}) },
         });
         return {
           ok: false,
           output:
-            `Could not read this social-link URL: ${normalized}\n\n` +
-            `The dedicated extractor (yt-dlp + browser overlay-close fallback + share preview fallback) returned no usable content. ` +
-            `Common cause: the post requires a login session. Add the host's cookie ` +
-            `string under Customize → Safety → Web-fetch cookies. Hosts to add for ` +
-            `this URL family: xiaohongshu.com, xhslink.com, douyin.com, ` +
-            `iesdouyin.com, v.douyin.com.`,
+            `Could not read this social-link URL: ${normalized}\n\n${describeSocialMiss(socialResult?.miss)}`,
           error: 'SOCIAL_LINK_BLOCKED',
           evidenceTrail: trail,
         };

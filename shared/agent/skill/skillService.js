@@ -226,9 +226,8 @@ export function normalizeCustomSkill(skill) {
       ).slice(0, MAX_SKILL_TAGS)
     : [];
 
-  // Phase 3.2.2: pre-filter triggers. Used by matchSkillsForMessage to
-  // decide which skills are "hot" for the current user turn. If triggers is
-  // empty the skill matches on description/name instead (fallback).
+  // Words with which the author says "use this skill": a message that has one starts with its instructions
+  // (selectTurnSkills). Without them the model reads the description and decides.
   const triggers = Array.isArray(skill?.triggers)
     ? Array.from(
         new Set(
