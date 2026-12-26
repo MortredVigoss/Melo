@@ -60,7 +60,7 @@ async function harness(t, respond, options={}) {
   }
   if(options.profiles)state.agentProfiles=options.profiles;
   const context = Object.freeze({ ...createRequestContext({ home, chatId: chat.id, config,
-    env: { MELO_MOCK_RESPONSE: '', MELO_DIAGNOSTICS_RECORD: '0', MELO_FUNCTION_CALLING: '', MELO_PROMPT_DEBUG: '0' } }),
+    env: { ...options.env, MELO_MOCK_RESPONSE: '', MELO_DIAGNOSTICS_RECORD: '0', MELO_FUNCTION_CALLING: '', MELO_PROMPT_DEBUG: '0' } }),
     turnBinding: { role: 'main', project: null, taskId: null } });
   const run = signal => runWithRequestContext(context, () => runChatAgentExecutionGraph({ context, config, state, chat, signal, teamPlan:options.teamPlan,
     workspace: { rootPath: home, exists: false, entries: [], filePaths: [], fileCount: 0, commandTemplates: [], commandRuns: [] },
@@ -425,7 +425,17 @@ for (const [name, failure] of [
   assert.deepEqual(h.requests[2].body.input, h.requests[1].body.input, 'the same request, with the result of the first round in it');
 });
 
-for (const failure of [{ status: 429, error: { code: 'insufficient_quota' } }, { status: 401, error: { code: 'invalid_api_key' } }]) test(`a service that refuses for good is not asked again: ${failure.error.code}`, async t => {
+// Half the allowance of the run goes into one request here. Refusals cost none of it, so the answer still comes; and
+// when the service stays away, that is what is reported, not a budget that was used up by failed attempts.
+for (const [name, comes] of [['the answer comes', true], ['the service stays away', false]]) test(`a long conversation survives two 503s: ${name}`, async t => {
+  const h = await harness(t, round => comes && round === 3 ? done([message]) : { status: 503, error: { message: 'overloaded' } },
+    { text: `请读代码。${'The long history of this conversation. '.repeat(5000)}`, env: { MELO_RUN_MAX_INPUT_TOKENS: '100000' } });
+  if (comes) assert.equal((await h.run()).normalizedReply.content, '核对完成。');
+  else await assert.rejects(h.run(), /503|overloaded/);
+  assert.equal(h.requests.length, 3);
+});
+
+for (const failure of [{ status: 429, error: { code: 'exceeded_current_quota_error' } }, { status: 401, error: { code: 'invalid_api_key' } }]) test(`a service that refuses for good is not asked again: ${failure.error.code}`, async t => {
   const h = await harness(t, round => round === 1 ? done([fn('once', 'A')]) : failure);
   await assert.rejects(h.run());
   assert.equal(h.requests.length, 2);

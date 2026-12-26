@@ -652,17 +652,22 @@ class SharedChatAgent(private val context: Context, private val client: ModelCli
         /**
          * One model request, whatever it asks for. When the service failed for the moment and the shared rule allows it,
          * the same request is sent again, each attempt with a budget claim of its own. The calls of a reply run only
-         * after the whole reply has arrived, so nothing that was carried out is done again.
+         * after the whole reply has arrived, so nothing that was carried out is done again. When a limit does not allow
+         * another attempt, what is reported is the failure of the service, as without a retry.
          */
         private suspend fun ask(budget: SharedRunBudget, estimate: Long, phase: String = "work", retrying: suspend (Exception) -> Unit = {}, send: suspend () -> DeviceTurn): DeviceTurn {
-            var retries = 0
+            val earlier = mutableListOf<JsonElement>()
+            var failed: ModelRequestFailure? = null
             while (true) {
-                val error = try { return budget.model(estimate, { it.inputTokens }, phase) { beforeModelDispatch(); send() } } catch (error: ModelRequestFailure) { error }
+                val error = try { return budget.model(estimate, { it.inputTokens }, phase) { beforeModelDispatch(); send() } }
+                    catch (error: ModelRequestFailure) { error }
+                    catch (limit: SharedBudgetExhausted) { throw failed ?: limit }
+                    catch (limit: UsageBudgetRefusal) { throw failed ?: limit }
                 val failure = error.facts() ?: throw error
                 val remaining = budget.timeout(phase)
-                val rule = runtime.value("modelRetry", buildJsonObject { put("failure", failure); put("retries", retries); put("remainingMs", remaining) }).jsonObject
+                val rule = runtime.value("modelRetry", buildJsonObject { put("failure", failure); put("earlier", JsonArray(earlier)); put("remainingMs", remaining) }).jsonObject
                 if (rule["retry"]?.jsonPrimitive?.boolean != true) throw error
-                retries++
+                earlier += failure.getValue("kind"); failed = error
                 retrying(error)
                 onPhase("模型服务出错，马上重试…")
                 delay(rule.getValue("delayMs").jsonPrimitive.long)

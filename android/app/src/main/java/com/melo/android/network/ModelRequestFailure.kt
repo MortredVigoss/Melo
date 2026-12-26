@@ -70,7 +70,9 @@ class ModelRequestFailure(
     private val named: List<String> = emptyList(),
     private val retryAfterMs: Long? = null,
 ) : IOException(message, cause) {
-    /** What the shared rule needs to decide whether the request is sent again. Null: the same request would fail again. */
+    /** How much of a reply had arrived before it broke off. */
+    var receivedTokens: Long = 0
+    /** What the shared rules need to decide whether the request is sent again and what it cost. Null: the same request would fail again. */
     fun facts(): JsonObject? {
         val (kind, codes) = when {
             httpStatus != null -> "http" to named
@@ -83,6 +85,7 @@ class ModelRequestFailure(
         }
         return buildJsonObject {
             put("kind", kind); httpStatus?.let { put("status", it) }; retryAfterMs?.let { put("retryAfterMs", it) }
+            if (receivedTokens > 0) put("receivedTokens", receivedTokens)
             put("codes", JsonArray(codes.map(::JsonPrimitive)))
         }
     }

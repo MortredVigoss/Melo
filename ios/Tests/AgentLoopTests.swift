@@ -763,6 +763,23 @@ func pageFixture(_ call: ResponsesFunctionCall, text: String) -> PhoneToolResult
             let final = ScriptedTransport { _ in asked += 1; throw ModelServiceFailure(message: "额度已用完", status: 429, codes: ["insufficient_quota"]) }
             do { _ = try await AgentLoop(transport: final, tools: loopTools(Log()), budget: PhoneRunBudget(), latestUserMessage: "q").run(); assertionFailure("a final refusal is an error") }
             catch { assert(asked == 1 && error.localizedDescription.contains("额度已用完"), "\(asked) \(error)") }
+            // What a failed attempt costs the run: nothing when the service refused it, what is known when it broke off.
+            let spending = PhoneRunBudget()
+            func attempt(_ error: Error, text: String = "") async throws {
+                try await PhoneExecutionScope.$budget.withValue(spending) {
+                    let meter = try PhoneModelMeter(estimate: 250_000); defer { meter.finish() }
+                    do { _ = try await meter.sending { () async throws -> Int in meter.arrived(text); throw error } } catch {}
+                }
+            }
+            for error in [ModelServiceFailure(message: "暂时不可用", status: 503), ModelServiceFailure(message: "暂时不可用", status: 503), URLError(.networkConnectionLost), RequestTooLarge(message: "太长")] as [Error] { try await attempt(error) }
+            assert(spending.used.inputTokens == 0 && spending.used.providerCalls == 4 && spending.exhausted() == nil, "\(spending.used)")
+            try await attempt(ModelServiceFailure(message: "服务中途断了"), text: "写了一半")
+            assert(spending.used.inputTokens == 250_000, "\(spending.used)")
+            // The budget stops the next attempt: what is reported is the service.
+            asked = 0
+            let stopped = ScriptedTransport { _ in asked += 1; if asked == 1 { throw ModelServiceFailure(message: "服务中途断了", status: 503) }; throw PhoneBudgetReached() }
+            do { _ = try await AgentLoop(transport: stopped, tools: loopTools(Log()), budget: PhoneRunBudget(), latestUserMessage: "q").run(); assertionFailure("a failure is an error") }
+            catch { assert(asked == 2 && error.localizedDescription.contains("服务中途断了"), "\(asked) \(error)") }
             var round = 0
             let reused = ScriptedTransport { _ in round += 1; return calls([fc("same", "open_url", #"{"url":"https://\#(round).example"}"#)]) }
             let log3 = Log()
@@ -1458,6 +1475,10 @@ func pageFixture(_ call: ResponsesFunctionCall, text: String) -> PhoneToolResult
             }
             let (late, lateTransport, _) = try await unwritten { answer("Model A costs 100 AUD.") }
             assert(kinds(lateTransport).last == "delivery" && late.text.hasPrefix("Model A costs 100 AUD.") && late.completion?.outcome == "partial" && late.completion?.reason == "LIMIT_DELIVERED", "\(late.text) \(String(describing: late.completion))")
+            // The service refuses it for a moment: a refusal does not use up the one write-up, which is asked for again.
+            var refused = 0
+            let (afterwards, afterwardsTransport, _) = try await unwritten { refused += 1; if refused == 1 { throw ModelServiceFailure(message: "模型服务暂时不可用", status: 503) }; return answer("Model A costs 100 AUD.") }
+            assert(kinds(afterwardsTransport).suffix(2) == ["delivery", "delivery"] && afterwards.text.hasPrefix("Model A costs 100 AUD."), "\(kinds(afterwardsTransport)) \(afterwards.text)")
             // The write-up fails: the run says so, and raw page text is not put in its place.
             let (none, _, noneLog) = try await unwritten { throw MeloError.message("fixture: the delivery request failed") }
             assert(!none.text.contains("Catalog page 1") && !none.text.isEmpty, none.text)

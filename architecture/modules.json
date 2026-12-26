@@ -24,8 +24,8 @@
       "tooling"
     ],
     "graph": {
-      "modules": 803,
-      "edges": 2788,
+      "modules": 805,
+      "edges": 2796,
       "roots": [
         "src",
         "desktop-ui",
@@ -1305,7 +1305,7 @@
         "knowledge": 5,
         "media": 27,
         "memory": 28,
-        "platform": 93,
+        "platform": 94,
         "projects": 10,
         "settings": 12,
         "sync": 2,
@@ -1321,7 +1321,7 @@
         "knowledge": 1,
         "media": 15,
         "memory": 13,
-        "platform": 46,
+        "platform": 48,
         "projects": 1,
         "settings": 15,
         "sync": 4,
@@ -1879,7 +1879,7 @@
         "desktop-shell": 2,
         "knowledge": 2,
         "media": 1,
-        "platform": 21,
+        "platform": 22,
         "projects": 1,
         "sync": 5,
         "tools": 7
@@ -2606,7 +2606,7 @@
       "modules": {
         "desktop-ui": 29,
         "shared": 1,
-        "src": 128
+        "src": 129
       },
       "entryModules": [
         {
@@ -4606,7 +4606,7 @@
         "src/**"
       ],
       "modules": {
-        "src": 84
+        "src": 85
       },
       "entryModules": [
         {
@@ -4651,6 +4651,12 @@
           "module": "src/runtime/boundedLog.js",
           "importedBy": [
             "media"
+          ]
+        },
+        {
+          "module": "src/runtime/budgetedReply.js",
+          "importedBy": [
+            "chat"
           ]
         },
         {
@@ -5032,12 +5038,12 @@
         "agents": 33,
         "approvals": 18,
         "channels": 6,
-        "chat": 46,
+        "chat": 48,
         "desktop-shell": 2,
         "development": 2,
         "knowledge": 2,
         "media": 2,
-        "memory": 21,
+        "memory": 22,
         "projects": 6,
         "settings": 17,
         "sync": 2,
@@ -5048,7 +5054,7 @@
         "agents": 60,
         "approvals": 41,
         "channels": 22,
-        "chat": 93,
+        "chat": 94,
         "desktop-shell": 21,
         "development": 11,
         "knowledge": 2,

@@ -9,6 +9,7 @@ import { auth, AuthorizationServerMismatchError, computeScopeUnion, discoverOAut
   refreshAuthorization, RegistrationRejectedError, SdkHttpError, UnauthorizedError } from '@modelcontextprotocol/client';
 import { createNetworkGuard, isAddressError } from '../../web/networkGuard.js';
 import { awaitCallback, CALLBACK_URL } from './callback.js';
+import { serverFetch } from '../serverFetch.js';
 import { SignInStorageError } from './signInStore.js';
 
 const RENEW_BEFORE_MS = 60_000;
@@ -63,7 +64,7 @@ export class ServerSignIn {
     return {
       authProvider: { token: () => this.#token(), onUnauthorized: ({ response }) => this.#refused(response) },
       fetch: async (url, init) => {
-        const response = await fetch(url, init);
+        const response = await serverFetch(url, init);
         this.#sentWith.set(response, new Headers(init?.headers).get('authorization'));
         return response;
       },

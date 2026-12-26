@@ -48,7 +48,7 @@ import { isDeepStrictEqual } from 'node:util';
 import { join, resolve } from 'node:path';
 import { McpStdioClient, httpEndpoint, mcpResultToToolResult, serverEnvironment } from './client.js';
 import { McpConnection, ChatConnections } from './connection.js';
-import { connectionProblem } from './connectionProblem.js';
+import { connectionProblem, withoutGiven } from './connectionProblem.js';
 import { callSeconds } from './callTime.js';
 import { sharedHost } from './sharedHost.js';
 import { readDefinition } from './toolDefinition.js';
@@ -246,7 +246,7 @@ export async function connectMcpServer(serverName, serverConfig, {reuse=false} =
   if (reuse && previous && previous.cwd === cwd && isDeepStrictEqual(connectionOf(previous.config), connectionOf(serverConfig))) {
     if (!previous.opened) return previous.ready;
     return previous.connection.link().then(() => ({connected:true,toolCount:toolsOf(serverName).length}),
-      error => ({connected:false,toolCount:0,error:error.message}));
+      error => ({connected:false,toolCount:0,error:withoutGiven(error.message,serverConfig)}));
   }
   if (previous) closeServer(serverName);
 
@@ -360,7 +360,7 @@ async function openMcpServer(serverName,entry,builtinMedia) {
     // A server that never started is not kept: reloading or connecting again starts afresh.
     const problem=connectionProblem(error,serverConfig,error?.printed);
     if(current()) { closeServer(serverName); _states.set(serverName,'unavailable'); _missing.set(serverName,missing); _problems.set(serverName,problem); }
-    return {connected:false,toolCount:0,problem,error:(error?.message || String(error))+missingNote(missing)};
+    return {connected:false,toolCount:0,problem,error:withoutGiven(error?.message || String(error),serverConfig)+missingNote(missing)};
   }
 }
 

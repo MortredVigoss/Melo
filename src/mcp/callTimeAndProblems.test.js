@@ -5,12 +5,15 @@ import { createServer } from 'node:http';
 import { once } from 'node:events';
 import { setTimeout as wait } from 'node:timers/promises';
 import { connectMcpServer, disconnectMcpServer, mcpConnectionStates, setMcpCallTime } from './manager.js';
-import { CALL_SECONDS, callSeconds } from './callTime.js';
+import { Agent, getGlobalDispatcher, setGlobalDispatcher } from 'undici';
+import { CALL_SECONDS, callSeconds, LONGEST_CALL } from './callTime.js';
+import { connectionProblem } from './connectionProblem.js';
+import { SILENCE_MS } from './serverFetch.js';
 import { getMcpTool } from '../tools/mcpRegistry.js';
 import { executeTool } from '../tools/executor.js';
 import { createRequestContext } from '../runtime/requestContext.js';
 
-/** `call({ progress, answer })` plays one tool call; `status` answers every request with an HTTP error instead. */
+/** `call({ open, progress, answer })` plays one tool call, whose stream opens with the first of them; `status` answers every request with an HTTP error instead. */
 async function service(t, id, { call, status, body = '{}' } = {}) {
   const calls = [];
   const server = createServer(async (request, response) => {
@@ -24,9 +27,9 @@ async function service(t, id, { call, status, body = '{}' } = {}) {
     if (message.method === 'tools/list') return answer({ tools: [{ name: 'render', inputSchema: { type: 'object' } }] });
     if (message.method !== 'tools/call') return response.writeHead(202).end();
     calls.push(message.params);
-    response.writeHead(200, { 'content-type': 'text/event-stream' });
-    const event = value => response.write(`data: ${JSON.stringify({ jsonrpc: '2.0', ...value })}\n\n`);
-    await call({ progress: progress => event({ method: 'notifications/progress', params: { progressToken: message.params._meta?.progressToken, progress } }),
+    const open = () => { if (!response.headersSent) { response.writeHead(200, { 'content-type': 'text/event-stream' }); response.flushHeaders(); } };
+    const event = value => open() || response.write(`data: ${JSON.stringify({ jsonrpc: '2.0', ...value })}\n\n`);
+    await call({ open, progress: progress => event({ method: 'notifications/progress', params: { progressToken: message.params._meta?.progressToken, progress } }),
       answer: text => { event({ id: message.id, result: { content: [{ type: 'text', text }] } }); response.end(); } });
   });
   server.listen(0, '127.0.0.1'); await once(server, 'listening');
@@ -63,6 +66,21 @@ test('a tool that reports its progress may take longer than the limit; one that 
   assert.equal(silent.calls.length, 1, 'and it is not sent again');
 });
 
+test('the network does not end a silent call before the time the user allowed', { timeout: 60_000 }, async t => {
+  // Node's limit on silence, 300 seconds, brought down to half a second: only a connection with a limit of its own outlives it.
+  const usual = getGlobalDispatcher(); t.after(() => setGlobalDispatcher(usual));
+  setGlobalDispatcher(new Agent({ headersTimeout: 500, bodyTimeout: 500 }));
+  const late = await service(t, 'late-answer', { call: async ({ answer }) => { await wait(3000); answer('late'); } });
+  await assert.rejects(fetch(late.url, { method: 'POST', body: JSON.stringify({ id: 1, method: 'tools/call', params: {} }) }), 'the shorter limit is in force');
+  const quiet = await service(t, 'quiet-stream', { call: async ({ open, answer }) => { open(); await wait(3000); answer('after the silence'); } });
+  // With a key of the user's own, and by way of the sign-in: the two ways a request leaves.
+  await Promise.all([connectMcpServer('late-answer', { url: late.url, headers: { Authorization: 'Bearer x' }, timeoutSeconds: 1800 }), connectMcpServer('quiet-stream', { url: quiet.url, timeoutSeconds: 1800 })]);
+  const [first, second] = await Promise.all([run('late-answer'), run('quiet-stream')]);
+  assert.match(first.output, /late/); assert.match(second.output, /after the silence/);
+  assert.ok(first.ok && second.ok);
+  assert.ok(SILENCE_MS > LONGEST_CALL * 1000, 'the longest call that can be set ends by its own limit');
+});
+
 test('the general limit of a tool does not cut an MCP call short, and a new time counts without connecting again', async t => {
 
   const server = await service(t, 'timed', { call: ({ answer }) => answer('ok') });
@@ -85,7 +103,7 @@ test('a server that cannot be used says why, without what it was given', async t
   assert.equal(result.connected, false);
   assert.deepEqual([result.problem.kind, result.problem.status], ['refused', 403]);
   assert.deepEqual(problem('refused'), result.problem);
-  assert.equal(JSON.stringify(mcpConnectionStates()).includes(token), false);
+  assert.equal(JSON.stringify([result, mcpConnectionStates()]).includes(token), false);
 
   const page = await service(t, 'page', { status: 404 });
   await connectMcpServer('page', { url: page.url, headers: { Authorization: 'Bearer x' } });
@@ -102,6 +120,22 @@ test('a server that cannot be used says why, without what it was given', async t
   assert.equal(problem('stops').kind, 'stopped');
   assert.match(problem('stops').detail, /line one\nSERVICE_KEY \[redacted\] is not valid/);
   for (const id of ['gone', 'missing', 'stops']) disconnectMcpServer(id);
+});
+
+test('nothing Melo gave a server is left in its words, however it was given or printed', () => {
+  const key = '-----BEGIN KEY-----\nMIIfixture0line1\nMIIfixture0line2\nMIIfixture0line3\n-----END KEY-----\n';
+  const config = { command: 'npx', args: ['--api-key', 'argument-secret', '--token=joined/secret', '--header', 'Authorization: Bearer header-in-arguments', 'https://host.example/hook/addr3ss-secret?k=asked-secret'],
+    env: { SHORT: 'fixture-abc', LONG: 'fixture-abc-and-the-rest', KEY: key } };
+  const said = text => connectionProblem(new Error('x'), config, text).detail;
+  assert.equal(said('unknown option --api-key argument-secret'), 'unknown option --api-key [redacted]');
+  assert.equal(said('no joined/secret, header-in-arguments, addr3ss-secret, asked-secret at host.example'), 'no [redacted], [redacted], [redacted], [redacted] at host.example');
+  assert.equal(said('bad fixture-abc-and-the-rest'), 'bad [redacted]', 'a value that begins like a shorter one');
+  assert.equal(said(`read ${key}`), 'read [redacted]');
+  assert.doesNotMatch(said(key.replaceAll('\n', '\r\n') + 'one\ntwo\nthree'), /MII/, 'only its last lines are shown');
+  assert.equal(said(`${key.split('\n')[2]}\nstopped`), '[redacted]\nstopped', 'a single line of it');
+  assert.doesNotMatch(said(`fixture-abc-and-the-rest${'.'.repeat(390)}`), /rest/, 'cut in the middle of a value');
+  const remote = { url: 'https://host.example/mcp/p4th-secret/connect?key=query%20secret' };
+  assert.equal(connectionProblem(new Error('connect to host.example/mcp/p4th-secret?key=query secret'), remote).detail, 'connect to host.example/mcp/[redacted]?key=[redacted]');
 });
 
 test('the reason goes away with the problem', async t => {

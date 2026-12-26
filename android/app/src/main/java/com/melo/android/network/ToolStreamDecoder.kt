@@ -27,6 +27,10 @@ internal class ToolStreamDecoder(private val protocol: String, private val progr
     // only when the stop reason arrives, after the block has closed.
     private var brokenInput = false
     val isTerminal: Boolean get() = terminal
+    private var arrivedBytes = 0L
+    /** How much of the reply has arrived, text and tool arguments: what an attempt that broke off has cost. */
+    val receivedTokens: Long get() = (arrivedBytes + 2) / 3
+    private fun arrived(part: String): String { arrivedBytes += part.toByteArray().size; return part }
 
     private fun JsonObject.index(): Int = get("index")?.jsonPrimitive?.intOrNull?.also { require(it in 0..127) } ?: error("Missing stream index")
     fun accept(data: String) {
@@ -41,8 +45,8 @@ internal class ToolStreamDecoder(private val protocol: String, private val progr
                 "response.incomplete" -> throw ModelRequestFailure.incomplete((value["response"] as? JsonObject)?.get("incomplete_details")?.let { it as? JsonObject }?.text("reason").orEmpty()) ?: IllegalStateException("Incomplete response stream")
                 "error", "response.failed" -> throw ModelRequestFailure.stream(value)
                 "response.output_item.added" -> if (beginsAnswer(value)) streamed = ""
-                "response.output_text.delta" -> { streamed += value.text("delta"); progress("模型正在返回文字…"); onText(streamed) }
-                "response.function_call_arguments.delta" -> progress("模型正在生成工具参数，尚未执行…")
+                "response.output_text.delta" -> { streamed += arrived(value.text("delta")); progress("模型正在返回文字…"); onText(streamed) }
+                "response.function_call_arguments.delta" -> { arrived(value.text("delta")); progress("模型正在生成工具参数，尚未执行…") }
                 "response.output_item.done" -> received.accept(value)
                 "response.completed" -> { response = received.closing(value["response"]!!.jsonObject); terminal = true }
             }
@@ -62,10 +66,10 @@ internal class ToolStreamDecoder(private val protocol: String, private val progr
                     val delta = value["delta"]!!.jsonObject
                     when (delta.text("type")) {
                         "text_delta" -> {
-                            blocks[index] = JsonObject(block + ("text" to JsonPrimitive(block.text("text") + delta.text("text")))); progress("模型正在返回文字…")
+                            blocks[index] = JsonObject(block + ("text" to JsonPrimitive(block.text("text") + arrived(delta.text("text"))))); progress("模型正在返回文字…")
                             onText(blocks.values.filter { it.text("type") == "text" }.joinToString("") { it.text("text") })
                         }
-                        "input_json_delta" -> { inputs[index] = inputs[index].orEmpty() + delta.text("partial_json"); require(inputs[index]!!.length <= MAX_ARGUMENT_CHARS); progress("模型正在生成工具参数，尚未执行…") }
+                        "input_json_delta" -> { inputs[index] = inputs[index].orEmpty() + arrived(delta.text("partial_json")); require(inputs[index]!!.length <= MAX_ARGUMENT_CHARS); progress("模型正在生成工具参数，尚未执行…") }
                         // Keep signed opaque content for subsequent provider requests. Never display it.
                         "thinking_delta" -> blocks[index] = JsonObject(block + ("thinking" to JsonPrimitive(block.text("thinking") + delta.text("thinking"))))
                         "signature_delta" -> blocks[index] = JsonObject(block + ("signature" to JsonPrimitive(block.text("signature") + delta.text("signature"))))
@@ -93,13 +97,13 @@ internal class ToolStreamDecoder(private val protocol: String, private val progr
                 val delta = choice["delta"]?.takeIf { it is JsonObject }?.jsonObject
                 if (delta != null) {
                     delta["reasoning_content"]?.takeIf { it is JsonPrimitive && it != JsonNull }?.jsonPrimitive?.content?.let { reasoning = reasoning.orEmpty() + it }
-                    delta["content"]?.takeIf { it is JsonPrimitive && it != JsonNull }?.jsonPrimitive?.content?.let { text += it; progress("模型正在返回文字…"); onText(text) }
+                    delta["content"]?.takeIf { it is JsonPrimitive && it != JsonNull }?.jsonPrimitive?.content?.let { text += arrived(it); progress("模型正在返回文字…"); onText(text) }
                     delta["refusal"]?.takeIf { it is JsonPrimitive && it != JsonNull }?.jsonPrimitive?.content?.let { refusal = refusal.orEmpty() + it }
                     delta["tool_calls"]?.jsonArray.orEmpty().forEach { item ->
                         val fragment = item.jsonObject; val index = fragment.index(); val prior = calls[index]
                         val oldFunction = prior?.get("function")?.jsonObject
                         val fn = fragment["function"]?.jsonObject
-                        val args = oldFunction?.text("arguments").orEmpty() + fn?.text("arguments").orEmpty()
+                        val args = oldFunction?.text("arguments").orEmpty() + arrived(fn?.text("arguments").orEmpty())
                         require(args.length <= MAX_ARGUMENT_CHARS)
                         calls[index] = buildJsonObject {
                             put("id", prior?.text("id").orEmpty() + fragment.text("id")); put("type", "function")

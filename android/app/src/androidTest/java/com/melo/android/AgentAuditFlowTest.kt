@@ -3,8 +3,12 @@ package com.melo.android
 import android.os.Build
 import androidx.test.core.app.ApplicationProvider
 import com.melo.android.data.*
+import com.melo.android.chat.SharedChatAgent
 import com.melo.android.core.SharedCoreRuntime
+import com.melo.android.core.SharedRunBudget
 import com.melo.android.core.value
+import com.melo.android.network.ModelClient
+import com.melo.android.network.ModelRequestFailure
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.first
 import kotlinx.serialization.json.*
@@ -17,6 +21,7 @@ import org.junit.Assert.*
  * fixtures. Each test names what the user saw before.
  */
 class AgentAuditFlowTest {
+    @get:Rule val connections = FixtureConnections()
     private val app get() = ApplicationProvider.getApplicationContext<MeloApplication>()
     private var before: AppData? = null
     @Before fun setup() = runBlocking {
@@ -149,6 +154,37 @@ class AgentAuditFlowTest {
             model.dispatcher = roles; model.start()
             assertEquals("blocked", send(chat(model), "你好").status)
             assertEquals("no quota is no failure of the moment", 1, roles.roles().size)
+        }
+    }
+
+    // A service that says nothing has already cost its waiting time: it is asked once more, not twice.
+    @Test fun aServiceThatStaysSilentIsAskedOnceMore() = runBlocking {
+        MockWebServer().use { model ->
+            val roles = Roles { _, _, _ -> MockResponse().setSocketPolicy(SocketPolicy.NO_RESPONSE) }
+            model.dispatcher = roles; model.start()
+            val connection = connections.register(Connection(endpoint = model.url("/model").toString(), model = "fixture-model", protocol = "chat-completions", stream = false))
+            val impatient = ModelClient(true, okhttp3.OkHttpClient.Builder().readTimeout(1, java.util.concurrent.TimeUnit.SECONDS).build())
+            val error = runCatching { SharedChatAgent(app, impatient, true).reply(connection, "fixture-model-key", listOf(Message(role = "user", content = "你好")), "", buildJsonObject {}, { "" }, true, newId(), "silent-fixture", { "" },
+                invokePhone = { error("no phone step") }, onPhase = {}) }.exceptionOrNull()
+            assertTrue("$error", generateSequence(error) { it.cause }.any { it is ModelRequestFailure && it.code == "MODEL_TIMEOUT" })
+            assertEquals(2, roles.roles().size)
+        }
+    }
+
+    // What an attempt costs the run: a refusal nothing, a reply that broke off what is known of it.
+    @Test fun aRefusedRequestCostsTheRunNothing() = runBlocking {
+        SharedCoreRuntime.open(app).use { core ->
+            val budget = SharedRunBudget.open(core); budget.reserveDelivery()
+            suspend fun used() = budget.usageSnapshot().getValue("inputTokens").jsonPrimitive.double.toLong()
+            suspend fun attempt(failure: ModelRequestFailure, phase: String = "work") = assertSame(failure, runCatching { budget.model<Unit>(if (phase == "work") 250_000 else 1_000, phase = phase) { throw failure } }.exceptionOrNull())
+            repeat(3) { attempt(ModelRequestFailure.http(503)) }
+            assertEquals(0L, used())
+            // The one write-up of a run is still to be had after a refusal.
+            attempt(ModelRequestFailure.http(503), "delivery")
+            assertEquals("written", budget.model(1_000, phase = "delivery") { "written" })
+            assertEquals(1_000L, used())
+            attempt(ModelRequestFailure.http(503).apply { receivedTokens = 5 })
+            assertEquals(251_000L, used())
         }
     }
 

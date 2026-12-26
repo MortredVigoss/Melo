@@ -48,9 +48,10 @@ class DeviceAgentClient(private val debug: Boolean, private val http: OkHttpClie
                             }
                             onProgress("模型已连接，正在等待完整回执…")
                             val body = it.body
+                            var decoder: ToolStreamDecoder? = null
                             val parsed = try {
                                 if (it.header("Content-Type").orEmpty().contains("text/event-stream", ignoreCase = true)) {
-                                    val decoder = ToolStreamDecoder(connection.protocol, onProgress, onText)
+                                    decoder = ToolStreamDecoder(connection.protocol, onProgress, onText)
                                     val source = body.source(); var frame = StringBuilder(); var bytes = 0L
                                     fun flush() { if (frame.isNotEmpty()) { decoder.accept(frame.toString().trimEnd('\n')); frame = StringBuilder() } }
                                     while (!decoder.isTerminal && !source.exhausted()) {
@@ -62,7 +63,7 @@ class DeviceAgentClient(private val debug: Boolean, private val http: OkHttpClie
                                     }
                                     flush(); decoder.finish()
                                 } else MeloJson.parseToJsonElement(String(ModelClient.readBounded(body, 8 * 1024 * 1024))).jsonObject
-                            } catch (error: IOException) { throw ModelRequestFailure.network(error, "reading-response") }
+                            } catch (error: IOException) { throw ModelRequestFailure.network(error, "reading-response").apply { receivedTokens = decoder?.receivedTokens ?: 0 } }
                             catch (error: kotlinx.coroutines.CancellationException) { throw error }
                             catch (error: Exception) { throw ModelRequestFailure.invalid(error) }
                             providerReceipt = parsed

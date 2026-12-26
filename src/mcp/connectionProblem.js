@@ -3,7 +3,7 @@ import { redactSecretsInText } from '../tools/secretRedaction.js';
 
 // Why a server is not connected, for the settings page: a `kind` the page has words for, and what the server or
 // the system itself said. That text comes from outside, so whatever Melo gave the server is taken out of it.
-const SHOWN_LINES = 4, SHOWN_CHARS = 400, SHORTEST_SECRET = 6;
+const SHOWN_LINES = 4, SHOWN_CHARS = 400, SHORTEST_SECRET = 6, HIDDEN = '[redacted]';
 
 function* chain(error, depth = 0) {
   if (!error || depth > 6) return;
@@ -28,17 +28,65 @@ function kindOf(error, config) {
   return 'stopped';
 }
 
-const given = config => [...Object.values(config?.env || {}), ...Object.values(config?.headers || {}).flatMap(value => [value, String(value).replace(/^\S+\s+/, '')]),
-  ...(config?.inheritEnv || []).map(name => process.env[name])].map(value => String(value ?? '')).filter(value => value.length >= SHORTEST_SECRET);
+const oneLineEnd = text => String(text ?? '').replace(/\r\n?/g, '\n');
+const decoded = text => { try { return decodeURIComponent(text); } catch { return text; } };
+
+/** The parts of an address that can hold a key: the sign-in in it, the steps of its path and what it asks for. The host stays readable. */
+function addressParts(address) {
+  if (!URL.canParse(address ?? '')) return [];
+  const url = new URL(address);
+  // A step that is one plain word ("connect") is part of the address of a service, and such words stand in any message.
+  const steps = url.pathname.split('/').filter(step => !/^[a-z]{1,15}$/.test(step));
+  const asked = url.search.slice(1).split('&').map(pair => pair.slice(pair.indexOf('=') + 1));
+  return [url.username, url.password, ...steps, ...asked, ...asked.map(part => part.replaceAll('+', ' '))].flatMap(part => [part, decoded(part)]);
+}
+
+/**
+ * Everything Melo gave this server that may be secret, whole and in the parts a server repeats by themselves: one line
+ * of a value of several, what follows a name (`--key=…`, `Bearer …`, `X-Key: …`), a single word that looks like a key.
+ */
+function given(config) {
+  const found = new Set(), add = part => { if (part.trim().length >= SHORTEST_SECRET) found.add(part.trim()); };
+  const values = [...Object.values(config?.env || {}), ...(config?.inheritEnv || []).map(name => process.env[name]), ...Object.values(config?.headers || {}),
+    // The name of an option is no secret, and says what the program did not like.
+    ...(config?.args || []).filter(argument => !/^--?[a-z][a-z-]*$/.test(argument))].map(oneLineEnd);
+  for (const value of values) {
+    for (const part of [value, ...value.split('\n')]) {
+      add(part);
+      add(part.trim().replace(/^-*[\w-]+\s*[=:\s]\s*/, ''));
+      const words = part.split(/[\s=:;,&"']+/).filter(Boolean);
+      words.forEach((word, index) => { if (/\d/.test(word) || index === words.length - 1) add(word); });
+    }
+    for (const address of value.match(/[a-z][a-z\d+.-]*:\/\/[^\s"']+/gi) || []) addressParts(address).forEach(add);
+  }
+  addressParts(config?.url).forEach(add);
+  return found;
+}
+
+/**
+ * Text from a server without what Melo gave it. Every place of every value is found first and taken out afterwards,
+ * so values that begin alike or overlap leave nothing of each other. It takes the whole text: a value that was cut
+ * is not recognized any more, so shortening comes after this.
+ */
+export function withoutGiven(text, config) {
+  const whole = oneLineEnd(text), hidden = new Uint8Array(whole.length);
+  for (const value of given(config)) for (let at = whole.indexOf(value); at >= 0; at = whole.indexOf(value, at + 1)) hidden.fill(1, at, at + value.length);
+  let shown = '';
+  for (let at = 0; at < whole.length;) {
+    let end = at + 1;
+    while (end < whole.length && hidden[end] === hidden[at]) end++;
+    shown += hidden[at] ? HIDDEN : whole.slice(at, end);
+    at = end;
+  }
+  return redactSecretsInText(shown);
+}
 
 /** `{ kind, status?, detail }`. `printed` is the last output of a local program. */
 export function connectionProblem(error, config, printed = '') {
   const kind = kindOf(error, config);
   if (kind === 'sign-in') return null; // the page asks for the sign-in instead
   const status = [...chain(error)].find(row => row instanceof SdkHttpError)?.status;
-  const lines = String(printed).split(/\r?\n/).map(line => line.trimEnd()).filter(Boolean).slice(-SHOWN_LINES);
-  let detail = (lines.length ? lines.join('\n') : String([...chain(error)].at(-1)?.message || error || ''));
-  for (const secret of given(config)) detail = detail.replaceAll(secret, '[redacted]');
-  detail = redactSecretsInText(detail).slice(-SHOWN_CHARS);
+  const lines = withoutGiven(printed, config).split('\n').map(line => line.trimEnd()).filter(Boolean).slice(-SHOWN_LINES);
+  const detail = (lines.length ? lines.join('\n') : withoutGiven([...chain(error)].at(-1)?.message || error || '', config)).slice(-SHOWN_CHARS);
   return { kind, ...(status ? { status } : {}), ...(detail ? { detail } : {}) };
 }

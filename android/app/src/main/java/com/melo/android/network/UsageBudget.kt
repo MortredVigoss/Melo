@@ -13,6 +13,9 @@ import java.util.UUID
 import kotlin.coroutines.AbstractCoroutineContextElement
 import kotlin.coroutines.CoroutineContext
 
+/** The user's own usage limits do not allow a request, or cannot be checked. Nothing was sent. */
+class UsageBudgetRefusal(message: String) : IllegalStateException(message)
+
 object UsageBudget {
     class Task(val id: String) : AbstractCoroutineContextElement(Key) { companion object Key : CoroutineContext.Key<Task> }
     data class Reservation(val id: String, val connection: Connection)
@@ -23,7 +26,7 @@ object UsageBudget {
     fun initialize(value: Context, resolver: (String) -> Connection?) { context = value.applicationContext; resolveConnection=resolver }
     private suspend fun evaluate(context: Context, fields: JsonObject): JsonObject = SharedCoreRuntime.open(context).use { core ->
         val result = core.evaluate(JsonObject(fields + mapOf("op" to JsonPrimitive("usageBudget"), "version" to JsonPrimitive(1))))
-        check(result["ok"]?.jsonPrimitive?.boolean == true) { result["error"]?.jsonObject?.get("message")?.jsonPrimitive?.content ?: "Usage budget unavailable; request stopped." }
+        if (result["ok"]?.jsonPrimitive?.boolean != true) throw UsageBudgetRefusal(result["error"]?.jsonObject?.get("message")?.jsonPrimitive?.content ?: "Usage budget unavailable; request stopped.")
         result.getValue("value").jsonObject
     }
     suspend fun validate(policy: JsonObject) {

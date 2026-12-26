@@ -409,8 +409,8 @@ final class CodexResponsesTransport: AgentModelTransport, @unchecked Sendable {
     /// The one request of a picture. A size the service does not take is left out once; the caller says so.
     func picture(timeout: TimeInterval) async throws -> ChatGPTStream {
         func send() async throws -> ChatGPTStream {
-            var meter = try PhoneModelMeter(estimate: RequestSizeEstimate.tokens(try JSONSerialization.data(withJSONObject: base)), outputLimit: nil); defer { meter.finish() }
-            let (result, estimate) = try await stream(base, timeout: timeout, observe: false)
+            let meter = try PhoneModelMeter(estimate: RequestSizeEstimate.tokens(try JSONSerialization.data(withJSONObject: base)), outputLimit: nil); defer { meter.finish() }
+            let (result, estimate) = try await meter.sending { try await stream(base, timeout: timeout, observe: false) }
             meter.inputTokens = Self.inputTokens(result) ?? estimate
             meter.outputTokens = Self.inputTokens(result, key: "output") ?? 0
             return result
@@ -439,8 +439,9 @@ final class CodexResponsesTransport: AgentModelTransport, @unchecked Sendable {
         _ = try PhoneMemberLimits.outputAllowance(body: body, remaining: input.remainingTokens)
         let requestEstimate = RequestSizeEstimate.tokens(try JSONSerialization.data(withJSONObject: body))
         let allowance = PhoneExecutionScope.budget?.outputLimit(inputTokens: requestEstimate, cap: input.outputLimit, phase: PhoneExecutionScope.phase)
-        var meter = try PhoneModelMeter(estimate: requestEstimate, outputLimit: allowance); defer { meter.finish() }
-        let (stream, estimate) = try await stream(body, timeout: input.timeout, observe: input.goalReview == nil, iteration: input.iteration, continuation: input.continuation, onDraft: input.onDraft)
+        let meter = try PhoneModelMeter(estimate: requestEstimate, outputLimit: allowance); defer { meter.finish() }
+        let (stream, estimate) = try await meter.sending { try await stream(body, timeout: input.timeout, observe: input.goalReview == nil, iteration: input.iteration, continuation: input.continuation,
+                                                                            onDraft: { meter.arrived($0); input.onDraft?($0) }) }
         meter.inputTokens = Self.inputTokens(stream) ?? estimate
         meter.outputTokens = Self.inputTokens(stream, key: "output") ?? PhoneTokenEstimate.text(stream.text + stream.functionCalls.map(\.arguments).joined())
         if input.goalReview != nil && !stream.functionCalls.isEmpty { throw MeloError.message("Tool calls are not permitted in a delivery or goal check.") }

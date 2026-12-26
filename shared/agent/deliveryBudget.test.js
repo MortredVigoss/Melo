@@ -38,6 +38,25 @@ test('parallel child model claims and timeouts cannot consume the root delivery 
   assert.equal(admitModel(a, { phase: 'delivery', inputTokens: 1 }).allowed, false);
   assert.equal(admitModel(parent, { phase: 'delivery', inputTokens: 1000 }).allowed, true);
 });
+test('a request the service refused costs no tokens; one that broke off costs what is known of it', async () => {
+  const { budgetOperation } = await import('./policyBridge.js');
+  const budget = reserveDelivery(createRunBudget({ now: 1, overrides: { maxTotalTokens: 400000 } }));
+  const long = { inputTokens: 200000, outputTokens: 20000 };
+  const attempt = (failure, reported) => { const { allowed, claim } = admitModel(budget, long); assert.equal(allowed, true); settleModel(budget, claim, { failure, ...reported }); };
+  for (const failure of [{ kind: 'http', status: 503 }, { kind: 'http', status: 503 }, { kind: 'network' }, { kind: 'stalled' }, { kind: 'stream' }]) attempt(failure);
+  assert.deepEqual([budget.used.inputTokens, budget.used.outputTokens, budget.used.providerCalls], [0, 0, 5]);
+  assert.deepEqual([budget.pendingInput, budget.pendingOutput], [0, 0]);
+  attempt({ kind: 'stream' }, { inputTokens: 70, rawInputTokens: 700 });
+  assert.deepEqual([budget.used.inputTokens, budget.used.rawInputTokens], [70, 700], 'as the service reported it');
+  attempt({ kind: 'stream', receivedTokens: 30 });
+  assert.deepEqual([budget.used.inputTokens, budget.used.outputTokens], [200070, 30]);
+  // The one write-up of a run is asked for again when the service refused it, also over the bridge of the phones.
+  const call = (state, action, options, usage) => JSON.parse(JSON.stringify(budgetOperation({ budget: state, action, options, usage, now: 1000 })));
+  const run = call(call(null, 'create'), 'reserveDelivery');
+  const again = failure => { const first = call(run, 'admitModel', { phase: 'delivery', inputTokens: 10 }); return call(call(first.budget, 'settleModel', { claim: first.claim }, { failure }), 'admitModel', { phase: 'delivery', inputTokens: 10 }).allowed; };
+  assert.equal(again({ kind: 'http', status: 503 }), true);
+  assert.equal(again({ kind: 'stream', receivedTokens: 5 }), false);
+});
 test('a real hard deadline cannot be bypassed by delivery phase', () => {
   let now = 0;
   const budget = reserveDelivery(createRunBudget({ now: () => now }));

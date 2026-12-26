@@ -41,6 +41,14 @@ test('it stops after the last attempt, on a final answer, for a stop, and where 
   assert.equal(await count(overloaded, { signal: stopped.signal }), 1);
 });
 
+test('a limit that stops the next attempt does not hide what went wrong', async () => {
+  for (const code of ['BUDGET_EXCEEDED', 'BUDGET_EXHAUSTED']) {
+    let attempts = 0;
+    await assert.rejects(withModelRetry(async () => { throw attempts++ ? Object.assign(new Error('limit'), { code }) : overloaded(); }, { pause })({}), /overloaded/);
+  }
+  await assert.rejects(withModelRetry(async () => { throw Object.assign(new Error('limit'), { code: 'BUDGET_EXHAUSTED' }); }, { pause })({}), /limit/);
+});
+
 test('a stop while waiting for the next attempt ends it', async () => {
   const stop = new AbortController();
   let attempts = 0;

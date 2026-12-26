@@ -413,9 +413,10 @@ final class APIChatTransport: AgentModelTransport, @unchecked Sendable {
             observation.reasoningAppearance = tier
             await onObservation?(observation)
         }
-        let streamed = try await Network.streamPost(url, token: token, body: payload, toolNames: AgentLoopRequest.toolNames(body), anthropic: anthropic, session: session, headers: headers, timeout: max(1, min(timeoutCap, input.timeout)), onAppearance: { [self] tier in
+        let streamed = try await meter.sending { try await Network.streamPost(url, token: token, body: payload, toolNames: AgentLoopRequest.toolNames(body), anthropic: anthropic, session: session, headers: headers, timeout: max(1, min(timeoutCap, input.timeout)), onAppearance: { [self] tier in
             if observed { observation.reasoningAppearance = tier; onObservation?(observation) }
         }, onText: { [self] text in
+            meter.arrived(text)
             if observed, !text.isEmpty {
                 // `stage` changes nothing when the stage already says so: this publishes once per request.
                 let before = observation.revision
@@ -423,7 +424,7 @@ final class APIChatTransport: AgentModelTransport, @unchecked Sendable {
                 if observation.revision != before { onObservation?(observation) }
             }
             input.onDraft?(text)
-        })
+        }) }
         let data = streamed.data
         if observed { observation.firstResponse(eventMs: streamed.firstEventMs, textMs: streamed.firstTextMs) }
         try Task.checkCancellation()

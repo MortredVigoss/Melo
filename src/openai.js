@@ -794,6 +794,8 @@ async function createOpenAICompatibleReplyInternal(options) {
     return reply;
   } catch (error) {
     usageReservation?.settle(metadata.usage, signal?.aborted ? 'cancelled' : 'failed', {}, metadata.usageIncomplete);
+    // A reply that broke off may have said what it used. The budget of the run charges that.
+    if (metadata.usage && error instanceof Error) error.reportedUsage = normalizeUsage(metadata.usage);
     if (options.providerProfile !== 'fast' && !isAbortError(error)) {
       await record('model', { ok: false, reason: 'provider-request-failed', provider: options.authMode || '' });
     }

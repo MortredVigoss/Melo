@@ -13,7 +13,9 @@
     "minRemainingMs": 3000,
     "retryStatuses": [408, 409, 425, 429, 500, 502, 503, 504, 520, 521, 522, 523, 524, 529],
     "networkCodes": ["ECONNRESET", "ECONNREFUSED", "ECONNABORTED", "EPIPE", "ETIMEDOUT", "ENOTFOUND", "EAI_AGAIN", "ENETDOWN", "ENETUNREACH", "EHOSTDOWN", "EHOSTUNREACH", "UND_ERR_SOCKET", "UND_ERR_CONNECT_TIMEOUT"],
-    "finalCodes": ["insufficient_quota", "billing_hard_limit_reached", "billing_error", "usage_limit_reached", "usage_not_included", "context_length_exceeded", "request_too_large", "string_above_max_length", "invalid_prompt", "invalid_request_error", "invalid_api_key", "invalid_image", "invalid_image_format", "invalid_image_url", "invalid_base64_image", "invalid_image_mode", "image_too_large", "image_too_small", "image_parse_error", "image_content_policy_violation", "unsupported_image_media_type", "unsupported_parameter", "unsupported_value", "authentication_error", "permission_error", "permission_denied", "not_found_error", "model_not_found", "content_policy_violation", "content_filter", "cyber_policy"]
+    "spentWords": ["quota", "billing", "balance", "credit", "credits", "payment", "arrears", "arrearage", "overdue"],
+    "paceWords": ["rate", "throttling", "throttled", "burst", "concurrency", "concurrent", "frequency", "rpm", "tpm", "second", "minute"],
+    "finalCodes": ["usage_limit_reached", "usage_not_included", "context_length_exceeded", "request_too_large", "string_above_max_length", "invalid_prompt", "invalid_request_error", "invalid_api_key", "invalid_image", "invalid_image_format", "invalid_image_url", "invalid_base64_image", "invalid_image_mode", "image_too_large", "image_too_small", "image_parse_error", "image_content_policy_violation", "unsupported_image_media_type", "unsupported_parameter", "unsupported_value", "authentication_error", "permission_error", "permission_denied", "not_found_error", "model_not_found", "content_policy_violation", "content_filter", "cyber_policy"]
   },
   "loop": {
     "maxIterations": 40,
