@@ -327,8 +327,22 @@ class ChatPhoneUseFlowTest {
         }
     }
     @Test fun gatewayFailurePersistsItsActualCauseAndNeverStartsADeviceTask() = runBlocking {
+        // Shared modelRetry allows two more attempts after a temporary 504.
+        checkGatewayFailure(retryAfter = null, attempts = 3)
+    }
+    @Test fun gatewayAskingForTooLongAWaitIsNotRetried() = runBlocking {
+        checkGatewayFailure(retryAfter = "120", attempts = 1)
+    }
+    private suspend fun checkGatewayFailure(retryAfter: String?, attempts: Int) {
         MockWebServer().use { server ->
-            server.enqueue(MockResponse().setResponseCode(504).setHeader("x-request-id", "gateway-fixture-1").setBody("private-upstream-error-body")); server.start()
+            // Answer even unexpected retries so a policy regression fails on the count, not a blocked socket.
+            server.dispatcher = object : Dispatcher() {
+                override fun dispatch(request: RecordedRequest) = MockResponse()
+                    .setResponseCode(504).setHeader("x-request-id", "gateway-fixture-1")
+                    .apply { if (retryAfter != null) setHeader("Retry-After", retryAfter) }
+                    .setBody("private-upstream-error-body")
+            }
+            server.start()
             val id = chat(server, stream = true)
             withContext(Dispatchers.Main) { assertTrue(app.engine.send(id, "搜索 Surry Hills brunch 然后导航开车过去")) }; complete(id)
             val saved = app.repository.data.value; val run = saved.runs.last { it.chatId == id }
@@ -337,7 +351,10 @@ class ChatPhoneUseFlowTest {
             val steps = run.sharedScene!!.getValue("pipeline").jsonArray.map { it.jsonObject }
             val model = steps.single { it.text("id") == "model:1" }
             assertEquals("failed", model.text("status")); assertTrue(model.text("output").contains("MODEL_HTTP_504"))
-            assertEquals(1, server.requestCount); assertTrue(saved.deviceRuns.none { it.taskContext?.chatId == id })
+            assertEquals(attempts, server.requestCount)
+            val requests = List(attempts) { server.takeRequest(2, TimeUnit.SECONDS)!!.body.readUtf8() }
+            assertTrue("only the same model request may be retried", requests.all { it == requests.first() })
+            assertTrue(saved.deviceRuns.none { it.taskContext?.chatId == id })
             assertEquals(1, saved.chats.first { it.id == id }.messages.size)
         }
     }

@@ -1,10 +1,12 @@
 package com.melo.android
 
+import android.Manifest
 import android.os.Build
 import androidx.compose.ui.test.*
-import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.platform.app.InstrumentationRegistry
+import androidx.test.rule.GrantPermissionRule
 import com.melo.android.data.*
 import com.melo.android.organizer.OrganizerData
 import kotlinx.coroutines.*
@@ -16,6 +18,8 @@ import org.junit.Assert.*
 
 /** Something is done, Melo asks, the user taps an answer, and the next turn goes on from there (shared askUser.js). */
 class AskUserFlowTest {
+    // A standalone run cannot depend on another fixture having granted notifications.
+    @get:Rule val permission: GrantPermissionRule = GrantPermissionRule.grant(Manifest.permission.POST_NOTIFICATIONS)
     @get:Rule val ui = createAndroidComposeRule<MainActivity>()
     private val app get() = ApplicationProvider.getApplicationContext<MeloApplication>()
     private var before: AppData? = null
@@ -92,8 +96,20 @@ class AskUserFlowTest {
             ui.onNodeWithText("Asking fixture").performClick()
             ui.waitUntil(20_000) { ui.onAllNodesWithTag("chat-choice").fetchSemanticsNodes().size == 2 }
             ui.onNodeWithText("推荐").assertIsDisplayed(); ui.onNodeWithText("Quieter").assertIsDisplayed()
-            val choices = ui.onNodeWithTag("chat-choices").getUnclippedBoundsInRoot()
-            assertTrue("the answers stand below the question, before what can be done with the message", choices.top >= ui.onNodeWithText("Which day?", substring = true).getUnclippedBoundsInRoot().bottom && choices.bottom <= ui.onNodeWithText("朗读").getUnclippedBoundsInRoot().top)
+            // Node lookup waits for Compose, so do it on the instrumentation
+            // thread. Read uncut positions and sizes together on the UI thread.
+            val prompt = ui.onNodeWithText("Which day?", substring = true).fetchSemanticsNode()
+            val choices = ui.onNodeWithTag("chat-choices").fetchSemanticsNode()
+            val actions = ui.onNodeWithText("朗读").fetchSemanticsNode()
+            ui.runOnIdle {
+                for (node in listOf(prompt, choices, actions)) {
+                    assertTrue(node.layoutInfo.isPlaced)
+                    assertTrue(node.size.height > 0)
+                }
+                val top = choices.positionInRoot.y
+                assertTrue("the answers stand below the question", top >= prompt.positionInRoot.y + prompt.size.height)
+                assertTrue("the answers stand before the message actions", top + choices.size.height <= actions.positionInRoot.y)
+            }
             picture("question")
             // The keyboard may cover the end of the conversation.
             ui.onNodeWithTag("composer").performTextInput("my own notes")
