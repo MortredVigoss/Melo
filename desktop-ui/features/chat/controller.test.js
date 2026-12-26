@@ -989,6 +989,19 @@ test('a reply that has started goes on in the background when another chat needs
   assert.deepEqual([h.feature.settledHere(requestId), h.feature.endedHere(requestId)], [true, true]);
 });
 
+test('the newest reply on screen names its request once it is saved for good', () => {
+  const h = harness(), reply = metadata => ({ ...message('r1', 'assistant', 'hello'), metadata });
+  const saved = (...messages) => { h.state.bootstrap = page({ chats: [chat('chat-a', messages)] }); return h.feature.savedReply(); };
+  const question = message('q1', 'user', 'hi');
+  assert.equal(saved(question), null);
+  assert.equal(saved(question, reply({ turnRequestId: 'one' })), null, 'a picture that is shown while its turn goes on');
+  assert.equal(saved(question, reply({ turnRequestId: 'one', usedSupplementIds: [] })), 'one');
+  assert.equal(saved(question, reply({ turnRequestId: 'one', usedSupplementIds: [] }), message('q3', 'user', 'more')), 'one', 'the next question does not take it away');
+  assert.equal(saved(question, reply({ turnRequestId: 'one', usedSupplementIds: [] }), message('due', 'assistant', 'a reminder')), null);
+  h.state.bootstrap = page({ chats: [], selected: null });
+  assert.equal(h.feature.savedReply(), null);
+});
+
 test('a broken connection is read again from the service and the reply arrives once', async () => {
   const sse = server();
   const h = harness();

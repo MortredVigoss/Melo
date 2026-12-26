@@ -3,7 +3,7 @@
 // hands the list to the chat feature, and tells what happened out of sight.
 import { t } from '../../i18n.js';
 import { runsState, resetRunsState } from './state.js';
-import { bindRunsContext, runsApi, render, bgRender, notify, refreshBootstrap, chatInView, followRuns, settledHere, sendingHere, pageIdle, userHere } from './context.js';
+import { bindRunsContext, runsApi, render, bgRender, notify, refreshBootstrap, chatInView, followRuns, settledHere, sendingHere, pageIdle, userHere, replyInView } from './context.js';
 
 // The service answers as soon as something changes. These are only for one that does not wait, or does not answer.
 const BUSY_MS = 3000, IDLE_MS = 15_000;
@@ -23,12 +23,20 @@ function schedule(delay) {
 
 const signature = ({ runs, unread }) => JSON.stringify([runs.map(run => [run.runId, run.status]), unread.map(row => row.notice)]);
 
-/** The chat on screen is seen while the user is at this window. */
+// The list can name a reply after the user has read it here and gone on to another chat.
+function rememberReply() {
+  const requestId = userHere() && replyInView();
+  if (requestId) runsState.shown.add(requestId);
+}
+
+/** The chat on screen is seen while the user is at this window, and so is a reply that was on screen before. */
 function markSeen() {
-  const row = userHere() && runsState.unread.find(item => item.chatId === chatInView());
-  if (!row) return false;
-  runsState.unread = runsState.unread.filter(item => item !== row);
-  runsApi.seen(row.chatId, row.notice).catch(() => { /* Still unread at the next read, which tries again. */ });
+  rememberReply();
+  const here = userHere() && chatInView();
+  const seen = runsState.unread.filter(row => (here && row.chatId === here) || runsState.shown.has(row.requestId));
+  if (!seen.length) return false;
+  runsState.unread = runsState.unread.filter(row => !seen.includes(row));
+  for (const row of seen) runsApi.seen(row.chatId, row.notice).catch(() => { /* Still unread at the next read, which tries again. */ });
   return true;
 }
 
@@ -87,6 +95,7 @@ async function read({ wait = false } = {}) {
  * chat that comes into view may have a run of its own to show, and is seen now.
  */
 export function followAfterRender() {
+  rememberReply();
   const sending = sendingHere();
   if (runsState.sending !== sending) {
     runsState.sending = sending;

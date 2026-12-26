@@ -31,7 +31,7 @@ export async function handleRunRoutes(request, response, url) {
       notices: state.notices.map(({ language, ...row }) => ({ ...row, text: text({ ...row, language }),
         // Names nothing: it can show on a locked screen.
         notification: serverText(`${NOTICE_TEXT[row.kind]}Notification`, {}, language || undefined) })),
-      unread: state.unread.map(row => ({ chatId: row.chatId, notice: row.notice, kind: row.kind, title: row.title, text: text(row) })) });
+      unread: state.unread.map(row => ({ chatId: row.chatId, notice: row.notice, kind: row.kind, requestId: row.requestId, title: row.title, text: text(row) })) });
     return;
   }
   if (url.pathname === '/api/runs/stream' && request.method === 'GET') {

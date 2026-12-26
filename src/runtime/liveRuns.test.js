@@ -102,6 +102,7 @@ test('what happened in a conversation stays unread until the user looks there', 
 
   run.finish({ result: {} });
   const done = runs.snapshot().unread[0].notice;
+  assert.equal(runs.snapshot().unread[0].requestId, 'a', 'a window can tell whether it has shown this reply');
   runs.announce({ kind: 'reminder', id: 'r', chatId: 'chat-a', title: 'Due' });
   assert.deepEqual(unread(), [['chat-a', 'reminder']], 'one mark for a conversation, the newest');
   assert.equal(runs.seen({ chatId: 'chat-a', notice: done }), false, 'it came after that look');

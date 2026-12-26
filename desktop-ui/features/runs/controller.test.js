@@ -10,7 +10,7 @@ const row = (id, status = 'running') => ({ runId: `run-${id}`, requestId: `reque
 
 function harness(t) {
   const { document } = new JSDOM('<main></main>').window;
-  const state = { runs: [], notices: [], view: null, sending: false, idle: false, here: true, unread: [], fail: null }, calls = [], toasts = [], followed = [];
+  const state = { runs: [], notices: [], view: null, sending: false, idle: false, here: true, unread: [], fail: null, reply: null }, calls = [], toasts = [], followed = [];
   let refreshes = 0;
   const main = document.querySelector('main');
   let feature;
@@ -25,7 +25,7 @@ function harness(t) {
     },
     render: paint, bgRender: paint, notify: ({ text }) => toasts.push(text), refreshBootstrap: async () => { refreshes++; },
     chatInView: () => state.view, followRuns: runs => followed.push(runs.map(run => run.runId)), settledHere: id => id === undefined || id === 'request-mine', endedHere: id => state.ended === id,
-    sendingHere: () => state.sending, pageIdle: () => state.idle, userHere: () => state.here,
+    sendingHere: () => state.sending, pageIdle: () => state.idle, userHere: () => state.here, replyInView: () => state.reply,
     escapeHtml: value => String(value ?? '').replace(/[&<>"]/g, c => `&#${c.charCodeAt(0)};`),
   });
   t.after(() => clearTimeout(feature.getState().timer));
@@ -103,6 +103,44 @@ test('several ends at once are each told, and stay marked until their chat is on
   await h.feature.refresh();
   assert.deepEqual(h.calls.filter(([path]) => path === '/api/runs/seen'), [['/api/runs/seen', { chatId: 'chat-b', notice: 1 }]]);
   assert.equal(h.main.querySelectorAll('.live-run.is-new').length, 2);
+});
+
+// The page listens again a moment after a reply has ended. By then the user can be in another chat.
+test('a reply that was on screen to its end is no news when the list tells it late', async t => {
+  const h = harness(t), told = (id, requestId, notice = 1) => ({ ...mark(id, notice), requestId });
+  const show = (view, reply = null) => { Object.assign(h.state, { view, reply }); h.feature.followAfterRender(); };
+  const marked = () => [...h.main.querySelectorAll('.live-run.is-new [data-action=open-chat]')].map(node => node.dataset.chatId);
+  const seen = () => h.calls.filter(([path]) => path === '/api/runs/seen').map(([, body]) => body);
+  h.state.runs = [row('a')];
+  await h.feature.refresh();
+  await h.press('[data-action=toggle-live-runs]');
+  show('chat-a');
+  show('chat-a', 'request-a');
+  show('chat-b');
+  h.state.runs = [];
+  h.state.unread = [told('a', 'request-a')];
+  await h.feature.refresh();
+  assert.equal(h.main.innerHTML, '', 'the user saw it end');
+  assert.deepEqual(seen(), [{ chatId: 'chat-a', notice: 1 }], 'the service is told, up to that reply');
+
+  // What came to that chat afterwards was not on screen: a reminder, and the next reply.
+  h.state.unread = [mark('a', 2)];
+  await h.feature.refresh();
+  await h.press('[data-action=toggle-live-runs]');
+  assert.deepEqual(marked(), ['chat-a']);
+  h.state.unread = [told('a', 'request-a2', 3)];
+  await h.feature.refresh();
+  assert.deepEqual(marked(), ['chat-a']);
+
+  // A reply that ended on screen while the user was in another app, and a notification that opened another chat.
+  h.state.here = false;
+  show('chat-c', 'request-c');
+  h.state.here = true;
+  show('chat-b');
+  h.state.unread = [told('c', 'request-c', 4)];
+  await h.feature.refresh();
+  assert.deepEqual(marked(), ['chat-c']);
+  assert.equal(seen().length, 1);
 });
 
 test('a look at the list that finds nothing new goes straight back to listening', async t => {

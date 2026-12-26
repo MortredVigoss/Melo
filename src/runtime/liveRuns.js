@@ -47,12 +47,13 @@ export function createLiveRuns({ limit = LIVE_RUN_LIMIT, now = Date.now } = {}) 
     revision = Math.max(revision + 1, now());
     for (const wake of [...sleepers]) wake();
   }
-  function tell(kind, { runId, chatId, title, language }) {
+  // `requestId`: the message that started the run. A window knows by it a reply it has shown itself.
+  function tell(kind, { runId, requestId, chatId, title, language }) {
     noticeId = Math.max(noticeId + 1, now());
-    notices = [...notices, { id: noticeId, kind, runId, chatId, title, language }].slice(-KEEP_NOTICES);
+    notices = [...notices, { id: noticeId, kind, runId, requestId, chatId, title, language }].slice(-KEEP_NOTICES);
     if (!chatId) return;
     unread.delete(chatId);
-    unread.set(chatId, { chatId, notice: noticeId, kind, runId, title, language });
+    unread.set(chatId, { chatId, notice: noticeId, kind, runId, requestId, title, language });
     if (unread.size > KEEP_UNREAD) unread.delete(unread.keys().next().value);
   }
   const notice = (run, kind) => { if (run.notify) tell(kind, run); };
