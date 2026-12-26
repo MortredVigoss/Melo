@@ -11,6 +11,8 @@
 
 ## 验证与交付
 
+- Mac、Swift 和 iPhone 模拟器以同版本本机验证为准。默认不等 GitHub 的 Mac，不手动触发或重新排队。详见[开发规范第 5 节](MELO_DEVELOPMENT_STANDARD.md#5-按影响范围验证)。
+
 - 只测改动影响到的部分。一处改动完成后运行一次 `npm test -- --files <本任务全部改动文件…>`，它会选出相关测试并说明原因。失败时先用 `node scripts/run-focused-tests.js <失败的测试文件…>` 复测，修好后再跑一次原命令。计划显示已扩大到全部时，本地只跑 `node scripts/check-quick.js` 和直接相关的测试文件，全量留给 CI。
 - 本机测试通过就可以合并，不等 CI 跑完，本机跑不了的列为未验，也不等。大范围回归每批只跑一次，由 PR 的 CI 执行，本地不重复。只有不经 PR 直接推送，或用户要求 `git pp` 时，才在本地运行一次 `npm test -- --base <起点提交>`，`git pp` 的起点用上游提交。除发布验证和用户要求外，不运行无参数的 `npm test`、`--all`、`--full` 和 `npm run test:full`。
 - 测试结果只看终端摘要、`summary.json` 和失败行，不读完整日志。
