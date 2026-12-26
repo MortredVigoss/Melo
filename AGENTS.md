@@ -5,6 +5,7 @@
 ## 接手
 
 - 修改前通读[开发规范](MELO_DEVELOPMENT_STANDARD.md)。[总览](MELO_OVERVIEW.md)和 [PROGRESS.md](PROGRESS.md) 篇幅很长，只读总览 §1，再按任务检索相关条目，不通读。记录缺失或与源码冲突时，才补读相关聊天。
+- 改代码前读[编码前自检](docs/melo-development-checklist.md)，在 [RSI 工作表](docs/melo-rsi-worksheet.md)选择相关失败编号或新增类别。记录基线、共用约束、最终动作和独立反例。禁止用原句或测试样本决定生产行为。改后核对原例、新变体和正常对照，未验项不得关闭。
 - 用 `git status --short`、`git diff` 和 `git diff --cached` 区分已有改动。只暂存自己的文件或片段。
 - 新功能按规范先给方案和评分。修改前运行 `npm run scope -- <文件…>`。涉及代码时，对照实际入口，按规范 §3 记录执行链路、跨端影响和审计边界。
 

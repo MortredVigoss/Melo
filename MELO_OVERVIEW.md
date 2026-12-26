@@ -1,12 +1,13 @@
 # Melo 总览：当前事实、功能索引与接手入口
 
-更新时间：2026-11-28（Australia/Melbourne）。这是所有 Melo 工作线程共用的人工维护入口：顶部依次是当前事实、功能索引和最新交接；按日期的阶段过程（含日期、提交与当次验证数字）在 [总览历史交接](docs/handoffs/overview-history-20261019.md)。
+维护日期为 2026 年 12 月 26 日。先看当前事实与功能索引，再按任务查最新交接。历史资料见[原交接索引](docs/handoffs/overview-history-20261019.md)、[12 月专题](docs/handoffs/development-202612.md)和[安装记录](docs/install-history-202612.md)。
 
 ## 1. 先看这里
 
 - 用户于 2026-12-04 要求每次覆盖安装前单独确认设备和本次版本。日常改动先交预览；之前对其他版本的许可不沿用。
-- Mac 工作仓库：`/Users/mortred/Desktop/melo/Melo Desktop Project`；Android Integration 的 WSL 工作仓库：`/home/zhouy/workplace/Melo`。Codex 的独立任务目录不一定是实际 Git checkout，接手必须核对 `git rev-parse --show-toplevel`。
+- 从实际产品仓库运行命令。先用 `git rev-parse --show-toplevel` 确认检出，主目录、隔离工作树和外部项目各自维护。
 - 本文保存当前事实、功能索引、架构边界、跨线程登记和最新交接；`PROGRESS.md` 保存意图时间线；专项文档保存详细证据；Git 保存代码历史；`architecture/modules.json` 是生成的功能地图。`codex.md` 是自动生成快照，不手改。
+- 编码与验收要求见 [AGENTS.md](AGENTS.md)。[编码前自检](docs/melo-development-checklist.md)列约束，[RSI 工作表](docs/melo-rsi-worksheet.md)提供风险分类、对照和记录模板。
 - 接手顺序：`MELO_DEVELOPMENT_STANDARD.md` → 本文 → `git status --short` → `npm run scope -- <改动文件>`（只报告受影响功能、另一端与选组）→ 本次模块的实际 diff / 源码与证据。正常工作不用完整回读线程。
 - 记录缺失、线程更新时间晚于交接、源码与文档冲突时，只定向读该线程近期相关轮次，再补本文；不要靠旧总结覆盖新代码。
 - 2026-10-15 已确认通知的 8 条线程全部完成补录回复；当前主线复核总览、源码/Git 与关键证据，集中归档详细回执。完成补录不等于产品任务全部验收；详见[历史交接](docs/handoffs/overview-history-20261019.md)的补录登记与[核对报告](docs/handoffs/melo-doc-reconciliation-20261015.md)。
@@ -89,6 +90,8 @@
 
 - **Mellow架构审计新 · 量化评审** Git PP 两阶段共用百分制和独立高危拦截。完整校准 run-u4CEaq 覆盖 5,928 项 JS、43 组 Swift、Android 和设置浏览器，全部通过。 [量化评审与验收](docs/mellow-review-policy-20261216.md)。
 
+- **RSI 和规则验证**　[设计与对照](docs/handoffs/development-202612.md)区分主线、独立分支和未晋级的候选。旧分支的评分、样本和实验数据只适用于对应版本。
+
 - **Mellow架构审计新 · 9a2ca352** 3f066bac..9a2ca352 的 git pp 预审 D，未推送。11 项后续修复已通过集成 run-MUjOGj，尚无新评级。 [审查与整改](docs/mellow-gate-9a2ca352-20261215.md)。
 
 - **Mellow架构审计新 · 12 月 15 日** bf54a0f3 后清理按样例分流和模型预设答案。集成 run-tDRsJJ 通过 5,860 项 JS，选组 run-CYF43g 通过 5,491 项。两轮 43 组 Swift、Android 和设置浏览器均通过。 [范围与验证](docs/mellow-generalization-20261215.md)。
@@ -100,7 +103,7 @@
 - 12-14 本机 bfd2bfde 后续修复。付费请求改提示词也会提醒，手机恢复保留撤权，明确区分本地工具和联网权限，补齐混合文件验收。[回归与边界](docs/mellow-followup-bfd2bfde-20261214.md)。未重跑 git pp。
 - 12-14 对 df60746e..a2b64290 执行一次 git pp，预审 D，推送被拦截。GitHub master 仍为 df60746e。九项本地修复已通过集成，尚无新评级。见[复核与修复](docs/mellow-fixes-a2b64290-20261214.md)。
 - 12-14 在本机合并版本 9d4442df 后补修续发、回执和备份轮换。见[合并后审计](docs/mellow-post-merge-20261214.md)。未重新预审、推送或安装。
-- 12-14 本机整合架构 ad5f54c4 及 UI 91e0f1ae，完整集成通过。此前 Git PP 的 D 记录未被新评审替代，未推送、未覆盖安装。详见[本机整合](docs/local-ui-integration-20261213.md)与[架构记录](docs/mellow-review-fixes-20261213.md)。
+- 12-14 在 `9d4442df` 本机整合架构 ad5f54c4 及 UI 91e0f1ae，完整集成通过。此前 Git PP 的 D 记录未被新评审替代，当时未推送、未覆盖安装。详见[本机整合](docs/local-ui-integration-20261213.md)与[架构记录](docs/mellow-review-fixes-20261213.md)。
 
 - 12-13 Mac 发布复核使用原主线 bedbf460 及桌面候选 94f9a613。本机 UI 另行保留，发布状态见第 4 节。
 
@@ -114,7 +117,7 @@
 
 12-06 修复 GitHub 主线 CI。人物卡颜色接入同一套主题，处理 Linux 浏览器、Swift 编译、并行预算与审批测试，以及 Android 模拟器发现的问题。保留原有历史审计基线。首次主线修复通过托管 Linux 与 Swift。后续合并版的窄屏测试已验证最终持久回复和核验回执，Mac 与 Linux 实际浏览器均通过。另按用户反馈，任务空间结算和历史回看时也保持人物星粒绕行。详细原因、验收范围和证据见[主线 CI 修复](docs/ci-repair-20261206.md)。
 
-12-05 现有通话按钮直连实时语音，实现 `67e3cdbe` 支持独立连接、任意模型 ID 和可编辑 / 导入的 WebSocket JSON PCM16 协议，服务商预设不是名单限制。用户已授权合入并推送 master；最终基准集成 `run-svonuU` 5305 项 JS、42 组 Swift、Android 和浏览器均通过，零失败 / 跳过。正式应用未覆盖，真实 API / 声学与实体 iPhone 通话待验。详见[实时语音实现与交付](docs/direct-voice-20261205.md)。
+12-05 现有通话按钮直连实时语音，实现 `67e3cdbe` 支持独立连接、任意模型 ID 和可编辑 / 导入的 WebSocket JSON PCM16 协议，服务商预设不是名单限制。已合入并推送 master（`93ef257b`）；最终基准集成 `run-svonuU` 5305 项 JS、42 组 Swift、Android 和浏览器均通过，零失败 / 跳过。正式应用未覆盖，真实 API / 声学与实体 iPhone 通话待验。详见[实时语音实现与交付](docs/direct-voice-20261205.md)。
 
 11-30 本线程审计了内置 MCP、网页读页 CLI、桌宠与自更新构建工具。运行实例 7 项 MCP 均已连接；Discord 语音依赖、桌宠 Electron、PDF 渲染依赖和两处 Apple 工具用法需要处理。主线与自更新分支的范围及只读证据见[MCP、CLI 与运行时生命周期审计](docs/audit/mcp-cli-lifecycle-20261130.md)。本轮未改产品代码。
 
@@ -126,7 +129,7 @@
 
 11-21 开发分支加入 Mac 与 iPhone 的独立实时语音连接。GPT-Live 或豆包可答闲聊或提出委派，Melo 将执行、复杂和不确定的任务交给当前聊天的 Agent。11-26 已随双端覆盖安装发布。[设置与验证](docs/live-voice-routing-20261121.md)
 
-11-19：GitHub master 已包含 `6d775b08` 的语音与布局修复。Mac 正式应用和原 iPhone 已覆盖安装并首启。Mac 33 段聊天、752 条消息、3 个连接、20 张生成图和 iPhone 19 段聊天、217 条消息、27 张原图已核对。iPhone 当前为 0.7.21（53）。[双端发布与数据核对](docs/voice-ui-dual-install-20261118.md)
+11-19：GitHub master 已包含 `6d775b08` 的语音与布局修复。Mac 正式应用和原 iPhone 已覆盖安装并首启。Mac 聊天、消息、连接、生成图和 iPhone 聊天、消息、原图已核对。iPhone 当时为 0.7.21（53）。[双端发布与数据核对](docs/voice-ui-dual-install-20261118.md)
 
 11-16：新增实时语音对话（方案 A 级联全双工；用户在 A/B/C 三方案中选定，平台"桌面 + iPhone 一起"）。聊天输入区点通话按钮后一直听，说完自动作为语音轮发出，回复按句读出，朗读时开口即打断，回复进行中说的话作为补充，说"停 / 算了"取消；审批只在屏幕上点。语音轮提示、读出规则、停止词与时长在 agent-loop.json 的 `voiceTurn` 节，桌面与 iPhone 跑同一份夹具；Mac 与 iPhone 共用 Swift 通话引擎。只有离线测试、编译与门禁（快速档扩为全量 `run-AosjeK` 全绿，追加修正 `run-pUhuXa`），没有真机麦克风和真实模型验收；当晚已装到两端：iPhone 0.7.20 (52) 覆盖并首启；桌面 `release:verify` 17 项全绿并覆盖，但数据目录待用户恢复，装后没有正常启动（[安装回执](docs/realtime-voice-plan-20261116.md)（第 11 节））。见[方案与实施记录](docs/realtime-voice-plan-20261116.md)。
 
@@ -136,19 +139,19 @@
 
 11-28 动作后等待改为条件化 settle（参照 OpenPhoneUse 的 `service/IdleWaiter.kt`，MIT，逐文件读后重新实现、未复制源码，归属写在文件头）：原每个非 observe 动作后无条件 `delay(650)`，现由新增的纯逻辑 `device/DeviceSettlePolicy.kt` 判定，五个结束条件取最早（NO_CHANGE / QUIET / STABLE / ANIMATED / CAP），三条否决（busy、truncated、以及"屏幕与动作前相同且不到 firstEventMs"——即 11-14 计划 S2 放弃时的那个顾虑）。**`capMs` 钉在 650 等于原固定等待**，所以永不安静的页面（地图、视频、流式列表）最坏情况不变，本次是纯增量；提高 cap 换慢页面读得更准属独立权衡，需设备评测给证据，已用测试钉住。采样端（STABLE / busy）与动画检测未接通：前者需节点 JSON 补 `class_name` 与 range 标记（会动脚本指纹），后者需按 (windowId, className, eventType) 跟踪，均为独立改动；`collect` 路径的 `settle(1200,350,3000)` 未动。JVM 364/364（同树基线 347，新增 17）、`android.mjs check` 全绿（Lint/Debug/Release/R8）。**Emulator、Fold6 与真实模型均未执行**，实际每步省多少毫秒没有实测数字，只有机制推演。本次为跑 JVM 测试在这台 WSL 装了 Android SDK（cmdline-tools + `platforms/android-37.0` + `build-tools;37.0.0`，不含 emulator image）。[链路与边界](docs/android-settle-port-20261128.md)
 
-11-16 后台交付修复：用户最新导航trace显示临时副屏中确实开始，finish后release销毁内容，不能把之前的UI状态当持续交付。新增通用read_result/app_state语义；app_state需明确确认后移动同一task到主屏、释放空副屏并重新观察；失败/拒绝/未知不报完成、不relaunch、不常驻副屏、无Maps特判。JVM347/Core474、Lint/Debug/Release、Native37＋实际Shizuku2与runtime探针通过，转移中撤权时release但零新主屏读取；扩大Gate run-vCv74e红（JS27败/1取消），Swift未执行。**02:39已按新授权覆盖安装a18b23d6，APK hash一致**；前后2,621文件/完整state/49对话181消息/连接/凭证及pet/background/shell偏好保持，Accessibility绑定，主屏仍OpenCode同窗口，无自动任务/transfer/模型。Fold6/API37实际Maps仍待用户任务验收；原导航不重放。[链路/边界/证据](docs/android-background-delivery-20261116.md)
+11-16 后台交付修复：用户最新导航trace显示临时副屏中确实开始，finish后release销毁内容，不能把之前的UI状态当持续交付。新增通用read_result/app_state语义；app_state需明确确认后移动同一task到主屏、释放空副屏并重新观察；失败/拒绝/未知不报完成、不relaunch、不常驻副屏、无Maps特判。JVM347/Core474、Lint/Debug/Release、Native37＋实际Shizuku2与runtime探针通过，转移中撤权时release但零新主屏读取；扩大Gate run-vCv74e红（JS27败/1取消），Swift未执行。**02:39已按新授权覆盖安装a18b23d6，APK hash一致**；前后文件/完整state/对话与消息/连接/凭证及pet/background/shell偏好保持，Accessibility绑定，主屏仍OpenCode同窗口，无自动任务/transfer/模型。Fold6/API37实际Maps仍待用户任务验收；原导航不重放。[链路/边界/证据](docs/android-background-delivery-20261116.md)
 
-11-16 用户最新方向：不新增麦克风按钮，复用桌宠双击语音，只加“静态显示”选项。同一Service/ASR/ChatLoop，内置皮肤固定帧native ImageView并销毁自己的WebView，可恢复动画；原配置保留。JVM344/344、Lint/Debug/Release/R8、30项Native通过，静态冷启动/全部三皮肤与原语音一起验证。**01:10已按授权一起安装372f94ef，包含c45d001f通用UI优化，APK hash一致**；前后2,394文件/完整state/49对话175消息/连接/凭证及pet/background/shell偏好保持。主屏仍原小红书，未前台启动Melo或录音/任务；下次用户打开Melo按原enabled恢复桌宠，静态需手动选。实际耗电/真人识别/新版模型速度未测。[实现与边界](docs/android-pet-static-20261116.md)
+11-16 用户最新方向：不新增麦克风按钮，复用桌宠双击语音，只加“静态显示”选项。同一Service/ASR/ChatLoop，内置皮肤固定帧native ImageView并销毁自己的WebView，可恢复动画；原配置保留。JVM344/344、Lint/Debug/Release/R8、30项Native通过，静态冷启动/全部三皮肤与原语音一起验证。**01:10已按授权一起安装372f94ef，包含c45d001f通用UI优化，APK hash一致**；前后文件/完整state/对话与消息/连接/凭证及pet/background/shell偏好保持。主屏仍原小红书，未前台启动Melo或录音/任务；下次用户打开Melo按原enabled恢复桌宠，静态需手动选。实际耗电/真人识别/新版模型速度未测。[实现与边界](docs/android-pet-static-20261116.md)
 
 11-15 UI通用优化：用户要求避免计算器specific补丁，前后台统一输出actionList能力并在outline交给模型，优先高粒度现有工具/整段输入，执行前复核且保留readback/确认。JVM341/341、Lint/Debug/Release、21项Emulator Native和shell-UID后台探针通过；**尚未安装，未验真实模型选择/耗时或三星整段输入**。没有新增Batch或voice入口，非可写控件仍可能逐步操作。[链路/边界/证据](docs/android-ui-capabilities-20261115.md)
 
 11-15 用户确认Fold6建屏自检通过。随后只读核对最新计算器任务trace：后台display11、UI Tree节点6次按键、可见391并完成，9次模型调用合计38.6s/总55.4s；证明该一次任务的后台节点链路成功，不替代其他App/主屏连续性独立验收。私人trace仅本机，不入Git。通用改进见上一条。
 
-11-15 诊断截图已定位到keyguard：UID2000、MainLooper=true、ApplicationSharedMemory not initialized，未到建屏。定向修复改为KeyguardManager同源只读IWindowManager查询，失败仍停止；release可绕过状态查询清理但保留UID/协议gate。JVM335/335、Lint/Debug/Release和快速档通过；API36真实Shizuku绑定/空屏/释放/解绑与Binder/路由9项通过（含两次服务启动），不再仅用直接app_process。**用户随后明确授权，23:30修复版bbabc4d6已覆盖安装Fold6，APK hash一致**；前后各2,339文件校验，48对话173消息/完整保存state/连接与凭证不变，无障碍保持并绑定。未自动自检或跑任务，API37/OneUI仍待用户一次自检；后台暂关。[证据与边界](docs/android-background-shizuku-20261115.md)
+11-15 诊断截图已定位到keyguard：UID2000、MainLooper=true、ApplicationSharedMemory not initialized，未到建屏。定向修复改为KeyguardManager同源只读IWindowManager查询，失败仍停止；release可绕过状态查询清理但保留UID/协议gate。JVM335/335、Lint/Debug/Release和快速档通过；API36真实Shizuku绑定/空屏/释放/解绑与Binder/路由9项通过（含两次服务启动），不再仅用直接app_process。**用户随后明确授权，23:30修复版bbabc4d6已覆盖安装Fold6，APK hash一致**；前后各文件校验，对话与消息/完整保存state/连接与凭证不变，无障碍保持并绑定。未自动自检或跑任务，API37/OneUI仍待用户一次自检；后台暂关。[证据与边界](docs/android-background-shizuku-20261115.md)
 
-11-15 Fold6 Shizuku 已授权且 probe 成功，但空屏自检失败 `system_api_unavailable / IllegalStateException`，根因未确认。诊断版 `9cc216ce` 补齐固定 API stage/cause/UID/Main Looper，cleanup 不覆盖首个错误；JVM330/330、Lint/Debug/Release及快速档通过。**用户随后明确授权，22:24已安装，APK hash一致**；前后完整容器2,339文件校验，48对话173消息/2连接/完整保存state/凭证不变，无障碍保持并绑定。未自动自检/任务/模型，等用户一次完整自检结果；后台暂关，无主屏降级/重放。[边界与证据](docs/android-background-shizuku-20261115.md)
+11-15 Fold6 Shizuku 已授权且 probe 成功，但空屏自检失败 `system_api_unavailable / IllegalStateException`，根因未确认。诊断版 `9cc216ce` 补齐固定 API stage/cause/UID/Main Looper，cleanup 不覆盖首个错误；JVM330/330、Lint/Debug/Release及快速档通过。**用户随后明确授权，22:24已安装，APK hash一致**；前后完整容器文件校验，对话与消息/连接/完整保存state/凭证不变，无障碍保持并绑定。未自动自检/任务/模型，等用户一次完整自检结果；后台暂关，无主屏降级/重放。[边界与证据](docs/android-background-shizuku-20261115.md)
 
-11-15 21:32 最新后台操作与中文提示版本 `a638fecb` 已按用户要求装到 Fold6，APK hash 一致；完整容器2,223文件备份/校验，47对话171消息/2连接/默认连接/凭证保持，无障碍恢复并绑定。未自动开启后台或 Shell、未请求 Shizuku 权限，未做实际手机任务；实验性限制与未验收项不变。
+11-15 21:32 最新后台操作与中文提示版本 `a638fecb` 已按用户要求装到 Fold6，APK hash 一致；完整容器文件备份/校验，对话与消息/连接/默认连接/凭证保持，无障碍恢复并绑定。未自动开启后台或 Shell、未请求 Shizuku 权限，未做实际手机任务；实验性限制与未验收项不变。
 
 11-15 后台提示改为可读中文动作及目标标签，最近步骤同步记录；输入值/秘密字段/Shell 命令不显示在状态条，完整命令仍只在确认卡。Android 构建与 9 项 Emulator 展示/路由测试通过，已随后按用户要求装到手机，安装回执见上一条。[记录](docs/android-background-shizuku-20261115.md)
 
@@ -162,19 +165,19 @@
 
 11-14 第三轮：用户对上一轮留下的清单作了决定（"全按你推荐的来"）。智能选模的代码三端全部删除（产品早已固定使用所选模型），连同记忆提供方栈、外部向量后端、旧搜索规划器、Browserless 预设、后台命令任务等 14 项；核实过的 37 个问题修掉，其中两个是核实时才发现的：macOS 上浏览器会话每个进程只能打开一次、PDF 工具走浏览器的路径一直生成不了 PDF。新增 `file_restore` 工具；29 个聚焦测试命令改为在临时数据目录里走测试池。4 条待用户决定，桌面壳未重编、手机未重装。见[清理记录](docs/dead-code-cleanup-20261114.md)第 11 节。
 
-11-10 Agent 全链路审计分两轮：第一轮接上 Android 的回复延迟修复、修掉"停止回复会带崩内核沙箱"、修 43 处（[记录与审计](docs/agent-audit-20261110.md)）；第二轮把留下的约 50 条未核实报告、4 条未改问题和 6 项待决定逐条处理，再修 97 处，8 条不成立，16 条没改并写明原因（[第二轮记录](docs/agent-fixall-20261110.md)）。两轮都只有模拟器、离线测试与门禁，没有真实模型验收。**第二轮没有推送**：`git pp` 的推送前评级是 C，三条发现已修复并验证，推送等用户再说一次。**桌面真实数据目录11-16 23:56 已恢复（用户说"你来恢复"后由 Claude 在终端面板执行 `restore-keep.py --apply`：33 段对话、6 个 Agent、33 个对话文件与 11-05 备份清单逐一一致；受损的两份改名为 `state.json.damaged-20261110`、`threads.damaged-20261110` 留在原地；23:57 正常启动读的是恢复后的数据）。**
+11-10 Agent 全链路审计分两轮：第一轮接上 Android 的回复延迟修复、修掉"停止回复会带崩内核沙箱"、修 43 处（[记录与审计](docs/agent-audit-20261110.md)）；第二轮把留下的约 50 条未核实报告、4 条未改问题和 6 项待决定逐条处理，再修 97 处，8 条不成立，16 条没改并写明原因（[第二轮记录](docs/agent-fixall-20261110.md)）。两轮都只有模拟器、离线测试与门禁，没有真实模型验收。**第二轮没有推送**：`git pp` 的推送前评级是 C，三条发现已修复并验证，当时未再推送。11 月 16 日已完成[数据恢复](docs/incident-test-isolation-20261110.md)。
 
-11-01 Rubber Duck 0.10.13（37）已实现并装Fold6/选为当前皮肤：8段实际VP9+alpha动画，透明/眨眼/歪头/动嘴/小跳，复用原播放器/语音，通用每皮肤动画覆盖保留工作状态与单调Token。JVM219/Native13过，其中鸭子2项加实际屏幕像素复验通过；WebM逐段8项透明/运动检查过。run-jJU6Il Android Lint/Debug/Release/R8过，JS4651过/2既有缺素材失败/15跳过，独立Browser过，Swift Linux跳过；前轮SQLite未复现不当作根因已修。手机展开屏实际可见，41对话144消息/设置/凭证保持，Pet偏好只fish→duck，FGS/Accessibility正常并回原task；未录音或调用真实模型、不称新皮肤双姿态或ASR质量验收。公开源图/约850KiB动画随Git，旧私有Bundle不变；仅本地提交，不推送。[实施/安装与验证](docs/android-rubber-duck-20261031.md)。
+11-01 Rubber Duck 0.10.13（37）已实现并装Fold6/选为当前皮肤：8段实际VP9+alpha动画，透明/眨眼/歪头/动嘴/小跳，复用原播放器/语音，通用每皮肤动画覆盖保留工作状态与单调Token。JVM219/Native13过，其中鸭子2项加实际屏幕像素复验通过；WebM逐段8项透明/运动检查过。run-jJU6Il Android Lint/Debug/Release/R8过，JS4651过/2既有缺素材失败/15跳过，独立Browser过，Swift Linux跳过；前轮SQLite未复现不当作根因已修。手机展开屏实际可见，对话与消息/设置/凭证保持，Pet偏好只fish→duck，FGS/Accessibility正常并回原task；未录音或调用真实模型、不称新皮肤双姿态或ASR质量验收。公开源图/约850KiB动画随Git，旧私有Bundle不变；仅本地提交，不推送。[实施/安装与验证](docs/android-rubber-duck-20261031.md)。
 
-10-31 连续语音/播放后验修复0.10.12（36）已实现并装Fold6：用户单击结束听写，ASR分段/短暂停顿续听、旧回调隔离/失败保留草稿并可续录，无面板；设置显示引擎/语言。finish为待根Loop接受的子目标，同Lease可纠偏；共享Core复用明确匹配的原生播放证据，复杂/别名仍检查。Core254/JVM217/Native41过，Android Lint/Debug/Release/R8过；run-6mwwom JS4649过/3失败/15跳过（2既有私有素材、1未定位Desktop Sync SQLite启动失败），独立Browser过，Swift Linux跳过，不称全仓GREEN。安装后APK hash匹配，41对话144消息/Settings/Runs/Scripts/凭证保持，Pet FGS及Accessibility Bound=true并回原task；未录真实人声/调用模型/上传Trace，实机识别质量和播放性能未验。手机Google ASR/中文系统，未换ASR模型。签名未改，未推送；[实施/安装与验证边界](docs/android-playback-completion-fix-20261031.md)。
+10-31 连续语音/播放后验修复0.10.12（36）已实现并装Fold6：用户单击结束听写，ASR分段/短暂停顿续听、旧回调隔离/失败保留草稿并可续录，无面板；设置显示引擎/语言。finish为待根Loop接受的子目标，同Lease可纠偏；共享Core复用明确匹配的原生播放证据，复杂/别名仍检查。Core254/JVM217/Native41过，Android Lint/Debug/Release/R8过；run-6mwwom JS4649过/3失败/15跳过（2既有私有素材、1未定位Desktop Sync SQLite启动失败），独立Browser过，Swift Linux跳过，不称全仓GREEN。安装后APK hash匹配，对话与消息/Settings/Runs/Scripts/凭证保持，Pet FGS及Accessibility Bound=true并回原task；未录真实人声/调用模型/上传Trace，实机识别质量和播放性能未验。手机Google ASR/中文系统，未换ASR模型。签名未改，未推送；[实施/安装与验证边界](docs/android-playback-completion-fix-20261031.md)。
 
 10-31 播放后验诊断（只读，未修运行时）：0.10.11最新真实任务58.789秒，open_link约15.7秒返回，finish约21.4秒后仍进行5次模型请求，至终止额外37.4秒；全轮8次模型调用48.664秒，其中2次Goal Check18.709秒。匹配Trace完整且仅本地；UI Tree仅有标题/作者，没有播放控件状态。DeviceCompletion只校验package/text，DeviceActionSession先terminal=true，SharedChatAgent再Goal Check要求实际播放证据，补tap被DEVICE_TASK_FINISHED拒绝；设备achieved/根任务partial相冲突。后续应把播放可验证状态与完成前检查接入共享终态契约、主Loop接受后再结束Session，避免消耗模型后无法纠偏；未据用户已听到播放就伪造Native播放证据。私人DB/Trace留Windows work/playback-check-20261031；未操作屏幕、未请求模型、未外发。
 
-10-31 桌宠语音/自定义形象：0.10.10（34）已装Fold6，真实ASR Ready/Mic running与取消释放已核对，41对话/133消息、Runs/设置/凭证保持，Bound=true；JVM210/Native8与系统Picker交互过。用户试用后要求取消面板、恢复桌面直接说话；0.10.11（35）已恢复桌面直接说话并装Fold6：Service持Mic FGS/Recognizer，交接Activity立即结束，无面板/Dim，实机ASR Ready时前台仍Launcher，双击取消释放Mic。41对话/133消息、Runs/设置/凭证与原桌宠启用状态保持；JVM210/Native9、Lint/Debug/Release/R8过，快速档run-XTQrM3 JS4644通过/2既有私有素材失败/15跳过，独立Browser通过，Swift Linux明确跳过，不称完整GREEN；实际人声命令/音乐播放未验证。Trace仅本地；[实施记录](docs/android-pet-voice-image-20261031.md)。
+10-31 桌宠语音/自定义形象：0.10.10（34）已装Fold6，真实ASR Ready/Mic running与取消释放已核对，对话/消息、Runs/设置/凭证保持，Bound=true；JVM210/Native8与系统Picker交互过。用户试用后要求取消面板、恢复桌面直接说话；0.10.11（35）已恢复桌面直接说话并装Fold6：Service持Mic FGS/Recognizer，交接Activity立即结束，无面板/Dim，实机ASR Ready时前台仍Launcher，双击取消释放Mic。对话/消息、Runs/设置/凭证与原桌宠启用状态保持；JVM210/Native9、Lint/Debug/Release/R8过，快速档run-XTQrM3 JS4644通过/2既有私有素材失败/15跳过，独立Browser通过，Swift Linux明确跳过，不称完整GREEN；实际人声命令/音乐播放未验证。Trace仅本地；[实施记录](docs/android-pet-voice-image-20261031.md)。
 
-10-31 网页预搜索→媒体App交接已实现，0.10.9（33）已装Fold6，原39对话/129消息、默认Bedrock/Brave与凭证保留。真实ChatEngine任务49.918秒完成，HTTP412后补搜，open_link3.216秒，仅open_link/finish；真实B站Tree核对作者/天龙2/合集正确，匹配本地Trace链接证据验收1/1过。Core248/JVM206/Emulator Native28+真实模型Fixture1过；首轮快速档JS4643过/3失败/15跳过（2私有素材、1未定位SQLite启动），Android全部/独立设置浏览器过，Swift Linux跳过；最终同范围run-TplhZF JS4644过/2素材失败/15跳过，首轮SQLite未复现仍留档；CI Fixture自动安装/清理已接入，Filtered Connected未交付完整Task Report，不能称全仓/Connected GREEN。手机实际Android17/OneUI9，非8.5实测；后台/自动回导航按批准范围未做，真实行车路线未测。测试组件已清理、亮屏恢复、助手Bound=true。Trace仅本地；[实施/证据与边界](docs/android-web-media-handoff-20261031.md)。
+10-31 网页预搜索→媒体App交接已实现，0.10.9（33）已装Fold6，原对话和消息、默认Bedrock/Brave与凭证保留。真实ChatEngine任务49.918秒完成，HTTP412后补搜，open_link3.216秒，仅open_link/finish；真实B站Tree核对作者/天龙2/合集正确，匹配本地Trace链接证据验收1/1过。Core248/JVM206/Emulator Native28+真实模型Fixture1过；首轮快速档JS4643过/3失败/15跳过（2私有素材、1未定位SQLite启动），Android全部/独立设置浏览器过，Swift Linux跳过；最终同范围run-TplhZF JS4644过/2素材失败/15跳过，首轮SQLite未复现仍留档；CI Fixture自动安装/清理已接入，Filtered Connected未交付完整Task Report，不能称全仓/Connected GREEN。手机实际Android17/OneUI9，非8.5实测；后台/自动回导航按批准范围未做，真实行车路线未测。测试组件已清理、亮屏恢复、助手Bound=true。Trace仅本地；[实施/证据与边界](docs/android-web-media-handoff-20261031.md)。
 
-10-30 用户要求安装：Fold6 已备份并覆盖安装0.10.8本地诊断修补版（62df206运行时、APK23a6c0ae…），adb返回Success，手机base.apk哈希一致，冷启动Status ok。原38段对话/126条消息逐ID保留，Bedrock Opus5.5仍为默认，凭证密文文件逐字节不变；私人备份仅本机。未清数据、未调用模型或继续操控Maps，不把安装成功称为全任务验收；[安装回执](docs/android-local-diagnostics-install-20261030.md)。
+10-30 用户要求安装：Fold6 已备份并覆盖安装0.10.8本地诊断修补版（62df206运行时、APK23a6c0ae…），adb返回Success，手机base.apk哈希一致，冷启动Status ok。原对话和消息逐ID保留，Bedrock Opus5.5仍为默认，凭证密文文件逐字节不变；私人备份仅本机。未清数据、未调用模型或继续操控Maps，不把安装成功称为全任务验收；[安装回执](docs/android-local-diagnostics-install-20261030.md)。
 
 10-29 用户要求切换Bedrock Opus5.5，沿用us-west-2与原本地Key。最小请求HTTP200/1.787秒；13Tools+user/assistant/user→web_search→合成结果→Final，两次HTTP200（2.091/1.949秒），未发送私人Trace。Fold6经解锁后已保存并默认选择Bedrock，手机Streaming连接测试成功返回claude-opus-5-5；只读DB核对active/anthropic/stream=true/Context400000，当前Chat无旧覆盖项。原Modal/Search/历史保留，临时输入法与亮屏设置均恢复。未改Adapter或安装APK；[配置与验证状态](docs/android-bedrock-switch-20261029.md)。
 
@@ -217,8 +220,8 @@
 | 语音 | TTS 路由与停止修复（10-17 审计）；手机朗读要点化并按回复语种选声（10-18）；桌面朗读按 Agent 卡片模式 / 音色 / 风格，已知 Agent 默认概要（10-22）；11-16 实时语音通话（方案 A）：桌面与 iPhone 输入区的通话按钮，语音轮提示 / 读出规则三端同源（agent-loop.json `voiceTurn`），Mac 与 iPhone 共用 `VoiceCall.swift` / `SystemVoiceCallAudio.swift`；桌面编排 `desktop-ui/voiceCall.js`，iPhone `VoiceCallController.swift` | [审计与实施状态](docs/architecture-agent-context-audit-20261017.md)；真机朗读待验；[实时语音方案与实施](docs/realtime-voice-plan-20261116.md)：真机麦克风、回声消除、识别准确率待验，需重编桌面壳与重装手机 |
 | 授权、审批与任务 | #1 审批期间持有文件身份，阻止 inode 复用（`47da231` 已推送，[实施](docs/github-issues-implementation-20261020.md)）； 模型 / 工具 / 授权共用截止与取消，超时后迟到批准零写入（A2）；手机权限首次迁移与撤销修正 `85c51f7`；桌面审批界面样式在 `desktop-ui/features/approvals/approvals.css`（工具/文件审批 JS 仍在 app.js，P2c）；能力请求卡片与「临时授权」列表在 `desktop-ui/features/approvals/`（10-20）；手机卡片进 `ChatStore` 审批队列，账本与判定在 `ios/Melo/CapabilityElevation{,Runtime,Views}.swift`（10-20） | [A2 回执](docs/mobile-desktop-alignment.md)、[手机权限](docs/phone-permission-fix-20261016.md) |
 | 桌面壳与界面 | 11-28 [B 版已在原 Mac 覆盖安装并首启](docs/mac-glass-install-20261128.md)。11-28 [独立右侧银河已移除，普通玻璃略透](docs/glass-iphone-install-20261128.md)。11-28 桌面右侧详情、设置和浮层共用烟色玻璃，系统降低透明度时使用实色渐变。[记录](docs/settings-smoked-glass-20261128.md)。11-18 UI 可达性修复 `54c96302` 在独立分支完成本地提交，隔离 Chrome / WKWebView 通过，尚未合入或安装（[记录](docs/desktop-ui-reachability-20261118.md)）。11-16 主检出 `2fff53bd`（未推送，含实时语音通话）已重建并原位覆盖，`release:verify` 17 项全 GREEN（JS 5,208 / 5,208），真实数据目录前后无变化；数据目录 11-16 23:56 恢复后已正常启动（[安装回执](docs/realtime-voice-plan-20261116.md)（第 11 节））。此前：11-11 主检出 `9b070cf2`（未推送）已重建并原位覆盖，`release:verify` 17 项全 GREEN；因数据目录未恢复，装后没有正常启动，首次正常启动要用户点一次"桌面"文件夹权限（[回执](docs/agent-fixall-20261110.md)）。此前：11-07 产品主检出 `701e43f5` 已重建并原位覆盖，17 项发布检查及正常工作区 / 模型设置 / 数据回读通过，见[本次回执](docs/model-settings-release-20261107.md)。历史：10-27 安装源码 `554ce96`（10-27 壳重建覆盖，第二次 `release:verify` 17 项全绿，[回执](docs/overwrite-install-20261027.md)；10-27 晚真实多工具测试[评估](docs/live-test-bigbang-20261027.md)：壳给服务的 PATH 没有 node 使 Playwright 搜索腿不可用，当晚已修（node 目录置于服务 PATH 首位，原生启动断言 14 项），第三次 `release:verify` 17 项全绿覆盖安装；装后实测 Google 对无头浏览器出验证页、Jina 匿名 DDG 403，无 key 时搜索仍无结果，需配 key；10-26 [回执](docs/overwrite-install-20261026.md)；壳从源码目录运行，桌面即主检出代码；壳重编译后首次正常启动需用户点一次"桌面"文件夹权限）；神经总览 `22bcd1b`；双端低饱和黑金 M 图标；10-15 记录的阅读 / 预览 / 文件 WIP 已于 10-17 收入 `8cd3eff`；10-20 桌面工作面统一（`surfaceUnify.css` 最后载入：间距、13px 基准字号、控件、工作面不透明度、去旧绿色），手机未动、知识青灰身份色待用户决定 | [10-20 统一](docs/ui-unify-20261020.md)、[双端安装](docs/dual-reinstall-20261019.md)、[银河与留白](docs/galaxy-clarity-20261016.md)、[图标](docs/design/logo-muted-20261016/README.md)；`desktop-ui/app.js` 仍是中央入口（导航、组合、render() 保护、设置 / 资料 / 审批 / TTS 等页面）；记忆 / 项目页（P2a）、Agent 设置（P2b）、聊天（P2c）已拆到 `desktop-ui/features/` |
-| 桌面宠物 | 10-22 并入 `Melo.app`（方案 C）：`desktop-pet/` 独立包、仓库外媒体钉哈希、`DesktopPet.swift` 启停、系统设置「桌面宠物」开关与真实状态；真包冷启动 / 对话 / 开关 / 退出联动已验 | [并入文档](docs/desktop-pet-integration-20261022.md)、[桌宠说明](desktop-pet/README.md)；素材生产线仍在 `/Users/mortred/Documents/New project/desktop-pet` |
-| iPhone | 11-28 [0.7.23（55）真机玻璃更新](docs/glass-iphone-install-20261128.md)已装机首启并核对原资料。11-28 [设置与浮层的原生 B 版材质](docs/iphone-settings-glass-20261128.md)已在模拟器核实。实体机 11-16 原位覆盖到 0.7.20 (52)（代码 `2fff53bd`，未推送，含实时语音通话）并首启，18 对话 / 209 消息 / 6 Agent / 27 图五次回读一致（[安装回执](docs/realtime-voice-plan-20261116.md)（第 11 节））；新个人签名描述文件 11-23 22:30（Melbourne）到期，换描述文件后要用户在手机上点一次"信任"才能打开。此前：11-11 原位覆盖到 0.7.19 (51)（代码 `9b070cf2`），18 对话 / 205 消息 / 6 Agent / 27 图五次回读一致（[回执](docs/agent-fixall-20261110.md)），签名 11-14 到期；11-08 覆盖到 0.7.18 (50)；10-27 原位覆盖到 0.7.13 (45)，17 对话 / 174 消息 / 6 Agent / 26 图两次回读一致（[回执](docs/overwrite-install-20261027.md)）；10-26 曾覆盖到 0.7.12 (44)，16 对话 / 169 消息 / 6 Agent / 26 图两次回读一致（[回执](docs/overwrite-install-20261026.md)）；10-24 曾覆盖到 0.7.11 (43)，16 对话 / 163 消息 / 6 Agent / 25 图两次回读一致（[回执](docs/phone-overwrite-install-20261024.md)）；10-22 曾覆盖到 0.7.9 (41)，15 对话 / 151 消息 / 6 Agent / 24 图两次回读一致（[回执](docs/phone-overwrite-install-20261022.md)）；此前 0.7.8 (40) 已覆盖并启动，原 12 对话 / 137 消息 / 6 Agent、账号偏好和 21 张原图经两次回读保留；用户确认拍照四流程与实际回复正常 | [10-21 拍照版安装](docs/phone-camera-install-20261021.md)；个人签名到期 10-28 20:52（Melbourne；10-26 构建复用同一描述文件，未续期，到期前需再装一次）；镜头切换和后台恢复另验 |
+| 桌面宠物 | 10-22 并入 `Melo.app`（方案 C）：`desktop-pet/` 独立包、仓库外媒体钉哈希、`DesktopPet.swift` 启停、系统设置「桌面宠物」开关与真实状态；真包冷启动 / 对话 / 开关 / 退出联动已验 | [并入文档](docs/desktop-pet-integration-20261022.md)、[桌宠说明](desktop-pet/README.md)；素材生产线在独立工作区 |
+| iPhone | [12 月安装记录](docs/install-history-202612.md)按提交列出构建 71 至 79 的更新、恢复与未验项。早期拍照、启动和数据保留按当次验收记录核对。 | [11 月 28 日外观](docs/glass-iphone-install-20261128.md)、[设置页](docs/iphone-settings-glass-20261128.md)、[实时语音](docs/realtime-voice-plan-20261116.md)、[11 月 10 日修复](docs/agent-fixall-20261110.md)、[10 月 27 日](docs/overwrite-install-20261027.md)、[10 月 26 日](docs/overwrite-install-20261026.md)、[10 月 24 日更新](docs/phone-overwrite-install-20261024.md)、[10 月 22 日更新](docs/phone-overwrite-install-20261022.md)、[拍照](docs/phone-camera-install-20261021.md) |
 | Android 桌宠 | 10-22 分支 `feature/android-desktop-pet`（0.8.0 (17)）：「系统 → 桌宠」开关后金冬天 / 大肥鱼以自有前台服务常驻其他 App 之上，窗口只按当前动作的不透明包围盒布局；拖动贴边、单击换动作、双击系统语音识别 → 专用「桌宠」对话 → 朗读与气泡、长按菜单；自动动作沿用桌面「优先待机、动作后休息 30–60 秒」；素材不进 Git，`assets/pet/catalog.json` 记录 hash 与 Release `android-pet-assets-1`，Gradle `preparePetAssets` 构建时校验 / 下载 | [android/README.md → 桌宠](android/README.md)、[verification.md](android/verification.md)；JVM 144、Lint 零 Error、Debug / R8、Emulator `PetOverlayFlowTest` 2/2 通过；Fold6 真机（朋友测试）、三星省电、真实语音未验，PR 待用户决定合入 |
 | 远程渠道 | Telegram（10-16）、Discord（10-17）按用户决定归档，配置与历史保留 | [Telegram 归档](docs/telegram-archive-20261016.md)、[Discord 归档](docs/discord-archive-20261017.md) |
 | 架构维护 | B2 执行节点、B3 自定义页与桌面 token 已合入；当前拆分质量与剩余 B4/B5 见[10-21 核对](docs/architecture-split-review-20261021.md)。方案已获批执行 P0–P2；P0 已交付：生成的功能地图、`npm run scope`、`npm run boundaries`、纯文档选组纠正与本总览重整；P1 项目 / Agent 提交回执已交付；P2 完成：P2a 记忆页、项目页拆入 `desktop-ui/features/` 并补齐 `bootstrapError` 重新拉取；P2b Agent 设置；P2c 聊天状态 / 事件与其余 CSS，`render()` 只调功能钩子，共享请求层为 `sharedApi.js` | [方案与第 8 节执行修订](docs/architecture-maintainability-plan-20261019.md)；P1 / P2 状态以最新交接为准；[独立审计](docs/claude-architecture-review-20261019.md)确认的提交后刷新失败回归已在 `46554b2` 修复，日常选定范围通过 |
@@ -248,15 +251,19 @@
 
 ## 4. 最新交接
 
+### 2026-12-26 — 开发文档与安装回执整理
+
+[开发交接](docs/handoffs/development-202612.md)合并架构复盘和任务空间设计，保留首版预览的独有记录。[安装记录](docs/install-history-202612.md)覆盖 iPhone 构建 71 至 79，按提交区分 Mac 构建。原始回执仅留本地。文档核验与未验范围见 [PROGRESS.md](PROGRESS.md)。
+
 ### 2026-12-26 — CI 修复与主线旧失败复核
 
 合入 PR #105，另外修正 Mac 登录项测试、工作树下的系统沙箱验证、浏览器目录兼容、搜索中断时序、文件权限保留和 Android 夜间通知。原 12 项和严格权限另 1 项均复测通过。本地集成 `run-o8Yh3H` 全部阶段通过，见[检查记录](docs/ci-repair-20261226.md)。未安装应用。
 
-补充复核 `95fb317c` 的跨平台检查与文件安全已通过。Android 问答布局读数移至主线程，独立模拟器连续通过 3 次。网关用例按共享重试规则提供连续 504 应答，另验过长等待不得重试。两项均只改模拟器测试，详见同一份检查记录。
+后续提交 `605c0a62` 将 Android 问答布局核验移至主线程，覆盖网关重试和过长等待两条路径。该提交的 8 次检查（含[跨平台](https://github.com/MortredVigoss/Melo/actions/runs/51940257711)、[iPhone UI](https://github.com/MortredVigoss/Melo/actions/runs/51940254515)）均通过。[Android 全量](https://github.com/MortredVigoss/Melo/actions/runs/51940250919)通过 206 项，原有 11 项需另行启用。
 
 ### 2026-12-26 — iPhone 聊天浮层与听写发送
 
-[改动与验证](docs/phone-float-dictation-20261226.md)。ChatView 上移内容可越过透明人物，末尾留可滚动距离。听写箭头停录后等待确认尾句，麦克风仅留稿。快查 9 项、相关 JS 19 项、Swift 2 组、6 个 iPhone 模拟器界面用例通过。真机语音和安装未验。
+[改动与验证](docs/phone-float-dictation-20261226.md)。ChatView 上移内容可越过透明人物，末尾留可滚动距离。听写箭头停录后等待确认尾句，麦克风仅留稿。快查 9 项、相关 JS 19 项、Swift 2 组、6 个 iPhone 模拟器界面用例通过。[构建 79](docs/install-history-202612.md)已原位安装并核对启动与数据。真机口音与识别延迟待测。
 
 ### 2026-12-16 — Android PR 17 至 20
 
@@ -270,7 +277,7 @@
 
 74 版修正。保留 808ee9b8 的评审记录逻辑，iPhone 金属反光和粒子采用共享色板，桌面在软件渲染时回退到静态，Linux 分开执行重负载用例。见[本批说明](docs/portrait-release-20261216.md)。
 
-保留 a9434b1c 三笔本机提交及 98a08362 的图层、测试和应用入口。同步场景与索引，iPhone 升至构建 73。普通推送和两端保留数据安装已获本次授权。验证和安装结果分别记录，详见[发布记录](docs/portrait-release-20261216.md)。
+四档图层、测试和应用入口随构建 73 发布。[功能说明](docs/portrait-release-20261216.md)与[构建 73 至 75 的安装和补核结果](docs/install-history-202612.md)分别记录，保留构建 74 的验收缺口。
 
 ### 2026-12-15 — Melo UI · 四档插画精修
 
@@ -284,11 +291,11 @@
 
 搜索、应用续问与重试共用实际对话和本轮权限。工具说明从 schema 生成，旧 web_search 只接受显式天气地点，语言、记忆、语音和播放按输入与实际证据判断。基于 bf54a0f3 的本地修复，71 文件选组、集成与无签名模拟器包核验通过，H1–H20 对比无新增。未验证真实模型与实机，未运行 git pp、推送或安装。
 
-12 月 14 日 iPhone 72 输入框 · codex/melo-task-ui-1214 基于 e56d0aae。首页和会话输入区贴底，点按、下滑及按钮均可收键。模拟器 3+2 项通过。Mac 审批及两处 CI 修正已纳入。run-4SQooc、run-yrOo8H 各通过 5784 项 JS、43 组 Swift 和 Android，签名后待发布验收。[输入区回执](docs/iphone-composer-20261214.md) · [发布过程](docs/ui-task-view-20261214.md)。
+12 月 14 日 iPhone 72 输入框 · codex/melo-task-ui-1214 基于 e56d0aae。首页和会话输入区贴底，点按、下滑及按钮均可收键。模拟器 3+2 项通过。Mac 审批及两处 CI 修正已纳入。run-4SQooc、run-yrOo8H 各通过 5784 项 JS、43 组 Swift 和 Android，装机结果见[构建 72](docs/install-history-202612.md)。[输入区回执](docs/iphone-composer-20261214.md) · [发布过程](docs/ui-task-view-20261214.md)。
 
 ### 2026-12-14 — Melo UI · 阅读工作区和任务视图
 
-独立分支 codex/melo-task-ui-1214，起点 511f774f。Mac 与 iPhone 的全局导航归侧栏，首页保留人物，对话按需审阅文件，任务图只画本轮已执行模块。文件和检索用暗金，分析和工具用深紫，成果用橙色。详见[链路与证据](docs/ui-task-view-20261214.md)。任务人物直接透明合成，三颗星辰分层绘制。网络和对话入口改用三色细线与移动点，去除底块及雾状光晕。范围回归 run-ME7Nbd 全过，JS 2728 项、Swift 43 组及设置浏览器验收。iOS 模拟器编译、实际点开任务空间并返回的 XCTest 与离线示例回放通过。普通推送和双端保留数据覆盖已授权。UI 6bc0bc50 衔接 e10f75da。iPhone 71 验签通过，双端已备份。整批 run-rvR06K 通过 5782 项 JS 与 43 组 Swift，已推送 e56d0aae，iPhone 71 已覆盖，首启后核对原始数据。Mac 发布在明确命令未弹审批时停止，正修复并复验。
+独立分支 codex/melo-task-ui-1214，起点 511f774f。Mac 与 iPhone 的全局导航归侧栏，首页保留人物，对话按需审阅文件，任务图只画本轮已执行模块。文件和检索用暗金，分析和工具用深紫，成果用橙色。详见[链路与证据](docs/ui-task-view-20261214.md)。任务人物直接透明合成，三颗星辰分层绘制。网络和对话入口改用三色细线与移动点，去除底块及雾状光晕。范围回归 run-ME7Nbd 全过，JS 2728 项、Swift 43 组及设置浏览器验收。iOS 模拟器编译、实际点开任务空间并返回的 XCTest 与离线示例回放通过。UI 6bc0bc50 衔接 e10f75da。整批 run-rvR06K 通过 5782 项 JS 与 43 组 Swift。装机结果见[构建 71 和 72](docs/install-history-202612.md)。
 
 ### 2026-12-15 — Mellow架构审计新 · 权限、交付和恢复共用决策
 
@@ -385,7 +392,7 @@ run-xHX0Nd 的 JS 5,545 项通过，设置浏览器验收在窄屏发送等待�
 
 用户选定 A 统一规格、B 阅读界面、C 编程侧栏，追加四档人物、执行记录与文件改动预览，授权 Git PP 和仅 Mac 保留数据安装。产品分支 e3734e50，基准 4ce01ce6。[原审计](docs/ui-audit-20261212.md)与[执行链路、覆盖范围和证据](docs/ui-reading-20261212.md)。
 desktop-ui/features/chat 的运行记录接 executionPanel.js 与 executionDetails.js，沿用已有场景和文件片段。Ultra 三个姿态按完整图层组切换。iOS 布局已在模拟器核对，未装手机。快速档 run-jhPLtR（JS 3155 通过、0 失败、0 跳过），集成档 run-VICys0（JS 3155 通过、0 失败、0 跳过）。
-评审与发布进展　本机 master bedbf460 含修复 cc011596，0b8bea61 的 Git PP 为 C，按 §9 不自行重跑。远端 master 实查 4ce01ce6。快速 run-Otmw3V 与集成 run-zDK21H 各 3156 JS 通过、0 失败或跳过，43 组 Swift 通过。extra.log、extraqa.log 覆盖图片草稿、人物避让、长聊天、审批和万行补丁。首轮发布在安装前因浏览器通信目录不一致停下，按当前浏览器配置设置 PWTEST_SOCKETS_DIR 后重跑，5380 项单测及完整发布通过。Mac 已备份并原位安装，签名、两个入口受控启动和安装后账户/连接/密钥、33 段对话 752 条消息、6 个 Agent、1 个项目核对一致。证据见主仓 .tmp/ui-mac-20261212/{pp.log,release.log,installed.json}。iPhone 未安装。12-13 07:21 日常原生页面已就绪，五个入口与输入栏正常，启动后原数据比对一致（native-check.json、after-launch.json）。
+评审与发布进展　本机 master bedbf460 含修复 cc011596，0b8bea61 的 Git PP 为 C，按 §9 不自行重跑。远端 master 实查 4ce01ce6。快速 run-Otmw3V 与集成 run-zDK21H 各 3156 JS 通过、0 失败或跳过，43 组 Swift 通过。extra.log、extraqa.log 覆盖图片草稿、人物避让、长聊天、审批和万行补丁。首轮发布在安装前因浏览器通信目录不一致停下，按当前浏览器配置设置 PWTEST_SOCKETS_DIR 后重跑，5380 项单测及完整发布通过。Mac 已备份并原位安装，签名、两个入口受控启动和安装后账户/连接/密钥、对话、消息、Agent、项目核对一致。证据见主仓 .tmp/ui-mac-20261212/{pp.log,release.log,installed.json}。iPhone 未安装。12-13 07:21 日常原生页面已就绪，五个入口与输入栏正常，启动后原数据比对一致（native-check.json、after-launch.json）。
 
 ### 2026-12-12 — Mac 桌面架构与发布
 
@@ -401,7 +408,7 @@ desktop-ui/features/chat 的运行记录接 executionPanel.js 与 executionDetai
 
 ### 2026-12-06 — 设计 Melo · 按任务结构分工与可信交付（已推送、双端已覆盖）
 
-实现 `7abf9c2c`，与最新主线修复合并为 `34b5a4a3` 并推送 GitHub master，远端 SHA 回读一致。主 Agent 按完整上下文、依赖、独立产出、能力和风险分工；整题上下文独立传递，核验失败不放行肯定草稿。用户本轮明确要求不重跑测试，因此沿用原范围快速档 `run-sQwuOg`（3,617 项 JS、43 组 Swift、Android/浏览器通过），只重新生成合并资源、构建、签名并做发布数据核对。Mac 原位覆盖和正常首启成功，health 指向修复版本及原数据目录，33 段对话 / 752 消息 / 3 连接 / 20 张原图及原配置保留。iPhone 0.7.24（67→68）无线原位更新和首启成功：双份 1,074 文件备份一致，安装后及首启后 1,054 个持久文件回读完成，19 段对话 / 233 消息 / 6 Agent / 27 原图保留；启动变化均已分类。真实模型、真实耗时和长后台体验未另验。完整链路、私有备份位置及回执见[实施与发布记录](docs/adaptive-task-routing-20261206.md)。
+实现 `7abf9c2c`，与最新主线修复合并为 `34b5a4a3` 并推送 GitHub master，远端 SHA 回读一致。主 Agent 按完整上下文、依赖、独立产出、能力和风险分工；整题上下文独立传递，核验失败不放行肯定草稿。用户本轮明确要求不重跑测试，因此沿用原范围快速档 `run-sQwuOg`（3,617 项 JS、43 组 Swift、Android/浏览器通过），只重新生成合并资源、构建、签名并做发布数据核对。Mac 原位覆盖和正常首启成功，health 指向修复版本及原数据目录，对话 / 消息 / 连接 / 原图及原配置保留。iPhone 0.7.24（67→68）无线原位更新和首启成功：两次备份一致，安装后及首启后已回读持久文件，对话 / 消息 / Agent / 原图保留；启动变化均已分类。真实模型、真实耗时和长后台体验未另验。完整链路、私有备份位置及回执见[实施与发布记录](docs/adaptive-task-routing-20261206.md)。
 
 ### 2026-12-05 — API 用量与预算实施（已推送并完成双端覆盖）
 
@@ -409,11 +416,11 @@ desktop-ui/features/chat 的运行记录接 executionPanel.js 与 executionDetai
 
 最终快速档 `.tmp/test-runs/run-Un1pa5/summary.json`：5335 JS 全绿、0 失败/跳过，43 组 Swift、Android 和设置浏览器通过。iPhone 模拟器 `budget-ui-3.xcresult` 通过并复核截图。整合主线 `042b45f4`，保留人物素材及回复后 30 秒恢复姿势；本次 iOS build 66。基准 `504dea7f` 集成 `run-baqiu9` 5335 JS、43 Swift、Android 与设置浏览器全部通过、零失败/跳过；已按用户授权快进 master 并普通推送 `c5ec309f`，远端 SHA 一致。
 
-Mac `release:verify` 17/17 通过、原位安装并实际打开预算设置；33 对话 / 752 消息、配置与原资料核对保留。iPhone 双份完整备份 1005 文件逐哈希一致，0.7.24（66）无线原位安装并首启，安装后与首启后各核对 985 持久文件；19 对话 / 231 消息 / 6 Agent / 27 原图保留，零未解释差异。证据 `.tmp/api-budgets-20261205/release/`。GitHub 跨平台 CI 未全绿：历史审计 / Swift 编译器问题和 Linux 语言 / 布局失败已单独记录，其中 5 项前次未选测，不能标成已证实历史问题。官方管理入口在桌面，手机为本机预算；未请求真实付费 API，实体手机预算交互未作已验声明，其他线程 WIP 保留。安装任务完成；真实服务与远端 CI 修复仍待后续专项验收。
+Mac `release:verify` 17/17 通过、原位安装并实际打开预算设置；对话 / 消息、配置与原资料核对保留。iPhone 两份完整备份逐个文件校验一致，0.7.24（66）无线原位安装并首启，安装后与首启后各核对持久文件；对话 / 消息 / Agent / 原图保留，零未解释差异。证据 `.tmp/api-budgets-20261205/release/`。GitHub 跨平台 CI 未全绿：历史审计 / Swift 编译器问题和 Linux 语言 / 布局失败已单独记录，其中 5 项前次未选测，不能标成已证实历史问题。官方管理入口在桌面，手机为本机预算；未请求真实付费 API，实体手机预算交互未作已验声明，其他线程 WIP 保留。安装任务完成；真实服务与远端 CI 修复仍待后续专项验收。
 
 ### 2026-12-05 — 设计 Melo · 现有通话按钮直连语音模型
 
-用户明确授权 `gitpush 合并master`。本批从 `123e5858` 到实现 `67e3cdbe`，最终基准集成 `run-svonuU` 633 文件 / 5305 JS、42 Swift、Android 四阶段、设置浏览器全部通过，零失败 / 取消 / 跳过 / 隔离复测；运行代码指纹一致，之后只补文档。按授权快进到 master 并普通推送，远端回读记录在 `.tmp/direct-voice-20261205/push-master-remote-receipt.json`。其他线程的总览 WIP 单独保留。此前 Mac / iPhone 原按钮、配置和独立连接保存恢复已实测；没有覆盖安装，真实语音 API、声学和公网延迟未验。[实施与验收](docs/direct-voice-20261205.md)。
+用户明确授权 `gitpush 合并master`。本批从 `123e5858` 到实现 `67e3cdbe`，最终基准集成 `run-svonuU` 633 文件 / 5305 JS、42 Swift、Android 四阶段、设置浏览器全部通过，零失败 / 取消 / 跳过 / 隔离复测；运行代码指纹一致，之后只补文档。按授权快进到 master 并普通推送 `93ef257b`，远端回读记录在 `.tmp/direct-voice-20261205/push-master-remote-receipt.json`。其他线程的总览 WIP 单独保留。此前 Mac / iPhone 原按钮、配置和独立连接保存恢复已实测；没有覆盖安装，真实语音 API、声学和公网延迟未验。[实施与验收](docs/direct-voice-20261205.md)。
 
 ### 2026-12-05 — MCP、CLI 和编辑软件接入盘点
 
@@ -421,11 +428,11 @@ Mac `release:verify` 17/17 通过、原位安装并实际打开预算设置；33
 
 ### 2026-12-05 — melo ui · Mac 开场默认播放
 
-Mac 正式窗口的开场默认播放《回廊》和定稿女声，点喇叭可静音。入口为 `desktop-ui/opening/player.js` 中的 Mac 原生桥。依用户指示本次小改动免测试后推送。前一轮 Mac 覆盖已完成，真实窗口加载原工作空间，33 段聊天、752 条消息、3 个模型连接、账号凭据与备份相符。iPhone 64 已覆盖并实际启动，安装后和首启后均核对 795 个持久文件；19 段聊天、223 条消息、连接设置及原钥匙串访问组保留。两端回执分别位于主树 `.tmp/piano-opening-20261205/` 和修复工作副本 `.tmp/mute/phone/`。
+Mac 正式窗口的开场默认播放《回廊》和定稿女声，点喇叭可静音。入口为 `desktop-ui/opening/player.js` 中的 Mac 原生桥。依用户指示本次小改动免测试后推送。前一轮 Mac 覆盖已完成，真实窗口加载原工作空间，聊天、消息、模型连接、账号凭据与备份相符。iPhone 64 已覆盖并实际启动，安装后和首启后均核对 持久文件；聊天、消息、连接设置及原钥匙串访问组保留。两端回执分别位于主树 `.tmp/piano-opening-20261205/` 和修复工作副本 `.tmp/mute/phone/`。
 
 ### 2026-12-05 — melo ui · iPhone 静音图标与手动开启
 
-iPhone 63 版已原位安装、正常启动并核对 19 段聊天、223 条消息、6 个 Agent、27 张图片与原签名组。用户随后在物理静音模式复现开场喇叭误亮和手动开启无声。64 版在 `ios/Melo/WorkspaceOpening.swift` 的本地静音样本探测与 `desktop-ui/opening/player.js` 中分别处理默认环境音、手动媒体播放和退出；迟到的探测不得覆盖用户选择。模拟器已验证静音初始斜杠、响铃自动播放与手动播放两条音轨。用户已授权只覆盖 iPhone 64。验收和发布记录见工作副本 `iphone-opening-mute-20261205/.tmp/mute/`。
+iPhone 63 版已原位安装、正常启动并核对 聊天、消息、Agent、图片与原签名组。用户随后在物理静音模式复现开场喇叭误亮和手动开启无声。64 版在 `ios/Melo/WorkspaceOpening.swift` 的本地静音样本探测与 `desktop-ui/opening/player.js` 中分别处理默认环境音、手动媒体播放和退出；迟到的探测不得覆盖用户选择。模拟器已验证静音初始斜杠、响铃自动播放与手动播放两条音轨。用户已授权只覆盖 iPhone 64。验收和发布记录见工作副本 `iphone-opening-mute-20261205/.tmp/mute/`。
 
 ### 2026-12-05 — melo ui · 《回廊》开场与手机静音模式
 
@@ -463,7 +470,7 @@ iPhone 63 版已原位安装、正常启动并核对 19 段聊天、223 条消�
 
 在功能工作副本制作弱、强、最高档与实际 API 档位投影，现有形象作为中档。用户确认最高档宽剑、居中和右下至左上的方向，并要求去掉凤凰。证据在工作副本的 `.tmp/opening-qa/reasoning48/`。
 
-用户已定稿弱、中、强、最强四张正面原图。最高档侧脸与双手持剑思考的独立 MP4 预览位于 `/Users/mortred/Documents/New project/Melo UI 4.0 预览/最强档持剑动作/`。侧转时整剑从右下柄尾指向左上剑尖，思考时双手压柄、剑尖朝下；发梢和肩线的金色粒子在停姿期间持续流动。两段各 6 秒、48 fps，交付文件均逐帧解码 288 帧，画面四边可见留白，验收数据在同一工作副本的 `.tmp/opening-qa/reasoning48/preview-max-review.json`。本次为独立成片预览，应用内接入与验收仍在功能工作副本。
+用户已定稿弱、中、强、最强四张正面原图。最高档侧脸与双手持剑思考的独立 MP4 预览位于 `Melo UI 4.0 预览/最强档持剑动作/`。侧转时整剑从右下柄尾指向左上剑尖，思考时双手压柄、剑尖朝下；发梢和肩线的金色粒子在停姿期间持续流动。两段各 6 秒、48 fps，交付文件均逐帧解码 288 帧，画面四边可见留白，验收数据在同一工作副本的 `.tmp/opening-qa/reasoning48/preview-max-review.json`。本次为独立成片预览，应用内接入与验收仍在功能工作副本。
 
 依用户后续修订，最高档持剑动作的最新审片位于上述预览目录的 `短柄长刃/`。斜剑延长剑刃、收短剑柄，转向左上时整剑入画；立剑采用胸像近景，手位降低，下手靠近护手。仅更新独立预览，两段均逐帧解码为 800 × 640、6 秒、48 fps；侧转展开后剑身两端最小画边余量 29 px。证据在工作副本 `.tmp/opening-qa/reasoning48/v3-film-check.json`。
 
@@ -471,7 +478,7 @@ iPhone 63 版已原位安装、正常启动并核对 19 段聊天、223 条消�
 
 ### 2026-12-04 — melo ui：聊天人物状态接入
 
-本机 master 已合入 `0c25c89a`。对话等待模型时拳峰托下巴，执行工具或查看其他仍在后台运行的对话时低头侧转约 45°，开始回复、结束或取消时复原。两段按原关键姿态重新采样为 48 帧/秒、各 6 秒，逐帧解码确认每段 288 个不同画面。Swift 原生使用透明 HEVC；桌面 WebKit 和 Chromium 分别实测动态 WebP 和透明 VP9。测试模型驱动实际桌面发送界面和 iPhone 模拟器，核对切换、减弱动态与透明边缘；用户实体机已从 0.7.24（58）原位升级到（59）并启动。安装前后及首启复核 19 段对话、221 条消息、6 个 Agent、27 张原图及配置，签名与钥匙串访问组一致。最终快速档 `run-4pQ8Uk`、基准集成档 `run-vxjk7u` 通过（集成 5,247 项 JS、Swift 与浏览器）。早期预检提示索引未更新，首轮快速档发现聊天功能导入越界以及补充信息测试的原生进程退出；修复导入与索引，补充测试单独复核通过。最终集成的任务空间浏览器用例首次超时，运行器串行复测通过。验收、逐帧报告与真机回执在功能工作副本 `.tmp/opening-qa/v59/`。[实施与验收](docs/opening-and-chat-figure-20261204.md)
+本机 master 已合入 `0c25c89a`。对话等待模型时拳峰托下巴，执行工具或查看其他仍在后台运行的对话时低头侧转约 45°，开始回复、结束或取消时复原。两段按原关键姿态重新采样为 48 帧/秒、各 6 秒，逐帧解码确认每段 288 个不同画面。Swift 原生使用透明 HEVC；桌面 WebKit 和 Chromium 分别实测动态 WebP 和透明 VP9。测试模型驱动实际桌面发送界面和 iPhone 模拟器，核对切换、减弱动态与透明边缘；用户实体机已从 0.7.24（58）原位升级到（59）并启动。安装前后及首启复核 对话、消息、Agent、原图及配置，签名与钥匙串访问组一致。最终快速档 `run-4pQ8Uk`、基准集成档 `run-vxjk7u` 通过（集成 5,247 项 JS、Swift 与浏览器）。早期预检提示索引未更新，首轮快速档发现聊天功能导入越界以及补充信息测试的原生进程退出；修复导入与索引，补充测试单独复核通过。最终集成的任务空间浏览器用例首次超时，运行器串行复测通过。验收、逐帧报告与真机回执在功能工作副本 `.tmp/opening-qa/v59/`。[实施与验收](docs/opening-and-chat-figure-20261204.md)
 
 ### 2026-12-04 — melo ui：低头侧脸与握拳托下巴预览
 
@@ -479,19 +486,19 @@ iPhone 63 版已原位安装、正常启动并核对 19 段聊天、223 条消�
 
 ### 2026-12-04 — melo ui：iPhone 开场胸像构图
 
-实现 `d3453799` 已合入本机 master。手机竖屏开场把淡金发胸像从约 70% 屏宽放大到约 93%（以最外侧发梢计），以标题与胸像的实际高度排版，星体轨迹单独以屏宽为界。桌面与对话页沿用原构图。四种手机尺寸、两种桌面尺寸、iPhone 模拟器开场与实际工作区均已检查。快速档 `run-zjSOcZ`、基准集成档 `run-BoAekD` 通过，集成覆盖 5,247 项 JS、Swift 与浏览器。实体 iPhone 已原位从 0.7.24（57）升级为（58），首启后核对 19 段对话、221 条消息、6 个 Agent、27 张原图及连接设置。初次全集的图片聊天用例在断言完成后触发 ONNX 原生退出崩溃，隔离用例通过，同范围全集以较低并发重跑通过。另外的四个角色状态动作为独立预览，每段 8 秒，样片在预览目录的「人物状态动作」，未接入运行时。取景与装机回执在专用工作副本的 `.tmp/opening-qa/v58/`。[实施与验收](docs/opening-and-chat-figure-20261204.md)
+实现 `d3453799` 已合入本机 master。手机竖屏开场把淡金发胸像从约 70% 屏宽放大到约 93%（以最外侧发梢计），以标题与胸像的实际高度排版，星体轨迹单独以屏宽为界。桌面与对话页沿用原构图。四种手机尺寸、两种桌面尺寸、iPhone 模拟器开场与实际工作区均已检查。快速档 `run-zjSOcZ`、基准集成档 `run-BoAekD` 通过，集成覆盖 5,247 项 JS、Swift 与浏览器。实体 iPhone 已原位从 0.7.24（57）升级为（58），首启后核对 对话、消息、Agent、原图及连接设置。初次全集的图片聊天用例在断言完成后触发 ONNX 原生退出崩溃，隔离用例通过，同范围全集以较低并发重跑通过。另外的四个角色状态动作为独立预览，每段 8 秒，样片在预览目录的「人物状态动作」，未接入运行时。取景与装机回执在专用工作副本的 `.tmp/opening-qa/v58/`。[实施与验收](docs/opening-and-chat-figure-20261204.md)
 
 ### 2026-12-04 — melo ui：M 胸针与立体粒子星体
 
-实现 `59221bd7` 已合入本机 master。原花形肩扣换为暗金 M，三颗星由独立光点构成，无实体球面。共享 72 帧的三维粒子投影，发丝动画和文字输入继续工作。快速档 `run-iZ4HxL` 与基准集成 `run-HiFO25` 均通过，集成档覆盖 5,247 项 JS、Swift、设置页浏览器。Mac 原生窗口、iPhone 模拟器和键盘均已核对。实体 iPhone 通过个人热点从 0.7.24（56）原位更新为（57），安装及首启后核对 19 段对话、221 条消息、6 个 Agent、27 张原图与原连接设置。工作副本的 `.tmp/opening-qa/v57/phone/release-verification.json` 保留回执。[实施与验收](docs/opening-and-chat-figure-20261204.md)
+实现 `59221bd7` 已合入本机 master。原花形肩扣换为暗金 M，三颗星由独立光点构成，无实体球面。共享 72 帧的三维粒子投影，发丝动画和文字输入继续工作。快速档 `run-iZ4HxL` 与基准集成 `run-HiFO25` 均通过，集成档覆盖 5,247 项 JS、Swift、设置页浏览器。Mac 原生窗口、iPhone 模拟器和键盘均已核对。实体 iPhone 通过个人热点从 0.7.24（56）原位更新为（57），安装及首启后核对 对话、消息、Agent、原图与原连接设置。工作副本的 `.tmp/opening-qa/v57/phone/release-verification.json` 保留回执。[实施与验收](docs/opening-and-chat-figure-20261204.md)
 
 ### 2026-12-04 — melo ui：4.0 开场、聊天胸像与三色星尘
 
-实现 `072d8ee9` 已合入本机 master。开场采用均匀黑底，聊天使用到胸口的 1632 × 1032 透明图层。肩线留光，双侧发束与三颗无符号粒子旋涡独立运动，降低动态时静止。快速档 `run-aoqOB3` 通过 1,102 项 JS，基准集成 `run-ppVmrF` 通过 5,247 项 JS，同时通过 Swift 和设置页浏览器验收。已核对 Retina Mac 窗口、iPhone 模拟器和键盘，0.7.24（56）签名与资源校验通过。实体 iPhone 通过个人热点由 0.7.23（55）原位更新至 0.7.24（56）并启动。安装后与首启后核对 19 段对话、217 条消息、6 个 Agent、27 张原图与模型连接偏好。真机截图 1320 × 2868，已看见原对话与新胸像。回执见专项目录的 phone/release-verification.json。[实施与验收](docs/opening-and-chat-figure-20261204.md)
+实现 `072d8ee9` 已合入本机 master。开场采用均匀黑底，聊天使用到胸口的 1632 × 1032 透明图层。肩线留光，双侧发束与三颗无符号粒子旋涡独立运动，降低动态时静止。快速档 `run-aoqOB3` 通过 1,102 项 JS，基准集成 `run-ppVmrF` 通过 5,247 项 JS，同时通过 Swift 和设置页浏览器验收。已核对 Retina Mac 窗口、iPhone 模拟器和键盘，0.7.24（56）签名与资源校验通过。实体 iPhone 通过个人热点由 0.7.23（55）原位更新至 0.7.24（56）并启动。安装后与首启后核对 对话、消息、Agent、原图与模型连接偏好。真机截图 1320 × 2868，已看见原对话与新胸像。回执见专项目录的 phone/release-verification.json。[实施与验收](docs/opening-and-chat-figure-20261204.md)
 
 ### 2026-12-04 — melo ui：4.0 开机动画，人物选定第三版
 
-用户对比两张正脸图后选定第三版的锐利眼神。黑底金字和圆环扫描引出淡金发人物，角色微微低头、睁眼直视，肩扣光点过渡到首页。后续以本机 `.tmp/ui4-opening-preview-20261204/front-v3/` 为人物基准。独立成片在 `~/Documents/New project/Melo UI 4.0 预览/Melo-4.0-Focused-Gaze-v3.mp4`，同目录有原尺寸定帧。当时的独立预览已完整解码（1440×810、324 帧、10.8 秒、含音轨）。成品状态见上方 4.0 交接。
+用户对比两张正脸图后选定第三版的锐利眼神。黑底金字和圆环扫描引出淡金发人物，角色微微低头、睁眼直视，肩扣光点过渡到首页。后续以本机 `.tmp/ui4-opening-preview-20261204/front-v3/` 为人物基准。独立成片在 `Melo UI 4.0 预览/Melo-4.0-Focused-Gaze-v3.mp4`，同目录有原尺寸定帧。当时的独立预览已完整解码（1440×810、324 帧、10.8 秒、含音轨）。成品状态见上方 4.0 交接。
 
 
 ### 2026-11-28 — 电脑版编程能力第一期
@@ -500,11 +507,11 @@ Git 项目对话可读取仓库规则、重跑检查、查看实时命令输出�
 
 ### 2026-11-28 — melo ui：Mac B 版覆盖安装
 
-Mac 正式应用已原位覆盖并普通启动，当前为 B 版（8239de0810b0）。设置页已在实际窗口打开。33 段聊天、752 条消息、6 个 Agent、1 个项目、20 张生成图、3 个模型连接核对通过，当前连接报告凭据可用。 发布检查 17/17 通过。[安装与数据回执](docs/mac-glass-install-20261128.md)
+Mac 正式应用已原位覆盖并普通启动，当前为 B 版（8239de0810b0）。设置页已在实际窗口打开。聊天、消息、Agent、项目、生成图、模型连接核对通过，当前连接报告凭据可用。 发布检查 17/17 通过。[安装与数据回执](docs/mac-glass-install-20261128.md)
 
 ### 2026-11-28 — melo ui：右侧银河移除与 iPhone 原位更新
 
-两端详情面收去额外银河，卡片与浮层透明度提高约 6 个百分点。实现 `625cacd9`。iPhone 18 Pro Max 已由 0.7.22（54）原位更新至 0.7.23（55）并启动。安装后与首启后分别读取完整容器，核对 19 段对话、217 条消息、6 个 Agent、27 张原图和原连接配置。快速档 `run-zTRD37` 通过 2,386 项 JS；Swift 回归、Android 和设置浏览器通过。iPhone 模拟器测试覆盖资料编辑与取消、模型连接弹窗、嵌套文件页与返回。[变更与设备回执](docs/glass-iphone-install-20261128.md)
+两端详情面收去额外银河，卡片与浮层透明度提高约 6 个百分点。实现 `625cacd9`。iPhone 18 Pro Max 已由 0.7.22（54）原位更新至 0.7.23（55）并启动。安装后与首启后分别读取完整容器，核对 对话、消息、Agent、原图和原连接配置。快速档 `run-zTRD37` 通过 2,386 项 JS；Swift 回归、Android 和设置浏览器通过。iPhone 模拟器测试覆盖资料编辑与取消、模型连接弹窗、嵌套文件页与返回。[变更与设备回执](docs/glass-iphone-install-20261128.md)
 
 ### 2026-11-28 — melo ui：iPhone 设置与浮层烟色玻璃
 
@@ -566,7 +573,7 @@ GitHub master 已接收合并提交 `6d775b08`。Xcode 工程更新为 0.7.21（
 行为：输入区新增通话按钮。开始后一直听，说完（默认 0.8 秒，可选较快 / 标准 / 较慢）自动作为语音轮发出；这一轮带上口语化回答的要求（桌面还带 Agent 卡片的说话风格）；核对后的回答按句读出（桌面 Agent 服务端音色，没有可用音色时系统声音；iPhone 系统声音）；用工具时说"我查一下"，等确认时说"请在屏幕上确认"；朗读中开口即打断；回复进行中说的话作为补充；整句是停止词时取消回复。听写与通话互斥；通话期间平时的自动朗读不触发。
 文件 / 接口：`shared/protocol/agent-loop.json`（`voiceTurn` 节与夹具，已重生成三端副本与核心包）、`shared/agent/voiceTurn.js`、`ios/Melo/{VoiceCall,SystemVoiceCallAudio,VoiceTurnRules,VoiceCallController}.swift`、`desktop-app/VoiceCallBridge.swift`、`desktop-ui/voiceCall.js`；`/api/chat/send/stream` 新增可选布尔 `voiceTurn`，新路由 `POST /api/voice-call/speech-plan`、`POST /api/voice-call/speech`；`ChatStore.send(…, voiceTurn:)`。不改同步 v1 线协议、不新增消息字段；Android 只多一段契约数据。
 验证：快速档因改到共享契约与公共边界扩为全量，`run-AosjeK` 全绿（JS 5,201 项 0 失败 0 跳过、Android 四项、Swift 编译与全部 41 组、渲染预检、设置浏览器验收，239 秒）；面板提示的追加修正 `run-pUhuXa`（347 项）；Swift `VoiceCallTests`（含 30 条与桌面相同的夹具）、iPhone 模拟器整包编译、桌面壳编译；修复类测试都在去掉修复后确认会红。
-接手要知道的：(1) 两端已装：iPhone 0.7.20 (52) 已首启，签名 11-23 到期；电脑已覆盖，数据目录 11-16 23:56 恢复后已正常启动。本机 Docker 是 colima，虚拟机会悄悄死掉、让 `docker` 命令全部挂起，`release:verify` 前先在后台探一次 `docker info`。(2) 改了 `desktop-ui/translations.js` 一定要 `npm run build:ios-scene`，本次第一次快速档就因此停在预检。(3) 真机验收要看：Mac 外放时开口能打断、Melo 不会被自己的声音打断；中文端上识别；MiniMax / Edge 音色读回答；工具与确认的占位句；挂断后麦克风指示灯熄灭；iPhone 来电时挂断。(4) 11-16 晚用户找不到桌面通话入口，按方案 A 改成总览、新对话页、对话页输入区都有带文字的「通话」按钮；没有对话时第一句话新建对话、通话跟着移进去（方案第 12 节）。iPhone 入口没改。
+接手要知道的：(1) 两端已装：iPhone 0.7.20 (52) 已首启；电脑已覆盖，数据目录 11-16 23:56 恢复后已正常启动。本机 Docker 是 colima，虚拟机会悄悄死掉、让 `docker` 命令全部挂起，`release:verify` 前先在后台探一次 `docker info`。(2) 改了 `desktop-ui/translations.js` 一定要 `npm run build:ios-scene`，本次第一次快速档就因此停在预检。(3) 真机验收要看：Mac 外放时开口能打断、Melo 不会被自己的声音打断；中文端上识别；MiniMax / Edge 音色读回答；工具与确认的占位句；挂断后麦克风指示灯熄灭；iPhone 来电时挂断。(4) 11-16 晚用户找不到桌面通话入口，按方案 A 改成总览、新对话页、对话页输入区都有带文字的「通话」按钮；没有对话时第一句话新建对话、通话跟着移进去（方案第 12 节）。iPhone 入口没改。
 仍然挂着：两端还没真正打过一次语音通话（麦克风、回声消除、识别、真实模型，要用户在场）；SpeechAnalyzer 未接（见方案第 10.2 节）；桌面正式数据目录已于 11-16 23:56 恢复（用户先以为已恢复，核对后没有生效；用户说"你来恢复"后由 Claude 在终端面板执行）；本次提交都只在本地，未推送（开工时 master 与 `origin/master` 同为 `f75f139a`）。
 
 ### 2026-11-14 — Melo 主线（Claude）— 死代码清理第二轮与检测提速
@@ -577,7 +584,7 @@ GitHub master 已接收合并提交 `6d775b08`。Xcode 工程更新为 0.7.21（
 **接手要知道的：** (1) 第一遍曾误删仍在使用的 `probe`（`06791f79` 已恢复）。删 JS 里的名字必须整词搜索并逐条看命中，只搜调用形式不够；核对脚本在本机 `.tmp/dead-code-claude-20261114/vanished-check.cjs`。(2) 改了场景包的任何输入（包括 `desktop-ui/translations.js`）都要 `npm run build:ios-scene`，否则完整门禁的预检会红。(3) 补读确证但没有落实的小项留在本机 `.tmp/dead-code-claude-20261114/reader2-*.md` 第 2 节。
 **没有修、等安排的问题**（记录第 7 节，12 个已核实）：社交链接读取的"关闭弹层"会在已登录页面里点击几乎任意按钮；`file_edit` 单处替换会展开 `$&`；已删除的对话仍能被 `search_history` 搜到；`git pp` 脚本推送的是 `HEAD` 而不是评审过的提交；剪贴板写入必失败；超过 200 KB 的文件读不了；英文事实提取要求句末有句号；等等。
 验证：集成档 `run-11UkeT`、最终完整校准 `run-33QqEn` 全绿；Android 设备测试 144 项中 140 通过（4 项失败与 11-10 相同）。没有真机、真实模型、桌面应用启动验收。
-仍然挂着：桌面正式数据目录待用户执行恢复命令（恢复前不要启动桌面 Melo）；master 领先 `origin/master` 未推送，上次 `git pp` 评级 C 后没有重新评审；iPhone 签名已到期。
+这条交接记录的是当时的待办。桌面数据已于 11 月 16 日恢复，后续安装按各自回执核实。原评审 C 级保留。
 
 ### 2026-11-12 — Codex：死代码清理与测试成本审计（隔离分支，11-13 验收完成）
 
@@ -590,7 +597,7 @@ GitHub master 已接收合并提交 `6d775b08`。Xcode 工程更新为 0.7.21（
 
 ### 2026-11-10（晚）— Melo 主线（Claude）— 审计遗留项核实与修复（第二轮）
 
-- **先看这条**：`.tmp/melo-home-user` 11-16 23:56 已恢复（用户说"你来恢复"后由 Claude 在终端面板执行 `restore-keep.py --apply`：33 段对话、6 个 Agent、33 个对话文件与 11-05 备份清单逐一一致；受损的两份改名为 `state.json.damaged-20261110`、`threads.damaged-20261110` 留在原地；23:57 正常启动读的是恢复后的数据）。恢复后第一次启动会自动重建记忆库，不需要合并。下面两条交接里关于"待恢复"的说法已过时。
+- **已恢复**。11 月 16 日，关闭 Melo 后在本机完成恢复，原对话、Agent 和对话文件与备份清单逐项一致，受损副本已保留。重新打开应用后确认读取了恢复的数据。首次启动会重建记忆库。详见[事故记录](docs/incident-test-isolation-20261110.md)。
 - [记录](docs/agent-fixall-20261110.md)：上一轮留下的约 50 条未核实报告、4 条未改问题、6 项待决定全部逐条处理。修 97 处，8 条不成立，16 条没改（记录第 5 节的表）。
 - 接手要知道的行为变化：
   - 共享内核 `turn.js`：修正或分派之后，已成功的写入和效果未知的调用都不重放，与推送版本相同；只有工具自己声明只读的调用可以重复（桌面 `effectFor`：`ls`、`cat 文件`）。本轮一度放宽成“其后有别的操作成功过就可以重跑”，推送前评级指出这等于放开整轮重放，已撤回，不要再这样放开。停止说明写成一句话（`stopReasonText`），原因码只留在回执里。
@@ -621,7 +628,7 @@ GitHub master 已接收合并提交 `6d775b08`。Xcode 工程更新为 0.7.21（
 
 ### 2026-11-10 — Melo 主线（Claude）— 回复延迟修复；桌面真实数据目录待恢复
 
-- **先看这条**：`.tmp/melo-home-user` 的 `state.json` 和对话文件在 11-10 12:05 左右被测试夹具覆盖（我直接运行 `node --test` 造成，根因同 11-07）。桌面 Melo 已退出。恢复脚本 `.tmp/incident-20261110/restore.py --apply` 会从 11-05 完整备份恢复 33 段对话和状态，不动 `config.json`；它改用户数据，要用户决定后再执行。恢复前不要启动正式版做验收。经过见[事故记录](docs/incident-test-isolation-20261110.md)。
+- 11 月 10 日的测试夹具覆盖了真实状态和对话文件，见[故障与恢复过程](docs/incident-test-isolation-20261110.md)。恢复已完成。
 - 防护已在代码里：测试进程没有 `MELO_HOME` 或它指向用户目录时，`resolveRuntimePaths` 给一次性临时目录（`source: 'test-isolated'`）；`src/runtime/testIsolation.test.js` 拒绝"根级 `after()` + 顶层 `await test()` + 改 `MELO_HOME`"的测试写法。新写走真实执行图的测试，用一个父用例加 `t.after`。
 - 延迟修复（[记录](docs/response-latency-fixes-20261110.md)）：天气题 69–106 秒降到约 23 秒，模型请求 15–17 次降到 5 次。接手要知道的行为变化：
   - 只读内部成员不再自查，回执看它实际读到的来源；执行成员保留自查。
@@ -645,7 +652,7 @@ GitHub master 已接收合并提交 `6d775b08`。Xcode 工程更新为 0.7.21（
 - 目标：用户的语音助手 App 通过 Melo 新增的 `PhoneTaskBridgeService`（exported、Messenger）交手机任务；Melo 以独立设备任务（全局连接）执行，approval / phase / result 回传，确认由用户口头回答后经同一 `confirmApproval` 完成。
 - 安全边界：调用方 allow-list（包名 + 签名证书 SHA-256，单签名者）；锁屏拒绝；调用方解绑/RemoteException 即取消；一次一个任务。语音侧另禁止读过网页的轮次发起或确认。
 - 验证：快速档 run-QKdYHB（Android JVM/Lint/Debug/Release，PhoneTaskBridgeTest 5/5）；语音侧服务器 + 模拟手机事件的端到端（含口头确认）已过。**未做**：真机（Fold6 未连接）、Emulator 交接、集成档。
-- 11-08 22:03 已装 Fold6（用户连 USB 后，Claude 按惯例执行）：本分支 Debug APK（0.10.13/37，同 debug 签名）`adb install -r` Success，手机 base.apk SHA256 `b6ee1151…` 与本地一致；安装前停 Melo 并只在本机 `.tmp/fold6-voice-bridge-install-20261108/` 备份 databases/shared_prefs（quick_check ok）。42 对话 / 147 消息 ID 全保留、deviceRuns 50、`melo.credentials.xml` 逐字节相同。**覆盖安装后 Melo 无障碍被系统从启用列表移除**，已用 adb 加回并确认 Bound；其他无障碍服务未动。语音 App 1.2 同时装好。
+- 11-08 22:03 已装 Fold6（用户连 USB 后，Claude 按惯例执行）：本分支 Debug APK（0.10.13/37，同 debug 签名）`adb install -r` Success，手机 base.apk SHA256 `b6ee1151…` 与本地一致；安装前停 Melo 并在本机备份 databases/shared_prefs（quick_check ok）。对话 / 消息 ID 全保留、设备运行记录保留、`melo.credentials.xml` 逐字节相同。**覆盖安装后 Melo 无障碍被系统从启用列表移除**，已用 adb 加回并确认 Bound；其他无障碍服务未动。语音 App 1.2 同时装好。
 - 仍未做：真机交接任务（"打开设置搜索蓝牙"、一次需确认的发送）——用户正在用手机，未接管屏幕；未调用模型。之后再按用户决定是否合入 Android 主分支。
 
 ### 2026-11-07（晚）— Melo 主线（Claude）— Agent 列表、任务空间改名、静止背景、无合同任务的核验展示
@@ -791,7 +798,7 @@ GitHub 仓库事件显示 `yrlf` 创建并推送 `codex/android-organizer-202610
 
 
 ### 2026-10-27 — Melo 主线（Claude）— 桌面覆盖安装到 `554ce96`，发布脚本 `open --env` 修复
-- 线程 ID：e02f4818。桌面壳 17:07 覆盖到 `~/Applications/Melo.app`，第二次 `release:verify` 17 项全绿（本机 Android 四项实际执行，两个安装路径 page-loaded）；`scripts/verify-red-green.js` 原生启动改为直接拉起可执行文件，因 macOS 26.6 的 `open --env` 把值在第一个空格处截断（项目路径含空格），快速档扩大到全部 `run-StBxI4` 全绿；[回执](docs/overwrite-install-20261027.md)。用户点权限后 18:58–19:09 用主 Agent 真跑 BIGBANG 10-31 长任务两段（[评估](docs/live-test-bigbang-20261027.md)）：场馆 / 交通 / 两天路线准确，天气缺，活动靠"继续"补到一半，两段都 LIMIT_DELIVERED；根因在壳 PATH 无 node（Playwright 搜索腿不可用）、Jina 匿名 DDG 限流、授权无人点 120 s 超时、40 万输入 token 回合预算、6 000 字页面截断。iPhone 19:14–19:20 覆盖到 0.7.13 (45)，17 对话 / 174 消息 / 6 Agent / 26 图两次回读一致。壳 PATH 当晚修复并第三次 `release:verify` 覆盖安装，集成档 `run-1epM2L` 全绿后已推送。
+- 线程 ID：e02f4818。桌面壳 17:07 覆盖到 `~/Applications/Melo.app`，第二次 `release:verify` 17 项全绿（本机 Android 四项实际执行，两个安装路径 page-loaded）；`scripts/verify-red-green.js` 原生启动改为直接拉起可执行文件，因 macOS 26.6 的 `open --env` 把值在第一个空格处截断（项目路径含空格），快速档扩大到全部 `run-StBxI4` 全绿；[回执](docs/overwrite-install-20261027.md)。用户点权限后 18:58–19:09 用主 Agent 真跑 BIGBANG 10-31 长任务两段（[评估](docs/live-test-bigbang-20261027.md)）：场馆 / 交通 / 两天路线准确，天气缺，活动靠"继续"补到一半，两段都 LIMIT_DELIVERED；根因在壳 PATH 无 node（Playwright 搜索腿不可用）、Jina 匿名 DDG 限流、授权无人点 120 s 超时、40 万输入 token 回合预算、6 000 字页面截断。iPhone 19:14–19:20 覆盖到 0.7.13 (45)，对话 / 消息 / Agent / 图两次回读一致。壳 PATH 当晚修复并第三次 `release:verify` 覆盖安装，集成档 `run-1epM2L` 全绿后已推送。
 - 下一步：壳 PATH 已修并覆盖安装（第三次 `release:verify` 17 项全绿，用户需再点一次权限）；无 key 时搜索仍无结果（Google 对无头浏览器出验证页、Jina 匿名 DDG 403），需配 Tavily / SerpAPI / Jina key 或换引擎；集成档 `run-1epM2L` 全绿，已推送。
 
 ### 2026-10-27 — Melo 主线（Claude）— 循环上限八条复核与收尾
@@ -816,7 +823,7 @@ GitHub 仓库事件显示 `yrlf` 创建并推送 `codex/android-organizer-202610
 
 ### 2026-10-26 — Melo 主线（Claude）— 双端覆盖安装到 `752a086`，回执推送
 - 线程 ID：e02f4818；状态：iPhone 0.7.12 (44) 与桌面壳均已覆盖安装；版本号 `752a086` 已推送，本回执随后提交推送。master 已含全部完成线程，无新合并。
-- 验证：`test:full` 14 步 13 GREEN，唯一 RED 为 Android（本机无 JDK / SDK，环境原因）；因此未走 `release:verify` 的安装步骤，改为手动 `install:desktop` 加与发布脚本相同的原生启动断言（两路径 13 项全过）。手机解锁备份 55 文件 / 187.8 MB，安装后与启动后 16 对话 / 169 消息 / 6 Agent / 26 图一致。
+- 验证：`test:full` 14 步 13 GREEN，唯一 RED 为 Android（本机无 JDK / SDK，环境原因）；因此未走 `release:verify` 的安装步骤，改为手动 `install:desktop` 加与发布脚本相同的原生启动断言（两路径 13 项全过）。手机解锁后完整备份，安装后与启动后对话 / 消息 / Agent / 图一致。
 - 环境注意：`ios/scripts/sync-theme.py` 需 Python ≥ 3.9，anaconda 3.8 下 `build-scene.py` 直接失败，用 `/usr/bin/python3` 通过；Android 本机不可跑，由 CI 覆盖。详见[回执](docs/overwrite-install-20261026.md)。
 - 未完 / 下一步：真机功能由用户在实体屏幕确认；Android 四项交 CI；带 lock 标签的开发镜像仍待重建。
 
@@ -874,20 +881,20 @@ GitHub 仓库事件显示 `yrlf` 创建并推送 `codex/android-organizer-202610
 - 验收（本机真包，`~/Applications/Melo.app` 已覆盖安装）：桌宠测试新位置 35/35（原 33 + 运行记录 2）、导入脚本 3/3、设置行 3/3；冷启动偏好关不启动；偏好开 3 秒内桌宠作为 Melo 子进程出现，`/health` 带口令 200 / 不带 401；菜单打开对话发一句真实消息，主助手回复「收到。」；设置页下拉「关闭」保存后桌宠经 `/quit` 退出、偏好 0，再改「开启」保存后桌宠回来、行变「运行中」；桌宠自己「退出桌宠」后开关实时变关；Melo 退出 1 秒内桌宠一起结束；重开按开关恢复。证据与边界见[桌宠并入文档](docs/desktop-pet-integration-20261022.md)。
 - host 死亡守卫（Codex P2，另一会话转告）：DSH host 自己退出时控制进程随即结束并删记录，Melo 开关置关、再开启即重建；真机 `kill -9` host 验证通过。
 - 强杀 / 崩溃守卫：Melo 以只持写端的 stdin 管道启动桌宠（`MELO_PET_OWNER_PIPE`），`owner-pipe.cjs` 读到 EOF 即退出；真机 `kill -9` Melo 后 1 秒内桌宠与服务都结束、无遗留进程。装包脚本新增「控制进程本地 require 必须已复制」校验（曾漏装该文件，Electron 停在错误对话框）。
-- 日常回归（任务文件全列，扩大为完整日常）：JS 4484 项在满负载下 8 失败 + 5 取消（超时类、非本任务文件），隔离复测后剩 3 个浏览器旅程，空载 3/3 通过；两组设置浏览器旅程通过；Swift 37/37；Android 阶段本机无 Java 为环境红灯（CI 覆盖）。发布 gate 新增媒体校验步骤。未验证：桌宠右键菜单退出（本轮点的是应用菜单，同一 `shutdown()`）、双击打开对话（本轮用应用菜单）、Android 阶段（本机无 Java，CI 覆盖）。旧入口 `~/Desktop/melo桌宠.app` 与 `melo桌宠.command` 已按用户要求移入废纸篓（10-22 18:08），以后只用 Melo 里的开关；素材生产线目录不受影响。其他线程文档 WIP 保留。
+- 日常回归（任务文件全列，扩大为完整日常）：JS 4484 项在满负载下 8 失败 + 5 取消（超时类、非本任务文件），隔离复测后剩 3 个浏览器旅程，空载 3/3 通过；两组设置浏览器旅程通过；Swift 37/37；Android 阶段本机无 Java 为环境红灯（CI 覆盖）。发布 gate 新增媒体校验步骤。未验证：桌宠右键菜单退出（本轮点的是应用菜单，同一 `shutdown()`）、双击打开对话（本轮用应用菜单）、Android 阶段（本机无 Java，CI 覆盖）。旧入口 `melo桌宠.app` 与 `melo桌宠.command` 已按用户要求移入废纸篓（10-22 18:08），以后只用 Melo 里的开关；素材生产线目录不受影响。其他线程文档 WIP 保留。
 
 
 ### 2026-10-22 — 桌宠：大肥鱼命名、金冬天待机间隔与12帧动作
-- 正式项目 `/Users/mortred/Documents/New project/desktop-pet`；基于 `PC2005-cloud/dsh-pet` v0.3.7 / `90ddd827fd9661958752855e899da452063ceaa5`，保留原host/config/physics/renderer和原皮肤，默认名「大肥鱼」。桌面两个入口共用单实例；原错误壳、旧七动作/四帧/慢速包分别备份于外部 `desktop-pet-backups/`。
+- 正式项目 `desktop-pet`；基于 `PC2005-cloud/dsh-pet` v0.3.7 / `90ddd827fd9661958752855e899da452063ceaa5`，保留原host/config/physics/renderer和原皮肤，默认名「大肥鱼」。桌面两个入口共用单实例；原错误壳、旧七动作/四帧/慢速包分别备份于外部 `desktop-pet-backups/`。
 - 用户纠正：要减少自动触发频率，不是动画减速；上一轮慢放已撤回。`upstream/runtime/electron-helper/sprite.js` 仅对winter启动和非待机动作结束设置30–60秒冷却，随机链在待机片段结束时检查截止时间；冷却期间持续待机，之后仍可能随机抽中额外待机。点击/右键/API点播和工作状态不受此门槛影响，大肥鱼保持上游调度。
 - `skins/winter/` 升级到 `winter-106-12keys-4c22ac51e3f2`：106组各12张绘制帧，共1272张，30fps短alpha过渡封装；普通动作恢复1.6秒循环，待机呼吸6.4秒循环。完整图集/关键帧/内置image_gen提示词与源路径在 `animation-work-v3/`；仍是关键帧动画，不等同连续视频级流畅度。版本迁移保留位置/尺寸/选肤并备份旧包。
-- 本轮30/30回归（含5项真实PetSprite原型冷却/手动绕过/大肥鱼不变等状态机检查）；106段完整解码/alpha/时长通过；从桌面入口重启后的106个实际安装哈希一致。真实renderer七个Winter动作及大肥鱼挥手共8项ended，最终恢复Winter并原生可见待机。[当前验收](/Users/mortred/Documents/New%20project/desktop-pet/evidence/ANIMATION-V3-20261022.md)、[完整交接](/Users/mortred/Documents/New%20project/desktop-pet/TASK-HANDOFF.md)。
+- 本轮30/30回归（含5项真实PetSprite原型冷却/手动绕过/大肥鱼不变等状态机检查）；106段完整解码/alpha/时长通过；从桌面入口重启后的106个实际安装哈希一致。真实renderer七个Winter动作及大肥鱼挥手共8项ended，最终恢复Winter并原生可见待机。外部桌宠项目下的验收与交接分别见 `evidence/ANIMATION-V3-20261022.md` 和 `TASK-HANDOFF.md`。
 - Melo对话继续由 `main.cjs` / `melo-client.cjs` / `dialog/` 双击或右键打开，直通主助手 `/api/chat/send/stream` 与工具/审批/取消，换肤不重建聊天；本轮未改桥接或Melo运行时代码/账号/安装包，也未重复真实模型调用。前轮工具/同对话验收保留历史证据；DSH专属服务、多屏/音频/全部106项人工审美和长期稳定性未新增验收。外部非Git WIP，产品只改文档，其他线程工作保留，无提交推送。
 
 ### 2026-10-21 — melo主线（Codex）— 拍照版 iPhone 保留数据覆盖安装
-- 线程 `01a13b2e-5446-7042-bb5e-773129746c7e`；测试降本 `8304aab` 与双端拍照 `6fba8db` 已推送。按晚间授权，实体 iPhone 同标识原位覆盖到 0.7.8（40），未卸载；本阶段仅版本元数据与文档本地提交，无 git pp / 新推送。
-- 安装前完整私有备份，安装后与使用后回读：原 12 对话 / 137 消息 / 6 Agent、4 个账号偏好指纹及 21 张原图全部保留；新增拍照 JPEG 4032×3024 留在草稿。旧聊天与登录态直接观察通过，拍照四流程和实际回复由用户在实体手机确认；镜像黑屏与输入限制、存档证据边界如实记录。
-- 验证：本轮 4421 JS、37 Swift、两组浏览器及 Release 签名、安装、启动、数据回读通过；[安装回执](docs/phone-camera-install-20261021.md)，证据 `.tmp/camera-phone-install-20261021/` 与 `.tmp/test-runs/run-rpfIe6/`。个人签名到期 10-28 20:52（Melbourne）。
+- 测试降本 `8304aab` 与双端拍照 `6fba8db` 已推送。按晚间授权，实体 iPhone 同标识原位覆盖到 0.7.8（40），未卸载；本阶段仅版本元数据与文档本地提交，无 git pp / 新推送。
+- 已完成安装前备份、安装后和使用后回读，原对话、消息、Agent、账号配置和原图保留。拍照结果留在草稿。旧聊天与登录状态已核对，拍照四流程和实际回复由用户在实体手机确认。电脑镜像无法可靠判断画面和输入。
+- 验证：本轮 4421 JS、37 Swift、两组浏览器及 Release 签名、安装、启动、数据回读通过；[安装回执](docs/phone-camera-install-20261021.md)，证据 `.tmp/camera-phone-install-20261021/` 与 `.tmp/test-runs/run-rpfIe6/`。
 - 本次单次安装已完成，不重复安装；前后镜头切换、相机后台恢复及照片发送识别另验。实时语音/连续画面继续暂缓；后续文档 push 取消前一代码 CI 的覆盖缺口单独跟进，不能称远端全量代码 CI 已通过。其他线程文档 WIP 保留。
 ### 2026-10-22 — 安卓桌宠（Claude）— 金冬天悬浮在其他 App 上，双击与 Melo 对话
 - 分支 `feature/android-desktop-pet`（worktree `.tmp/android-pet-20261022`，基于 `77679bb`），PR [#16](https://github.com/MortredVigoss/Melo/pull/16)；素材 Release [`android-pet-assets-1`](https://github.com/MortredVigoss/Melo/releases/tag/android-pet-assets-1)（zip 133 MiB，构建时 `preparePetAssets` 按 catalog hash 自动下载），测试包 Release [`android-pet-test-1`](https://github.com/MortredVigoss/Melo/releases/tag/android-pet-test-1)（debug 签名 APK 219.5 MB，需允许未知来源 + 悬浮窗 / 通知 / 麦克风 / 电池优化）。
@@ -906,7 +913,7 @@ GitHub 仓库事件显示 `yrlf` 创建并推送 `codex/android-organizer-202610
 - 用户授权最终检查、修复、更新文档并一起推送；合并 `2b62830`、`d21bd04`，测试修正 `2076271`。B1/B2/B3 与远端 `5e1e3af`、Claude 最终 `27bc8f7` 都已核对，未合入重复的旧 context 分支。
 - 修复手机 `TopicDividers` 同步/等长编辑缓存失效、`ChatStore → ChatGPTAccount / Network` 参考内容污染搜索和完成判断，以及看图分析丢失本轮时间；原文决定政策，参考仍送模型。详见[组合回执](docs/claude-final-integration-20261021.md)。
 - 全部组合与发布 GREEN：4420 JS、37 Swift、Android 124 JVM / Lint / Debug / Release、浏览器、桌面构建安装与原生启动；完整 iOS 模拟器构建及发送/同步审计通过。B3 样式 75 状态 / 9,023 元素零差异。
-- 桌面实际旧回复、新 Sol 6.1 回复及冷启动均显示“回答已交付”，0 工具/来源。原有 684 条消息、账号、Agent、项目、资料和原图保持；新增 4 条 QA 消息。现有 14 天规则清理 3 份旧执行详情，保留边界详见回执。手机未做本轮实体安装或缓存命中率测量。
+- 桌面实际旧回复、新 Sol 6.1 回复及冷启动均显示“回答已交付”，0 工具/来源。原有消息、账号、Agent、项目、资料和原图保持；新增 4 条 QA 消息。现有 14 天规则清理 3 份旧执行详情，保留边界详见回执。手机未做本轮实体安装或缓存命中率测量。
 - 其他线程 11 行文档 WIP 单独保留；仅发布已核对的本轮整合，不运行 git pp。
 
 ### 2026-10-20 — melo主线（Codex）— 普通回复完成状态与 Claude B1/B2 核对
@@ -950,13 +957,13 @@ GitHub 仓库事件显示 `yrlf` 创建并推送 `codex/android-organizer-202610
 - 后续开发按统一规范先看计划、任务检测，再做批次集成；未知依赖 / 地图过期必须修复，禁止为缩小范围删测试或放宽断言。未安装、未推送、未运行 git pp；当前共享树的手机 WIP 仍由对应线程验收。
 
 ### 2026-10-20 — 设计 Melo（Codex）— 日常测试范围与重复执行审计
-- 线程 ID：`01a1161a-1919-79c1-9764-8709bb0e2e2d`；用户质疑小改动总跑四千多项。本轮只审计，以开始时干净的 `5872d7d` 为源码基准；实际入口 `scripts/{test-plan,verify-daily,scope}.js`、`ios/scripts/test.py`，报告见[专项](docs/test-selection-audit-20261020.md)。
+- 用户质疑小改动总跑四千多项。本轮只审计，以开始时干净的 `5872d7d` 为源码基准；实际入口 `scripts/{test-plan,verify-daily,scope}.js`、`ios/scripts/test.py`，报告见[专项](docs/test-selection-audit-20261020.md)。
 - 确认：后端 / 架构 JSON 触发 469 个 JS 文件 + 两项设置浏览器 + 32 Swift；纯桌面 82 文件；iOS 资源也触发 Swift。共享树 / 旧基准扩大范围；已登记的 UI → 文件安全测试边反而漏选；iOS 两份 JS 重复执行，manifest 预检过晚造成回跑。
 - 验证：计划矩阵与遗漏断言；选组 / scope / 地图工具回归 15/15（约 2.05 秒）。复核能力提升三次 4151 项 JS 日志及最终 466.9 秒日常；这些为历史回执，本轮未重跑完整产品 gate。证据 `.tmp/test-selection-audit-20261020/`。
 - 交付仅审计 / 总览 / 短进度文档，本地提交见本条提交；没有改测试门禁或产品。收尾出现其他线程的 `shared/protocol/agent-loop.json` / `ios/Melo/AgentLoopContract.swift` WIP，保留且不纳入本轮验收。下一步按报告先补漏选、提前预检，再拆平台与功能选组；未推送、未运行 git pp。
 
 ### 2026-10-20 — melo审计修复（Cowork / Claude）— Agent 能力临时提升与即时开启（桌面 + 共享规则）
-- 线程 ID：`01a11623-b29c-70c7-8ee0-bb21a1e6eef3`；用户拍板七条规则（上限=Agent 自身设置；超出父级与自身缺少都须运行时点击；运行级 / 24 小时项目或对话级授权可撤销；独立账本不进记忆与同步；新 Agent 只读起步并可「基于已有 Agent」；审计）。本线程只做桌面与共享契约，手机由下一位工程师接手。
+- 用户拍板七条规则（上限=Agent 自身设置；超出父级与自身缺少都须运行时点击；运行级 / 24 小时项目或对话级授权可撤销；独立账本不进记忆与同步；新 Agent 只读起步并可「基于已有 Agent」；审计）。本线程只做桌面与共享契约，手机由下一位工程师接手。
 - 入口：契约 `shared/protocol/agent-loop.json` 的 `capabilityElevation` 与 `fixtures.capabilityElevation`（已嵌入 `AgentLoopContract.swift`）；领域 `src/domain/agent/capabilityElevation.js`、`capabilityScope.js`；账本 `src/persistence/capabilityGrantLedger.js`（`<home>/desktop/capability-grants.json`）；服务 `src/services/agent/capabilityElevation.js`；卡口 `src/tools/executor.js`；路由 `src/http/capabilityRoutes.js`；界面 `desktop-ui/features/approvals/`、Agent 页新建流程。设计、安全推理、测试与手机交接见[专项](docs/capability-elevation-20261020.md)。
 - 验证：日常 `npm test -- --base bbe8096` 通过（JS 4139/4151、语法、文档、两项设置浏览器、共用渲染 4/4、32 组 Swift）；能力提升真实浏览器回归（委派 → 卡片 → 本对话 24 小时 → 工具运行 → 列表 → 撤销）及 Agent 设置相关浏览器回归在 Mac 通过；重启用户 Melo 后只读在线检查 Agent 页、新建流程、权限页 0 控制台错误、0 写请求。 隔离 home 与 fixture 模型，不是真实模型或实体应用验收。
 - 下一步：手机工程师按专项第 9 节实现 Swift 判定、`SharedContractTests` 夹具运行器、手机账本与卡片；不运行 git pp。
@@ -1012,8 +1019,8 @@ iPhone Swift UI → ChatStore → 独立 Codex OAuth / API 连接
 | 手机上下文与团队 | `PhoneContext.swift`、`AgentProfile.swift`、`AgentTeam.swift`、`ChatStore.swift` | 与桌面共用容量默认值；消息原文保留、话题卡可回读；同一份过滤证据用于主请求/核实/成员，成员读取项目覆盖并受父级工具范围与自己的预算限制 |
 | 项目来源记忆扩展 | `mobile-sync/projectMemoryProtocol.js`、`src/services/chat/projectMemorySync.js`、`ProjectMemoryProjection` | `/v1/project-memory` 和 `/api/project-memory-sync` 独立可选通道；不伪造聊天来源；旧服务继续同步聊天，该扩展保留待同步；冲突与恢复日志保留 |
 | 手机文件 | `ios/Melo/LocalFileAccess.swift`、`LocalFilesView.swift`、`LocalPermissionsView.swift` | 本机目录书签、撤销、路径约束、预览与确认导入；授权不自动上传 |
-| 外部官网原型 | `/Users/mortred/Documents/New project/melo-universe/src/{data,neural-geometry,scene,navigation,main}.js`、`styles.css` | 独立 Three.js / Vite SPA；连通神经图、真实投影命中、History API 管理三级 hash 路由，`onFrame` 进度协调相机/滚动/正文；不接产品模型、账号或收款，旧站与桌面导出分别保留 |
-| 外部 SWE-bench 适配 | `/Users/mortred/Documents/New project/benchmarks/melo-swe-docker-agent-20261014/{run_melo.mjs,container_tools.py,run_batch.py}` | 调用产品正常消息入口，在独立基准进程替换六个工具运行函数并自动授权；产品仓库没有Docker功能改动或接入提交；评分不覆盖桌面权限/手机 |
+| 外部官网原型 | `melo-universe/src/{data,neural-geometry,scene,navigation,main}.js`、`styles.css` | 独立 Three.js / Vite SPA；连通神经图、真实投影命中、History API 管理三级 hash 路由，`onFrame` 进度协调相机/滚动/正文；不接产品模型、账号或收款，旧站与桌面导出分别保留 |
+| 外部 SWE-bench 适配 | `benchmarks/melo-swe-docker-agent-20261014/{run_melo.mjs,container_tools.py,run_batch.py}` | 调用产品正常消息入口，在独立基准进程替换六个工具运行函数并自动授权；产品仓库没有Docker功能改动或接入提交；评分不覆盖桌面权限/手机 |
 | GitHub 公开介绍 | `README.md`、`CHANGELOG.md`、GitHub About（`MortredVigoss/Melo`） | 10-18 按源码重写简短英文介绍，突出多模型兼容、项目、记忆与 Agent 协作；公开改动说明只写用户可感知的大方向，协议、参数、路径和验收细节留在专项文档 |
 
 ### 设计线程模块补充（2026-10-15 核对；当时的共享 WIP 已于 10-17 收入 `8cd3eff`）
@@ -1046,24 +1053,25 @@ iPhone Swift UI → ChatStore → 独立 Codex OAuth / API 连接
 
 | 线程（原名） | ID | 最新交接 / 实际范围 | 状态与证据 |
 | --- | --- | --- | --- |
+| Rattle 与 Melo 共享核心对比 | codex/melo-contracts-1220 | 语言选型、可执行契约和独立实验 | [结果与边界](docs/handoffs/development-202612.md) |
 | Mac 覆盖复核 | codex/mac-integrated-20261213 | 本机界面与桌面架构兼容 | Git PP 进程受限，正式安装前停止，见第 4 节 |
 | Mac 桌面架构与发布 | codex/desktop-architecture-20261212 | 工具策略、状态、用量、检索和界面 | [架构记录](docs/desktop-architecture-20261212.md) |
 | Melo Agent 决策审计 | codex/agent-logic-20261212 | 请求、授权、循环、成员、预算、交付 | [审计记录](docs/agent-logic-20261212.md)，b99913cf 未发布 |
 | Melo 稳定性与架构审计 | codex/stability-20261212 | 12-12 恢复、调度、预算、性能和验证 | [专项记录](docs/stability-20261212.md)，未发布 |
 | 安卓桌宠（Claude Code） | worktree `.tmp/android-pet-20261022` · 分支 `feature/android-desktop-pet` | 10-22 Android 悬浮桌宠：前台服务悬浮窗、纯 Kotlin 动作链、「系统 → 桌宠」设置页、双击语音对话与朗读、可重跑素材导入与 Release 包、Gradle 自动拉取 | PR [#16](https://github.com/MortredVigoss/Melo/pull/16)、测试包 [`android-pet-test-1`](https://github.com/MortredVigoss/Melo/releases/tag/android-pet-test-1)；JVM 144 / Lint 0 Error / Debug / R8 / Emulator 2 项 UI flow 通过；真机由朋友测试，未装 Fold6 |
-| melo审计修复（Cowork） | `01a11623-b29c-70c7-8ee0-bb21a1e6eef3` | 10-17 三路只读审计 → 四批修复：TTS 路由、上下文预算/窗口/压缩同源、逐轮上下文入用户消息、Discord 归档、Agent 成员/循环/审批加固、分层 gate 传递闭包、文档对齐；10-19 手机 agent loop 对齐桌面（共享 `agent-loop.json`）；10-19 架构方案 P0 执行 → P2a 记忆 / 项目页拆分 → P2b Agent 设置拆分 → P2c 聊天拆分（P2 完成）；10-20 Agent 能力临时提升与即时开启（桌面 + 共享规则 + 手机端） | 沙箱全量 JS 回归与基线一致；用户机器日常 gate 见本次提交；[审计与实施状态](docs/architecture-agent-context-audit-20261017.md) §7；P2c / P2b / P2a / P0 见[历史交接](docs/handoffs/overview-history-20261019.md) |
-| melo主线 | `01a13b2e-5446-7042-bb5e-773129746c7e` | 10-23 [目标完成闭环综合实施](docs/agent-harness-implementation-20261023.md)：共享目标检查接主聊天/成员/技能与双端；4,544 项 JS / 37 组 Swift、浏览器和 Android 检测通过，iOS 完整构建通过；10-21 测试降本 `8304aab`、双端原生拍照 `6fba8db` 已推送；iPhone 0.7.8（40）覆盖、数据保留、用户真机拍照及回复确认（[安装回执](docs/phone-camera-install-20261021.md)）；[拆分静态核对](docs/architecture-split-review-20261021.md)；七项双端对齐、架构审计与 GitHub issue 修复；10-20 双端覆盖更新与真实使用检查 | [14 条问题实施](docs/github-issues-implementation-20261020.md)此前全部关闭，装机后 #4 重新打开并完成二次修复，见[原生验收](docs/issue-4-legacy-preview-20261020.md)；[双端更新](docs/dual-update-20261020.md)：桌面 abe1d20 / iPhone 0.7.7 (39)，数据保留、完整发布 gate 与真实回复已核对；其他线程 WIP 保留 |
-| melo主线（历史·2026-10-15） | `01a10bf2-e092-7862-87fe-2f237a8fb6a0` | 架构、审计、记忆、function calling、日常 gate 和手机 OAuth；本次只补遗漏 | 已完成补录；授权核心已提交，当时相关共享文件的他线程 WIP 已于 10-17 收入 `8cd3eff`；[build23 回执](docs/handoffs/melo-thread-backfill-20261015.md#historical)，产品任务交新主线 |
-| 设计 Melo | `01a1161a-1919-79c1-9764-8709bb0e2e2d` | 五语 / 图像质量 / MCP / Agent 设置已完成；10-20 测试选组审计后按用户授权完成漏选修复、功能 / 平台选组、预检去重与统一开发规范 | [实施与验证](docs/test-selection-implementation-20261020.md)：工具 29/29，隔离全日常与 32 Swift 通过；产品业务和其他线程 WIP 保留，本地提交未推送。历史 Agent 验收见 `docs/agent-settings-20261016.md` |
-| melo ui | `01a10bf3-d7b9-7832-a351-8b0f78e9c552` | [12-14 iPhone 键盘](docs/iphone-composer-20261214.md) · 11-28 [iPhone 设置和弹窗](docs/iphone-settings-glass-20261128.md) `1d0a380d`，两种透明度与键盘保存通过；11-28 [右侧烟色玻璃 B](docs/settings-smoked-glass-20261128.md) `9e01bf29`；五模块、两种透明度及小窗通过。11-18 桌面可达性修复 `54c96302`，独立分支本地提交：输入区、浮层、长内容、紧凑侧栏与冷启动历史入口；保留原视觉与正式数据 | 快速 `run-VLsHY7` / 集成 `run-WgddKf` 各 JS 899/899、关联跨端和设置检查通过；Chrome + WKWebView 隔离交互通过。未合主线/推送/安装；主线程接手组合检查。[本轮记录](docs/desktop-ui-reachability-20261118.md)；历史[11-07 设置发布与恢复](docs/model-settings-release-20261107.md) |
-| 读取 melo ui 方案 | `01a1103d-0c3b-77d4-96dc-ea499d455020` | 2026-10-06 读取、单次成功派发、按指定 turn 只读跟进与 Library 截图交付；2026-10-15 补历史证据 | 辅助线程无产品代码/提交；288/291 项为旧轮次结果，详细边界见[辅助线程回执](docs/handoffs/melo-thread-backfill-20261015.md#ui-helper) |
-| melo iphone | `01a11116-8469-74a2-9815-8ce59b702afa` | 10-16 三线程功能/UI 对齐，Agent 首屏新建/移除旧语气、项目校验及新黑金 M，已覆盖 0.5.19 (25) | 本地 `5c975aa`；3575 JS/23 Swift/90 专项及模拟器通过；实体安装/启动/数据保留已验，实体 UI/真实模型未复验；`docs/ios-align-install-20261016.md` |
-| melo副线 | `019d5db3-d2cd-70c2-bc8f-955d36099219` | 固定源码统计口径、早期 pre-push evaluation 协议；OpenClaw/桌宠历史工作独立 | 2026-10-21 再统计 205,993 行（含空行/注释，不含 ios）；既定四目录及扩展名 `find` / `wc -l` 退出码 0；仅文档 WIP 与快照更新，无产品验收或提交；桌宠入口见[副线回执](docs/handoffs/melo-thread-backfill-20261015.md#secondary) |
-| melo全量代码统计（Claude Code） | `46a2bdcb-e8d9-4826-bf92-2fde11eff56a` | 2026-10-22 用户要求统计全部 Melo 代码含桌宠；新增全量口径，与副线四目录口径并列，不替代；2026-11-07 统计 Claude 累计 token 并按 Fable 5.1 定价折算 | 11-07 Claude 用量：本机 `~/.claude/projects` 与 Cowork `local-agent-mode-sessions` 全部 Melo 会话（cwd 或用户消息含 Melo/桌宠，含子代理；按消息 id + requestId 去重；2026-04-17 → 11-06，23,266 次调用）合计 7,796,865,222 token：缓存读 7,688,352,384、缓存写 92,829,925（1h 76,663,895 / 5m 16,166,030）、输出 15,511,286（含思考）、未缓存输入 171,627。按 Fable 5.1 牌价（$10 / $50 / 写 5m $12.5、1h $20 / 读 $0.25 每 MTok）约 $4,435（Claude Code $3,005、Cowork $1,430）；牌价折算，不是账单。未含 claude.ai 网页对话、其他机器、应用索引里 3 个无记录文件的 5 月会话、Codex 用量。 10-22 代码行数：HEAD `7750d8f` + 未忽略 WIP：自写代码 258,612 行（非空 240,931，1,528 文件；测试 91,581），其中产品仓库 249,790、外部 8,822（旧站 site 4,691、桌宠素材线去重 1,861、melo-universe 1,158、跑分自写脚本 1,112）。口径：`git ls-files --cached --others --exclude-standard` 下 js/mjs/cjs/jsx/ts/tsx/swift/kt/kts/py/sh/command/applescript/cc/gyp/html/css；排除 dsh-pet 上游 37,957、生成 bundle（`ios/Melo/Scene/`、两份 `agent-core.js`、`upstream/lib/melo-host.mjs`、`shared-core.js`）、JSON/xcstrings/YAML、外部 venv/SWE-bench/requests 副本与桌宠旧工作目录。同时副线四目录口径为 208,937。只读统计，无产品验收或提交 | HEAD `7750d8f` + 未忽略 WIP：自写代码 258,612 行（非空 240,931，1,528 文件；测试 91,581），其中产品仓库 249,790、外部 8,822（旧站 site 4,691、桌宠素材线去重 1,861、melo-universe 1,158、跑分自写脚本 1,112）。口径：`git ls-files --cached --others --exclude-standard` 下 js/mjs/cjs/jsx/ts/tsx/swift/kt/kts/py/sh/command/applescript/cc/gyp/html/css；排除 dsh-pet 上游 37,957、生成 bundle（`ios/Melo/Scene/`、两份 `agent-core.js`、`upstream/lib/melo-host.mjs`、`shared-core.js`）、JSON/xcstrings/YAML、外部 venv/SWE-bench/requests 副本与桌宠旧工作目录。同时副线四目录口径为 208,937。只读统计，无产品验收或提交 |
-| melo网站 | `019dce6e-faae-7850-a8bb-db48b737b928` | 2026-10-15 核对神经网络四区、外放标签和连续镜头源码/快照差异；首页有界轴向转动，非各层无限自转 | 独立本地 WIP，无 Git 元数据/可核实提交；历史 13 单元/22 浏览器未重跑；本轮静态核对旧站 9/9 散列与桌面副本一致；详见[网站交接](</Users/mortred/Documents/New project/melo-universe/HANDOFF-20261015.md>)，Safari/用户验收/发布待验 |
-| Benchmark Melo on a major platform | `01a139e9-2509-7623-8cb7-4df16b2d0c86` | Melo 核心在 Mac，六个编码工具经外部适配接 Docker；2026-10-15 核对历史证据与当前 diff | 历史3/3、目标3/3/回归158/158、对照0/3；Requests81项非计分错误；外部WIP未产品化；非当前树验收；详见[跑分回执](docs/handoffs/melo-thread-backfill-20261015.md#benchmark)与外部 HANDOFF；GitHub英文README/About/12标签已发布 `39cc759` |
+| melo审计修复（Cowork） | 本机登记 | 10-17 三路只读审计 → 四批修复：TTS 路由、上下文预算/窗口/压缩同源、逐轮上下文入用户消息、Discord 归档、Agent 成员/循环/审批加固、分层 gate 传递闭包、文档对齐；10-19 手机 agent loop 对齐桌面（共享 `agent-loop.json`）；10-19 架构方案 P0 执行 → P2a 记忆 / 项目页拆分 → P2b Agent 设置拆分 → P2c 聊天拆分（P2 完成）；10-20 Agent 能力临时提升与即时开启（桌面 + 共享规则 + 手机端） | 沙箱全量 JS 回归与基线一致；用户机器日常 gate 见本次提交；[审计与实施状态](docs/architecture-agent-context-audit-20261017.md) §7；P2c / P2b / P2a / P0 见[历史交接](docs/handoffs/overview-history-20261019.md) |
+| melo主线 | 本机登记 | 10-23 [目标完成闭环综合实施](docs/agent-harness-implementation-20261023.md)：共享目标检查接主聊天/成员/技能与双端；4,544 项 JS / 37 组 Swift、浏览器和 Android 检测通过，iOS 完整构建通过；10-21 测试降本 `8304aab`、双端原生拍照 `6fba8db` 已推送；iPhone 0.7.8（40）覆盖、数据保留、用户真机拍照及回复确认（[安装回执](docs/phone-camera-install-20261021.md)）；[拆分静态核对](docs/architecture-split-review-20261021.md)；七项双端对齐、架构审计与 GitHub issue 修复；10-20 双端覆盖更新与真实使用检查 | [14 条问题实施](docs/github-issues-implementation-20261020.md)此前全部关闭，装机后 #4 重新打开并完成二次修复，见[原生验收](docs/issue-4-legacy-preview-20261020.md)；[双端更新](docs/dual-update-20261020.md)：桌面 abe1d20 / iPhone 0.7.7 (39)，数据保留、完整发布 gate 与真实回复已核对；其他线程 WIP 保留 |
+| melo主线（历史·2026-10-15） | 本机登记 | 架构、审计、记忆、function calling、日常 gate 和手机 OAuth；本次只补遗漏 | 已完成补录；授权核心已提交，当时相关共享文件的他线程 WIP 已于 10-17 收入 `8cd3eff`；[build23 回执](docs/handoffs/melo-thread-backfill-20261015.md#historical)，产品任务交新主线 |
+| 设计 Melo | 本机登记 | 五语 / 图像质量 / MCP / Agent 设置已完成；10-20 测试选组审计后按用户授权完成漏选修复、功能 / 平台选组、预检去重与统一开发规范 | [实施与验证](docs/test-selection-implementation-20261020.md)：工具 29/29，隔离全日常与 32 Swift 通过；产品业务和其他线程 WIP 保留，本地提交未推送。历史 Agent 验收见 `docs/agent-settings-20261016.md` |
+| melo ui | 本机登记 | [12-14 iPhone 键盘](docs/iphone-composer-20261214.md) · 11-28 [iPhone 设置和弹窗](docs/iphone-settings-glass-20261128.md) `1d0a380d`，两种透明度与键盘保存通过；11-28 [右侧烟色玻璃 B](docs/settings-smoked-glass-20261128.md) `9e01bf29`；五模块、两种透明度及小窗通过。11-18 桌面可达性修复 `54c96302`，独立分支本地提交：输入区、浮层、长内容、紧凑侧栏与冷启动历史入口；保留原视觉与正式数据 | 快速 `run-VLsHY7` / 集成 `run-WgddKf` 各 JS 899/899、关联跨端和设置检查通过；Chrome + WKWebView 隔离交互通过。未合主线/推送/安装；主线程接手组合检查。[本轮记录](docs/desktop-ui-reachability-20261118.md)；历史[11-07 设置发布与恢复](docs/model-settings-release-20261107.md) |
+| 读取 melo ui 方案 | 本机登记 | 2026-10-06 读取、单次成功派发、按指定 turn 只读跟进与 Library 截图交付；2026-10-15 补历史证据 | 辅助线程无产品代码/提交；288/291 项为旧轮次结果，详细边界见[辅助线程回执](docs/handoffs/melo-thread-backfill-20261015.md#ui-helper) |
+| melo iphone | 本机登记 | 10-16 三线程功能/UI 对齐，Agent 首屏新建/移除旧语气、项目校验及新黑金 M，已覆盖 0.5.19 (25) | 本地 `5c975aa`；3575 JS/23 Swift/90 专项及模拟器通过；实体安装/启动/数据保留已验，实体 UI/真实模型未复验；`docs/ios-align-install-20261016.md` |
+| melo副线 | 本机登记 | 固定源码统计口径、早期 pre-push evaluation 协议；OpenClaw/桌宠历史工作独立 | 2026-10-21 再统计 205,993 行（含空行/注释，不含 ios）；既定四目录及扩展名 `find` / `wc -l` 退出码 0；仅文档 WIP 与快照更新，无产品验收或提交；桌宠入口见[副线回执](docs/handoffs/melo-thread-backfill-20261015.md#secondary) |
+| melo全量代码统计（Claude Code） | 本机登记 | 2026-10-22 用户要求统计全部 Melo 代码含桌宠；新增全量口径，与副线四目录口径并列，不替代；2026-11-07 统计 Claude 累计 token 并按 Fable 5.1 定价折算 | 11-07 Claude 用量：本机 `~/.claude/projects` 与 Cowork `local-agent-mode-sessions` 全部 Melo 会话（cwd 或用户消息含 Melo/桌宠，含子代理；按消息 id + requestId 去重；2026-04-17 → 11-06，23,266 次调用）合计 7,796,865,222 token：缓存读 7,688,352,384、缓存写 92,829,925（1h 76,663,895 / 5m 16,166,030）、输出 15,511,286（含思考）、未缓存输入 171,627。按 Fable 5.1 牌价（$10 / $50 / 写 5m $12.5、1h $20 / 读 $0.25 每 MTok）约 $4,435（Claude Code $3,005、Cowork $1,430）；牌价折算，不是账单。未含 claude.ai 网页对话、其他机器、应用索引里 3 个无记录文件的 5 月会话、Codex 用量。 10-22 代码行数：HEAD `7750d8f` + 未忽略 WIP：自写代码 258,612 行（非空 240,931，1,528 文件；测试 91,581），其中产品仓库 249,790、外部 8,822（旧站 site 4,691、桌宠素材线去重 1,861、melo-universe 1,158、跑分自写脚本 1,112）。口径：`git ls-files --cached --others --exclude-standard` 下 js/mjs/cjs/jsx/ts/tsx/swift/kt/kts/py/sh/command/applescript/cc/gyp/html/css；排除 dsh-pet 上游 37,957、生成 bundle（`ios/Melo/Scene/`、两份 `agent-core.js`、`upstream/lib/melo-host.mjs`、`shared-core.js`）、JSON/xcstrings/YAML、外部 venv/SWE-bench/requests 副本与桌宠旧工作目录。同时副线四目录口径为 208,937。只读统计，无产品验收或提交 | HEAD `7750d8f` + 未忽略 WIP：自写代码 258,612 行（非空 240,931，1,528 文件；测试 91,581），其中产品仓库 249,790、外部 8,822（旧站 site 4,691、桌宠素材线去重 1,861、melo-universe 1,158、跑分自写脚本 1,112）。口径：`git ls-files --cached --others --exclude-standard` 下 js/mjs/cjs/jsx/ts/tsx/swift/kt/kts/py/sh/command/applescript/cc/gyp/html/css；排除 dsh-pet 上游 37,957、生成 bundle（`ios/Melo/Scene/`、两份 `agent-core.js`、`upstream/lib/melo-host.mjs`、`shared-core.js`）、JSON/xcstrings/YAML、外部 venv/SWE-bench/requests 副本与桌宠旧工作目录。同时副线四目录口径为 208,937。只读统计，无产品验收或提交 |
+| melo网站 | 本机登记 | 2026-10-15 核对神经网络四区、外放标签和连续镜头源码/快照差异；首页有界轴向转动，非各层无限自转 | 独立本地 WIP，无 Git 元数据/可核实提交；历史 13 单元/22 浏览器未重跑；本轮静态核对旧站 9/9 散列与桌面副本一致；详见`melo-universe/HANDOFF-20261015.md`，Safari/用户验收/发布待验 |
+| Benchmark Melo on a major platform | 本机登记 | Melo 核心在 Mac，六个编码工具经外部适配接 Docker；2026-10-15 核对历史证据与当前 diff | 历史3/3、目标3/3/回归158/158、对照0/3；Requests81项非计分错误；外部WIP未产品化；非当前树验收；详见[跑分回执](docs/handoffs/melo-thread-backfill-20261015.md#benchmark)与外部 HANDOFF；GitHub英文README/About/12标签已发布 `39cc759` |
 
-外部跑分证据：`/Users/mortred/Documents/New project/benchmarks/melo-swe-docker-agent-20261014/report.md`。网站旧目录 `site/`、`/Users/mortred/Desktop/melo_web` 与 `melo-universe/` 是不同产物；不能自动互相覆盖。
+外部跑分证据：`benchmarks/melo-swe-docker-agent-20261014/report.md`。外部项目的网站旧目录 `site/`、`melo_web` 与 `melo-universe/` 是不同产物；不能自动互相覆盖。
 
 ## 7. 保留的产品决定
 
@@ -1085,7 +1093,7 @@ iPhone Swift UI → ChatStore → 独立 Codex OAuth / API 连接
 ## 8. 所有线程的更新协议（用户于 2026-10-15 要求）
 
 ### 2026-10-20 — melo副线 — Codex 累计 token 粗估
-- 线程 `019d5db3-d2cd-70c2-bc8f-955d36099219`；只读查询本机 `~/.codex/state_5.sqlite`，按 name/title/cwd 的 Melo 关联、已知 OAuth 调查及递归子任务筛选 628 条，累计字段合计约 2,236,775,048 token（统计期间本任务仍增长）。
+- 本机历史索引曾用于估算用量，按 name/title/cwd 的 Melo 关联、已知 OAuth 调查及递归子任务筛选 628 条，累计字段合计约 2,236,775,048 token（统计期间本任务仍增长）。
 - 15 条现存日志末尾累计记录合计约 1,416,798,675；其余 613 条约 819,976,373 依赖数据库，缺少可用末尾日志。旧记录存在总数与分项不一致的占位值，未做请求级重算或 fork 继承去重，故不能称精确净消费或严格下限。
 - 范围包含网站、跑分、审查及早期混合 OpenClaw 内容；不含 Claude 自身开发用量，不统计 Melo 应用运行时调用。缓存为输入子集，推理为输出子集，不重复相加；本数字不是实际账单或订阅额度折算。
 - 本轮仅本地只读统计与文档 WIP / 快照更新，无模型服务调用、账号操作、产品 gate、提交或推送；下一步如需精确归因，应取得旧日志并处理跨任务继承与混合任务边界。
@@ -1163,8 +1171,8 @@ iPhone Swift UI → ChatStore → 独立 Codex OAuth / API 连接
 
 ### 2026-10-24 · Codex · 目标闭环版双端覆盖安装与直接推送
 - 用户授权本机与原 iPhone 覆盖安装，以及直接 git push；源码 `1f0e57d`，桌面已覆盖，iPhone 0.7.9（41）→0.7.10（42），签名身份与数据目录不变，无卸载/清空/git pp，其他线程两份未提交方案指纹未变。
-- 完整备份与安装前后回读通过：桌面原 20 聊天/722 消息、6 Agent/1 项目/26 成果和账号配置保留；手机原 16 聊天/161 消息、6 Agent/3 个账号偏好/24 张原图一致。系统启动快照和缓存差异单独列明，不混作业务数据。
-- 完整发布 gate 全绿（4,549 JS、37 Swift、两组浏览器、Android 检查及桌面打包/安装/原生启动/生命周期/服务冒烟）；iOS Release 签名、安装、启动通过。桌面真实回复与旧图预览由 Codex 操作验证，手机三项实测由用户确认“没问题”。[安装回执](docs/dual-update-20261024.md)与 `.tmp/dual-update-20261024/` 留有证据。真实日历闭环与长期后台另验，当前手机个人签名到期 10-28 20:52（Melbourne）。
+- 两端均完成备份和回读。桌面聊天、消息、Agent、项目、成果及账号配置保留，手机聊天、消息、Agent、账号偏好与原图一致。启动快照和缓存差异单独核对。
+- 完整发布 gate 全绿（4,549 JS、37 Swift、两组浏览器、Android 检查及桌面打包/安装/原生启动/生命周期/服务冒烟）；iOS Release 签名、安装、启动通过。桌面真实回复与旧图预览由 Codex 操作验证，手机三项实测由用户确认“没问题”。[安装回执](docs/dual-update-20261024.md)与 `.tmp/dual-update-20261024/` 留有证据。真实日历闭环与长期后台另验。
 
 ### 2026-10-24 · Codex · 智能模式方案复核与选择器要求
 - 用户补充明确要求：模型选择器并列固定模型（例如 Sol 6.1 / Astra 6）与「智能（自动）」，UI 随功能同步。已补入 [方案第 8 节](docs/smart-model-routing-plan-20261023.md#8-2026-10-24-代码复核与-ui-补充codex)。当前仅设计 WIP，未改产品代码、未下线旧功能。
@@ -1209,7 +1217,7 @@ iPhone Swift UI → ChatStore → 独立 Codex OAuth / API 连接
 - 按用户授权覆盖更新这台 Mac 的应用、内置桌宠与本地服务；包含智能模式、跨提供方/语言改进及六项逻辑修复。安装补丁 `89162c3`，详细结果见 [本机更新回执](docs/local-update-20261024.md)。本轮没有安装手机、不运行 git pp。
 - 已安装应用从打包时写入并验证的项目目录启动，环境覆盖优先；原生测试隔离 WebKit 存储，用户正常运行保持原持久存储。修正运行态冒烟的语言夹具。
 - 最终完整发布 gate 全 GREEN：4,591 JS、37 Swift、Android 四项、设置与运行态浏览器、桌宠资产、原生生命周期、构建/签名/安装、桌面与 Launchpad 启动。完整日常校准另通过，证据 `.tmp/local-update-20261024/` 与 `.tmp/test-runs/run-cd1Z4o/`。
-- 完整备份已核对；安装后 4,664 原文件全部相同。真实使用后原 21 聊天/724 消息、账号、项目/成果、833 图片保留；6 Agent 仅新增空 replyLanguage，原字段严格一致。运行状态、索引和验证对话变化已单列。
+- 完整备份已核对；安装后原文件全部相同。真实使用后原聊天/消息、账号、项目/成果、图片保留；Agent 仅新增空 replyLanguage，原字段严格一致。运行状态、索引和验证对话变化已单列。
 - 原账号实发收到“更新验证通过”，执行面板“回答已交付”；历史生成图实际预览 1289 × 1221。固定模型与智能入口可见，桌宠保持原开启并运行，应用停留在新对话页待用。
 - 首轮锁屏期间原生超时及夹具问题已保留记录；用户解锁后最终验收通过。原计划直接推送 master；用户随后暂停，推送未执行。两份他线程未提交文档保持，不把构建/模拟测试代称手机真机验收。
 
@@ -1284,14 +1292,14 @@ app 的 escapeHtml/showFlashToast 与授权页 formatTime 原样移至 html/feed
 - 基准 cba47c9，最终快速 run-BdkSW7、集成 run-b9dLLp 两档 JS 各 4927/4927、Swift 各 38 组、Android 四项、设置浏览器全绿。最终真实模型目录：8/20 partial（读 2 次）、20/20 completed（读 1 次）；短引用、后半页证据与审核字段三处真实问题及修复见[专项记录](docs/task-evaluation-b-implementation-20261105.md)。
 - 旧 Mac 完整备份 5778 文件哈希一致，另保留外部原图；用户已授权 master 合并、推送和本地 Mac 覆盖安装，发布验收回执另列。不安装 iPhone，已验证最终 iPhone 无签名构建。
 
-Mac 覆盖安装和正式首启验收均已完成。17 项发布检查通过，安装后 5,778 个原文件哈希一致。用户确认桌面文件夹授权后，已用原账号在正式应用收发测试消息，并确认回复已保存。原有 33 个聊天、752 条消息和原图均保留，新增 1 个验收对话。Agent 管理页可见本机检索深度。验收证据见[安装回执](docs/task-evaluation-b-implementation-20261105.md)。
+Mac 覆盖安装和正式首启验收均已完成。17 项发布检查通过，安装后原文件哈希一致。用户确认桌面文件夹授权后，已用原账号在正式应用收发测试消息，并确认回复已保存。原有 聊天、消息和原图均保留，新增 验收对话。Agent 管理页可见本机检索深度。验收证据见[安装回执](docs/task-evaluation-b-implementation-20261105.md)。
 
-2026-11-05 用户随后授权 iPhone 覆盖安装。已将同一主线构建装入原实体 iPhone，验证 Melo 启动并进入前台。安装前完整容器两次读取一致，安装后和首启后均保留 18 个聊天、197 条消息、6 个 Agent、26 张原图及账号配置。见[手机安装回执](docs/iphone-task-evaluation-install-20261105.md)。
+2026-11-05 用户随后授权 iPhone 覆盖安装。已将同一主线构建装入原实体 iPhone，验证 Melo 启动并进入前台。安装前完整容器两次读取一致，安装后和首启后均保留 聊天、消息、Agent、原图及账号配置。见[手机安装回执](docs/iphone-task-evaluation-install-20261105.md)。
 
 
 ### 2026-11-06 — Codex：Melo 对话归组
 
-- 本线程 `01a1b0c5-782c-7aa1-8310-3e8dffa52147` 按用户要求整理 Codex 侧栏；目标为已有本机项目 melo（`local-0e505ea558257b09e9f39cf3ad0304a1`），项目目录仍为混合工作区，不改变产品仓库。
+- 本线程按用户要求整理 Codex 侧栏；目标为已有本机项目 melo，项目目录仍为混合工作区，不改变产品仓库。
 - 通过 Codex App 的 `list_projects`、`list_threads`、`move_thread_to_project`、`move_thread_to_sidebar_section` 操作；6 条 Melo 对话取消单独置顶，项目置顶保留。两条历史对话「melo主线（历史）」「Melo AI」恢复显示后归入项目，回读确认归属。
 - 验证层级：App 接口回执及侧栏/历史列表回读；非产品代码或运行态验收。当前活动对话移动接口成功但回读仍无归属；远端「读取 melo ui 方案」因无法安全确定来源项目未能移动，后续需用户在侧栏手动拖入。未逐条审阅无标题远端临时任务。
 - 仅本条交接为文档 WIP，不提交、不推送、不安装；无产品功能改动。

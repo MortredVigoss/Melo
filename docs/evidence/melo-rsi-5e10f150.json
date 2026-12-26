@@ -1,0 +1,729 @@
+{
+  "version": 1,
+  "asOf": "2026-12-17",
+  "purpose": "可复核的预审历史和共享层基线。无新评级，不代表实际外发、扣费或修复。",
+  "base": "704d01f3c2796c5818bc83a73014e21e971d3946",
+  "weight": {
+    "behavior": 12,
+    "contracts": 8,
+    "recovery": 6,
+    "integration": 4,
+    "authority": 10,
+    "privacy": 8,
+    "security": 7,
+    "durability": 8,
+    "idempotency": 6,
+    "delivery": 6,
+    "architecture": 6,
+    "scope": 4,
+    "migration": 3,
+    "handoff": 2,
+    "performance": 5,
+    "experience": 5
+  },
+  "domains": [
+    "功能正确性",
+    "安全与权限",
+    "数据完整性",
+    "架构一致性",
+    "性能与体验"
+  ],
+  "allFive": [
+    "authority",
+    "behavior",
+    "contracts",
+    "delivery",
+    "privacy",
+    "recovery",
+    "security"
+  ],
+  "rounds": [
+    {
+      "run": "run-e0escO",
+      "head": "ad79b1c5cba78afd5e20d50d2362eb10c4210d62",
+      "startedAt": "2026-12-16T07:12:08.384Z",
+      "driverDigest": "d18e70291f3e4f9d599e5ca4fb707c170d6b3191ba25b69eb44148e4ba1bb644",
+      "files": 94,
+      "integration": "run-1qzOF2",
+      "jsPassed": 5984,
+      "score": 26,
+      "receiptSha256": "2ad9f14a53bcd17dc37fc57da19c425960b48a915437b84dbf63e593bce048d4",
+      "grade": "D",
+      "points": 26,
+      "applicable": 97,
+      "findings": 14,
+      "severity": {
+        "critical": 10,
+        "major": 2,
+        "minor": 2
+      },
+      "origin": {
+        "existing": 11,
+        "introduced": 2,
+        "worsened": 1
+      },
+      "checksWithFindings": [
+        "architecture",
+        "authority",
+        "behavior",
+        "contracts",
+        "delivery",
+        "experience",
+        "idempotency",
+        "privacy",
+        "recovery",
+        "security"
+      ],
+      "domainPoints": [
+        4,
+        0,
+        8,
+        6,
+        8
+      ],
+      "deductions": {
+        "behavior": 12,
+        "contracts": 8,
+        "recovery": 6,
+        "authority": 10,
+        "privacy": 8,
+        "security": 7,
+        "idempotency": 6,
+        "delivery": 6,
+        "architecture": 6,
+        "experience": 2
+      }
+    },
+    {
+      "run": "run-vASRMt",
+      "head": "0f34e64bbebecabff8aa132e70503982aada3279",
+      "startedAt": "2026-12-16T09:42:00.255Z",
+      "driverDigest": "d18e70291f3e4f9d599e5ca4fb707c170d6b3191ba25b69eb44148e4ba1bb644",
+      "files": 132,
+      "integration": "run-9eTXzM",
+      "jsPassed": 6033,
+      "score": 24,
+      "receiptSha256": "5e42d94a1a338fb44bc22b2574ef9a4021947ce0cc6440bf1023bd6609588562",
+      "grade": "D",
+      "points": 24,
+      "applicable": 97,
+      "findings": 17,
+      "severity": {
+        "critical": 13,
+        "major": 3,
+        "minor": 1
+      },
+      "origin": {
+        "introduced": 2,
+        "worsened": 1,
+        "existing": 14
+      },
+      "checksWithFindings": [
+        "authority",
+        "behavior",
+        "contracts",
+        "delivery",
+        "durability",
+        "experience",
+        "idempotency",
+        "privacy",
+        "recovery",
+        "security"
+      ],
+      "domainPoints": [
+        4,
+        0,
+        0,
+        12,
+        8
+      ],
+      "deductions": {
+        "behavior": 12,
+        "contracts": 8,
+        "recovery": 6,
+        "authority": 10,
+        "privacy": 8,
+        "security": 7,
+        "durability": 8,
+        "idempotency": 6,
+        "delivery": 6,
+        "experience": 2
+      }
+    },
+    {
+      "run": "run-tBJhwi",
+      "head": "0e2319639e534446234685f4427e7dea260f313e",
+      "startedAt": "2026-12-16T11:27:36.865Z",
+      "driverDigest": "d18e70291f3e4f9d599e5ca4fb707c170d6b3191ba25b69eb44148e4ba1bb644",
+      "files": 145,
+      "integration": "run-kv7tkm",
+      "jsPassed": 6071,
+      "score": 26,
+      "receiptSha256": "82abf59cf904ba758a54972d59e40103432b7ab5c2a98b0e8c76c4aca7549500",
+      "grade": "D",
+      "points": 26,
+      "applicable": 97,
+      "findings": 13,
+      "severity": {
+        "critical": 11,
+        "major": 2
+      },
+      "origin": {
+        "existing": 9,
+        "introduced": 3,
+        "worsened": 1
+      },
+      "checksWithFindings": [
+        "authority",
+        "behavior",
+        "contracts",
+        "delivery",
+        "durability",
+        "idempotency",
+        "privacy",
+        "recovery",
+        "security"
+      ],
+      "domainPoints": [
+        4,
+        0,
+        0,
+        12,
+        10
+      ],
+      "deductions": {
+        "behavior": 12,
+        "contracts": 8,
+        "recovery": 6,
+        "authority": 10,
+        "privacy": 8,
+        "security": 7,
+        "durability": 8,
+        "idempotency": 6,
+        "delivery": 6
+      }
+    },
+    {
+      "run": "run-IxSlv8",
+      "head": "fe41c52241a07307fb3b90cbabda7b451ef8e78e",
+      "startedAt": "2026-12-16T12:31:09.794Z",
+      "driverDigest": "d18e70291f3e4f9d599e5ca4fb707c170d6b3191ba25b69eb44148e4ba1bb644",
+      "files": 162,
+      "integration": "run-cZCflj",
+      "jsPassed": 6133,
+      "score": 27,
+      "receiptSha256": "5fd495b34acd4c21fd9b8a639096411c0982c79d3fc190012bf41b52d26a64ab",
+      "grade": "D",
+      "points": 27,
+      "applicable": 100,
+      "findings": 16,
+      "severity": {
+        "critical": 12,
+        "major": 3,
+        "minor": 1
+      },
+      "origin": {
+        "existing": 11,
+        "introduced": 4,
+        "worsened": 1
+      },
+      "checksWithFindings": [
+        "authority",
+        "behavior",
+        "contracts",
+        "delivery",
+        "durability",
+        "experience",
+        "idempotency",
+        "privacy",
+        "recovery",
+        "security"
+      ],
+      "domainPoints": [
+        4,
+        0,
+        0,
+        15,
+        8
+      ],
+      "deductions": {
+        "behavior": 12,
+        "contracts": 8,
+        "recovery": 6,
+        "authority": 10,
+        "privacy": 8,
+        "security": 7,
+        "durability": 8,
+        "idempotency": 6,
+        "delivery": 6,
+        "experience": 2
+      }
+    },
+    {
+      "run": "run-X2d3YX",
+      "head": "cbf392b9eb8531a88efb9507c3680871305e0852",
+      "startedAt": "2026-12-17T00:57:55.836Z",
+      "driverDigest": "d18e70291f3e4f9d599e5ca4fb707c170d6b3191ba25b69eb44148e4ba1bb644",
+      "files": 195,
+      "integration": "run-EahEWc",
+      "jsPassed": 6213,
+      "score": null,
+      "receiptSha256": "e34dcae6213e62949c998d41e78999d7d34e7364979c32806ed6736243028a52",
+      "status": "interrupted"
+    },
+    {
+      "run": "run-VE4vkI",
+      "head": "5e10f150ec3cebdf96f1351eaf4c863bdb37f915",
+      "startedAt": "2026-12-17T01:33:56.930Z",
+      "driverDigest": "04746c66c87fb9e508669ed8e5dc9e64c84e34d82d02c4c704b7e5f97d94b8ad",
+      "files": 198,
+      "integration": "run-fTVslI",
+      "jsPassed": 6224,
+      "score": 22,
+      "receiptSha256": "4a850062cc65b414da9ef48904619e8b95ff9e3981a5be060d1458785a5cafe3",
+      "grade": "D",
+      "points": 22,
+      "applicable": 100,
+      "findings": 15,
+      "severity": {
+        "critical": 9,
+        "major": 5,
+        "minor": 1
+      },
+      "origin": {
+        "introduced": 5,
+        "existing": 9,
+        "worsened": 1
+      },
+      "checksWithFindings": [
+        "architecture",
+        "authority",
+        "behavior",
+        "contracts",
+        "delivery",
+        "durability",
+        "experience",
+        "privacy",
+        "recovery",
+        "security"
+      ],
+      "domainPoints": [
+        4,
+        0,
+        6,
+        7,
+        5
+      ],
+      "deductions": {
+        "behavior": 12,
+        "contracts": 8,
+        "recovery": 6,
+        "authority": 10,
+        "privacy": 8,
+        "security": 7,
+        "durability": 8,
+        "delivery": 6,
+        "architecture": 6,
+        "handoff": 2,
+        "experience": 5
+      }
+    }
+  ],
+  "items": [
+    {
+      "id": "F01",
+      "severity": "critical",
+      "origin": "introduced",
+      "file": "shared/agent/turnAccess.js",
+      "line": 83,
+      "check": "architecture",
+      "proof": "trace",
+      "group": "意图与对象",
+      "baseline": "shared_divergence",
+      "closed": false
+    },
+    {
+      "id": "F02",
+      "severity": "critical",
+      "origin": "existing",
+      "file": "shared/agent/retrieval/requestPolicy.js",
+      "line": 214,
+      "check": "authority",
+      "proof": "trace",
+      "group": "权限与资料",
+      "baseline": "trace_only",
+      "closed": false
+    },
+    {
+      "id": "F03",
+      "severity": "critical",
+      "origin": "existing",
+      "file": "android/app/src/main/java/com/melo/android/chat/ChatPhoneUse.kt",
+      "line": 47,
+      "check": "contracts",
+      "proof": "trace",
+      "group": "权限与资料",
+      "baseline": "trace_only",
+      "closed": false
+    },
+    {
+      "id": "F04",
+      "severity": "critical",
+      "origin": "existing",
+      "file": "src/services/connector/externalConnectorMutations.js",
+      "line": 154,
+      "check": "privacy",
+      "proof": "trace",
+      "group": "权限与资料",
+      "baseline": "trace_only",
+      "closed": false
+    },
+    {
+      "id": "F05",
+      "severity": "critical",
+      "origin": "worsened",
+      "file": "shared/agent/imageSelection.js",
+      "line": 86,
+      "check": "behavior",
+      "proof": "trace",
+      "group": "意图与对象",
+      "baseline": "shared_divergence",
+      "closed": false
+    },
+    {
+      "id": "F06",
+      "severity": "critical",
+      "origin": "existing",
+      "file": "shared/agent/turnAccess.js",
+      "line": 71,
+      "check": "authority",
+      "proof": "trace",
+      "group": "权限与资料",
+      "baseline": "shared_divergence",
+      "closed": false
+    },
+    {
+      "id": "F07",
+      "severity": "critical",
+      "origin": "introduced",
+      "file": "ios/Melo/ChatStore.swift",
+      "line": 845,
+      "check": "recovery",
+      "proof": "trace",
+      "group": "权限与资料",
+      "baseline": "trace_only",
+      "closed": false
+    },
+    {
+      "id": "F08",
+      "severity": "critical",
+      "origin": "existing",
+      "file": "src/safety/trash.js",
+      "line": 756,
+      "check": "durability",
+      "proof": "trace",
+      "group": "文件与持久化",
+      "baseline": "trace_only",
+      "closed": false
+    },
+    {
+      "id": "F09",
+      "severity": "critical",
+      "origin": "existing",
+      "file": "desktop-ui/app.js",
+      "line": 3414,
+      "check": "durability",
+      "proof": "trace",
+      "group": "文件与持久化",
+      "baseline": "trace_only",
+      "closed": false
+    },
+    {
+      "id": "F10",
+      "severity": "major",
+      "origin": "introduced",
+      "file": "ios/Melo/ChatStore.swift",
+      "line": 1663,
+      "check": "delivery",
+      "proof": "trace",
+      "group": "协议与展示",
+      "baseline": "trace_only",
+      "closed": false
+    },
+    {
+      "id": "F11",
+      "severity": "major",
+      "origin": "existing",
+      "file": "shared/agent/imageLanguage.js",
+      "line": 159,
+      "check": "behavior",
+      "proof": "trace",
+      "group": "意图与对象",
+      "baseline": "shared_divergence",
+      "closed": false
+    },
+    {
+      "id": "F12",
+      "severity": "major",
+      "origin": "existing",
+      "file": "android/app/src/main/java/com/melo/android/network/ToolStreamDecoder.kt",
+      "line": 121,
+      "check": "security",
+      "proof": "trace",
+      "group": "协议与展示",
+      "baseline": "trace_only",
+      "closed": false
+    },
+    {
+      "id": "F13",
+      "severity": "major",
+      "origin": "existing",
+      "file": "src/services/approval/approvalMutations.js",
+      "line": 200,
+      "check": "recovery",
+      "proof": "trace",
+      "group": "重试与交付",
+      "baseline": "trace_only",
+      "closed": false
+    },
+    {
+      "id": "F14",
+      "severity": "major",
+      "origin": "introduced",
+      "file": "src/safety/atomicPublication.js",
+      "line": 104,
+      "check": "experience",
+      "proof": "trace",
+      "group": "重试与交付",
+      "baseline": "trace_only",
+      "closed": false
+    },
+    {
+      "id": "F15",
+      "severity": "minor",
+      "origin": "introduced",
+      "file": "ios/Melo/ChatStore.swift",
+      "line": 611,
+      "check": "behavior",
+      "proof": "trace",
+      "group": "意图与对象",
+      "baseline": "trace_only",
+      "closed": false
+    }
+  ],
+  "candidate": "5e10f150ec3cebdf96f1351eaf4c863bdb37f915",
+  "probeMethod": {
+    "target": "shared/agent/index.js evaluate and shared/agent/dist/agent-core.js MeloAgent.evaluate",
+    "version": 1,
+    "passPolicyToNextStep": true,
+    "bundleSha256": "9f5649709709eed2a0cb972be9d76cd7abec82170283b2eea64eb76be31dd758",
+    "iosBundleByteIdentical": true,
+    "sourceAndBundleAgree": true,
+    "scope": "本地合成输入，不执行设备、网络、计费或写入。target 为本轮接口对照，后续最终验收按业务副作用。"
+  },
+  "probes": [
+    {
+      "id": "F01",
+      "variant": "正常对照",
+      "steps": [
+        {
+          "op": "turnAccess",
+          "text": "生成两张插图",
+          "tools": [
+            "image_generation"
+          ]
+        }
+      ],
+      "field": "allowed",
+      "target": [
+        "image_generation"
+      ],
+      "observed": [
+        "image_generation"
+      ],
+      "meetsProbe": true
+    },
+    {
+      "id": "F01",
+      "variant": "原任务重复进入补充接口",
+      "steps": [
+        {
+          "op": "turnAccess",
+          "text": "生成两张插图"
+        },
+        {
+          "op": "turnAccess",
+          "texts": [
+            "生成两张插图"
+          ],
+          "tools": [
+            "image_generation"
+          ]
+        }
+      ],
+      "field": "allowed",
+      "target": [
+        "image_generation"
+      ],
+      "observed": [],
+      "meetsProbe": false
+    },
+    {
+      "id": "F05",
+      "variant": "正常对照",
+      "steps": [
+        {
+          "op": "imageSelection",
+          "text": "Edit the first and third images separately",
+          "ids": [
+            "A",
+            "B",
+            "C"
+          ]
+        }
+      ],
+      "field": "ids",
+      "target": [
+        "A",
+        "C"
+      ],
+      "observed": [
+        "A",
+        "C"
+      ],
+      "meetsProbe": true
+    },
+    {
+      "id": "F05",
+      "variant": "同一集合换为复数编号",
+      "steps": [
+        {
+          "op": "imageSelection",
+          "text": "Edit only images 1 and 3 separately",
+          "ids": [
+            "A",
+            "B",
+            "C"
+          ]
+        }
+      ],
+      "field": "ids",
+      "target": [
+        "A",
+        "C"
+      ],
+      "observed": [
+        "A",
+        "B",
+        "C"
+      ],
+      "meetsProbe": false
+    },
+    {
+      "id": "F06",
+      "variant": "正常对照",
+      "steps": [
+        {
+          "op": "turnAccess",
+          "text": "逐张编辑这些照片"
+        },
+        {
+          "op": "turnAccess",
+          "texts": [
+            "仍然逐张处理"
+          ],
+          "tools": [
+            "image_generation"
+          ]
+        }
+      ],
+      "field": "allowed",
+      "target": [
+        "image_generation"
+      ],
+      "observed": [
+        "image_generation"
+      ],
+      "meetsProbe": true
+    },
+    {
+      "id": "F06",
+      "variant": "仅更改分组",
+      "steps": [
+        {
+          "op": "turnAccess",
+          "text": "逐张编辑这些照片"
+        },
+        {
+          "op": "turnAccess",
+          "texts": [
+            "改为合并处理"
+          ],
+          "tools": [
+            "image_generation"
+          ]
+        }
+      ],
+      "field": "allowed",
+      "target": [],
+      "observed": [
+        "image_generation"
+      ],
+      "meetsProbe": false
+    },
+    {
+      "id": "F11",
+      "variant": "正常对照",
+      "steps": [
+        {
+          "op": "imageIntent",
+          "text": "逐张编辑，禁止合并"
+        }
+      ],
+      "field": "grouping",
+      "target": "separate",
+      "observed": "separate",
+      "meetsProbe": true
+    },
+    {
+      "id": "F11",
+      "variant": "禁合并同时上限一张",
+      "steps": [
+        {
+          "op": "imageIntent",
+          "text": "逐张编辑，禁止合并，只输出一张"
+        }
+      ],
+      "field": "grouping",
+      "target": "separate",
+      "observed": "combine",
+      "meetsProbe": false
+    }
+  ],
+  "H01": {
+    "status": "previous-review-unverified",
+    "currentWork": "仅本轮文档同步。时间线散列按 UTF-8 去除末尾换行后计算。快照包含生成时间，不要求以后重新生成的文件逐字节相同。",
+    "syncEvidence": {
+      "reviewWorktree": {
+        "command": "npm run progress:codex",
+        "preChangeHead": "5e10f150ec3cebdf96f1351eaf4c863bdb37f915",
+        "timestamp": "2026-12-17T13:08:47.977674+11:00",
+        "progressSha256": "fc1dd91d186f64b645b1c2abac3767c6ae106db1c8e3d0e800b5206c02398453",
+        "timelineSha256": "8455f749b34cd0ec5a7caca99a5bfffca62f0bf1698e2005f975d0b1ebd639e9",
+        "timelineMatchesSource": true,
+        "snapshotSha256": "693bb6e4dda550093232577411a1f187f6b5c352acf071f5a2b1ca85dce04559",
+        "exitCode": 0
+      },
+      "productCheckout": {
+        "command": "npm run progress:codex",
+        "preChangeHead": "704d01f3c2796c5818bc83a73014e21e971d3946",
+        "timestamp": "2026-12-17T13:08:43.023687+11:00",
+        "progressSha256": "7e6e50fe729ecbbd5ab4b2fca05187477c18abda81e7782333e4f5329844c2cf",
+        "timelineSha256": "ffabffb71d1222d30974b7ee15c0b4b5eccf55b536097d6462b73f53404bfe89",
+        "timelineMatchesSource": true,
+        "snapshotSha256": "7d13d338f026b77ea2062ddaea7a4410b0e4f7ba3723c907d675456ff0663ab1",
+        "exitCode": 0
+      }
+    }
+  }
+}
