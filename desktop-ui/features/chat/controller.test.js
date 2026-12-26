@@ -187,9 +187,9 @@ test('the chat feature takes a narrow context (no uiState) and starts from its o
 test('registry: chat actions and the composer form are registered once; cross-page navigation stays in app.js', async () => {
   const h = harness();
   assert.deepEqual(Object.keys(h.feature.actions).sort(), [
-    'add-link-attachment', 'cancel-voice-input', 'close-code-inspector', 'configure-voice-call', 'delete-active-chat', 'interrupt-voice-call', 'jump-to-topic', 'mute-voice-call', 'pick-composer-attachment', 'pick-reasoning-level', 'pick-slash-skill',
+    'add-link-attachment', 'cancel-voice-input', 'close-code-inspector', 'configure-voice-call', 'delete-active-chat', 'extend-choice', 'interrupt-voice-call', 'jump-to-topic', 'mute-voice-call', 'pick-composer-attachment', 'pick-reasoning-level', 'pick-slash-skill',
     'recover-chat-draft', 'remove-composer-attachment', 'restart-interrupted-send', 'run-chat-team', 'save-video-knowledge', 'scroll-thread-to-bottom',
-    'select-chat-agent', 'speak-message', 'stop-chat-command', 'stop-send', 'thread-load-earlier', 'toggle-agent-selector', 'toggle-code-inspector', 'toggle-composer-attachment-menu',
+    'select-chat-agent', 'send-choice', 'speak-message', 'stop-chat-command', 'stop-send', 'thread-load-earlier', 'toggle-agent-selector', 'toggle-code-inspector', 'toggle-composer-attachment-menu',
     'toggle-voice-call', 'toggle-voice-input',
   ]);
   assert.deepEqual(Object.keys(h.feature.forms), ['composer']);
@@ -2699,4 +2699,18 @@ test('a turn cut off before the service said whether it makes a picture needs co
   const second = h.send(); await flush();
   assert.equal(document.querySelector('dialog[open]'), null); assert.equal(sent(sse).length, 2);
   sse.send('done'); sse.close(); await second;
+});
+
+test('the thread follows its end until the user moves up; content that grows below is not a move', async () => {
+  const h = harness({ bootstrap: page({ chats: [chat('chat-a', [message('m1', 'user', 'hello')])] }) }), view = document.createElement('div');
+  const scrolled = fields => {
+    for (const [name, value] of Object.entries(fields)) Object.defineProperty(view, name, { value, configurable: true });
+    h.feature.updateThreadAutoFollow(view);
+    return h.chat().threadAutoFollow;
+  };
+  assert.equal(scrolled({ clientHeight: 400, scrollHeight: 1000, scrollTop: 600 }), true);
+  assert.equal(scrolled({ scrollHeight: 2000 }), true, 'a long answer arrived before the scroll was reported');
+  assert.equal(scrolled({ scrollTop: 300 }), false);
+  assert.equal(scrolled({ scrollTop: 700 }), false, 'on the way down, not there yet');
+  assert.equal(scrolled({ scrollTop: 1590 }), true);
 });

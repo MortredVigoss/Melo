@@ -147,7 +147,8 @@ object SyncProtocol {
         val chats = (a.chats + b.chats).filterNot { it.id in deleted }.map { chat -> chat.copy(createdAt = wireDate(chat.createdAt), updatedAt = wireDate(chat.updatedAt), messages = chat.messages.map { it.copy(createdAt = wireDate(it.createdAt)) }) }.groupBy { it.id }.values.map { copies ->
             val newest = copies.maxWith(compareBy<WireChat> { Instant.parse(it.updatedAt) }.thenBy { it.title })
             val messages = copies.flatMap { it.messages }.groupBy { it.id }.values.map { candidates ->
-                require(candidates.distinct().size == 1) { "消息身份冲突，原记录已保留。" }; candidates.first()
+                // What can be tapped below a message is not part of what it says: an older version drops the field.
+                require(candidates.map { it.copy(choices = null) }.distinct().size == 1) { "消息身份冲突，原记录已保留。" }; candidates.firstOrNull { it.choices != null } ?: candidates.first()
             }.sortedWith(compareBy<WireMessage> { Instant.parse(it.createdAt) }.thenBy { it.id })
             newest.copy(createdAt = copies.minBy { Instant.parse(it.createdAt) }.createdAt, messages = messages)
         }.sortedWith(compareByDescending<WireChat> { Instant.parse(it.updatedAt) }.thenBy { it.id })

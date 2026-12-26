@@ -96,7 +96,7 @@ export function parseInterpretation(reply, turn = {}) {
   const value = replyObject(reply);
   if (!value) return failure('INVALID_JSON');
   const input = interpretationInput(turn);
-  const resumes = flag(value.continuesPrevious);
+  const resumes = input.picked || flag(value.continuesPrevious);
   const restrictions = readRestrictions(value.restrictions, input, resumes);
   if (!restrictions) return failure('INVALID_RESTRICTIONS');
   const effects = readEffects(value.requestedEffects, input, resumes, restrictions.deniedEffects);

@@ -16,7 +16,7 @@ const WRITE_KINDS = new Set(['write_new', 'write_overwrite', 'edit']);
 const MAX_WAITING = 20, MAX_TARGET = 300;
 
 export const UNATTENDED_INSTRUCTION = 'This message is the saved instruction of a task the user handed over, sent by its schedule. Carry it out once, now. When it runs is already arranged. '
-  + 'Nobody is present during this run, so no question or approval can be answered. '
+  + 'Nobody is present during this run, so no approval can be given. A question (ask_user) ends the run; the user answers it later in this conversation. '
   + 'You may read, change files in this conversation\'s own folder, and run the commands the user approved for this task. '
   + 'When a step has to wait for the user, do not look for another way to do it. Finish with what was done and what waits for the user.';
 

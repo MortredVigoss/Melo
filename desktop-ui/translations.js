@@ -2797,5 +2797,13 @@ const rows = [
 ["选择可以用它的 Agent", "Choose the Agents that may use it", "使用できる Agent を選ぶ", "사용할 Agent 선택", "Elegir los Agents que pueden usarlo"],
 ["这些项目单独设过权限，在那里还要另外打开：{0}", "These projects have permissions of their own, so turn it on there as well: {0}", "次のプロジェクトには個別の権限があるため、そちらでも有効にしてください：{0}", "다음 프로젝트는 권한이 따로 설정되어 있어 거기서도 켜야 합니다: {0}", "Estos proyectos tienen permisos propios; actívalo también allí: {0}"],
 ["一次调用多久没有动静就停止等待", "Stop waiting when one call stays silent for", "1 回の呼び出しで応答がないときに待つ時間", "한 번의 호출에서 반응이 없을 때 기다리는 시간", "Dejar de esperar si una llamada no da señales durante"],
+["推荐", "Recommended", "おすすめ", "추천", "Recomendado"],
+["向你提问", "Asked you a question", "あなたへの質問", "질문함", "Pregunta para ti"],
+["保存提问前的进度", "Saving the work before the question", "質問までの作業を保存", "질문 전까지의 작업 저장", "Guardando el trabajo previo a la pregunta"],
+["接下来可以说", "You could say next", "次に言えること", "이어서 할 수 있는 말", "Lo que podrías decir ahora"],
+["点一下就按它做；点 ＋ 加上你的条件，也可以直接打字", "Tap one to go ahead with it. Tap ＋ to add your conditions, or type your own answer", "タップするとその内容で進めます。＋ で条件を足せます。自由に入力することもできます", "누르면 그대로 진행합니다. ＋ 를 눌러 조건을 덧붙이거나 직접 입력해도 됩니다", "Toca una para seguir con ella. Toca ＋ para añadir condiciones, o escribe tu respuesta"],
+["加上条件", "add conditions", "条件を足す", "조건 덧붙이기", "añadir condiciones"],
+["回答后给出可点的下一句", "Suggest what to say next", "回答のあとに次のひと言を提案", "답변 뒤에 이어서 할 말 제안", "Sugerir qué decir después de una respuesta"],
+["按这段对话写一到三句你可能想接着说的话，点一下就发出。没有合适的就不显示。", "One to three messages you may want to send next, written from this conversation. Tap one to send it. Nothing is shown when nothing fits.", "この会話をもとに、次に送りそうなメッセージを 1〜3 個表示します。タップすると送信されます。合うものがなければ表示しません。", "이 대화를 바탕으로 이어서 보낼 만한 말을 1~3개 보여 줍니다. 누르면 바로 전송됩니다. 알맞은 것이 없으면 표시하지 않습니다.", "De uno a tres mensajes que quizá quieras enviar después, según esta conversación. Toca uno para enviarlo. Si nada encaja, no se muestra nada."],
 ];
 export const translations = Object.freeze(Object.fromEntries(rows.map(([key,en,ja,ko,es]) => [key, Object.freeze({ 'zh-CN':key,en,ja,ko,es })])));

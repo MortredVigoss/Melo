@@ -189,6 +189,16 @@ import Combine
             do { try FileManager.default.removeItem(at: url) } catch { self.error = error.localizedDescription }
         }
     }
+    private var checkedChoices: (id: String, stored: MessageChoices, shown: MessageChoices?)?
+    private var pendingWork: PhonePendingWork { .init(directory: file.deletingLastPathComponent().appendingPathComponent("PendingQuestions")) }
+    /// What can be tapped below the last answer; nothing while a reply is under way.
+    func openChoices(_ chatID: String, suggestNext: Bool) -> (messageID: String, choices: MessageChoices)? {
+        guard !isSending(chatID), !awaitingReply(chatID), let chat = chats.first(where: { $0.id == chatID }),
+              let last = chat.messages.last(where: { !PhoneToolTrace.isTrace($0) }), let stored = last.choices, stored.isQuestion || suggestNext else { return nil }
+        // The page asks on every redraw; the same message has the same answer.
+        if checkedChoices?.id != last.id || checkedChoices?.stored != stored { checkedChoices = (last.id, stored, PhoneAsking.shown(last)) }
+        return checkedChoices?.shown.map { (last.id, $0) }
+    }
     private func recovery(for chatID: String) -> ReplyCheckpoint? {
         guard !isSending(chatID), let record = scenes(for: chatID).last, record.status == "interrupted",
               let saved = checkpoint(record.runId), saved.chatID == chatID,
@@ -508,6 +518,7 @@ import Combine
             try commitSync(.init(snapshot: .init(chats: nextChats, tasks: taskCheckpoints, handoffs: taskHandoffs, deletedChats: nextDeleted), preferences: nextPreferences, records: executionRecords.filter { $0.chatId != chatID }))
             deletedChats = nextDeleted; chats = nextChats; preferences = nextPreferences
             for run in scenes(for: chatID) { discardCheckpoint(run.runId) }
+            pendingWork.clear(chatID)
             executionRecords.removeAll { $0.chatId == chatID }; imageRevision += 1
             composerDrafts[chatID] = nil; flushDrafts()
             scheduleAutomaticSync()
@@ -626,7 +637,14 @@ import Combine
         // synced boundary go to the model; the desktop summary (≤8 KB) leads the instructions.
         let contextBudget = PhoneContextBudget(capacity: useChatGPT ? (account.models.first { $0.slug == chatGPTModel }?.context_window ?? choice?.contextWindow) : contextCapacity, local: choice?.authMode == "local")
         let runsLoop = replyLoader == nil && teamPlan == nil
-        if runsLoop { turnParts.append(AgentLoop.finishingRules) }
+        // A question ends the turn; what a video turn has seen could not be given back to the one that answers.
+        var asking = PhoneAsking()
+        if runsLoop, video == nil, PhoneAsking.hasRoom(inputTokens: contextBudget.input) {
+            asking.definition = PhoneAsking.definition(messages: prospectiveMessages, inputTokens: contextBudget.input)
+            asking.suggests = !voiceTurn && (UserDefaults.standard.object(forKey: "melo.suggestNext") as? Bool ?? true)
+            asking.resumed = pendingWork.resumed(prospectiveMessages.filter { !PhoneToolTrace.isTrace($0) }, chatID: chatID)
+        }
+        if runsLoop { turnParts.append(AgentLoop.finishingRules(ask: asking.definition != nil, next: asking.suggests)) }
         // Live voice call (2026-11-16): this turn only, the same text as the desktop's "voice-turn" section.
         if voiceTurn { turnParts.append(VoiceTurnRules.instruction(for: clean)) }
         var recalled: (facts: [MobileMemoryFact], semantic: Bool) = selectedAgent.contextSources?["memory"].bool == false ? ([], false) : MobileMemoryRecall.recall(preferences.memoryFacts ?? [], query: clean, chatID: chatID, projectID: project(for: chatID)?.id, agentID: selectedAgent.id, liveChats: Set(chats.map(\.id)), liveProjects: Set((preferences.projects ?? []).map(\.id)), conflicts: Set((preferences.workspaceSync?.conflicts ?? []).filter { $0.kind == "memory" }.map(\.id) + (preferences.projectMemorySync?.conflicts ?? []).map(\.id)))
@@ -723,6 +741,7 @@ import Combine
         let library = imageLibrary
         let catalog = ImageContext.catalog(chats[index].messages) { library.images(for: $0) }
         for position in modelHistory.indices {
+            modelHistory[position].content = PhoneAsking.forModel(modelHistory[position])
             if let marker = ImageContext.marker(for: modelHistory[position].id, in: catalog) { modelHistory[position].content += "\n" + marker }
         }
         if let lastPosition = modelHistory.indices.last, !plan.references.isEmpty, catalog.contains(where: { $0.messageID != modelHistory[lastPosition].id && plan.references.map(\.id).contains($0.id) }),
@@ -837,6 +856,7 @@ import Combine
         }
         let loopHooks = AgentLoopHooks(
             internalRouting: teamPlan == nil && video == nil,
+            asking: asking,
             memberAnswerPersona: resolvedContext.persona,
             onDraft: { [weak self] text, whole in
                 guard isCurrent() else { return }
@@ -976,7 +996,7 @@ import Combine
                 try Task.checkCancellation()
                 replyBackground.update(runID: record.runId, completed: 2, subtitle: "保存中")
                 guard let position = chats.firstIndex(where: { $0.id == chatID }) else { finishRun(record.runId, event: .restart); return }
-                let message = ChatMessage(role: "assistant", content: reply.text)
+                let message = ChatMessage(role: "assistant", content: reply.text, choices: reply.choices)
                 var attachments: [LocalImage] = []
                 // Web screenshots the user is to see render under the reply like generated images. A failed save never loses the answer.
                 for shot in screenshots.items + teamScreenshots.items {
@@ -986,12 +1006,18 @@ import Combine
                 attachments += imageLibrary.images(for: record.runId)
                 if !attachments.isEmpty { try movePictures(record.runId, to: message.id, all: attachments) }
                 stage(record.runId, id: "reply:save", name: "保存回答", status: "running", output: "写入本机对话记录")
+                // The work comes first: a question without it would only lose the shortcut, but must not claim it.
+                if let work = reply.work {
+                    do { try pendingWork.save(work, messageID: message.id, chatID: chatID) }
+                    catch { stage(record.runId, id: "ask:work", name: "保存提问前的进度", status: "failed", output: String(error.localizedDescription.prefix(300))) }
+                }
                 let original = chats[position]
                 chats[position].messages.append(message)
                 chats[position].updatedAt = timestamp()
                 do { try save() } catch { chats[position] = original; throw error }
+                if reply.work == nil { pendingWork.clear(chatID) }
                 showReadingPose(chatID)
-                callReplies.send((chatID, attempt, .saved(message.content)))
+                callReplies.send((chatID, attempt, .saved(PhoneAsking.spoken(message))))
                 stage(record.runId, id: "reply:save", name: "保存回答", status: "completed", output: "回答已保存到本机")
                 updatePreferences { preferences in
                     if preferences.memoryUsage == nil { preferences.memoryUsage = [:] }
@@ -1005,7 +1031,7 @@ import Combine
                     if reply.searched { if preferences.searchedMessages == nil { preferences.searchedMessages = [] }; preferences.searchedMessages?.insert(message.id) }
                 }
                 finishRun(record.runId, event: .commit, message: message, sources: reply.sources, completion: reply.completion)
-                notify(.completed(text: reply.text), chatID: chatID)
+                notify(.completed(text: PhoneAsking.spoken(message)), chatID: chatID)
                 deliveryOutcome = reply.completion?.outcome
                 completed = true
                 replyBackground.finish(runID: record.runId, success: true)
@@ -1617,6 +1643,7 @@ import Combine
             try commitSync(recovery)
             let removedIDs = Set(nextDeleted.map(\.id))
             for row in executionRecords where removedIDs.contains(row.chatId) { discardCheckpoint(row.runId) }
+            for id in removedIDs { pendingWork.clear(id) }
             deletedChats = nextDeleted; chats = nextChats; taskCheckpoints = nextTasks; taskHandoffs = nextHandoffs; preferences = nextPreferences; executionRecords = nextRecords
             // A local request is only delivered after the sync service echoes
             // the identical request. This is not confirmation of desktop execution.

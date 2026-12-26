@@ -12,6 +12,7 @@ import { mkdir } from 'node:fs/promises';
 import { applyPortableWorkspace } from '../chat/portableWorkspace.js';
 import { stableJSON } from '../../../mobile-sync/workspaceProtocol.js';
 import { readExecutionScene } from '../chat/executionScenes.js';
+import { choicesField } from '../../../shared/agent/choices.js';
 import { writeMarkdownFile } from '../../persistence/agentMarkdownFiles.js';
 const portableDate = (value, fallback) => {
   const candidate = Number.isFinite(Date.parse(value)) ? value : fallback;
@@ -27,7 +28,7 @@ export function exportMobileSnapshot(state, {workspace = false, development = []
       handoffs:state.mobileTaskSync?.handoffs || [],
     } : {}), chats: state.chats.filter(chat => !chat.externalThreadKey && !deleted.has(chat.id)).map(chat => ({
     id: chat.id, title: String(chat.title || '对话').slice(0,500), createdAt: portableDate(chat.createdAt, chat.updatedAt), updatedAt: portableDate(chat.updatedAt, chat.createdAt),
-    messages: chat.messages.filter(message => ['user','assistant'].includes(message.role) && typeof message.content === 'string' && message.content.length > 0 && !message.pending).map(message => ({ id: message.id, role: message.role, content: message.content, createdAt: portableDate(message.createdAt, chat.createdAt || chat.updatedAt) })),
+    messages: chat.messages.filter(message => ['user','assistant'].includes(message.role) && typeof message.content === 'string' && message.content.length > 0 && !message.pending).map(message => ({ id: message.id, role: message.role, content: message.content, createdAt: portableDate(message.createdAt, chat.createdAt || chat.updatedAt), ...choicesField(message) })),
   })) });
 }
 export function importMobileSnapshot(state, incoming, options = {}) {
@@ -54,8 +55,11 @@ export function importMobileSnapshot(state, incoming, options = {}) {
     let chat = state.chats.find(item => item.id === remote.id);
     if (chat?.externalThreadKey) throw new Error('External-channel chat cannot be imported from mobile');
     if (!chat) { chat = { ...createChatRecord({ mode: 'chat' }), ...remote, messages: [], source: 'iphone' }; state.chats.unshift(chat); }
-    const ids = new Set(chat.messages.map(message => message.id));
-    for (const message of remote.messages) if (!ids.has(message.id)) chat.messages.push({ ...message, attachments: [] });
+    const known = new Map(chat.messages.map(message => [message.id, message]));
+    for (const message of remote.messages) {
+      if (!known.has(message.id)) chat.messages.push({ ...message, attachments: [] });
+      else if (!known.get(message.id).choices) Object.assign(known.get(message.id), choicesField(message));
+    }
     chat.messages.sort((a,b) => portableDate(a.createdAt, chat.createdAt).localeCompare(portableDate(b.createdAt, chat.createdAt)) || String(a.id).localeCompare(String(b.id)));
     if (remote.updatedAt > chat.updatedAt) { chat.updatedAt = remote.updatedAt; chat.title = remote.title; }
   }

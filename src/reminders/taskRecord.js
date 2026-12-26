@@ -107,6 +107,17 @@ export function resumeTask(task, now = Date.now()) {
   task.nextRunAt = nextRunAt(task.schedule, now) ?? now;
 }
 
+/**
+ * The user answered what the last run had asked, and the work went on in the task's conversation. The task keeps its
+ * times from now on; one with a single time is done. Whatever else waits still needs the user on the schedules page.
+ */
+export function answeredTask(task, now = Date.now()) {
+  const last = task.runs[0];
+  if (task.status !== 'waiting' || last?.outcome !== 'needs_user' || last.waiting?.length) return;
+  task.status = 'ready';
+  if (task.schedule) task.nextRunAt = nextRunAt(task.schedule, now);
+}
+
 export function pauseTask(task) {
   task.status = 'paused';
   delete task.pausedFor;

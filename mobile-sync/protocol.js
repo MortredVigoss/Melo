@@ -5,6 +5,7 @@ import { validateWorkspace, mergeWorkspaces } from './workspaceProtocol.js';
 import { validSyncID as id, validMessageID } from './identifiers.js';
 import { syncSchema } from './syncContract.generated.js';
 import { validateSchema } from './schemaValidator.js';
+import { choicesField } from '../shared/agent/choices.js';
 const date = value => typeof value === 'string' && Number.isFinite(Date.parse(value));
 export function validateSnapshot(value) {
   validateSchema(value,syncSchema.$defs.snapshot,syncSchema);
@@ -17,10 +18,12 @@ export function validateSnapshot(value) {
     return { id: chat.id, title: chat.title, createdAt: new Date(chat.createdAt).toISOString(), updatedAt: new Date(chat.updatedAt).toISOString(), messages: chat.messages.map(message => {
       if (!validMessageID(message.id) || messages.has(message.id) || !['user', 'assistant'].includes(message.role) || typeof message.content !== 'string' || !date(message.createdAt)) throw new Error('Invalid message');
       messages.add(message.id);
-      return { id: message.id, role: message.role, content: message.content, createdAt: new Date(message.createdAt).toISOString() };
+      return { id: message.id, role: message.role, content: message.content, createdAt: new Date(message.createdAt).toISOString(), ...choicesField(message) };
     }) };
   }) };
 }
+// A device or relay of an earlier version drops the optional `choices` of a message; it is still the same message.
+const identityOf = ({ choices, ...message }) => JSON.stringify(message);
 export function mergeSnapshots(left, right) {
   left = validateSnapshot(left); right = validateSnapshot(right);
   const deletedChats = mergeDeletedChats(left.deletedChats, right.deletedChats);
@@ -33,8 +36,8 @@ export function mergeSnapshots(left, right) {
     const messages = new Map(existing.messages.map(message => [message.id, message]));
     for (const message of incoming.messages) {
       const previous = messages.get(message.id);
-      if (previous && JSON.stringify(previous) !== JSON.stringify(message)) throw Object.assign(new Error('Message identity conflict; no data overwritten'), { status: 409 });
-      messages.set(message.id, message);
+      if (previous && identityOf(previous) !== identityOf(message)) throw Object.assign(new Error('Message identity conflict; no data overwritten'), { status: 409 });
+      messages.set(message.id, { ...message, ...choicesField(message), ...choicesField(previous) });
     }
     const newer = incoming.updatedAt > existing.updatedAt || (incoming.updatedAt === existing.updatedAt && incoming.title > existing.title) ? incoming : existing;
     chats.set(existing.id, { ...newer, createdAt: [existing.createdAt, incoming.createdAt].sort()[0], messages: [...messages.values()].sort((a,b) => a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id)) });

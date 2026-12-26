@@ -164,7 +164,8 @@ class AgentLoopRulesTest {
     @Test fun anAnswerIsShownWithoutItsNotesWhileItIsWritten() {
         assertEquals("Fact. ", draftText("Fact. [UNCERTAIN: claim]")); assertEquals("Fact. ", draftText("Fact. [uncertain: cla"))
         assertEquals("Saved.\n", draftText("Saved.\n[DONE: notes.txt]\n[UNCERTAIN: the enc")); assertEquals("Take one.\n", draftText("Take one.\n[HIGH RISK: dose]"))
-        for (partial in listOf("[", "[DO", "[HIGH RI", "[uncer")) assertEquals("Text\n", draftText("Text\n$partial"))
+        assertEquals("Done.\n", draftText("Done.\n[NEXT: Add a pack")); assertEquals("Done.\n", draftText("Done.\n[DONE: x]\n[NEXT: One | Two]"))
+        for (partial in listOf("[", "[DO", "[HIGH RI", "[uncer", "[NE")) assertEquals("Text\n", draftText("Text\n$partial"))
         for (partial in listOf("[", "[URG", "[URGENT]", "[urgent] ")) assertEquals("", draftText(partial))
         assertEquals("Call 120 now.", draftText("[URGENT]\nCall 120 now.")); assertEquals("", draftText("[URGENT]\n"))
         for (plain in listOf("", "No note here.", "See [UNCERTAIN: x] in the text, then more.", "[1] first source", "- [link](https://example.org)")) assertEquals(plain, draftText(plain))

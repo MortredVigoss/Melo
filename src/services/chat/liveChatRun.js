@@ -68,7 +68,8 @@ export function startChatRun(body, { replayOnly = false, interactive = true, sen
       });
       if (!supplementRun) return { result };
       const unused = endSupplements(body.chatId, supplementRun);
-      return { result: { ...result, ...supplementReceipt(result, supplementRun, unused, context) }, failed: turnDelivery(result).outcome === 'failed' };
+      return { result: { ...result, ...supplementReceipt(result, supplementRun, unused, context) }, failed: turnDelivery(result).outcome === 'failed',
+        needsUser: result.assistantMessage?.choices?.kind === 'question' };
     } catch (error) {
       // The run is over when its work is, not when the stop was heard.
       await work?.catch(() => {});

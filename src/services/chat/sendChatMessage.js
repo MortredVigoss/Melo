@@ -17,6 +17,8 @@ import { MELO_CLOSING } from '../../runtime/liveRuns.js';
 import { validateChatRequest } from './requestContract.js';
 import { turnDelivery, turnLifecycle } from '../../../shared/agent/turnLifecycle.js';
 import { requireOpenTurn } from './turnState.js';
+import { getScheduledTasks } from '../task/scheduledTasks.js';
+import { clearPendingWork, readPendingWork, savePendingWork } from './pendingQuestion.js';
 import { beginChatRun, completeChatRun, interruptChatRun } from './turnLedger.js';
 import { recordFailure } from '../../runtime/failureCounters.js';
 import { precompactIfNeeded } from './compactScheduler.js';
@@ -298,6 +300,8 @@ async function executeChatTurn({
   // Resolve inherited constraints before prefetch, not after the attachment
   // has been enriched. Pass exactly the same live view on to the graph.
   const networkPolicy = supplementPolicy(chatId, initialTurnPolicy(readBeforeDownload), context);
+  // What the last turn had done before it asked the user something (shared/agent/askUser.js).
+  const resumed = context.unattended ? null : await readPendingWork(home, chat);
   context = Object.freeze({...context,requestToolPolicy:networkPolicy});
   const textDerivedAttachments = trimmed && requestAllowsTool('fetch_url', networkPolicy)
     ? promoteTextUrlsToAttachments(linksToFetch(trimmed, familyReading(readBeforeDownload, 'routing')?.urlsToRead).join('\n'), attachments)
@@ -474,6 +478,7 @@ async function executeChatTurn({
       sseEmitter,
       providerProfile,
       voiceTurn: voiceTurn === true,
+      resumedWork: resumed,
     }));
     signal?.throwIfAborted();
     normalizedReply = graphResult.normalizedReply;
@@ -574,6 +579,8 @@ async function executeChatTurn({
     ...(Array.isArray(normalizedReply.toolResults) && normalizedReply.toolResults.length
       ? { toolResults: normalizedReply.toolResults }
       : {}),
+    // What the user can tap below this message while it is the last one (shared/agent/choices.js).
+    ...(normalizedReply.choices ? { choices: normalizedReply.choices } : {}),
     ...{ metadata: {
           ...requestIdentity(context),
           memoryUsage: normalizedReply.memoryUsage || [],
@@ -589,6 +596,8 @@ async function executeChatTurn({
           ...(normalizedReply.toolChain ? { toolChain: normalizedReply.toolChain } : {}),
         } },
   };
+  // Before the question itself: a question whose work is missing would start over. Without the file it still can be answered.
+  if (normalizedReply.work) await savePendingWork(home, chat.id, { ...normalizedReply.work, messageId: assistantMessage.id }).catch(error => console.warn(`[question.work] ${error.message}`));
   // Design audit D2 (optional): MELO_TOOL_TRACE_ALWAYS=1 also replays the
   // tool trace of successful turns that ran at least one tool.
   const successTrace = captureBehavior(config, context.env).MELO_TOOL_TRACE_ALWAYS === '1' && Array.isArray(normalizedReply.toolResults) && normalizedReply.toolResults.length
@@ -639,6 +648,11 @@ async function executeChatTurn({
     return latestState;
   }, { home });
 
+  // An answer was delivered, so the work before the last question has been used. A failed turn keeps it for the next try.
+  if (!normalizedReply.work && !['failed', 'cancelled', 'interrupted'].includes(chatReceipt(assistantMessage).outcome)) {
+    await clearPendingWork(home, chat.id).catch(error => console.warn(`[question.work] ${error.message}`));
+    if (resumed && home) await getScheduledTasks(home)?.answered(chat.id).catch(error => console.warn(`[question.task] ${error.message}`));
+  }
   executionRecorder?.event({ kind: 'pipeline', id: 'reply:save', status: 'completed', outputMessageId: 'output.saved' });
   await executionRecorder?.finish(chatReceipt(assistantMessage).outcome === 'failed' ? 'failed' : 'completed', assistantMessage);
 

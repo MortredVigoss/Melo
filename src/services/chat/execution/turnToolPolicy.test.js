@@ -77,6 +77,18 @@ test('supplements narrow the same snapshot for visibility, execution and evidenc
   assert.ok(!owner.round().sections.some(s => s.id === 'coding'));
 });
 
+test('without any tool the question to the user stays, and the model is told how to ask', () => {
+  const input = fixture(), forbidden = limitsFound('noTools'), late = createTurnToolPolicy(input);
+  input.context.requestToolPolicy = initialTurnPolicy(forbidden);
+  late.amend([{ text: '不要使用工具', reading: forbidden }]);
+  for (const round of [createTurnToolPolicy(input).round(), late.round()]) {
+    assert.deepEqual([round.askOffered, round.allowedToolIdList, round.catalog, round.leadNativeSearch], [true, [], null, false]);
+    const { text } = round.sections.find(s => s.id === 'tools');
+    assert.match(text, /prohibited tools[\s\S]*does not include ask_user[\s\S]*ask_user[\s\S]*question/);
+    assert.doesNotMatch(text, /web_search|calculator/);
+  }
+});
+
 test('an explicit restriction survives a less restrictive ambient request', () => {
   const input = fixture();
   input.context.requestToolPolicy = initialTurnPolicy(limitsFound('noTools'));
@@ -84,7 +96,7 @@ test('an explicit restriction survives a less restrictive ambient request', () =
   const owner = runWithRequestContext(ambient, () => createTurnToolPolicy(input));
   const round = owner.round();
   assert.deepEqual(round.allowedToolIdList, []);
-  assert.deepEqual(owner.declaredTools, []);
+  assert.deepEqual(owner.declaredTools.map(tool => tool.id), ['ask_user']);
   assert.equal(round.leadNativeSearch, false);
   assert.equal(round.dispatchContext.requestId, 'example');
   assert.equal(ambient.requestToolPolicy.toolsForbidden, undefined);

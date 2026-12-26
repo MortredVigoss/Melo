@@ -58,6 +58,7 @@ struct AgentLoopRequest: @unchecked Sendable {
     var outputLimit: Int? = nil
     var goalReview: [String: Any]? = nil
     var progressDefinition: PhoneToolDefinition? = nil
+    var questionDefinition: PhoneToolDefinition? = nil
     var internalDefinition: PhoneToolDefinition? = nil
     var leadCalculator = false
     var internalJob: [String: Any]? = nil
@@ -144,6 +145,7 @@ struct AgentLoopRequest: @unchecked Sendable {
             }
         }
         if internalJob == nil, let progressDefinition { specs.append(wire(progressDefinition)) }
+        if internalJob == nil, let questionDefinition { specs.append(wire(questionDefinition)) }
         if specs.isEmpty {
             body.removeValue(forKey: "tools")
             body.removeValue(forKey: "tool_choice")
@@ -213,6 +215,9 @@ struct AgentLoopOutcome {
     var searched: Bool
     var calls: [ExecutionToolCall]
     var completion: AgentCompletionReceipt?
+    var choices: MessageChoices? = nil
+    /// What was done before the question in `choices`, for the turn that answers it (askUser.js `workRecord`).
+    var work: Data? = nil
 }
 
 /// Only assignment inputs are saved. The current catalog grants a resumed
@@ -300,6 +305,8 @@ struct AgentStageEvent: Sendable {
 /// Observers; all run on the main actor.
 struct AgentLoopHooks {
     var internalRouting = false
+    /// The conversation's own reply only; a member hands its open point to the lead.
+    var asking = PhoneAsking()
     var memberAnswerPersona = ""
     /// The answer as far as it is written, for showing as a draft; empty when there is none to show (a
     /// new request started, the response turned out to be tool calls). `whole` is false while the text
@@ -386,7 +393,7 @@ final class AgentLoop: @unchecked Sendable {
 
     /// How a turn ends well, for every request: the Agent that did the work decides that it is finished and
     /// says itself what it could not settle (shared contract, the same text as on the desktop).
-    static var finishingRules: String { AgentLoopContract.shared.uncertaintyRules.joined(separator: "\n") }
+    static func finishingRules(ask: Bool, next: Bool) -> String { (AgentLoopContract.shared.uncertaintyRules + (ask ? [PhoneAsking.rule("askRule")] : []) + (next ? [PhoneAsking.rule("nextRule")] : [])).joined(separator: "\n") }
 
     // MARK: run
 
@@ -410,7 +417,7 @@ final class AgentLoop: @unchecked Sendable {
         return incoming
     }
 
-    private static let urgentNote = "[URGENT]", answerNotes = ["[UNCERTAIN:", "[DONE:", "[HIGH RISK:"]
+    private static let urgentNote = "[URGENT]", answerNotes = ["[UNCERTAIN:", "[DONE:", "[HIGH RISK:", "[NEXT:"]
     /// An answer as it is shown while it is written: without the notes the model writes about it for the loop
     /// (shared openClaim.js), whether the last of them is complete or still arriving.
     static func draftText(_ text: String) -> String {
@@ -419,7 +426,7 @@ final class AgentLoop: @unchecked Sendable {
         var shown = text
         if !note.isEmpty, first.endIndex == start.endIndex, urgentNote.hasPrefix(note) { return "" }
         if note == urgentNote { shown = String(start[first.endIndex...].drop(while: \.isWhitespace)) }
-        if let notes = shown.range(of: #"(?i)(?:\[(?:UNCERTAIN|DONE|HIGH RISK):[^\]\n]*(?:\]\s*|\z))+\z"#, options: .regularExpression) { shown = String(shown[..<notes.lowerBound]) }
+        if let notes = shown.range(of: #"(?i)(?:\[(?:UNCERTAIN|DONE|HIGH RISK|NEXT):[^\]\n]*(?:\]\s*|\z))+\z"#, options: .regularExpression) { shown = String(shown[..<notes.lowerBound]) }
         let last = shown.split(separator: "\n", omittingEmptySubsequences: false).last ?? ""
         return last.hasPrefix("[") && answerNotes.contains { $0.hasPrefix(last.uppercased()) } ? String(shown.dropLast(last.count)) : shown
     }
@@ -429,11 +436,13 @@ final class AgentLoop: @unchecked Sendable {
         budget.arm(); budget.reserveDelivery()
         var outcome = try await invokeModel()
         let locale = PhoneReplyLanguage.current ?? PhoneReplyLanguage.resolve(latestUserMessage)
+        let written = outcome.text
         // The answer goes out as it was written, with what the loop knows about it.
         if let goalState { outcome.text = try goalState.safeReply(outcome.text, locale: locale, observations: completionObservations) }
         outcome.finalRound?.text = outcome.text
         outcome.completion = AgentCompletionReceipt.make(goal: latestUserMessage, reply: outcome.text, observations: completionObservations, terminalReason: outcome.stop == .budget ? "BUDGET_EXHAUSTED" : completionTerminalReason, task: goalState?.snapshot)
-        if let receipt = outcome.completion { await hooks.onStage?("completion", "目标回执", receipt.outcome == "completed" ? "completed" : "failed", receipt.summary) }
+        if let receipt = outcome.completion { await hooks.onStage?("completion", "目标回执", receipt.outcome == "completed" || outcome.choices != nil ? "completed" : "failed", receipt.summary) }
+        if outcome.choices == nil, hooks.asking.suggests, outcome.stop == .answered { outcome.choices = MessageChoices(goalState?.suggestions(written, outcome: outcome.completion?.outcome ?? "")) }
         return outcome
     }
 
@@ -480,6 +489,7 @@ final class AgentLoop: @unchecked Sendable {
         if request.leadWithheld.contains("calculator") { request.leadCalculator = false }
         if !allowed("route_task") { request.internalDefinition = nil }
         if !allowed("task_progress") { request.progressDefinition = nil }
+        if !allowed(PhoneAsking.toolName) { request.questionDefinition = nil }
         return request
     }
 
@@ -502,7 +512,7 @@ final class AgentLoop: @unchecked Sendable {
         if let exhausted = budget.exhausted(), exhausted.reason == "policy-unavailable" {
             return AgentLoopOutcome(text: await exhaustedStop(exhausted), stop: .budget, finalRound: nil, sources: sources, searched: searched, calls: records)
         }
-        let goal = try PhoneGoalState(latestUserMessage, history: goalHistory.map { ["role": $0.role, "content": $0.content] })
+        let goal = try PhoneGoalState(latestUserMessage, history: goalHistory.map(\.loopRow))
         goalState = goal
         var catalog = hooks.internalRouting ? SharedLoopPolicy.value("internalRouting", ["action":"catalog", "goal":goal.original,
             "tools":Array(offered) + ["calculator"] + (nativeSearchAvailable ? ["native_web_search"] : [])]) as? [String:Any] : nil
@@ -658,6 +668,16 @@ final class AgentLoop: @unchecked Sendable {
                 transcript = [.userText(cursor.context(memberOffset: observationsAtStart))]
             }
         }
+        // What an earlier turn had done before it asked. A continued reply has it among its saved observations.
+        if let resumed = hooks.asking.resumed {
+            if hooks.resumeCursor == nil {
+                completionObservations += resumed["observations"] as? [[String: Any]] ?? []
+                boundObservations()
+                try leadCore.event("inherit-effects", resumed["effects"] as? [String: Any] ?? [:])
+            }
+            if let instructions = resumed["instructions"] as? String { transcript.append(.userText(instructions)) }
+        }
+        var givenArguments: [[String: Any]] = []
         func saveBoundary() async throws {
             guard let save = hooks.saveCursor else { return }
             cursor.iteration = iteration; cursor.screenshots = screenshots; cursor.sources = sources; cursor.searched = searched
@@ -751,7 +771,7 @@ final class AgentLoop: @unchecked Sendable {
             var condensed = false, earlier: [ModelServiceFailure] = []
             while true {
                 let review = checkingGoal ? try goal.update("request", ["observations": completionObservations]) : nil
-                var request = AgentLoopRequest(iteration: iteration, transcript: transcript, timeout: budget.requestTimeout(cap: transport.timeoutCap), remainingTokens: nil, goalReview: review, progressDefinition: catalog != nil && job == nil ? progressDefinition : nil, internalDefinition: catalog != nil && job == nil && assignments.count < (routeLimits?["assignments"] ?? 0) ? AgentLoopRequest.definition(catalog?["definition"] as? [String:Any]) : nil, leadCalculator: job == nil && offered.contains("calculator"), internalJob: job, continuation: continuationID.map { String($0.prefix(6)).lowercased() } ?? "")
+                var request = AgentLoopRequest(iteration: iteration, transcript: transcript, timeout: budget.requestTimeout(cap: transport.timeoutCap), remainingTokens: nil, goalReview: review, progressDefinition: catalog != nil && job == nil ? progressDefinition : nil, questionDefinition: job == nil && !checkingGoal ? hooks.asking.definition : nil, internalDefinition: catalog != nil && job == nil && assignments.count < (routeLimits?["assignments"] ?? 0) ? AgentLoopRequest.definition(catalog?["definition"] as? [String:Any]) : nil, leadCalculator: job == nil && offered.contains("calculator"), internalJob: job, continuation: continuationID.map { String($0.prefix(6)).lowercased() } ?? "")
                 // The lead's own answer is shown while it is written. A new request starts with no draft;
                 // while its answer is being checked, the answer that was offered stays on screen.
                 if job == nil && !checkingGoal {
@@ -855,7 +875,7 @@ final class AgentLoop: @unchecked Sendable {
                 try core.event("complete")
                 return AgentLoopOutcome(text: candidate.text, stop: .answered, finalRound: candidate, sources: sources, searched: searched, calls: records)
             }
-            let calls = (transport.offersTools && tools != nil || catalog != nil) ? round.calls : []
+            let calls = (transport.offersTools && tools != nil || catalog != nil || hooks.asking.definition != nil) ? round.calls : []
             if job == nil, !checkingGoal { await hooks.onDraft?(calls.isEmpty ? Self.draftText(round.text) : "", true) }
             if job == nil, catalog != nil, calls.count == 1, let call = calls.first, call.name == "task_progress" {
                 let args = (try? JSONSerialization.jsonObject(with: Data(call.arguments.utf8))) as? [String:Any] ?? [:]
@@ -870,6 +890,25 @@ final class AgentLoop: @unchecked Sendable {
                 let snapshot = (try? goal.update("progressSnapshot")).flatMap { try? SyncValue.from($0) }
                 await stage(AgentStageEvent(id: "task-evaluation:\(iteration)", name: display["name"] ?? "Task evaluation", status: result["ok"] as? Bool == true ? "completed" : "failed", output: display["output"] ?? "", evaluation: snapshot))
                 if result["closed"] as? Bool == true { return try await deliverLimit("TASK_EVALUATION_LIMIT",fallback:display["output"] ?? "",transport:transport,sources:sources,searched:searched,records:records,iteration:iteration) }
+                iteration += 1; continue
+            }
+            // A question to the user ends the turn (shared askUser.js). Nothing waits here for the answer.
+            if job == nil, hooks.asking.definition != nil, calls.count == 1, let call = calls.first, call.name == PhoneAsking.toolName {
+                let args = (try? JSONSerialization.jsonObject(with: Data(call.arguments.utf8))) as? [String: Any] ?? [:]
+                let worked = completionObservations.contains { $0["executed"] as? Bool == true && $0["earlier"] as? Bool != true }
+                let asked = PhoneAsking.value("ask", ["arguments": args, "worked": worked, "reply": round.text]) as? [String: Any] ?? [:]
+                if let choices = MessageChoices(asked["choices"]), let reply = PhoneAsking.value("reply", ["reply": round.text, "choices": choices.object]) as? String {
+                    try goal.update("ask", ["reply": reply, "observations": completionObservations])
+                    try core.event("complete")
+                    await stage(AgentStageEvent(id: "ask:user", name: "向你提问", status: "completed", output: choices.question ?? ""))
+                    let effects = core.effects
+                    let work = PhoneAsking.value("record", ["work": ["observations": completionObservations, "calls": givenArguments, "at": timestamp(),
+                        "effects": ["successful": effects["successfulEffects"] ?? [], "uncertain": effects["uncertainEffects"] ?? []]]])
+                    return AgentLoopOutcome(text: reply, stop: .answered, finalRound: round, sources: sources, searched: searched, calls: records, choices: choices,
+                                            work: try work.map { try JSONSerialization.data(withJSONObject: $0) })
+                }
+                transcript.append(.toolRound(round, [AgentToolResult(call: call, modelOutput: PhoneToolEnvelope.failure("INVALID_ARGS", asked["output"] as? String ?? contract.unknownToolOutput))]))
+                try core.event("feedback")
                 iteration += 1; continue
             }
             // Why a route_task that cannot start is refused; the lead is told in place of "unknown tool".
@@ -1008,6 +1047,8 @@ final class AgentLoop: @unchecked Sendable {
                     outcome = PhoneToolEnvelope.finalize(ok: false, error: "ROUTE_DENIED", output: calls.count > 1
                         ? "route_task and task_progress are answered only when called alone, one call per response. Nothing was assigned or recorded: send that single call by itself."
                         : routeRefusal ?? "This call cannot be answered now. Continue as the lead with the gathered results.")
+                } else if job == nil, hooks.asking.definition != nil, call.name == PhoneAsking.toolName {
+                    outcome = PhoneToolEnvelope.finalize(ok: false, error: "ROUTE_DENIED", output: PhoneAsking.value("alone", [:]) as? String ?? "")
                 } else if !core.permits(call.callID) {
                     let rejected = core.rejection(call.callID)
                     outcome = PhoneToolEnvelope.finalize(ok: false, error: rejected.code, output: rejected.code == "UNKNOWN_TOOL" ? contract.unknownToolOutput : rejected.output)
@@ -1065,6 +1106,7 @@ final class AgentLoop: @unchecked Sendable {
                 var record = ExecutionToolCall(iteration: iteration, call: call, args: args, outcome: outcome, executed: executed, started: started, finished: Date())
                 record.capability = capability
                 records.append(record)
+                if hooks.asking.definition != nil, executed { givenArguments.append(["id": call.callID, "arguments": call.arguments]) }
                 if let rows = SharedLoopPolicy.value("completionObservation", ["observation": ["id": call.callID, "name": call.name, "ok": outcome.ok, "executed": executed, "output": outcome.output, "declaration": ["effect": PhoneCoreTurn.effect(call.name, arguments: call.arguments)]]]) as? [[String: Any]] {
                     completionObservations.append(contentsOf: rows)
                     boundObservations()
@@ -1388,7 +1430,7 @@ enum PhoneTurnLifecycle {
         if admission == nil {
             do {
                 let original = history.last(where: { $0.role == "user" })?.content ?? ""
-                let copy = try PhoneGoalState(original, history: history.map { ["role": $0.role, "content": $0.content] })
+                let copy = try PhoneGoalState(original, history: history.map(\.loopRow))
                 try copy.resume(resumeGoal)
                 admission = copy
             } catch { return false }

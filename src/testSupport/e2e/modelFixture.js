@@ -58,13 +58,13 @@ export function readModelRequest(path, body) {
   };
 }
 
-// A reply is a string, `{ toolCalls: [{ name, arguments }] }`, or
+// A reply is a string, `{ toolCalls: [{ name, arguments }], text? }` (`text` written before the calls), or
 // `{ stream: [text | promise, …] }`: a promise holds the stream where it stands.
 // `{ status, error }` refuses the request the way a provider does.
 function normalizeReply(reply) {
   if (typeof reply === 'string') return { parts: [reply], calls: [] };
   if (Array.isArray(reply?.stream)) return { parts: reply.stream, calls: [] };
-  if (Array.isArray(reply?.toolCalls)) return { parts: [], calls: reply.toolCalls };
+  if (Array.isArray(reply?.toolCalls)) return { parts: reply.text ? [reply.text] : [], calls: reply.toolCalls };
   throw new TypeError('A fixture reply is a string, { toolCalls }, { stream } or { status }');
 }
 
@@ -83,9 +83,8 @@ async function send(response, request, reply, serial) {
     if (streaming) event(responses ? { type: 'response.output_text.delta', delta: part } : { choices: [{ index: 0, delta: { content: part } }] });
   }
   if (responses) {
-    const output = toolCalls.length
-      ? toolCalls.map(call => ({ type: 'function_call', id: `item-${call.id}`, call_id: call.id, name: call.name, arguments: call.arguments, status: 'completed' }))
-      : [{ type: 'message', role: 'assistant', id: `message-${serial}`, status: 'completed', content: [{ type: 'output_text', text, annotations: [] }] }];
+    const output = [...(text || !toolCalls.length ? [{ type: 'message', role: 'assistant', id: `message-${serial}`, status: 'completed', content: [{ type: 'output_text', text, annotations: [] }] }] : []),
+      ...toolCalls.map(call => ({ type: 'function_call', id: `item-${call.id}`, call_id: call.id, name: call.name, arguments: call.arguments, status: 'completed' }))];
     const result = { id: `response-${serial}`, model: request.body.model, status: 'completed', output };
     if (streaming) event({ type: 'response.completed', response: result });
     response.end(streaming ? undefined : JSON.stringify(result));
@@ -97,7 +96,7 @@ async function send(response, request, reply, serial) {
     event({ choices: [{ index: 0, delta: native.length ? { tool_calls: native } : {}, finish_reason: finish }] });
     response.end('data: [DONE]\n\n');
   } else {
-    response.end(JSON.stringify({ choices: [{ index: 0, message: { role: 'assistant', content: native.length ? null : text, ...(native.length ? { tool_calls: native } : {}) }, finish_reason: finish }] }));
+    response.end(JSON.stringify({ choices: [{ index: 0, message: { role: 'assistant', content: text || (native.length ? null : ''), ...(native.length ? { tool_calls: native } : {}) }, finish_reason: finish }] }));
   }
 }
 

@@ -24,6 +24,7 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.Saver
 import androidx.compose.ui.*
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.*
 import androidx.compose.ui.platform.testTag
@@ -164,9 +165,9 @@ private data class ChatTimelineItem(val id: String, val at: String, val message:
                     Page.Chats -> {
                         val selected = data.chats.find { it.id == chatId }
                         if (showHistory || selected == null) HistoryScreen(data, onSelect = { chatId = it; showHistory = false }, onNew = { newChat() }, onArchive = { id -> vm.engine.work { vm.repository.editChat(id) { it.copy(archived = !it.archived) } } }, onDelete = { id -> vm.engine.work { vm.repository.deleteChat(id); PhoneResult.seen(context, id) } })
-                        else ChatScreen(selected, data, runtime, vm, onSend = { text, images ->
+                        else ChatScreen(selected, data, runtime, vm, onSend = { text, images, typed ->
                             if (android.os.Build.VERSION.SDK_INT >= 33) notifications.launch(Manifest.permission.POST_NOTIFICATIONS)
-                            vm.engine.send(selected.id, text, images)
+                            vm.engine.send(selected.id, text, images, keepDraft = !typed)
                         }, onExecution = { executionChat = selected.id })
                     }
                     Page.Agents -> AgentsScreen(data, vm, onChat = { newChat(it) })
@@ -218,8 +219,11 @@ private data class ChatTimelineItem(val id: String, val at: String, val message:
     deleting?.let { chat -> AlertDialog(onDismissRequest = { deleting = null }, title = { Text("删除「${chat.title}」？") }, text = { Text("删除标记会参与同步，其他设备的旧副本不会恢复它。") }, confirmButton = { TextButton(onClick = { onDelete(chat.id); deleting = null }) { Text("删除") } }, dismissButton = { TextButton(onClick = { deleting = null }) { Text("保留") } }) }
 }
 
-@Composable private fun ChatScreen(chat: Conversation, data: AppData, runtime: ChatRuntime, vm: MeloViewModel, onSend: (String, List<Attachment>) -> Unit, onExecution: () -> Unit) {
+@Composable private fun ChatScreen(chat: Conversation, data: AppData, runtime: ChatRuntime, vm: MeloViewModel, onSend: (String, List<Attachment>, typed: Boolean) -> Unit, onExecution: () -> Unit) {
     var draft by rememberSaveable(chat.id) { mutableStateOf(data.drafts[chat.id].orEmpty()) }
+    val composerFocus = remember { androidx.compose.ui.focus.FocusRequester() }
+    // The draft with its cursor. Text the page itself put there (an answer's number, a dictation) has the cursor at its end.
+    var typed by remember(chat.id) { mutableStateOf(androidx.compose.ui.text.input.TextFieldValue()) }
     var images by rememberSaveable(chat.id, stateSaver = Saver<List<Attachment>, String>(
         save = { MeloJson.encodeToString(it) }, restore = { MeloJson.decodeFromString<List<Attachment>>(it) }
     )) { mutableStateOf<List<Attachment>>(emptyList()) }
@@ -257,11 +261,17 @@ private data class ChatTimelineItem(val id: String, val at: String, val message:
         if (turn?.runId != null && handledRun != turn.runId) {
             val submitted = chat.messages.lastOrNull { it.role == "user" }
             if (draft.trim() == submitted?.content?.trim()) draft = ""
-            images = emptyList(); focus.clearFocus()
+            // A tapped answer is sent as it is: what the user has prepared below stays.
+            images = images - submitted?.attachments.orEmpty().toSet(); focus.clearFocus()
         }
         handledRun = turn?.runId
     }
-    LaunchedEffect(chat.messages.size, turn?.visibleDraft?.length, deviceRuns.lastOrNull()?.steps?.size) { if (list.layoutInfo.totalItemsCount > 0) list.animateScrollToItem(list.layoutInfo.totalItemsCount - 1) }
+    // The page follows the conversation until the user moves away from its end, and again once they are back or send something.
+    var following by remember(chat.id) { mutableStateOf(true) }
+    LaunchedEffect(list) { list.interactionSource.interactions.collect { if (it is androidx.compose.foundation.interaction.DragInteraction.Start) following = false } }
+    LaunchedEffect(list) { snapshotFlow { !list.isScrollInProgress && !list.canScrollForward }.collect { if (it) following = true } }
+    LaunchedEffect(chat.messages.size) { if (chat.messages.lastOrNull()?.role == "user") following = true }
+    LaunchedEffect(chat.messages.size, turn?.visibleDraft?.length, deviceRuns.lastOrNull()?.steps?.size) { if (following && list.layoutInfo.totalItemsCount > 0) list.animateScrollToItem(list.layoutInfo.totalItemsCount - 1) }
     Column(Modifier.fillMaxSize()) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
             val agent = data.agents.find { it.id == chat.agentId }
@@ -274,6 +284,7 @@ private data class ChatTimelineItem(val id: String, val at: String, val message:
             IconButton(onClick = { scriptLibrary = true }, enabled = !busy, modifier = Modifier.testTag("chat-cache-open")) { Icon(Icons.Outlined.History, "操作缓存") }
             IconButton(onClick = { options = true }, enabled = !busy) { Icon(Icons.Outlined.Tune, "对话设置") }
         }
+        val open = chat.messages.lastOrNull()?.takeIf { !busy && it.role == "assistant" && it.choices != null && (it.question != null || data.settings.suggestNext) }
         LazyColumn(Modifier.weight(1f).fillMaxWidth().padding(horizontal = 16.dp).testTag("chat-timeline"), state = list, verticalArrangement = Arrangement.spacedBy(14.dp), contentPadding = PaddingValues(vertical = 12.dp)) {
             if (chat.messages.isEmpty() && deviceRuns.isEmpty()) item { EmptyPage("开始这段对话", "消息与草稿保存在这台设备；模型服务需要网络。") }
             items(timeline, key = { it.id }) { row ->
@@ -287,6 +298,9 @@ private data class ChatTimelineItem(val id: String, val at: String, val message:
                     Surface(color = if (message.role == "user") MeloGold.copy(alpha = .10f) else MeloSurface, shape = RoundedCornerShape(16.dp), modifier = Modifier.widthIn(max = 760.dp)) {
                         Column(Modifier.padding(14.dp)) { SelectionContainer { if (message.role == "assistant") ReplyContent(message.content) else Text(message.content, style = MaterialTheme.typography.bodyLarge) }; if (message.attachments.isNotEmpty()) Text("${message.attachments.size} 张参考图片", color = MeloGold) }
                     }
+                    // Right below what the answer says; what can be done with it follows.
+                    if (message.id == open?.id) MessageChoices(message, reveal = { following },
+                        onExtend = { label, labels -> draft = draftWithOption(draft, label, labels); composerFocus.requestFocus() }) { onSend(it, emptyList(), false) }
                     if (message.role == "assistant") Row {
                         TextButton(onClick = { speech?.language = Locale.getDefault(); speech?.speak(message.content, TextToSpeech.QUEUE_FLUSH, null, message.id) }) { Text("朗读") }
                         TextButton(onClick = { context.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, message.content), "分享回复")) }) { Text("分享") }
@@ -313,13 +327,14 @@ private data class ChatTimelineItem(val id: String, val at: String, val message:
                     DropdownMenuItem(text = { Text("从相册选择") }, onClick = { photoMenu = false; photos.launch(androidx.activity.result.PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) })
                 }
             }
-            OutlinedTextField(draft, { draft = it }, placeholder = { Text("输入消息…") }, modifier = Modifier.weight(1f).testTag("composer"), maxLines = 6, shape = RoundedCornerShape(20.dp))
+            OutlinedTextField(if (typed.text == draft) typed else androidx.compose.ui.text.input.TextFieldValue(draft, androidx.compose.ui.text.TextRange(draft.length)),
+                { typed = it; draft = it.text }, placeholder = { Text("输入消息…") }, modifier = Modifier.weight(1f).focusRequester(composerFocus).testTag("composer"), maxLines = 6, shape = RoundedCornerShape(20.dp))
             IconButton(onClick = { try { dictation.launch(Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM).putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, false)) } catch (_: Exception) { vm.engine.work { error("此设备没有可用的系统语音输入服务，可使用键盘麦克风。") } } }, enabled = !busy) { Icon(Icons.Outlined.MicNone, "语音输入") }
             IconButton(onClick = {
                 when {
                     deviceBusy -> { vm.engine.cancel(chat.id); deviceAgent.cancel() }
                     turn != null -> vm.engine.cancel(chat.id)
-                    else -> onSend(draft, images)
+                    else -> onSend(draft, images, true)
                 }
             }, enabled = !importingPhoto && (busy || draft.isNotBlank() || images.isNotEmpty())) { Icon(if (busy) Icons.Outlined.StopCircle else Icons.AutoMirrored.Outlined.Send, if (busy) "停止生成" else "发送", tint = MeloGold) }
         }

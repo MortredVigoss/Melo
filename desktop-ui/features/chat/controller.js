@@ -35,6 +35,8 @@ import { collectTeamPlan } from '../../teamPanel.js';
 import { streamApi, joinRun } from './api.js';
 import { bindChatContext, chatApi, getBootstrap, setBootstrap, render, bgRender, notify, applyBootstrap, applyBootstrapPreservingDrafts, refreshBootstrap, activeChat, isOverview, leaveOverview, newChatSelection, setNewChatReasoning, selectNewChatAgent, activeChatAgentProfile, allChatAgentProfiles, closeModelPicker, toolPermissions, setToolPermissions, commandPaletteOpen, voiceLanguage, handleComposerCommand, handleSpeakMessage, handleDeleteChat, stopCurrentTts, _isTtsActive, _streamTtsStart, _streamTtsPushChunk, setStreamTtsBuffer, _streamTtsOnToolCall, _streamTtsReset, _streamTtsFlush, notifyLocalCompletion, shouldSendOnEnter, promoteTextUrlsToAttachments, receiveExecutionScene, cancelLiveScene, captureThreadAnchor, restoreThreadAnchor, truncate } from './context.js';
 import { slashPaletteMatches, replyRunsElsewhere, runCanBeLeft, VOICE_CALL_ENDPOINT_KEY } from './composerSelectors.js';
+import { draftWithOption } from '../../../shared/agent/choices.js';
+import { openChoices } from './messageChoices.js';
 export { slashPaletteMatches, replyRunsElsewhere, voiceCallEndpoint, isPdfAttachment, attachmentIcon, attachmentLabel } from './composerSelectors.js';
 import { chatState, resetChatState } from './state.js';
 
@@ -249,6 +251,13 @@ function navigateComposerHistory(direction = 'older') {
   render();
   focusComposerSoon();
   return true;
+}
+
+/** The offered answer a button stands for, as the conversation is now. */
+function shownChoice(trigger) {
+  const chat = isOverview() ? null : activeChat(), open = openChoices(chat, getBootstrap().settings?.localPreferences);
+  const options = open?.messageId === trigger.dataset.messageId ? open.choices.options : [];
+  return { chat, options, option: options[Number(trigger.dataset.choice)] };
 }
 
 function focusComposerSoon() {
@@ -1226,7 +1235,10 @@ function updateThreadAutoFollow(scroller) {
 
   const maxScroll = Math.max(scroller.scrollHeight - scroller.clientHeight, 0);
   const distanceFromBottom = Math.max(0, maxScroll - scroller.scrollTop);
-  const nextAutoFollow = distanceFromBottom <= 56;
+  // Only moving up means that the user is reading further up. Content that grew below, or a page update that put the
+  // position back, reports a scroll away from the bottom as well: the end of a long answer then stayed out of view.
+  const movedUp = scroller.scrollTop < chatState.lastKnownScrollTop - 1;
+  const nextAutoFollow = distanceFromBottom <= 56 || (chatState.threadAutoFollow && !movedUp);
   const autoFollowChanged = nextAutoFollow !== chatState.threadAutoFollow;
   chatState.threadAutoFollow = nextAutoFollow;
   // Always track the last known scroll position so we can restore it after re-renders
@@ -1263,6 +1275,7 @@ function syncThreadViewport() {
   if (isNewThread) {
     chatState.lastThreadChatId = chat.id;
     chatState.threadAutoFollow = true;
+    chatState.lastKnownScrollTop = 0;
   }
 
   const signature = `${chat.id}:${chat.messages.length}:${chat.updatedAt || ''}:${
@@ -1373,6 +1386,24 @@ export const chatActions = {
     if (!entry) { notify({level:'error',text:t('这段视频还没有处理结果。')}); return; }
     try { applyBootstrap(await chatApi.saveArtifact({ ...videoKnowledgeNote(attachment, entry), projectId: activeChat()?.projectId || null })); (chatState.savedVideoKnowledge ||= {})[attachment.id] = true; render(); }
     catch (error) { notify({level:'error',text:error.message}); }
+  },
+  'send-choice': async ({ trigger }) => {
+    const { chat, option } = shownChoice(trigger);
+    // The page shows an older state of the conversation: draw it as it is now.
+    if (!option) { render(); return; }
+    if (replyRunsElsewhere()) {
+      if (!runCanBeLeft()) { notify({ text: t('另一段对话正在回复，结束后才能在这里发送；可以先写好。') }); return; }
+      await leaveRun();
+      if (activeChat()?.id !== chat.id) return;
+    }
+    // The draft in the composer stays as it is.
+    await handleSendMessage({ chatId: chat.id, content: option.label });
+  },
+  'extend-choice': ({ trigger }) => {
+    const { option, options } = shownChoice(trigger);
+    if (option) setComposerText(draftWithOption(chatState.composer, option, options));
+    render();
+    focusComposerSoon();
   },
   'thread-load-earlier': () => {
     // Long-thread render window: reveal the next 60 older messages. The

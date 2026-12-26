@@ -1075,7 +1075,7 @@ func pageFixture(_ call: ResponsesFunctionCall, text: String) -> PhoneToolResult
         // 9. The Agent that did the work says that it is finished, and says itself what it could not settle. Nobody
         // else is asked, and an answer that is written always reaches the user (2026-12-26).
         do {
-            assert(AgentLoop.finishingRules == c.uncertaintyRules.joined(separator: "\n") && AgentLoop.finishingRules.contains("[UNCERTAIN:"))
+            assert(AgentLoop.finishingRules(ask: false, next: false) == c.uncertaintyRules.joined(separator: "\n") && AgentLoop.finishingRules(ask: false, next: false).contains("[UNCERTAIN:"))
             let open = "\n[UNCERTAIN: 东京塔的确切高度]", noted = "东京塔大约高 330 米。\n\n没能查实：东京塔的确切高度"
             func run(tools fixture: ((ResponsesFunctionCall) -> PhoneToolResult)? = nil, _ reply: @escaping (Int) throws -> AgentRound) async throws -> (AgentLoopOutcome, ScriptedTransport, Log) {
                 let log = Log(); var n = 0
@@ -1554,6 +1554,77 @@ func pageFixture(_ call: ResponsesFunctionCall, text: String) -> PhoneToolResult
             let ordinary = AgentLoopRequest(iteration: 0, transcript: [], timeout: 1).scopedBody(base, responses: true)
             assert((ordinary["instructions"] as? String)?.hasPrefix(instructions) == true)
             assert((ordinary["tools"] as? [[String: Any]])?.count == (base["tools"] as? [[String: Any]])?.count)
+        }
+
+        // A question to the user (2026-12-26, shared askUser.js): the work before it is saved, the turn ends with
+        // it, and the turn that answers goes on from there, also after Melo was closed.
+        do {
+            let ask = #"{"question":"Which day?","options":[{"label":"Saturday"},{"label":"Sunday","detail":"quieter","recommended":true}]}"#
+            let write = fc("w1", "reminders_create", #"{"title":"Trip","due":"2026-12-27T09:00:00Z"}"#)
+            func tools(_ log: Log) -> AgentLoopTools {
+                AgentLoopTools(definitions: WebPageToolSpec.all.map(\.definition) + DeviceToolSpec.all.filter { $0.name == "reminders_create" }.map(\.definition), instructions: "tools",
+                               perform: { call in log.performed.append(call); return PhoneToolResult(output: PhoneToolEnvelope.success(#"{"created":true}"#)) })
+            }
+            let question = ChatMessage(role: "user", content: "Plan the trip and remind me")
+            var h = hooks(Log()), log = Log()
+            h = hooks(log)
+            h.asking.definition = PhoneAsking.definition(messages: [question], inputTokens: 100_000)
+            h.asking.suggests = true
+            assert(h.asking.definition?.name == PhoneAsking.toolName)
+            assert(PhoneAsking.definition(messages: [question], inputTokens: 16_000) == nil && !PhoneAsking.hasRoom(inputTokens: 16_000), "a small window keeps its room")
+            let asking = ScriptedTransport { input in
+                switch input.iteration {
+                case 0: return calls([write])
+                case 1: return calls([fc("a0", PhoneAsking.toolName, ask), fc("r1")])
+                case 2: return calls([fc("a1", PhoneAsking.toolName, #"{"question":"Which day?","options":[{"label":"Saturday"}]}"#)])
+                default: var round = calls([fc("a2", PhoneAsking.toolName, ask)]); round.text = "The reminder is set."; return round
+                }
+            }
+            let first = AgentLoop(transport: asking, tools: tools(log), budget: PhoneRunBudget(), latestUserMessage: question.content, hooks: h)
+            first.goalHistory = [question]
+            let asked = try await first.run()
+            assert(asked.text == "The reminder is set.\n\nWhich day?" && asked.stop == .answered, asked.text)
+            assert(asked.choices?.options.map(\.label) == ["Saturday", "Sunday"] && asked.choices?.worked == true, "\(String(describing: asked.choices))")
+            assert(asked.completion?.outcome == "needs_user" && log.stages.last(where: { $0.id == "completion" })?.status == "completed")
+            assert(asking.requests.allSatisfy { $0.questionDefinition != nil } && log.performed.map(\.name) == ["reminders_create", "open_url"])
+            let directory = FileManager.default.temporaryDirectory.appendingPathComponent("melo-ask-" + UUID().uuidString)
+            defer { try? FileManager.default.removeItem(at: directory) }
+            let message = ChatMessage(role: "assistant", content: asked.text, choices: asked.choices)
+            try PhonePendingWork(directory: directory).save(asked.work!, messageID: message.id, chatID: "c")
+            let stored = try JSONDecoder().decode([ChatMessage].self, from: JSONEncoder().encode([question, message]))
+            assert(stored[1] == message && PhoneAsking.shown(stored[1]) == asked.choices && PhoneAsking.forModel(stored[1]).contains("1. Saturday | 2. Sunday"))
+            assert(PhoneAsking.spoken(stored[1]).contains("Saturday"))
+            let history = stored + [ChatMessage(role: "user", content: "Sunday")]
+            let resumed = PhonePendingWork(directory: directory).resumed(history, chatID: "c")
+            assert(resumed?["instructions"] is String && PhonePendingWork(directory: directory).resumed(history, chatID: "other") == nil)
+            log = Log(); h = hooks(log); h.asking.resumed = resumed; h.asking.suggests = true
+            h.asking.definition = PhoneAsking.definition(messages: history, inputTokens: 100_000)
+            let answering = ScriptedTransport { input in
+                input.iteration == 0 ? calls([ResponsesFunctionCall(callID: "w2", name: write.name, arguments: write.arguments)])
+                    : answer("Sunday it is, and the reminder is set.\n[DONE: reminder]\n[NEXT: Add a packing list | Make it Saturday]")
+            }
+            let second = AgentLoop(transport: answering, tools: tools(log), budget: PhoneRunBudget(), latestUserMessage: "Sunday", hooks: h)
+            second.goalHistory = history
+            let done = try await second.run()
+            assert(log.performed.isEmpty, "the reminder is not created twice")
+            if case .userText(let given)? = answering.requests[0].transcript.first { assert(given.contains("reminders_create")) } else { assertionFailure("the earlier work is given") }
+            assert(done.text == "Sunday it is, and the reminder is set." && done.completion?.outcome == "completed", "\(done.text) \(String(describing: done.completion))")
+            assert(done.completion?.task?.original.contains("Plan the trip") == true, "the answer belongs to the earlier task")
+            assert(done.choices?.kind == "next" && done.choices?.options.map(\.label) == ["Add a packing list", "Make it Saturday"])
+            assert(AgentLoop.draftText("Done.\n[NEXT: Add a pack") == "Done.\n" && AgentLoop.draftText("Done.\n[NE") == "Done.\n")
+            assert(AgentLoop.finishingRules(ask: true, next: false).contains("ask_user") && !AgentLoop.finishingRules(ask: false, next: true).contains("ask_user"))
+            let two = MessageChoices(["kind": "question", "question": "Which day?", "options": [["label": "Saturday"], ["label": "Sunday"]]])!
+            assert(PhoneAsking.draft("Saturday + by train", option: two.options[1], of: two) == "Sunday + by train" && PhoneAsking.draft("by train", option: two.options[0], of: two) == "Saturday + by train")
+            assert(AgentLoop.finishingRules(ask: false, next: true).contains("[NEXT:") && !AgentLoop.finishingRules(ask: false, next: false).contains("[NEXT:"))
+            // Another version of Melo may drop the field or give it another shape: the message stays the same.
+            var plain = message; plain.choices = nil
+            let kept = try merge([Conversation(id: "c", messages: [message])], [Conversation(id: "c", messages: [plain])])
+            assert(kept[0].messages[0].choices == message.choices)
+            let gained = try merge([Conversation(id: "c", messages: [plain])], [Conversation(id: "c", messages: [message])])
+            assert(gained[0].messages[0].choices == message.choices)
+            let later = #"{"id":"m","role":"assistant","content":"x","createdAt":"2026-12-26T00:00:00Z","choices":{"kind":7}}"#
+            let tolerated = try JSONDecoder().decode(ChatMessage.self, from: Data(later.utf8))
+            assert(tolerated.choices == nil && tolerated.content == "x")
         }
 
         print("Agent loop tests passed: 10-call limit reply, 32-call batch and reused ids, budget (deadline/tokens/tool calls/timeout), repeat guard, envelopes and refusals, supplements without restart, condensation retry, cancellation trace, how a turn ends, narrowed team budget, transcript rendering")

@@ -74,9 +74,22 @@ struct LocalGeneralSettings: View {
                 Text("系统已开启减少动态效果时，Melo 始终遵循。").font(.caption).foregroundStyle(.secondary)
             }.padding(.top, 16)
             Divider().padding(.vertical, 12)
-            ReplyNotificationSwitch()
+            SuggestNextSwitch()
+            ReplyNotificationSwitch().padding(.top, 12)
             Button("打开系统权限设置") { UIApplication.shared.open(URL(string: UIApplication.openSettingsURLString)!) }.padding(.top, 12)
         } label: { Label("通用与外观", systemImage: "slider.horizontal.3").font(.headline) }.meloPanel()
+    }
+}
+/// Whether an answer may end with messages to send next. It applies at once, to the last answer as well.
+struct SuggestNextSwitch: View {
+    @AppStorage("melo.suggestNext") private var isOn = true
+    var body: some View {
+        Toggle(isOn: $isOn) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text("回答后给出可点的下一句").font(.subheadline)
+                Text("按这段对话写一到三句你可能想接着说的话，点一下就发出。没有合适的就不显示。").font(.caption).foregroundStyle(.secondary)
+            }
+        }
     }
 }
 /// The one switch for Melo's notifications. It applies at once and asks iOS for

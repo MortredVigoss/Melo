@@ -76,7 +76,7 @@ jobs:
         run: echo '127.0.0.1 gdmf.apple.com mesu.apple.com valid.apple.com' | sudo tee -a /etc/hosts
       - name: Connection to chat on an isolated simulator
         id: flow
-        run: python3 ios/scripts/test-connection-save-ui.py --only testSaveKeyThenReopenAndUseConnection
+        run: python3 ios/scripts/test-connection-save-ui.py --only testSaveKeyThenReopenAndUseConnection --only testAQuestionOutlivesARestartAndATappedAnswerGoesOn
       - uses: actions/upload-artifact@v7.0.2
         if: failure() || cancelled() || steps.flow.outputs.rerun == 'true'
         with:

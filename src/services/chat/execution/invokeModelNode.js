@@ -58,6 +58,7 @@ import { prepareVisionInputs } from '../../../media/visionInputs.js';
 import { fitRequestContext, attachTurnContextToMessages } from '../contextBudget.js';
 import { compactToolChain } from '../../../tools/functionCalling.js';
 import { LOAD_TOOLS_NAME } from './deferredTools.js';
+import { ASK_USER_ALONE, ASK_USER_NAME, suggestedNext, workRecord } from '../../../../shared/agent/askUser.js';
 import { buildToolChainRecord } from '../../../tools/toolProtocol.js';
 
 // Stable prompt blocks rendered on every turn; reported in memoryUsage, never recall feedback (bug audit M8).
@@ -170,7 +171,7 @@ export function createInvokeModelNode(turn) {
     // Responses in a row whose every assignment was refused. Such a response costs no round and no error
     // in the shared loop, so a model that kept sending one could spend the whole allowance on refusals.
     let refusedRouteRounds = 0;
-    const turnTools = createTurnToolPolicy({ livePolicy: currentPolicy, graphState, latestUserMessage, teamTask, teamPlan, context, task, delegatedModelConfig, vision, env, config, assignments });
+    const turnTools = createTurnToolPolicy({ livePolicy: currentPolicy, graphState, latestUserMessage, teamTask, teamPlan, context, task, delegatedModelConfig, vision, env, config, assignments, messages: chat.messages, inputTokens: contextBudget.inputLimit });
     const { declaredTools } = turnTools;
     const answerCapabilities = resolvedModelCapabilities(connectionForModel(vision || config), vision?.model || selectedModel);
     // The pictures of this conversation, for the image tool.
@@ -218,6 +219,14 @@ export function createInvokeModelNode(turn) {
       allowedTools: turnTools.initialToolIds, limits: { rounds: MAX_TOOL_ITERATIONS, timeoutMs: Math.max(1, Math.ceil(remainingMs(budget))) } });
     if (continuationTeam) coreTurn.observations.push(...continuationTeam.results.flatMap((member,index)=>(member.meta?.observations || []).map(row=>({...row,id:`member:${index}:${row.id}`}))));
     if (continuationTeam) coreTurn.update('inherit-effects', { successfulEffects: continuationTeam.results.flatMap(member => member.meta?.effects?.successful || []), uncertainEffects: continuationTeam.results.flatMap(member => member.meta?.effects?.uncertain || []) });
+    // What an earlier turn had done before it asked the user (pendingQuestion.js). It joins like a supplement: the
+    // fitter keeps it with this turn, and neither the planning nor the reviewer takes it for words of the user.
+    let question = null;
+    const { resumedWork } = privateTurn;
+    if (resumedWork) {
+      coreTurn.resume(resumedWork);
+      if (resumedWork.instructions) loopMessages.push({ role: 'user', content: resumedWork.instructions, isSupplement: true, isLoopFeedback: true });
+    }
     // Advice to get help first (shared/agent/independentReview.js). Whoever notices the danger, the lead in its
     // first words or the reviewer, the user sees it at once and above everything that follows.
     const urgentNotice = runtimeMessage('urgentHelp', config.replyLanguage);
@@ -288,7 +297,7 @@ export function createInvokeModelNode(turn) {
       if (supplements.length) await joinSupplements(supplements);
 
       const { roundSession, sections, isRestricted, isVisible, excludedTools, catalog, routeGoal, leadNativeSearch, policy,
-        ledgerOffered, dispatchContext, extraTools, allowedToolIdList } = turnTools.round();
+        ledgerOffered, askOffered, dispatchContext, extraTools, allowedToolIdList } = turnTools.round();
       let request;
       // How the turn's answer is judged is a stage of its own from the moment it starts.
       const checkStage = (status, output, extra = {}) => sseEmitter?.('execution_event', { kind: 'pipeline', id: `goal-check:${iteration}`, module: 'compute', messageId: 'stage.delivery', status, ...(output ? { output } : {}), ...extra });
@@ -485,6 +494,20 @@ export function createInvokeModelNode(turn) {
         continue;
       }
       for (const call of progressCalls) call.rejectedResult = { ok: false, output: ledgerOffered ? 'task_progress must be called alone: one response may hold only the task_progress call.' : 'task_progress is not available in this turn.', meta: { executionStarted: false } };
+
+      // A question to the user ends the turn (shared/agent/askUser.js). Nothing waits here for the answer.
+      const askCalls = toolCalls.filter(call => call.name === ASK_USER_NAME && !call.rejectedResult);
+      if (askOffered && askCalls.length === 1 && toolCalls.length === 1) {
+        const asked = coreTurn.ask(askCalls[0].arguments, turn.text);
+        if (asked.ok) {
+          question = asked.choices;
+          finalReply = asked.reply;
+          sseEmitter?.('execution_event', { kind: 'pipeline', id: 'ask:user', module: 'compute', messageId: 'stage.askUser', status: 'completed', output: question.question });
+          break;
+        }
+        askCalls[0].rejectedResult = { ok: false, output: asked.output, meta: { executionStarted: false } };
+      }
+      for (const call of askCalls) call.rejectedResult ||= { ok: false, output: askOffered ? ASK_USER_ALONE : 'ask_user is not available in this turn.', meta: { executionStarted: false } };
 
       // Internal routing (phases A2/A3, 2026-11-04): one response may hold several
       // route_task assignments. Each runs as its own sub-agent loop (own rounds,
@@ -826,6 +849,11 @@ export function createInvokeModelNode(turn) {
     }
     // Finalize puts the host's notes on the answer, whichever way it ended.
     const out = { goalReplyForText: reply => coreTurn.goalReply(reply, config.replyLanguage), completionForReply: reply => coreTurn.receipt(latestUserMessage, reply, terminalReason || coreTurn.reason), reply: finalReply, hadToolCalls, limitFallback: deliveredAtLimit && !userSignal?.aborted, next: 'finalize' };
+    if (question) {
+      out.choices = question;
+      out.work = workRecord({ observations: coreTurn.observations, effects: coreTurn.effects, at: nowIso(),
+        calls: toolChainTurns.flatMap(row => row.toolCalls) });
+    } else out.suggestionsFor = outcome => suggestedNext(finalReply, { state: coreTurn.goalState, outcome });
     if (continuationTeam) out.team = continuationTeam;
     if (accumulatedToolResults.length > 0) {
       out.toolResults = accumulatedToolResults;

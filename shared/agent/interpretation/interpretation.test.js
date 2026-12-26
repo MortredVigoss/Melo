@@ -152,6 +152,19 @@ test('each limit ends with its own task, unless it was set for later turns', () 
   for (const continuesPrevious of [true, 'unclear']) assert.equal(parse(reading({ continuesPrevious, restrictions: limits }), turn).value.restrictions.noSearch, true);
 });
 
+test('an offered answer belongs to the task it was asked for: what still holds there is read again', () => {
+  const choices = { kind: 'question', question: 'Which one?', options: [{ label: 'By date' }, { label: 'Search online' }] };
+  const messages = [user('three plans first, and never mind the web'), { role: 'assistant', content: 'Which one?', choices }];
+  const offline = [limit('noNetwork', 'never mind the web')], held = (text, restrictions = offline) => parse(reading({ restrictions }), { text, messages }).value;
+  // The reader took it for a new task. The host knows better when the words are those of an answer.
+  for (const text of ['By date', 'Search online']) assert.deepEqual([held(text).restrictions.noNetwork, held(text).continuesPrevious], [true, true], text);
+  assert.equal(held('Something else').restrictions.noNetwork, false);
+  assert.deepEqual(held('By date', []).restrictions.sources, [], 'what is not reported again has ended');
+  const { systemPrompt, messages: [sent] } = interpretationRequest({ text: 'By date', messages });
+  assert.ok(systemPrompt.endsWith(AGENT_LOOP_CONTRACT.choices.readingInstruction));
+  assert.deepEqual(Object.keys(JSON.parse(sent.content)), ['previous', 'question', 'message', 'attachments']);
+});
+
 test('an effect counts only with whole words of the user and enough confidence', () => {
   const turn = { text: 'please paint the harbour, how do I start?' };
   assert.equal(asks(effect('paint the harbour'), turn), true);

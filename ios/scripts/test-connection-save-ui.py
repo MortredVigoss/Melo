@@ -26,6 +26,34 @@ def cmd(*args, **options):
 def sim(*args):
     return cmd('xcrun', 'simctl', *args, timeout=300)
 
+QUESTION = {'question': 'Which day?', 'options': [{'label': 'Saturday'}, {'label': 'Sunday', 'detail': 'Quieter', 'recommended': True}]}
+
+PLANS = {'question': 'Which plan?', 'options': [{'label': 'By train'}, {'label': 'By bus', 'recommended': True}, {'label': 'By bike'}]}
+
+LONG = ''.join(f'Stop {stop}: a walk along the lake.\n\n' for stop in range(1, 41))
+
+def asking(messages):
+    """The conversation of testAQuestionOutlivesARestartAndATappedAnswerGoesOn, by what the request already holds: a step, a question, and an answer that goes on."""
+    def call(name, arguments):
+        return {'content': None, 'tool_calls': [{'index': 0, 'id': f'{name}-{len(messages)}', 'type': 'function', 'function': {'name': name, 'arguments': json.dumps(arguments)}}]}
+    sent = [m.get('content') for m in messages if m['role'] == 'user']
+    if any(str(text).startswith('By bike + my notes') for text in sent):
+        numbered = any('1. By train | 2. By bus | 3. By bike' in str(m.get('content')) for m in messages)
+        if messages[-1]['role'] != 'tool':
+            return call('calculator', {'action': 'math', 'expression': '3*14'})  # carried out in the turn of the choice
+        done = '42' in str(messages[-1].get('content'))
+        return {'content': 'By bike, as you noted.' if numbered and done else 'The answers or the step are missing.'}
+    if any('three plans' in str(text) for text in sent):
+        time.sleep(6)  # the user reads further up meanwhile
+        return {**call('ask_user', PLANS), 'content': '1. By train\n2. By bus\n3. By bike'}
+    if any(str(text).startswith('Sunday') for text in sent):
+        # The step before the question is given to this turn; its result is only there.
+        earlier = any('calculator' in str(text) and '4242' in str(text) for text in sent)
+        return {'content': (LONG+'Sunday, for 4242 in all.' if earlier else 'The earlier step is missing.')+'\n[NEXT: Add a packing list | Make it Saturday]'}
+    if messages[-1]['role'] != 'tool':
+        return call('calculator', {'action': 'math', 'expression': '2121*2'})
+    return {**call('ask_user', QUESTION), 'content': 'Two tickets come to 4242.'}
+
 class Provider(http.server.BaseHTTPRequestHandler):
     def log_message(self, *_):
         pass
@@ -55,6 +83,15 @@ class Provider(http.server.BaseHTTPRequestHandler):
         probe = any('2 + 2' in str(m.get('content')) for m in messages)
         answer = 'MELO_KEY_ACCEPTED' if probe else 'MELO_CHAT_ACCEPTED'
         self.server.receipts.append(('probe' if probe else 'chat', allowed))
+        if allowed and body.get('stream') and any('MELO_ASK' in str(m.get('content')) for m in messages):
+            self.server.asked.append(messages)
+            message = asking(messages)
+            self.send_response(200)
+            self.send_header('Content-Type', 'text/event-stream')
+            self.end_headers()
+            choice = {'index': 0, 'delta': message, 'finish_reason': 'tool_calls' if message.get('tool_calls') else 'stop'}
+            self.wfile.write(('data: '+json.dumps({'model': 'melo-ui-fixture', 'choices': [choice]})+'\n\ndata: [DONE]\n\n').encode())
+            return
         if allowed and body.get('stream') and not probe:
             self.send_response(200)
             self.send_header('Content-Type', 'text/event-stream')
@@ -254,6 +291,7 @@ def run_tests(run, device, selected, rerun=False):
         tls.load_cert_chain(folder/'host.crt', folder/'host.key')
         server.socket = tls.wrap_socket(server.socket, server_side=True, do_handshake_on_connect=False)
         server.receipts = []
+        server.asked = []
         server.log = []
         server.release = threading.Semaphore(0)
         thread = threading.Thread(target=server.serve_forever,daemon=True)
@@ -272,6 +310,7 @@ def run_tests(run, device, selected, rerun=False):
                         xcodebuild(run,'test.log','test-without-building',device,*extra,env=env,timeout=900 if selected else 3600)
                     finally:
                         (run/'receipts.json').write_text(json.dumps(server.receipts)+'\n')
+                        (run/'asked.json').write_text(json.dumps(server.asked, ensure_ascii=False, indent=1))
                         (run/'service.log').write_text('\n'.join(server.log)+'\n')
                 except subprocess.SubprocessError as error:
                     found = failures(run/'test.xcresult')
@@ -304,7 +343,9 @@ def main():
     evidence.mkdir(parents=True, exist_ok=True)
     run = Path(tempfile.mkdtemp(prefix='run-',dir=evidence))
     print(run, flush=True)
-    runtimes = [r for r in json.loads(sim('list','runtimes','-j'))['runtimes'] if r.get('isAvailable') and '.iOS-' in r['identifier']]
+    runtimes = [r for r in json.loads(sim('list','runtimes','-j'))['runtimes'] if r.get('isAvailable') and '.iOS-' in r['identifier']
+                # The newest one, or the one named: a new simulator of another version can take twice the disk space.
+                and r['version'].startswith(os.environ.get('MELO_UI_IOS_VERSION',''))]
     runtime = max(runtimes, key=lambda r:tuple(map(int,r['version'].split('.'))))['identifier']
     device = sim('create','Melo isolated connection save UI','iPhone 17',runtime)
     try:

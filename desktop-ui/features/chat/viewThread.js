@@ -30,6 +30,7 @@ import { settleOpenMarks } from './streamingText.js';
 import { conversationPose, portraitReadingUntil } from './conversationPortrait.js';
 import { chatReasoning } from './reasoningLevel.js';
 import { homeNextItems, renderHomeNext } from './homeNext.js';
+import { openChoices, renderChoices } from './messageChoices.js';
 import { topicDividers } from '../../../shared/conversationTopics.js';
 import { renderComposerCard } from './viewComposer.js';
 import { renderRichText, renderMessageBlocks, extractSourceCitations, renderSourceCitationCards, renderMessageAttachments, renderAssistantVizMount, renderMessageActions, renderMessageToolResults } from './viewMessage.js';
@@ -233,6 +234,7 @@ function renderTopicDivider(divider) {
 
 function renderMessageList(chat) {
   const { messages: windowed, hiddenCount } = activeMessageWindow(chat);
+  const open = chatState.sending && chatState.streamingChatId === chat?.id ? null : openChoices(chat, getBootstrap().settings?.localPreferences);
   const dividers = new Map(topicDividers(chat?.messages || []).map(divider => [divider.messageId, divider]));
   return ui`
     <div class="message-list">
@@ -251,9 +253,10 @@ function renderMessageList(chat) {
               </div>
               ${renderMessageBlocks(shownMessage(message))}
               ${renderAssistantVizMount(message)}
+              ${open?.messageId === message.id ? ui`${renderMessageAttachments(message)}${renderChoices(open, escapeHtml)}` : ''}
               ${renderMessageToolResults(message)}
               ${renderMessageRefs(message)}
-              ${renderMessageAttachments(message)}
+              ${open?.messageId === message.id ? '' : renderMessageAttachments(message)}
               ${renderModelReceipt(message, escapeHtml)}
               ${renderSceneReplay(message)}
               ${renderMessageActions(message)}`}

@@ -72,7 +72,7 @@ test('a read is never recorded as an effect, and the desktop bridge asks the too
   assert.deepEqual(run([call('ls-2', 'ls src'), call('test-2', 'npm test')]), ['ls-2'], 'a call the tool declares read-only repeats; a command whose effect is unknown does not');
   const refusal = core.rejectionResult('test-2');
   assert.equal(refusal.error, 'ALREADY_EXECUTED');
-  assert.equal(refusal.output, 'Tool request rejected by the shared loop policy: ALREADY_EXECUTED. This exact operation already succeeded earlier in this turn and was not run again. Use its earlier result.', 'the model is told what happened, and is not told that it may simply try again');
+  assert.equal(refusal.output, 'Tool request rejected by the shared loop policy: ALREADY_EXECUTED. This exact operation already succeeded earlier in this task and was not run again. Use its earlier result.', 'the model is told what happened, and is not told that it may simply try again');
   assert.deepEqual(run([{ id: 'edit', name: 'file_write', arguments: { path: 'a.js', content: 'fixed' } }]), ['edit']);
   assert.deepEqual(run([call('test-3', 'npm test'), call('ls-3', 'ls src')]), ['ls-3'], 'another effect succeeding in between changes nothing');
 });

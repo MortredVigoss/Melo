@@ -5,6 +5,36 @@ struct ChatMessage: Codable, Identifiable, Equatable {
     var role: String
     var content: String
     var createdAt: String = timestamp()
+    var choices: MessageChoices? = nil
+    /// The same message. What can be tapped below it is not part of what it says: an older version drops the field.
+    func isSame(as other: ChatMessage) -> Bool { var copy = other; copy.choices = choices; return self == copy }
+    /// One row of the conversation for the shared rules.
+    var loopRow: [String: Any] { choices.map { ["role": role, "content": content, "choices": $0.object] } ?? ["role": role, "content": content] }
+}
+extension ChatMessage {
+    init(from decoder: Decoder) throws {
+        let row = try decoder.container(keyedBy: CodingKeys.self)
+        id = try row.decode(String.self, forKey: .id); role = try row.decode(String.self, forKey: .role)
+        content = try row.decode(String.self, forKey: .content); createdAt = try row.decode(String.self, forKey: .createdAt)
+        // Of a later version it may have another shape. That costs the buttons, never the conversation.
+        choices = (try? row.decodeIfPresent(MessageChoices.self, forKey: .choices)) ?? nil
+    }
+}
+/// What the user can tap below the last answer (shared/agent/choices.js): the answers to a question Melo asked, or
+/// messages they may want to send next. Tapping sends the label as an ordinary message.
+struct MessageChoices: Codable, Equatable, Sendable {
+    struct Option: Codable, Equatable, Hashable, Sendable { var label: String; var detail: String?; var recommended: Bool? }
+    var kind: String
+    var question: String?
+    var options: [Option]
+    var worked: Bool?
+    var isQuestion: Bool { kind == "question" }
+    init?(_ value: Any?) {
+        guard let row = value as? [String: Any], let data = try? JSONSerialization.data(withJSONObject: row),
+              let decoded = try? JSONDecoder().decode(Self.self, from: data) else { return nil }
+        self = decoded
+    }
+    var object: [String: Any] { (try? JSONSerialization.jsonObject(with: JSONEncoder().encode(self))) as? [String: Any] ?? [:] }
 }
 struct Conversation: Codable, Identifiable, Equatable {
     var id: String = UUID().uuidString
@@ -107,8 +137,9 @@ func merge(_ local: [Conversation], _ remote: [Conversation], deletedChats: [Del
         guard var existing = result[incoming.id] else { result[incoming.id] = incoming; continue }
         var messages = Dictionary(uniqueKeysWithValues: existing.messages.map { ($0.id, $0) })
         for message in incoming.messages {
-            if let old = messages[message.id], old != message { throw MeloError.message("同一消息出现不同内容，已保留本地记录并停止同步。") }
-            messages[message.id] = message
+            let old = messages[message.id]
+            if let old, !old.isSame(as: message) { throw MeloError.message("同一消息出现不同内容，已保留本地记录并停止同步。") }
+            messages[message.id] = old?.choices == nil ? message : old
         }
         if incoming.updatedAt > existing.updatedAt || (incoming.updatedAt == existing.updatedAt && incoming.title > existing.title) { existing.title = incoming.title; existing.updatedAt = incoming.updatedAt }
         existing.createdAt = min(existing.createdAt, incoming.createdAt)

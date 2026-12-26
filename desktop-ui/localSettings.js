@@ -68,6 +68,7 @@ export function renderLocalSettings(data) {
     ${select('sendShortcut',t("发送消息"),[['enter',t("Enter 发送 · Shift+Enter 换行")],['command-enter',t("⌘ / Ctrl+Enter 发送 · Enter 换行")]],p.sendShortcut)}
     ${checkbox('restoreSession',t("重新打开时恢复上次页面"),`data-local-pref="restoreSession" ${busy?'disabled':''}`,p.restoreSession)}
     ${checkbox('location',t('定位'),`data-local-pref="location" ${busy?'disabled':''}`,p.location,t('所有 Agent 共用。需要时读取一次大概位置，用于“附近”“我在哪”和当地天气；坐标取整到约 1 公里，会随问题发给当前模型。首次使用时 macOS 会询问一次。'))}
+    ${checkbox('suggestNext',t('回答后给出可点的下一句'),`data-local-pref="suggestNext" ${busy?'disabled':''}`,p.suggestNext,t('按这段对话写一到三句你可能想接着说的话，点一下就发出。没有合适的就不显示。'))}
     ${select('interfaceLanguage',t('界面语言'),LANGUAGES.map(l=>[l.id,l.name]),p.interfaceLanguage,t('界面语言也用于无法判断用户消息语言时的回复；已有对话内容不变。'))}
     ${bridge()?nativeSelect('launchAtLogin',t('登录电脑时启动 Melo'),onOff(),String(Boolean(device?.launchAtLogin)),device)
       +nativeSelect('closeBehavior',t('关闭窗口时'),[['auto',t("自动")],['quit',t("退出 Melo")],['background',t("保持后台运行")]],['auto','background'].includes(device?.closeBehavior)?device.closeBehavior:'quit',true,t('自动：有提醒或定时任务要到点时留在后台，否则退出'),t('有任务在运行时，关窗口不会停止它们'))
@@ -118,7 +119,7 @@ export function installLocalSettings(options) {
         add(t("个人资料"),async()=>deps.applyBootstrap(await deps.api('/api/settings/local',{method:'POST',body:{name:value.profile.name,avatarData:value.profile.avatarData||''}})));
       } else {
         const current=normalizeLocalPreferences(deps.uiState.bootstrap.settings?.localPreferences);
-        const keys=currentTab==='voice'?['voiceLanguage']:['interfaceLanguage','textSize','motion','sendShortcut','restoreSession','location'];
+        const keys=currentTab==='voice'?['voiceLanguage']:['interfaceLanguage','textSize','motion','sendShortcut','restoreSession','location','suggestNext'];
         const preferences=Object.fromEntries(keys.filter(k=>value.prefs[k]!==current[k]).map(k=>[k,value.prefs[k]]));
         if(Object.keys(preferences).length)add(currentTab==='voice'?t("语音输入语言"):t('界面与操作偏好'),async()=>deps.applyBootstrap(await deps.api('/api/settings/local',{method:'POST',body:{preferences}})));
         const labels=nativeLabels();

@@ -22,7 +22,8 @@ import { DATE_CONTINUITY_RULE } from './dateContext.js';
 //                                       into sections; callers render them
 //                                       with contextBudget.renderPromptSections
 
-import { AGENT_LOOP_CONTRACT } from '../../runtime/agentLoopContract.js';
+import { AGENT_LOOP_CONTRACT } from '../../../shared/agent/loopContract.js';
+import { finishingRules } from '../../../shared/agent/openClaim.js';
 import { buildReActOperatingInstructions } from '../../prompts.js';
 import { DEFAULT_CONFIG } from '../../config.js';
 import { LEDGER_MAX_TOKENS } from '../../memory/compactLedger.js';
@@ -34,9 +35,9 @@ import {
 
 // Nobody checks an answer after the Agent has written it (docs/answer-delivery-20261226.md), so what a good
 // answer needs is said once, to the one who writes it, on every turn.
-const FINISHING_RULES = AGENT_LOOP_CONTRACT.uncertainty.rules.join('\n');
 
 export const TOOLS_PROHIBITED_PROMPT = 'The user explicitly prohibited tools for this turn. Answer from the available context and state any information gaps without executing tools.';
+export const ASKING_STAYS_PROMPT = `This does not include ${AGENT_LOOP_CONTRACT.choices.tool.name}, which only puts a question to the user: use it under its own rules.`;
 
 // Capability names as the model sees them. The legacy `tools` array is no
 // longer consulted here: it defaulted to "everything" for new agents whose
@@ -191,6 +192,8 @@ export function buildReActPromptSections({
   citationInstructions = '',
   kind = 'chat',
   isRemoteChannel = false,
+  canAsk = false,
+  suggestNext = false,
   now = new Date(),
   timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone,
 }) {
@@ -215,7 +218,7 @@ export function buildReActPromptSections({
     instruction('base', config.systemPrompt || DEFAULT_CONFIG.systemPrompt),
     instruction('format', buildConversationFormattingRules()),
     instruction('operating', buildReActOperatingInstructions({ kind })),
-    instruction('finishing', FINISHING_RULES),
+    instruction('finishing', finishingRules({ ask: canAsk, next: suggestNext })),
     instruction('agent', summarizeAgentPrompt(profile, { toolsProhibited })),
     instruction('mode', modePrompt),
     // Coding projects (coding plan 2026-11-28): how to work on code, and the guidance the repository

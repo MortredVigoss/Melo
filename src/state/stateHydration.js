@@ -10,6 +10,7 @@ import { isDeepStrictEqual } from 'node:util';
 import { serializeChatForPersistence } from './chatManifest.js';
 import { deferTranscript } from './ownedSnapshot.js';
 import { normalizeLocalPreferences } from '../domain/settings/localPreferences.js';
+import { choicesField } from '../../shared/agent/choices.js';
 // State hydration + default state — Phase 7d-5α-A1 (commit 7/9).
 //
 // This is the read side of the state machine: turning the on-disk state.json
@@ -369,6 +370,7 @@ export function normalizeChat(chat) {
           // assistant message summarising a cancelled/failed turn's tool
           // calls. The kind survives hydration so the UI can label it.
           ...(message?.kind === 'tool-trace' ? { kind: 'tool-trace' } : {}),
+          ...choicesField(message),
           // G-1d slice 2 (2026-05-12): structured tool execution metadata
           // attached by sendChatMessage when chatExecutionRunner's tool
           // loop ran any tools.  Each entry: { toolCallId, toolName, ok,

@@ -5,7 +5,8 @@ import { turnStopReply } from '../../shared/agent/turn.js';
 import { tracedStart, tracedAdvance } from '../../shared/agent/trace.js';
 import { traceEvent, currentLoopTrace } from './loopTrace.js';
 import { completionObservation, completionResult } from '../../shared/agent/completion.js';
-import { startGoal, amendGoal, goalText, goalSnapshot, goalCandidate, goalReviewRequest, reviewGoal, stopGoal, goalOperation } from '../../shared/agent/goal.js';
+import { startGoal, amendGoal, goalText, goalSnapshot, goalCandidate, goalReviewRequest, reviewGoal, stopGoal, askedGoal, goalOperation } from '../../shared/agent/goal.js';
+import { askedQuestion, questionReply } from '../../shared/agent/askUser.js';
 import { isDeliveryLimit } from '../../shared/agent/limitDelivery.js';
 import { callEffect, interruptionCode } from '../../shared/agent/toolEffects.js';
 import { reducerClock } from './userWait.js';
@@ -67,8 +68,8 @@ export function createCoreTurn({ runId = currentLoopTrace()?.context.runId || ra
     (declaration(call.name).checkFor?.(call.arguments) === true ? `#after-${writes}-writes` : '');
   // What the model is told when the reducer refuses a call; the bare code left it guessing.
   const refusal = code => ({
-    ALREADY_EXECUTED: 'This exact operation already succeeded earlier in this turn and was not run again. Use its earlier result.',
-    ALREADY_ATTEMPTED: 'This exact operation was already attempted in this turn and its outcome is not known. It was not run again: inspect what it did before deciding.',
+    ALREADY_EXECUTED: 'This exact operation already succeeded earlier in this task and was not run again. Use its earlier result.',
+    ALREADY_ATTEMPTED: 'This exact operation was already attempted in this task and its outcome is not known. It was not run again: inspect what it did before deciding.',
     INVALID_TOOL_ARGUMENTS: 'The arguments do not match the parameters of this tool. Nothing was run.',
   })[code] || '';
   return {
@@ -83,6 +84,21 @@ export function createCoreTurn({ runId = currentLoopTrace()?.context.runId || ra
     goalReply(reply, locale) { return task ? goalOperation({ action: 'reply', state: task, reply, locale }) : reply; },
     receipt(goal, reply, terminalReason = this.reason) { return completionResult({ goal: task ? goalText(task) : goal, reply, terminalReason, observations, task: goalSnapshot(task) }); },
     get reporting() { return task?.phase !== 'checking' && (state.awaitingModel ? state.requestMode === 'report' : state.rounds >= state.limits.rounds && !state.reportIssued); },
+    /** The Agent asks the user something, and the turn ends with it (askUser.js). `output` says why nothing was asked. */
+    ask(args, written = '') {
+      const asked = askedQuestion(args, { worked: observations.some(row => row.executed && !row.earlier), written });
+      if (!asked.ok) return asked;
+      const reply = questionReply(written, asked.choices);
+      if (task) task = askedGoal(task, reply, observations);
+      advance({ type: 'complete', runId, turnId });
+      traceEvent('goal.updated', { asked: true }, goalSnapshot(task));
+      return { ...asked, reply };
+    },
+    /** Goes on with what was done before the question that the user has now answered. */
+    resume(work) {
+      observations.push(...work.observations);
+      advance({ ...work.effects, type: 'inherit-effects', runId, turnId });
+    },
     /** The host itself asks the Agent to go on (goal.js `unfinished`); no other model is asked about it. */
     get repairPending() { return task?.phase === 'working' && task?.reviewReused === true; },
     get repairFeedback() { return task?.feedback || ''; },
