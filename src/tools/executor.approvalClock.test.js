@@ -51,11 +51,15 @@ const settled = async () => { for (let i = 0; i < 3; i++) await new Promise(done
 
 /** A tool that works for as long as it may, after the cards `ask` opens. */
 function worker(ask, { id = 'clock_probe', before = Promise.resolve() } = {}) {
-  const seen = { asked: [], working: 0, stopped: 0 };
+  const started = Promise.withResolvers(), resumed = Promise.withResolvers();
+  // How long the disk takes is real time, which no mocked clock shows: wait for `started` and `resumed`, not for a number of turns.
+  const seen = { asked: [], working: 0, stopped: 0, started: started.promise, resumed: resumed.promise };
   const tool = { id, requiresPermission: false, run: async (_, context) => {
+    started.resolve();
     await before;
     seen.asked = await Promise.all(ask(context).map(question => question.then(() => 'yes', error => error.message)));
     seen.working++;
+    resumed.resolve();
     await new Promise((_, reject) => context.signal.addEventListener('abort', () => { seen.stopped++; reject(context.signal.reason); }, { once: true }));
   } };
   return { tool, seen };
@@ -129,12 +133,12 @@ for (const { name, kept, asks = ['a.txt'], close } of [
   const { promise: before, resolve: ask } = Promise.withResolvers();
   const { tool, seen } = worker(context => asks.map(path => write(context, join(run.root, path))), { before });
   const pending = executeTool(tool, {}, run.options);
-  await settled();
+  await seen.started;
   await run.pass(40); // 20 seconds are left.
   ask();
   await run.card(1);
   const answers = await close(run);
-  await settled();
+  await seen.resumed;
   assert.equal(seen.asked.length, answers.length);
   // Questions asked side by side open their cards in any order.
   for (const expected of answers) assert.ok(seen.asked.some(answer => expected.test(answer)), `${expected} in ${JSON.stringify(seen.asked)}`);
@@ -159,6 +163,7 @@ test('with several cards open the limit goes on when the last one closes, whatev
   await pass(80);
   assert.equal(seen.stopped, 0, 'the second card is still open');
   assert.equal(answer(second, 'once').ok, true);
+  await seen.resumed;
   await pass(LIMIT - 1);
   assert.deepEqual([seen.asked, seen.stopped], [['yes', 'yes'], 0]);
   await pass(2);
