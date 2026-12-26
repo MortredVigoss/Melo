@@ -283,6 +283,7 @@ internal fun refusedCall(code: String, note: String = ""): String = when (code) 
     "ALREADY_EXECUTED" -> "Not run: this exact call already succeeded earlier in this reply (ALREADY_EXECUTED). Use that result; do not repeat it."
     "ALREADY_ATTEMPTED" -> "Not run: this exact action was already attempted and its outcome is unknown (ALREADY_ATTEMPTED). Check the current state before acting again; never repeat it blindly."
     "REPEATED_FAILURE" -> note.ifBlank { "Not run: this exact call already failed the same way more than once (REPEATED_FAILURE). Change the arguments or the approach, or tell the user what is blocking you." }
+    "TOO_MANY_CALLS" -> note.ifBlank { "Not run: one response carried more tool calls than it may (TOO_MANY_CALLS). Send this call again in your next response if it is still needed." }
     "INVALID_TOOL_ARGUMENTS" -> "Not run: the arguments do not match this tool's schema (INVALID_TOOL_ARGUMENTS). Correct them and call again."
     "UNKNOWN_TOOL" -> "Not run: this tool is not offered in this turn (UNKNOWN_TOOL). Use only the tools listed for you."
     "REPEATED_TASK" -> "Not run: this phone task was already requested in this reply (REPEATED_TASK). Use its result."
@@ -588,8 +589,7 @@ class SharedChatAgent(private val context: Context, private val client: ModelCli
             suspend fun request(prompt: JsonObject, phase: String, output: Int): DeviceTurn {
                 val rows = prompt.getValue("messages").jsonArray.map { it.jsonObject }
                 val system = prompt.text("systemPrompt")
-                return budget.model(SharedRunBudget.estimateInput(rows, system), { it.inputTokens }, phase) {
-                    beforeModelDispatch()
+                return ask(budget, SharedRunBudget.estimateInput(rows, system), phase) {
                     transport.next(connection, key, rows, system, true, emptyList(), nativeWebSearch = false, outputLimit = output, onText = if (phase == "delivery") { text -> onDelta(draftText(text)) } else { _: String -> })
                 }
             }
@@ -633,11 +633,12 @@ class SharedChatAgent(private val context: Context, private val client: ModelCli
                     val estimate = SharedRunBudget.estimateInput(history, currentInstructions, sent)
                     // Only the lead writes the user's answer. Its text is shown while it arrives; a member's report never is.
                     val shown: (String) -> Unit = if (internalJob == null) { text -> onDelta(draftText(text)) } else { _: String -> }
-                    val reply = try { turn.budget.model(estimate, { it.inputTokens }) { beforeModelDispatch(); transport.next(connection, key, history, staticSys, true, sent, nativeWebSearch = nativeSearch, onProgress = onPhase, onText = shown, callIds = callIds, dynamicInstructions = dynamicSys) } }
-                    catch (error: Exception) {
+                    suspend fun failed(error: Exception) {
                         if (error !is CancellationException) journal.event(id, "模型请求", model = connection.model, output = (error as? ModelRequestFailure)?.let { "${it.code} · ${it.message}" } ?: "模型请求未完成，未收到可执行回执。", status = "failed")
-                        throw error
                     }
+                    val reply = try { ask(turn.budget, estimate, retrying = { failed(it); shown(""); journal.event(id, "模型请求", model = connection.model) }) {
+                        transport.next(connection, key, history, staticSys, true, sent, nativeWebSearch = nativeSearch, onProgress = onPhase, onText = shown, callIds = callIds, dynamicInstructions = dynamicSys)
+                    } } catch (error: Exception) { failed(error); throw error }
                     journal.event(id, "模型请求", model = connection.model, returnedModel = reply.model, output = if (reply.calls.isEmpty()) "已收到文字回复" else "请求 ${reply.calls.joinToString { it.name }}", status = "completed")
                     val summary = runtime.value("publicReasoning", buildJsonObject { put("items", JsonArray(reply.wire)) }).jsonPrimitive.content
                     if (summary.isNotBlank()) journal.event("$id:summary", "模型公开摘要", output = summary, status = "completed", channel = "reasoning-summary")
@@ -647,6 +648,26 @@ class SharedChatAgent(private val context: Context, private val client: ModelCli
                     // The model calls the phone tools; the loop, the Core and the receipts know each call as phone_action.
                     return reply.copy(calls = reply.calls.map { PhoneTools.canonicalCall(it, "phone_action") })
                 }
+
+        /**
+         * One model request, whatever it asks for. When the service failed for the moment and the shared rule allows it,
+         * the same request is sent again, each attempt with a budget claim of its own. The calls of a reply run only
+         * after the whole reply has arrived, so nothing that was carried out is done again.
+         */
+        private suspend fun ask(budget: SharedRunBudget, estimate: Long, phase: String = "work", retrying: suspend (Exception) -> Unit = {}, send: suspend () -> DeviceTurn): DeviceTurn {
+            var retries = 0
+            while (true) {
+                val error = try { return budget.model(estimate, { it.inputTokens }, phase) { beforeModelDispatch(); send() } } catch (error: ModelRequestFailure) { error }
+                val failure = error.facts() ?: throw error
+                val remaining = budget.timeout(phase)
+                val rule = runtime.value("modelRetry", buildJsonObject { put("failure", failure); put("retries", retries); put("remainingMs", remaining) }).jsonObject
+                if (rule["retry"]?.jsonPrimitive?.boolean != true) throw error
+                retries++
+                retrying(error)
+                onPhase("模型服务出错，马上重试…")
+                delay(rule.getValue("delayMs").jsonPrimitive.long)
+            }
+        }
 
         private fun retainEvidence(added: List<JsonElement>, member: Boolean) {
             if (added.isEmpty()) return
@@ -715,7 +736,7 @@ class SharedChatAgent(private val context: Context, private val client: ModelCli
             val reviewStarted = SystemClock.elapsedRealtime()
             journal.event(reviewId, "核对任务交付", model = connection.model)
             onPhase("正在独立复核这条回答…")
-            val review = try { turn.budget.model(SharedRunBudget.estimateInput(reviewHistory, system), { it.inputTokens }) { beforeModelDispatch(); transport.next(connection, key, reviewHistory, system, true, emptyList(), nativeWebSearch = false) } }
+            val review = try { ask(turn.budget, SharedRunBudget.estimateInput(reviewHistory, system)) { transport.next(connection, key, reviewHistory, system, true, emptyList(), nativeWebSearch = false) } }
             catch (error: Exception) {
                 if (error is CancellationException || error is SharedBudgetExhausted || error is SharedTurnStopped) throw error
                 // The check was asked for and did not come back. Without a row the card showed an answer
@@ -780,7 +801,7 @@ class SharedChatAgent(private val context: Context, private val client: ModelCli
                     val state = runtime.value("goal",buildJsonObject { put("action","start"); put("goal",job.text("task")) })
                     val prompt = runtime.value("delivery",buildJsonObject { put("action","request"); put("state",state); put("reason","ROUND_LIMIT"); put("observations",JsonArray(memberObservations)) }).jsonObject
                     val rows = prompt.getValue("messages").jsonArray.map { it.jsonObject }; val system = prompt.text("systemPrompt")
-                    val result = memberTurn!!.budget.model(SharedRunBudget.estimateInput(rows,system),{it.inputTokens},"delivery") { beforeModelDispatch(); transport.next(connection,key,rows,system,true,emptyList(),nativeWebSearch=false,outputLimit=8192) }
+                    val result = ask(memberTurn!!.budget,SharedRunBudget.estimateInput(rows,system),"delivery") { transport.next(connection,key,rows,system,true,emptyList(),nativeWebSearch=false,outputLimit=8192) }
                     if (result.calls.isEmpty() && result.text.isNotBlank()) delivered = result.text
                 } catch (error: Exception) { currentCoroutineContext().ensureActive() }
             }

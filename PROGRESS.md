@@ -1,3 +1,13 @@
+## 2026-12-26 — 工具调用剩下的 5 个问题 · claude/tool-followups-20261226
+
+用户要求“剩下 5 个也修”，从根上改，不写死具体场景，做完只推送和开 PR。
+以前：模型服务出错就停，不说前面做了什么；MCP 一律 60 秒就断；新加的 MCP 现有 Agent 用不了，页面不提示；连不上只写“未连接”；一次要求超过 32 个工具调用时整条回复作废。
+现在：①服务临时出错，三端自动重发同一个请求，最多两次。工具调用要等整条回复到齐才执行，所以不会重做。额度用完、密钥不对不重发。仍失败时，桌面对话列出这一轮已做过的操作，结果不明的请用户先核实。②默认 5 分钟没有动静才停，有进度就重新计时，每个服务可单独改，不用重连。③添加时列出现有 Agent，默认全选，之后可改；页面写明谁能用。④写明原因，原始信息可展开，密钥遮掉。⑤先做前 32 个，其余请模型下一批再发。
+链路：①`shared/agent/modelRetry.js` → `src/runtime/modelRetry.js`、`AgentLoop.swift:retryDelay`、`SharedChatAgent.kt:ask`；清单 `toolTraceReplay.js` → `messageToolTrace.js`。②`src/mcp/callTime.js` → `client.js`、`manager.js`。③`src/services/agent/mcpAccess.js` → `/api/mcp/http-server`、`/api/mcp/server-settings` → `mcpServerSettings.js`。④`src/mcp/connectionProblem.js`。⑤`shared/agent/turn.js`。[MCP 规则](docs/mcp-connections-20261226.md)
+边界：是否重发只看状态码、错误码和连接情况，不看报错的措辞。生成图片的请求不重发。iPhone 断网仍按原来的暂停和继续处理。项目单独收窄过的权限不会自动放开，页面会写出项目名。添加本机程序类的 MCP 仍要改配置文件。
+验证：相关测试各跑一遍。JS 2770 项里 2 项失败：`localSettings.launchAtLogin` 是 master 旧问题；`usageLedger` 是这次引出的（设了用量上限时，重发被拦下会盖掉真正的失败原因），已改并复测。iPhone 全部测试组、Android 单元测试和打包、快查 9 项、设置页浏览器验收通过。真实流程：桌面页面上写文件后服务报 503，自动重发，文件只写一次；额度用完时页面列出已写的文件；添加 MCP、勾选 Agent、对话里拿到工具、取消后拿不到、连不上显示原因；慢工具用真实本机服务测过；桌面和 iPhone 一次 40 个调用各做一次；Android 模拟器整轮流程 18 条通过。
+未覆盖：真实模型服务的临时故障，真实账号的 MCP，手机真机，Android 超过 32 个调用的整轮流程（只测了解析）。没有安装到电脑和手机。
+
 ## 2026-12-26 — 远程外部工具可以用网页登录 · claude/mcp-login-20261226
 
 用户要求给远程 MCP 加网页登录授权：“做成通用的标准流程，不给某一家写死；登录令牌安全保存，不进日志”，登录账号那一步留给用户。

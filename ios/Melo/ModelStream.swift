@@ -83,7 +83,7 @@ struct ModelStreamDecoder {
             completed = true; closed = true; return
         }
         guard let value = try? JSONSerialization.jsonObject(with: Data(data.utf8)) as? [String: Any] else { throw Self.invalid }
-        guard value["error"] == nil else { throw Self.interrupted }
+        if value["error"] != nil { throw ModelServiceFailure(message: Self.interrupted.localizedDescription, codes: Network.errorCodes(value)) }
         let metadata = anthropic ? value["message"] as? [String: Any] ?? value : value
         if let tier = ReasoningAppearance.reported(metadata) { reportedAppearance = tier }
         revision += 1

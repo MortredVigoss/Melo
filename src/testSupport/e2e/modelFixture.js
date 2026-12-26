@@ -60,14 +60,16 @@ export function readModelRequest(path, body) {
 
 // A reply is a string, `{ toolCalls: [{ name, arguments }] }`, or
 // `{ stream: [text | promise, …] }`: a promise holds the stream where it stands.
+// `{ status, error }` refuses the request the way a provider does.
 function normalizeReply(reply) {
   if (typeof reply === 'string') return { parts: [reply], calls: [] };
   if (Array.isArray(reply?.stream)) return { parts: reply.stream, calls: [] };
   if (Array.isArray(reply?.toolCalls)) return { parts: [], calls: reply.toolCalls };
-  throw new TypeError('A fixture reply is a string, { toolCalls } or { stream }');
+  throw new TypeError('A fixture reply is a string, { toolCalls }, { stream } or { status }');
 }
 
 async function send(response, request, reply, serial) {
+  if (reply?.status) return void response.writeHead(reply.status, { 'content-type': 'application/json' }).end(JSON.stringify({ error: { message: 'refused by the fixture', ...reply.error } }));
   const { parts, calls } = normalizeReply(reply);
   const toolCalls = calls.map((call, index) => ({ id: call.id || `call-${serial}-${index}`, name: call.name, arguments: JSON.stringify(call.arguments ?? {}) }));
   const responses = request.protocol === 'responses', streaming = request.body.stream === true;

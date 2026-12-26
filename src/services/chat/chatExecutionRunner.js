@@ -12,7 +12,8 @@ import { measureStage, startStage } from '../../runtime/performanceTrace.js';
 import { observeModelReplies } from './executionPipeline.js';
 import { createRequestContext } from '../../runtime/requestContext.js';
 import { currentRequestContext, runWithRequestContext } from '../../runtime/requestScope.js';
-import { reserveDelivery, admitModel, settleModel, armBudget, chargedInputTokens, receiptInputTokens, modelOutputLimit, recordReceipt, requestTimeoutMs } from '../../runtime/runBudget.js';
+import { reserveDelivery, admitModel, settleModel, armBudget, chargedInputTokens, receiptInputTokens, modelOutputLimit, recordReceipt, requestTimeoutMs, workRemainingMs } from '../../runtime/runBudget.js';
+import { withModelRetry } from '../../runtime/modelRetry.js';
 import { AGENT_LOOP_CONTRACT } from '../../runtime/agentLoopContract.js';
 import { estimateMessagesTokens, estimateTextTokens } from '../../memory/tokenEstimate.js';
 // Chat agent execution graph runner — sub-phase 7d-5δ commit 7b of the
@@ -111,7 +112,9 @@ export async function runChatAgentExecutionGraph({
   const deadline = runDeadline(budget, { ..._dependencies.deadlineClock, maxMs: Math.max(1, Math.ceil(requestedTimeout)) });
   const userSignal = signal || context.signal;
   signal = AbortSignal.any([userSignal, deadline.signal].filter(Boolean));
-  const createReply = async options => {
+  // Each attempt is admitted and settled by itself. The one request that may use the reserved delivery
+  // allowance is admitted once, so there the layer below repeats it.
+  const createReply = withModelRetry(async options => {
     options.signal?.throwIfAborted();
     const phase = options.budgetPhase || 'work';
     // Tool definitions travel as `functionTools` on native protocols; `tools` was never set there, so the
@@ -145,7 +148,7 @@ export async function runChatAgentExecutionGraph({
           : response == null ? limit : Math.ceil(estimateTextTokens(typeof response === 'string' ? response : JSON.stringify(response)) * 4 / 3) });
       traceEvent('budget.snapshot', {}, { used: budget?.used || null, limits: budget?.limits || null, deadlineAt: budget?.deadlineAt || null });
     }
-  };
+  }, { remainingMs: () => workRemainingMs(budget), applies: options => (options.budgetPhase || 'work') === 'work' });
   const embedQuery = _dependencies.getEmbedding || getEmbedding;
   const contextBudget = resolveContextBudget(env, { config });
   // Per-turn prompt sections ride inside the current user message so the

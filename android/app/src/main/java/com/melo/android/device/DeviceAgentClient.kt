@@ -40,7 +40,7 @@ class DeviceAgentClient(private val debug: Boolean, private val http: OkHttpClie
                         val result = response.use {
                             if (!it.isSuccessful) {
                                 val diagnostic = ProviderErrorDiagnostic.read(it.body, key)
-                                val failure = ModelRequestFailure.http(it.code, it.header("x-request-id")?.takeUnless { id -> id.contains(key) }, diagnostic)
+                                val failure = ModelRequestFailure.http(it.code, it.header("x-request-id")?.takeUnless { id -> id.contains(key) }, diagnostic, it.header("retry-after"))
                                 // Only safe identifiers enter UI. Bounded redacted error.message
                                 // is retained in local Trace for unknown provider validation failures.
                                 providerReceipt = buildJsonObject { put("httpStatus", it.code); put("code", failure.code); failure.requestId?.let { id -> put("requestId", id) }; put("errorBodyOmitted", true); put("diagnostic", diagnostic.traceJson()) }
@@ -330,8 +330,9 @@ class DeviceAgentClient(private val debug: Boolean, private val http: OkHttpClie
             }
             // A chat reply owns the ids of all its calls; a device step keeps the provider's id as it is.
             if (callIds != null) identified(protocol, calls, wire, callIds).let { (named, completed) -> calls = named; wire = completed }
-            // Allow short phone action batches (up to 6 on standalone device path, up to 32 in chat).
-            require(calls.size <= (if (toolNames == null) 6 else 32) && calls.all { it.id.isNotBlank() && it.id.length <= 256 } && calls.map { it.id }.toSet().size == calls.size) { "模型返回了无效或过多的工具调用。" }
+            // Short phone action batches: up to 6 on the standalone device path. In chat the Core says which calls
+            // of a long batch run and has the model send the others again.
+            require((toolNames != null || calls.size <= 6) && calls.all { it.id.isNotBlank() && it.id.length <= 256 } && calls.map { it.id }.toSet().size == calls.size) { "模型返回了无效或过多的工具调用。" }
             // A standalone device task calls the phone tools; the loop knows each call by its canonical form.
             if (toolNames == null) { calls = calls.map { PhoneTools.canonicalCall(it, toolName) }; require(calls.all { it.name == toolName }) { "手机操作工具未注册。" } }
             require(calls.isNotEmpty() || text.isNotBlank()) { "模型没有返回可执行工具或回答。" }

@@ -170,10 +170,9 @@ func call(_ name: String, _ args: String, id: String = "c1") -> ResponsesFunctio
         })
         assert(json(out)["code"] as? String == "PERMISSION_DENIED")
 
-        // Batch validation happens before any call executes (32 calls per response, shared contract; was 8).
+        // The ids of a batch are checked before any call executes; how many of its calls run is up to the shared core.
         do { try DeviceToolLoop.validateBatch([call("a", "{}", id: "x"), call("b", "{}", id: "x")]); assert(false, "duplicate ids") } catch {}
-        do { try DeviceToolLoop.validateBatch((0..<33).map { call("a", "{}", id: "id\($0)") }); assert(false, "too many calls") } catch {}
-        do { try DeviceToolLoop.validateBatch((0..<32).map { call("a", "{}", id: "id\($0)") }) } catch { assert(false, "32 calls are allowed") }
+        do { try DeviceToolLoop.validateBatch((0..<40).map { call("a", "{}", id: "id\($0)") }) } catch { assert(false, "a long batch is no error") }
         do { try DeviceToolLoop.validateBatch([call("a", "{}", id: "")]); assert(false, "empty id") } catch {}
         do { try DeviceToolLoop.validateBatch([call("a", "{}", id: "1"), call("b", "{}", id: "2")]) } catch { assert(false, "valid batch") }
         do { try DeviceToolLoop.validateBatch([call("b", "{}", id: "previous")], previousCallIDs: ["previous"]); assert(false, "reused ID across rounds") } catch {}

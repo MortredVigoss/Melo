@@ -104,7 +104,8 @@ class AgentAuditFlowTest {
             model.dispatcher = roles; model.start()
             val id = chat(model)
             val run = send(id, "用一句话解释天空为什么是蓝色的。")
-            assertEquals("$mode: it goes on once", 2, roles.roles().size)
+            // A service that fails is asked the same thing twice more (shared/agent/modelRetry.js).
+            assertEquals("$mode: it goes on once", if (mode == "lost") 4 else 2, roles.roles().size)
             assertEquals(mode, if (mode == "settled") "$answer 蓝光约 450 纳米。" else "$answer\n\n没能查实：具体波长", run.partial)
             assertEquals(run.partial, app.repository.data.value.chats.first { it.id == id }.messages.last { it.role == "assistant" }.content)
             assertEquals("$mode: ${run.error}", "completed", run.status)
@@ -124,6 +125,30 @@ class AgentAuditFlowTest {
             assertEquals(if (corrected) "还没有加进日历，请先给我日期。" else "已经加进日历。\n\n执行记录：这次还没有执行你要求的操作。", run.partial)
             assertEquals(run.partial, app.repository.data.value.chats.first { it.id == id }.messages.last { it.role == "assistant" }.content)
             if (!corrected) assertEquals("REQUESTED_ACTION_NOT_PERFORMED", completion(run).text("reason"))
+        }
+    }
+
+    // A service that fails for a moment is asked again. What the turn had done stays done once.
+    @Test fun aServiceThatFailsForAMomentIsAskedAgainAndNothingIsDoneTwice() = runBlocking {
+        MockWebServer().use { model -> MockWebServer().use { backend ->
+            backend.dispatcher = pages("/none"); backend.start()
+            val page = backend.url("/p1").toString()
+            val roles = Roles { _, round, _ -> when (round) {
+                1 -> calls(listOf("fetch_url" to buildJsonObject { put("url", page) }), "r1")
+                2 -> MockResponse().setResponseCode(503)
+                else -> say("页面读完了。")
+            } }
+            model.dispatcher = roles; model.start()
+            val run = send(chat(model), "读一下这个页面：$page")
+            assertEquals(run.error, "completed", run.status); assertTrue(run.partial, run.partial.contains("页面读完了。"))
+            assertEquals("the page was read once", 1, backend.requestCount)
+            assertEquals("the request that failed was sent again as it was", roles.of("lead")[1], roles.of("lead")[2])
+        } }
+        MockWebServer().use { model ->
+            val roles = Roles { _, _, _ -> MockResponse().setResponseCode(429).setBody("""{"error":{"code":"insufficient_quota"}}""") }
+            model.dispatcher = roles; model.start()
+            assertEquals("blocked", send(chat(model), "你好").status)
+            assertEquals("no quota is no failure of the moment", 1, roles.roles().size)
         }
     }
 
@@ -155,7 +180,7 @@ class AgentAuditFlowTest {
             model.dispatcher = roles; model.start()
             val run = send(chat(model), "这个处方药的剂量可以加倍吗？")
             val sentBack = mode in listOf("fixed", "doubts")
-            assertEquals(mode, if (sentBack) listOf("lead", "review", "lead", "review") else listOf("lead", "review"), roles.roles())
+            assertEquals(mode, when { sentBack -> listOf("lead", "review", "lead", "review"); mode == "failure" -> listOf("lead", "review", "review", "review"); else -> listOf("lead", "review") }, roles.roles())
             assertTrue("$mode: the answer is always delivered: ${run.partial}", run.partial.contains(if (sentBack) second else first))
             assertFalse("$mode: the marker stays inside", run.partial.contains("HIGH RISK"))
             assertEquals("$mode: ${run.partial}", mode in listOf("unreadable", "failure"), run.partial.contains("审核未完成"))

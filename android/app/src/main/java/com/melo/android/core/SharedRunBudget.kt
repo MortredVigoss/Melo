@@ -45,7 +45,8 @@ class SharedRunBudget private constructor(
         if (exhausted != JsonNull) throw SharedBudgetExhausted()
     }
     suspend fun remaining(): Long = mutex.withLock { operation("remaining").jsonPrimitive.double.toLong().coerceAtLeast(0) }
-    private suspend fun timeout(phase: String = "work"): Long = mutex.withLock { operation("timeout", buildJsonObject { put("options", buildJsonObject { put("phase", phase) }) }).jsonPrimitive.double.toLong().coerceAtLeast(0) }
+    /** The time a request of this phase may still take. */
+    suspend fun timeout(phase: String = "work"): Long = mutex.withLock { operation("timeout", buildJsonObject { put("options", buildJsonObject { put("phase", phase) }) }).jsonPrimitive.double.toLong().coerceAtLeast(0) }
     suspend fun record(inputTokens: Long = 0, toolCalls: Int = 0, providerCalls: Int = 0) = mutex.withLock {
         apply(operation("record", buildJsonObject { put("usage", buildJsonObject {
             put("inputTokens", inputTokens); put("toolCalls", toolCalls); put("providerCalls", providerCalls)

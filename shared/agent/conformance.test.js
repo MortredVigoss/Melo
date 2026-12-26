@@ -82,6 +82,15 @@ test('request kinds fail closed, invalid batches do not consume a tool round', (
   assert.equal(state.rounds, 0);
 });
 
+test('of a batch over the limit the first calls are permitted and the others get an answer to act on', () => {
+  const limit = turn().limits.callsPerRound;
+  const state = event(event(turn(), 'request'), 'calls', { calls: Array.from({ length: limit + 3 }, (_, i) => ({ id: `call-${i}`, name: 'read', arguments: { i }, fingerprint: `read-${i}` })) });
+  assert.equal(state.permitted.length, limit);
+  assert.equal(state.pending.length, limit + 3);
+  assert.equal(state.rejections[`call-${limit}`], 'TOO_MANY_CALLS');
+  assert.match(state.rejectionResults[`call-${limit + 2}`].output, new RegExp(`at most ${limit} tool calls`));
+});
+
 test('reused ID across rounds and invalid batch are rejected atomically before effects', () => {
   let state = event(turn(), 'request');
   const prior = JSON.stringify(state);

@@ -103,7 +103,10 @@ struct ChatGPTStream {
         if type == "response.failed" || type == "response.incomplete" || type == "error" {
             let details = (event["response"] as? [String: Any]) ?? (type == "error" && event["error"] == nil ? ["error": event] : event)
             let detailData = (try? JSONSerialization.data(withJSONObject: details)) ?? Data()
-            throw MeloError.message("模型未完成回复\(Network.rejectionDetail(detailData))，请检查所选模型、工具支持和计划额度；本次要求已保留。")
+            let message = "模型未完成回复\(Network.rejectionDetail(detailData))，请检查所选模型、工具支持和计划额度；本次要求已保留。"
+            // A picture may have been made, and paid for, before the stream broke: that request is not sent again.
+            if type == "response.incomplete" || acceptImageCompletion { throw MeloError.message(message) }
+            throw ModelServiceFailure(message: message, codes: Network.errorCodes(details))
         }
         if type.hasPrefix("response.web_search_call.") { searching = !type.hasSuffix("completed"); if type.hasSuffix("completed") { searched = true } }
         if type == "response.output_text.delta", let delta = event["delta"] as? String { text += delta }

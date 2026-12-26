@@ -1,7 +1,7 @@
 import { resolveReplyLocale } from './locale.js';
 import { runtimeMessage, stopReasonText } from './runtimeMessages.js';
 import { COMMON_TOOLS, validateCommonTool } from './tools.js';
-import { AGENT_LOOP_CONTRACT } from './loopContract.js';
+import { AGENT_LOOP_CONTRACT, fillTemplate } from './loopContract.js';
 import { createRepeatGuard, toolCallFingerprint } from './repeatGuard.js';
 import { interruptionCode, replacementTarget, toolEffect } from './toolEffects.js';
 
@@ -94,7 +94,7 @@ export function advanceTurn(previous, event, now) {
       // Refuse even a hallucinated call before any effect can be permitted.
       if (['review', 'report'].includes(state.requestMode)) return stop(state.requestMode === 'report' ? 'ROUND_LIMIT' : 'GOAL_CHECK_TOOLS');
       const calls = event.calls;
-      if (!Array.isArray(calls) || !calls.length || calls.length > state.limits.callsPerRound) fail('INVALID_BATCH', 'Invalid tool batch size.');
+      if (!Array.isArray(calls) || !calls.length) fail('INVALID_BATCH', 'Invalid tool batch size.');
       const seen = new Set(state.callIds);
       for (const call of calls) {
         if (!identity(call?.id) || seen.has(call.id)) fail('DUPLICATE_CALL_ID', 'Invalid or reused tool call ID.');
@@ -114,7 +114,13 @@ export function advanceTurn(previous, event, now) {
       state.rejections = {};
       state.rejectionResults = {};
       const guard = createRepeatGuard({ entries: state.failures, fingerprint: (_name, key) => key });
-      state.permitted = calls.filter(call => {
+      state.permitted = calls.filter((call, index) => {
+        // A response with more calls than one round takes is no reason to end the turn: the first ones run and the
+        // rest come back unrun, for the model to send in its next response.
+        if (index >= state.limits.callsPerRound) {
+          const output = fillTemplate(AGENT_LOOP_CONTRACT.loop.tooManyCallsTemplate, { limit: state.limits.callsPerRound });
+          state.rejections[call.id] = 'TOO_MANY_CALLS'; state.rejectionResults[call.id] = { ok: false, error: 'TOO_MANY_CALLS', output }; return false;
+        }
         if (!state.allowedTools.includes(call.name)) { state.rejections[call.id] = 'UNKNOWN_TOOL'; return false; }
         if (!state.hostToolSchemas && COMMON_TOOLS.some(tool => tool.name === call.name)) {
           try { validateCommonTool(call.name, call.arguments); }

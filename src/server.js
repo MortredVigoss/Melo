@@ -60,7 +60,8 @@ import { resolvePermission, getPendingPermissions, getSessionPermissions, clearS
 import { resolveFileSafety } from './safety/fileSafetyGate.js';
 import { httpEndpoint } from './mcp/client.js';
 import { isValidMcpServerId } from './mcp/toolId.js';
-import { platformLogin, mcpServerStates, mcpSignIn, checkMcpConnections, getBuiltinMcpPresets, buildEffectiveMcpServers, connectMcpServer, disconnectMcpServer, getActiveMcpServers, shutdownMcpServers } from './mcp/manager.js';
+import { agentIdList, saveMcpCallTime, setMcpServerAgents } from './services/agent/mcpAccess.js';
+import { platformLogin, setMcpCallTime, mcpServerStates, mcpSignIn, checkMcpConnections, getBuiltinMcpPresets, buildEffectiveMcpServers, connectMcpServer, disconnectMcpServer, getActiveMcpServers, shutdownMcpServers } from './mcp/manager.js';
 import { getReminderScheduler } from './reminders/scheduler.js';
 import { createReminderDelivery } from './reminders/delivery.js';
 import { createUnattendedRunner } from './services/task/unattendedRun.js';
@@ -744,7 +745,8 @@ await finishChatDeletions(runtimePaths.home);
       try { sendJson(response,200,await platformLogin(name,action)); } catch { sendJson(response,409,{error:'Platform login unavailable. Reconnect the service and try again.'}); }
     } },
   { method: 'POST', paths: ["/api/mcp/http-server"], auth: 'local-write', handler: async ({request,response}) => {
-      const {name,url,bearer}=await readJsonBody(request);
+      const {name,url,bearer,agentIds=[]}=await readJsonBody(request), agents=agentIdList(agentIds);
+      if(!agents) {sendJson(response,400,{error:'Invalid list of Agents.'});return;}
       if(!isValidMcpServerId(name) || ['__proto__','prototype','constructor'].includes(name) || getBuiltinMcpPresets().some(p=>p.id===name)) {sendJson(response,400,{error:'Choose a new MCP server ID.'});return;}
       let endpoint;
       try { endpoint=httpEndpoint(url); if(endpoint.search) throw Error(); } catch {sendJson(response,400,{error:'Use HTTPS or loopback HTTP. Put credentials in the token field.'});return;}
@@ -753,8 +755,19 @@ await finishChatDeletions(runtimePaths.home);
       const {loadConfig,saveConfig,withConfigLock}=await import('./config.js');
       const saved=await withConfigLock(async()=>{const c=await loadConfig();if(Object.hasOwn(c.mcpServers||{},name)) return false;await saveConfig({...c,mcpServers:{...c.mcpServers,[name]:entry}});return true;});
       if(!saved){sendJson(response,409,{error:'This MCP server ID is already in use.'});return;}
-      const result=await connectMcpServer(name,entry);
-      sendJson(response,200,{saved:true,connected:result.connected,toolCount:result.toolCount,signInNeeded:(await mcpServerStates())[name]?.signIn?.status==='needed'});
+      // The Agents the user ticked. Without this a new service was connected and no existing Agent could use it.
+      const [result,allowed]=await Promise.all([connectMcpServer(name,entry),setMcpServerAgents(name,agents)]);
+      sendJson(response,200,{saved:true,connected:result.connected,toolCount:result.toolCount,problem:result.problem || null,agentIds:allowed,signInNeeded:(await mcpServerStates())[name]?.signIn?.status==='needed'});
+    } },
+  { method: 'POST', paths: ["/api/mcp/server-settings"], auth: 'local-write', handler: async ({request,response}) => {
+      const {name,agentIds,timeoutSeconds}=await readJsonBody(request), agents=agentIds===undefined ? undefined : agentIdList(agentIds);
+      const config=await loadConfig();
+      if(!isValidMcpServerId(name) || !Object.hasOwn(buildEffectiveMcpServers(config.mcpServers,config),name) || agents===null) {sendJson(response,400,{error:'Invalid MCP server settings.'});return;}
+      if(timeoutSeconds!==undefined) {
+        if(!await saveMcpCallTime(name,timeoutSeconds)) {sendJson(response,400,{error:'Invalid MCP server settings.'});return;}
+        setMcpCallTime(name,timeoutSeconds);
+      }
+      sendJson(response,200,{ok:true,...(agents ? {agentIds:await setMcpServerAgents(name,agents)} : {})});
     } },
   { method: 'POST', paths: ["/api/mcp/connect"], auth: 'local-write', handler: async ({request,response,url,requireLocalOrigin}) => {
       const body = await readJsonBody(request);

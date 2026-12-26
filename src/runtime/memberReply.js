@@ -1,10 +1,11 @@
 import { estimateMessagesTokens, estimateTextTokens } from '../memory/tokenEstimate.js';
-import { admitModel, settleModel, modelOutputLimit, requestTimeoutMs, chargedInputTokens, receiptInputTokens } from './runBudget.js';
+import { admitModel, settleModel, modelOutputLimit, requestTimeoutMs, chargedInputTokens, receiptInputTokens, workRemainingMs } from './runBudget.js';
+import { withModelRetry } from './modelRetry.js';
 
 // Same admission for work, delivery and its check. Pending input/output claims
 // prevent sibling calls from consuming one another's or the parent's reserve.
 export function budgetedMemberReply(reply, budget) {
-  return async options => {
+  return withModelRetry(async options => {
     options.signal?.throwIfAborted();
     const phase = options.budgetPhase || 'work';
     const input = estimateMessagesTokens(options.messages || []) + Math.ceil(estimateTextTokens((options.systemPrompt || '') + JSON.stringify(options.tools?.length ? options.tools : options.functionTools || [])) * 4 / 3) + 32;
@@ -24,5 +25,5 @@ export function budgetedMemberReply(reply, budget) {
       settleModel(budget, admission.claim, { inputTokens: chargedInputTokens(receipt) ?? input, rawInputTokens: receiptInputTokens(receipt) ?? input,
         outputTokens: Number.isFinite(Number(measured)) ? Number(measured) : response == null ? limit || 0 : Math.ceil(estimateTextTokens(typeof response === 'string' ? response : JSON.stringify(response)) * 4 / 3) });
     }
-  };
+  }, { remainingMs: () => workRemainingMs(budget), applies: options => (options.budgetPhase || 'work') === 'work' });
 }

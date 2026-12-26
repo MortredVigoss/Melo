@@ -1613,7 +1613,7 @@
     }
   },
   {
-    "name": "production-loop: 33 denied atomically",
+    "name": "production-loop: of 33 the first 32 are permitted",
     "input": {
       "version": 1,
       "op": "advance",
@@ -1895,9 +1895,46 @@
       },
       "now": 1000
     },
-    "ok": false,
+    "ok": true,
     "expected": {
-      "code": "INVALID_BATCH"
+      "permitted": [
+        "c0",
+        "c1",
+        "c2",
+        "c3",
+        "c4",
+        "c5",
+        "c6",
+        "c7",
+        "c8",
+        "c9",
+        "c10",
+        "c11",
+        "c12",
+        "c13",
+        "c14",
+        "c15",
+        "c16",
+        "c17",
+        "c18",
+        "c19",
+        "c20",
+        "c21",
+        "c22",
+        "c23",
+        "c24",
+        "c25",
+        "c26",
+        "c27",
+        "c28",
+        "c29",
+        "c30",
+        "c31"
+      ],
+      "rejections": {
+        "c32": "TOO_MANY_CALLS"
+      },
+      "rounds": 2
     }
   },
   {

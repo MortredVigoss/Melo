@@ -5,6 +5,7 @@ import { formatRelative, formatTime } from './format.js';
 import {renderConnectorManagement} from './managementActions.js';
 import {renderRetainedFiles} from './chatFiles.js';
 import { t, ui } from './i18n.js';
+import { renderMcpProblem, renderMcpServerSettings, renderNewMcpAgents } from './features/customize/mcpServerSettings.js';
 
 /**
  * Advanced page renderer (Customize → Advanced).
@@ -127,17 +128,19 @@ export function renderAdvancedPage({
   const cliServerRows = configuredNames.length === 0
     ? ui`<div class="empty-state compact">没有运行中的 MCP 服务。</div>`
     : configuredNames.map(name => ui`
-        <div class="list-row">
+        <div class="list-row" data-neural-key="mcp-${escapeHtml(name)}">
           <div class="list-row-title mono">${escapeHtml(name)}</div>
           ${socialName(name) && adv.cliServers.includes(name) ? ui`<div data-platform-panel>
             <button type="button" class="small-button" data-action="manage-platform-login" data-server-name="${escapeHtml(name)}" data-login-action="start">扫码登录</button>
             <button type="button" class="small-button" data-action="manage-platform-login" data-server-name="${escapeHtml(name)}" data-login-action="status">检查登录状态</button>
             <div aria-live="polite" data-platform-status>${loginBlock(name)}</div></div>` : ''}
           <div class="list-row-meta" data-mcp-status="${escapeHtml(adv.cliServers.includes(name)?'connected':(adv.mcpStates?.[name]?.status||'disconnected'))}">${mcpStatusText(name)}</div>
+          ${adv.cliServers.includes(name) ? '' : renderMcpProblem(adv.mcpStates?.[name]?.problem)}
           ${signInBlock(name)}
           ${adv.mcpStates?.[name]?.missingVariables?.length ? ui`<div class="list-row-meta" data-mcp-missing>没有传给它的环境变量：<code>${escapeHtml(adv.mcpStates[name].missingVariables.join(', '))}</code></div><div class="list-row-meta">需要的话，在 config.json 中这个服务的 inheritEnv 里加上名字。</div>` : ''}
           ${adv.mcpStates?.[name]?.skippedTools?.length ? ui`<details data-mcp-skipped><summary>有 ${adv.mcpStates[name].skippedTools.length} 个工具的定义写错了，没有载入。其他工具照常可用。</summary>${adv.mcpStates[name].skippedTools.map(tool => `<div class="list-row-meta"><code>${escapeHtml(tool.name || t('未命名'))}</code> ${escapeHtml(tool.reason)}</div>`).join('')}</details>` : ''}
           ${adv.mcpStates?.[name]?.tools?.length?`<details><summary>${t('工具')} (${adv.mcpStates[name].tools.length})</summary><code>${adv.mcpStates[name].tools.map(escapeHtml).join(', ')}</code></details>`:''}
+          ${renderMcpServerSettings((data.customize?.mcpAuthSurface || []).find(server => server.id === name), data.customize?.mcpAgents)}
           <div class="inline-actions">
             <button class="small-button" type="button" data-action="${adv.cliServers.includes(name)?'disconnect-mcp-server':'manage-reconnect-mcp'}" data-server-name="${escapeHtml(name)}">
               ${adv.cliServers.includes(name)?t('断开连接'):t('重新连接')}
@@ -255,6 +258,7 @@ export function renderAdvancedPage({
               <label>URL <input name="url" type="url" list="mcp-hosted-urls" placeholder="https://example.com/mcp"></label>
               <datalist id="mcp-hosted-urls">${Object.entries(hostedMcpPresets).map(([name, url]) => `<option value="${escapeHtml(url)}">${escapeHtml(name)}</option>`).join('')}</datalist>
               <label>Bearer token <input name="bearer" type="password" autocomplete="off"></label>
+              ${renderNewMcpAgents(data.customize?.mcpAgents)}
               <button type="button" class="small-button" data-action="manage-add-http-mcp">保存并连接</button>
             </details>
           </div>

@@ -233,6 +233,14 @@
   outline: none;
 }
 
+.mcp-agents { display: flex; flex-wrap: wrap; gap: 6px 16px; margin: 8px 0; padding: 0; border: 0; }
+
+.mcp-agents legend { margin-bottom: 6px; font-size: var(--font-size-13px); }
+
+.mcp-agent { display: inline-flex; align-items: center; gap: 6px; font-size: var(--font-size-13px); }
+
+.mcp-problem-detail { max-height: 20vh; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; font-size: var(--font-size-12px); }
+
 .management-dialog { width: 580px; max-height: 85vh; overflow: auto; }
 
 .management-dialog form { display: grid; gap: 12px; }

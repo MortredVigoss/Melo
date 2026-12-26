@@ -552,12 +552,15 @@ final class AgentLoop: @unchecked Sendable {
                    let prompt = SharedLoopPolicy.value("delivery",["action":"request","state":state,"reason":"ROUND_LIMIT","observations":memberRows]) as? [String:Any] {
                     do {
                         let estimate = RequestSizeEstimate.tokens(try JSONSerialization.data(withJSONObject:prompt))
-                        let claim = transport.metersBudget ? nil : try budget.admitModel(estimatedInput:estimate,outputTokens:8192,phase:"delivery")
-                        var charged = estimate, output = 0
-                        defer { if let claim { budget.settleModel(claim,inputTokens:charged,outputTokens:output) } }
-                        let input = AgentLoopRequest(iteration:0,transcript:[],timeout:budget.requestTimeout(cap:transport.timeoutCap,phase:"delivery"),outputLimit:8192,goalReview:prompt)
-                        let result = try await PhoneExecutionScope.$phase.withValue("delivery") { try await withDeadline(budget) { try await transport.round(input) } }
-                        charged = result.inputTokens ?? estimate; output = result.outputTokens ?? PhoneTokenEstimate.text(result.text)
+                        let result = try await untilAnswered(budget,phase:"delivery") {
+                            let claim = transport.metersBudget ? nil : try budget.admitModel(estimatedInput:estimate,outputTokens:8192,phase:"delivery")
+                            var charged = estimate, output = 0
+                            defer { if let claim { budget.settleModel(claim,inputTokens:charged,outputTokens:output) } }
+                            let input = AgentLoopRequest(iteration:0,transcript:[],timeout:budget.requestTimeout(cap:transport.timeoutCap,phase:"delivery"),outputLimit:8192,goalReview:prompt)
+                            let result = try await PhoneExecutionScope.$phase.withValue("delivery") { try await withDeadline(budget) { try await transport.round(input) } }
+                            charged = result.inputTokens ?? estimate; output = result.outputTokens ?? PhoneTokenEstimate.text(result.text)
+                            return result
+                        }
                         if result.calls.isEmpty && !result.text.isEmpty { answer = result.text }
                     } catch { /* No new effects; the handoff retains the actual observations. */ }
                 }
@@ -748,7 +751,7 @@ final class AgentLoop: @unchecked Sendable {
             var round = AgentRound()
             let checkingGoal = goal.checking, dispatchStart = timestamp()
             if checkingGoal { await stage(AgentStageEvent(id:"goal-check:\(iteration)", name:"核对任务交付", status:"running", output:"")) }
-            var condensed = false
+            var condensed = false, retries = 0, broken: ModelServiceFailure?
             while true {
                 let review = checkingGoal ? try goal.update("request", ["observations": completionObservations]) : nil
                 var request = AgentLoopRequest(iteration: iteration, transcript: transcript, timeout: budget.requestTimeout(cap: transport.timeoutCap), remainingTokens: nil, goalReview: review, progressDefinition: catalog != nil && job == nil ? progressDefinition : nil, internalDefinition: catalog != nil && job == nil && assignments.count < (routeLimits?["assignments"] ?? 0) ? AgentLoopRequest.definition(catalog?["definition"] as? [String:Any]) : nil, leadCalculator: job == nil && offered.contains("calculator"), internalJob: job, continuation: continuationID.map { String($0.prefix(6)).lowercased() } ?? "")
@@ -774,7 +777,16 @@ final class AgentLoop: @unchecked Sendable {
                     guard next.changed else { throw error }
                     transcript = next.transcript; condensed = true
                     await hooks.onStage?("tool-chain:condense:\(iteration)", "工具结果已压缩", "completed", "早期工具输出已压缩以继续本轮。")
-                } catch let error as UsageBudgetFailure {
+                } catch let error as ModelServiceFailure where Self.retryDelay(error, retries: retries, budget: budget) != nil {
+                    // The same request once more. Its calls run only after a whole reply, so nothing is done twice.
+                    let delay = Self.retryDelay(error, retries: retries, budget: budget) ?? 0
+                    retries += 1; broken = error
+                    if !transport.metersBudget { budget.record(providerCalls: 1) }
+                    LoopTrace.emit("model.request.retry", ["retries": retries, "delayMs": delay, "status": error.status as Any? ?? NSNull()])
+                    await hooks.onStage?("model:retry:\(iteration)", "模型请求", "running", "模型服务出错，马上重试")
+                    try await Task.sleep(nanoseconds: UInt64(delay * 1_000_000))
+                    await hooks.onStage?("model:retry:\(iteration)", "模型请求", "completed", "模型服务出错，马上重试")
+                } catch let error as UsageBudgetFailure where broken == nil {
                     try await saveBoundary()
                     throw error
                 } catch is PhoneBudgetReached {
@@ -796,6 +808,8 @@ final class AgentLoop: @unchecked Sendable {
                         try core.event("feedback"); await finishJob("Member model request failed before delivery.", limited:true)
                         iteration += 1; continue work
                     }
+                    // Usage limits that do not allow another attempt: what failed is the service, as without a retry.
+                    let error = error is UsageBudgetFailure ? broken ?? error : error
                     // The reviewer could not be asked, or the request that was to go on with the answer failed.
                     guard let written = try deliverWritten() else { throw error }
                     if !transport.metersBudget { budget.record(inputTokens: 0, providerCalls: 1) }
@@ -1140,7 +1154,7 @@ final class AgentLoop: @unchecked Sendable {
         else {
             do {
                 let prompt = try goal.delivery("request", ["reason": reason, "observations": completionObservations])
-                candidate = try await request(prompt, phase: "delivery", output: 8192)
+                candidate = try await untilAnswered(budget, phase: "delivery") { try await request(prompt, phase: "delivery", output: 8192) }
                 guard candidate.calls.isEmpty, !candidate.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
                     await hooks.onStage?("limit:delivery", stageName, "failed", "未能整理，执行记录已保留")
                     return fallbackOutcome(defaultFallback)
@@ -1157,6 +1171,25 @@ final class AgentLoop: @unchecked Sendable {
         return AgentLoopOutcome(text: candidate.text, stop: .deliveredLimit, finalRound: candidate, sources: sources, searched: searched, calls: records)
     }
 
+    /// How long to wait before a failed request is sent again, or nil when it is not (shared/agent/modelRetry.js).
+    static func retryDelay(_ error: ModelServiceFailure, retries: Int, budget: PhoneRunBudget, phase: String = "work") -> Double? {
+        guard budget.exhausted(phase: phase) == nil else { return nil }
+        let rule = SharedLoopPolicy.value("modelRetry", ["failure": error.facts, "retries": retries, "remainingMs": budget.requestTimeout(cap: 86400, phase: phase) * 1000]) as? [String: Any]
+        return rule?["retry"] as? Bool == true ? (rule?["delayMs"] as? NSNumber)?.doubleValue : nil
+    }
+    /// The same for a request outside the rounds of the loop: the write-up of a run that reached its limit.
+    private func untilAnswered(_ budget: PhoneRunBudget, phase: String, send: () async throws -> AgentRound) async throws -> AgentRound {
+        var retries = 0
+        while true {
+            do { return try await send() }
+            catch let error as ModelServiceFailure {
+                guard let delay = Self.retryDelay(error, retries: retries, budget: budget, phase: phase) else { throw error }
+                retries += 1
+                LoopTrace.emit("model.request.retry", ["retries": retries, "delayMs": delay, "status": error.status as Any? ?? NSNull(), "phase": phase])
+                try await Task.sleep(nanoseconds: UInt64(delay * 1_000_000))
+            }
+        }
+    }
     /// `compactToolChain`: older tool outputs (all but the newest two rounds) are
     /// cut to 600 characters with the condensed marker; call ids never change.
     static func condense(_ transcript: [AgentTranscriptItem]) -> (transcript: [AgentTranscriptItem], changed: Bool) {

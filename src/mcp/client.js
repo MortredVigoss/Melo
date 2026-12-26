@@ -1,6 +1,7 @@
 import { Client, SdkErrorCode, StreamableHTTPClientTransport } from '@modelcontextprotocol/client';
 import { StdioClientTransport } from '@modelcontextprotocol/client/stdio';
 import { delimiter, dirname } from 'node:path';
+import { CALL_SECONDS } from './callTime.js';
 import { toolServerEnvironment, withheldVariablesIn } from '../runtime/childEnvironment.js';
 export { mcpResultToToolResult } from './result.js';
 
@@ -73,9 +74,11 @@ export class McpStdioClient {
     }
     return tools;
   }
-  async callTool(name, args = {}, signal) {
+  async callTool(name, args = {}, signal, { seconds = CALL_SECONDS } = {}) {
     signal?.throwIfAborted();
-    const result = await this.#explained(this.client.callTool({ name, arguments: args }, { signal, timeout: 60000 }));
+    // Asking for progress is what lets a slow tool say that it is still at work.
+    const result = await this.#explained(this.client.callTool({ name, arguments: args },
+      { signal, timeout: seconds * 1000, resetTimeoutOnProgress: true, onprogress() {} }));
     this.signIn?.accepted();
     return result;
   }

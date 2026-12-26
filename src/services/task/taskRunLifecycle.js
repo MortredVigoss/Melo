@@ -1,7 +1,7 @@
 import { closeTurn } from '../chat/turnState.js';
 import { finishPartialImageReply } from '../chat/imageTurnState.js';
 import { buildTaskAcceptance } from './taskAcceptance.js';
-import { attachToolTrace, readToolTraceText } from '../chat/toolTraceReplay.js';
+import { attachToolTrace, readToolTrace } from '../chat/toolTraceReplay.js';
 import { recordFailure } from '../../runtime/failureCounters.js';
 
 /** What a task says when Melo ended under it, by a quit as well as by a crash. */
@@ -59,7 +59,7 @@ export function recoverTaskRuns(state, traces = new Map()) {
  */
 export async function recoverInterruptedRuns(state, { home }) {
   const open = (state.chatRuns || []).filter(run => run.status === 'running');
-  const texts = await Promise.all(open.map(run => readToolTraceText({ runId: run.runId, home }, { status: 'interrupted' })
-    .catch(error => { recordFailure('chat:tool-trace', error); return ''; })));
-  recoverTaskRuns(state, new Map(open.map((run, index) => [run.runId, texts[index]])));
+  const traces = await Promise.all(open.map(run => readToolTrace({ runId: run.runId, home }, { status: 'interrupted' })
+    .catch(error => { recordFailure('chat:tool-trace', error); return null; })));
+  recoverTaskRuns(state, new Map(open.map((run, index) => [run.runId, traces[index]])));
 }

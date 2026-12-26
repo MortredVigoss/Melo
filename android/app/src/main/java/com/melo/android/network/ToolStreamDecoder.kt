@@ -33,13 +33,13 @@ internal class ToolStreamDecoder(private val protocol: String, private val progr
         if (data == "[DONE]") { require(protocol == "chat-completions" && finishReason.isNotBlank()); terminal = true; return }
         require(!terminal) { "Data after terminal response" }
         val value = MeloJson.parseToJsonElement(data).jsonObject
-        require(value["error"] == null || value["error"] == JsonNull) { "Provider stream error" }
+        if (value["error"] != null && value["error"] != JsonNull) throw ModelRequestFailure.stream(value)
         if (protocol != "anthropic") value["usage"]?.takeIf { it is JsonObject }?.jsonObject?.let { usage = it }
         value.text("model").takeIf(String::isNotBlank)?.let { model = it }
         when (protocol) {
             "responses" -> when (value.text("type")) {
                 "response.incomplete" -> throw ModelRequestFailure.incomplete((value["response"] as? JsonObject)?.get("incomplete_details")?.let { it as? JsonObject }?.text("reason").orEmpty()) ?: IllegalStateException("Incomplete response stream")
-                "error", "response.failed" -> error("Incomplete response stream")
+                "error", "response.failed" -> throw ModelRequestFailure.stream(value)
                 "response.output_item.added" -> if (beginsAnswer(value)) streamed = ""
                 "response.output_text.delta" -> { streamed += value.text("delta"); progress("模型正在返回文字…"); onText(streamed) }
                 "response.function_call_arguments.delta" -> progress("模型正在生成工具参数，尚未执行…")
@@ -47,7 +47,7 @@ internal class ToolStreamDecoder(private val protocol: String, private val progr
                 "response.completed" -> { response = received.closing(value["response"]!!.jsonObject); terminal = true }
             }
             "anthropic" -> when (value.text("type")) {
-                "error" -> error("Provider stream error")
+                "error" -> throw ModelRequestFailure.stream(value)
                 "message_start" -> {
                     val message = value["message"]!!.jsonObject
                     model = message.text("model"); usage = message["usage"]?.jsonObject

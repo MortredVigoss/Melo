@@ -10,6 +10,10 @@
 // protocol-specific can leak across chats.
 
 import { randomUUID } from 'node:crypto';
+import { effectBinding } from '../../../shared/agent/evidence.js';
+import { callEffect, interruptionCode } from '../../../shared/agent/toolEffects.js';
+import { getMcpTool } from '../../tools/mcpRegistry.js';
+import { getTool } from '../../tools/registry.js';
 import { readRunInvocations, toolArgsDigest } from '../../tools/toolInvocationRecord.js';
 import { updateStateAtomically } from '../../state/stateStore.js';
 import { ensureSelectedEntities } from '../../state/stateSelections.js';
@@ -76,14 +80,39 @@ export function buildToolTraceText(records = [], { status = 'cancelled', maxChar
   return head + rest;
 }
 
-/** Trace text for a run, read from its jsonl; '' when no tool ran. */
-export async function readToolTraceText(context, { status = 'cancelled' } = {}) {
-  if (!context?.runId || !context?.home) return '';
-  const { records, unfinished } = await readRunInvocations(context.runId, { home: context.home });
-  return buildToolTraceText(records, { status, unfinished });
+// What a call was about, for a person: the file it changed, or the first thing it was given.
+const SHOWN_CALLS = 20, SHOWN_CHARS = 120;
+function subjectOf({ toolId, argsRedacted: args = {} }) {
+  const file = effectBinding(toolId, args);
+  const first = file?.target || Object.values(args || {}).find(value => typeof value === 'string' && value.trim()) || '';
+  const text = String(first).replace(/\s+/g, ' ').trim();
+  return text.length > SHOWN_CHARS ? `${text.slice(0, SHOWN_CHARS)}…` : text;
 }
 
-export function buildToolTraceMessage(context, text, { status = 'cancelled', agent = null } = {}) {
+/**
+ * The same record for the user: each call that may have changed something, with what became of it, and how many
+ * others only read. `state`: done, failed, or unknown when the call left no result or was cut off.
+ */
+export function toolTraceCalls(records = [], unfinished = []) {
+  const effectOf = record => callEffect(record.toolId, record.argsRedacted || {}, getTool(record.toolId) || getMcpTool(record.toolId) || {});
+  const changes = record => !['read', 'compute'].includes(effectOf(record));
+  const ran = (Array.isArray(records) ? records : []).filter(record => record?.toolId && !neverRan(record));
+  const open = (Array.isArray(unfinished) ? unfinished : []).filter(record => record?.toolId);
+  const stateOf = ({ resultEnvelope: envelope }) => envelope?.status === 'error' ? interruptionCode({ ok: false, code: envelope.code, meta: envelope.meta }) ? 'unknown' : 'failed' : 'done';
+  const actions = [...ran.filter(changes).map(record => [record, stateOf(record)]), ...open.filter(changes).map(record => [record, 'unknown'])];
+  return { actions: actions.slice(0, SHOWN_CALLS).map(([record, state]) => ({ tool: record.toolId, subject: subjectOf(record), state })),
+    more: Math.max(0, actions.length - SHOWN_CALLS), lookups: ran.filter(record => !changes(record)).length };
+}
+
+/** The trace of a run, read from its jsonl: `text` for the next turn, `calls` for the user. Null when no tool ran. */
+export async function readToolTrace(context, { status = 'cancelled' } = {}) {
+  if (!context?.runId || !context?.home) return null;
+  const { records, unfinished } = await readRunInvocations(context.runId, { home: context.home });
+  const text = buildToolTraceText(records, { status, unfinished });
+  return text ? { text, calls: toolTraceCalls(records, unfinished) } : null;
+}
+
+export function buildToolTraceMessage(context, { text, calls }, { status = 'cancelled', agent = null } = {}) {
   return {
     id: randomUUID(),
     role: 'assistant',
@@ -92,7 +121,7 @@ export function buildToolTraceMessage(context, text, { status = 'cancelled', age
     blocks: normalizeMessageBlocks([], text),
     attachments: [],
     createdAt: new Date().toISOString(),
-    metadata: { ...requestIdentity(context), ...(agent ? { agent } : {}), toolTrace: { status } },
+    metadata: { ...requestIdentity(context), ...(agent ? { agent } : {}), toolTrace: { status, calls } },
   };
 }
 
@@ -110,9 +139,9 @@ export function attachToolTrace(state, context, trace, status) {
     && !isProviderFailureAssistantMessage(message));
   if (carrier) {
     if (!String(carrier.content || '').includes(TOOL_TRACE_PREFIX)) {
-      carrier.content = `${carrier.content || ''}\n\n${trace}`.trim();
+      carrier.content = `${carrier.content || ''}\n\n${trace.text}`.trim();
       carrier.blocks = normalizeMessageBlocks([], carrier.content);
-      carrier.metadata = { ...carrier.metadata, toolTrace: { status } };
+      carrier.metadata = { ...carrier.metadata, toolTrace: { status, calls: trace.calls } };
     }
   } else {
     const profile = state.agentProfiles?.[chat.agentId];
@@ -125,8 +154,8 @@ export function attachToolTrace(state, context, trace, status) {
 }
 
 /** Persists the trace of a run that ended while Melo goes on. Null when nothing ran. */
-export async function persistToolTrace(context, { status = 'cancelled', text } = {}) {
-  const trace = typeof text === 'string' ? text : await readToolTraceText(context, { status });
+export async function persistToolTrace(context, { status = 'cancelled' } = {}) {
+  const trace = await readToolTrace(context, { status });
   if (!trace) return null;
   let carrier = null;
   await updateStateAtomically(state => { carrier = attachToolTrace(ensureSelectedEntities(state), context, trace, status); }, { home: context.home });

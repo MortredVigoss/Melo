@@ -52,6 +52,8 @@ import { buildWorkspaceSnapshot } from '../workspace/workspaceSnapshot.js';
 import { buildConnectors } from '../connector/connectorRollup.js';
 import { getBuiltinMcpPresets } from '../../mcp/manager.js';
 import { isValidMcpServerId } from '../../mcp/toolId.js';
+import { callSeconds } from '../../mcp/callTime.js';
+import { mcpAccess } from '../agent/mcpAccess.js';
 import {
   allAgentIdsFromProfiles,
   AGENT_PRESETS,
@@ -422,6 +424,7 @@ export async function getDesktopBootstrap(query = '', { skipModelNormalize = fal
       // enable" is just being present in config). De-duped by id with the
       // user entry winning when ids collide (matches buildEffective-
       // McpServers's user-overrides-preset semantics).
+      mcpAgents: mcpAccess(state).agents,
       mcpAuthSurface: (() => {
         const seen = new Map();
         for (const preset of getBuiltinMcpPresets()) {
@@ -454,12 +457,14 @@ export async function getDesktopBootstrap(query = '', { skipModelNormalize = fal
             source: 'user',
             enabled: !cfg?.disabled,
             description: cfg?.url?'Streamable HTTP MCP':'User-configured stdio MCP server',
+            timeoutSeconds: callSeconds(cfg),
             command: cfg?.command || '',
             args: Array.isArray(cfg?.args) ? cfg.args : [],
             flag: null,
           });
         }
-        return [...seen.values()];
+        const access = mcpAccess(state);
+        return [...seen.values()].map(server => ({ ...server, ...access.of(server.id, userServers[server.id]) }));
       })(),
     },
     workspace,

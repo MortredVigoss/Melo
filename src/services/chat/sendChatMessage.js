@@ -22,7 +22,7 @@ import { recordFailure } from '../../runtime/failureCounters.js';
 import { precompactIfNeeded } from './compactScheduler.js';
 import { readingConnection, persistResumedTask, readTurn, turnModes } from './interpretation/turnReading.js';
 import { imageFollowUpAttachments, restoreImageRetry, persistResolvedImageTask, persistImageProgress } from './imageTurnState.js';
-import { persistToolTrace, readToolTraceText, buildToolTraceMessage } from './toolTraceReplay.js';
+import { persistToolTrace, readToolTrace, buildToolTraceMessage } from './toolTraceReplay.js';
 import { withElevationSurface } from '../../domain/agent/capabilityScope.js';
 import { releaseRunGrants } from '../agent/capabilityElevation.js';
 // sendChatMessage entry — sub-phase 7d-5δ commit 8f of the desktopStore
@@ -500,7 +500,7 @@ async function executeChatTurn({
     // Design audit D2: the failure text itself is filtered out of future
     // prompts (contextFilters), so the tools this turn already ran travel as
     // a separate plain-text `tool-trace` message written in the same commit.
-    const failureTrace = await readToolTraceText(context, { status: 'failed' }).catch(() => '');
+    const failureTrace = await readToolTrace(context, { status: 'failed' }).catch(() => null);
     const traceMessage = failureTrace ? buildToolTraceMessage(context, failureTrace, { status: 'failed', agent: { id: activeAgentProfile.id, name: activeAgentProfile.name } }) : null;
     // Persist the failure reply inside the atomic queue so concurrent
     // writes (other chats, poller, UI edits) can't undo the append. We
@@ -592,7 +592,7 @@ async function executeChatTurn({
   // Design audit D2 (optional): MELO_TOOL_TRACE_ALWAYS=1 also replays the
   // tool trace of successful turns that ran at least one tool.
   const successTrace = captureBehavior(config, context.env).MELO_TOOL_TRACE_ALWAYS === '1' && Array.isArray(normalizedReply.toolResults) && normalizedReply.toolResults.length
-    ? await readToolTraceText(context, { status: 'completed' }).catch(() => '') : '';
+    ? await readToolTrace(context, { status: 'completed' }).catch(() => null) : null;
   const successTraceMessage = successTrace ? buildToolTraceMessage(context, successTrace, { status: 'completed', agent: { id: effectiveAgentId, name: activeAgentProfile.name } }) : null;
   // Persist the assistant reply inside the atomic queue so we always merge
   // against the freshest chat (no lost updates from concurrent message

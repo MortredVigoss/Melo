@@ -31,8 +31,11 @@ async function harness(t, respond, options={}) {
   const server = createServer(async (req, res) => {
     let raw = ''; for await (const chunk of req) raw += chunk;
     const body = JSON.parse(raw); requests.push({ path: req.url, body });
+    const answer = await respond(requests.length, body);
+    // { status, error }: the service refuses the request, as it does when it is overloaded.
+    if (answer?.status) return res.writeHead(answer.status, { 'content-type': 'application/json' }).end(JSON.stringify({ error: answer.error || {} }));
     res.setHeader('content-type', 'text/event-stream');
-    res.end(await respond(requests.length, body));
+    res.end(answer);
   });
   server.listen(0, '127.0.0.1'); await once(server, 'listening');
   registerTool({ id: 'fixture_lookup', capability:options.toolCapability, name: 'Fixture lookup', description: 'Read the requested fixture entry.',
@@ -346,12 +349,6 @@ test('shared main loop admits 32 sibling calls', async t => {
   await h.run(); assert.equal(h.executions.length, 32);
 });
 
-test('shared main loop rejects 33 calls atomically before permission', async t => {
-  const bad = await harness(t, () => done(Array.from({ length: 33 }, (_, i) => fn(`bad-${i}`, 'A'))));
-  await assert.rejects(bad.run(), /32|batch|limit|calls/i);
-  assert.equal(bad.executions.length, 0); assert.equal(bad.permissions.length, 0);
-});
-
 for (const evidence of ['read', 'snippet', 'unrelated', 'empty']) test('completion receipt uses actual research bodies: ' + evidence, async t => {
   const original = getTool('web_search'); let searches = 0;
   unregisterTool('web_search');
@@ -400,12 +397,39 @@ for (const count of [9, 32]) {
   });
 }
 
-test('main chat rejects an oversized batch before any authorization or execution', async t => {
-  const h = await harness(t, () => done(Array.from({ length: 33 }, (_, i) => fn(`oversized-${i}`, `query-${i}`))));
-  await assert.rejects(h.run(), /per-response tool call limit/);
-  assert.equal(h.requests.length, 1);
-  assert.equal(h.permissions.length, 0);
-  assert.equal(h.executions.length, 0);
+test('of a batch over the limit the first calls run, and the model sends the others again in its next response', async t => {
+  const queries = Array.from({ length: 40 }, (_, i) => `query-${i}`), rest = queries.slice(32);
+  const h = await harness(t, round => done(round === 1 ? queries.map((query, i) => fn(`many-${i}`, query))
+    : round === 2 ? rest.map((query, i) => fn(`again-${i}`, query)) : [message]));
+  const result = await h.run();
+  assert.equal(result.normalizedReply.content, '核对完成。');
+  const outputs = h.requests[1].body.input.filter(item => item.type === 'function_call_output').map(item => JSON.parse(item.output));
+  assert.equal(outputs.length, 40, 'every call gets an answer');
+  assert.ok(outputs.slice(0, 32).every(output => output.ok));
+  for (const output of outputs.slice(32)) { assert.equal(output.ok, false); assert.match(JSON.stringify(output), /TOO_MANY_CALLS/); }
+  assert.deepEqual([...h.executions].sort(), [...queries].sort(), 'each call was carried out once');
+  assert.equal(h.permissions.length, 40, 'a call that was not run asked for nothing');
+});
+
+// The service fails between two rounds. What the first round did stays done, and the request goes out again by itself.
+for (const [name, failure] of [
+  ['an error status', { status: 503, error: { message: 'overloaded', type: 'server_error' } }],
+  ['an error inside the stream', `data: ${JSON.stringify({ type: 'response.output_text.delta', delta: '半句' })}\n\ndata: ${JSON.stringify({ type: 'response.failed', response: { status: 'failed', error: { code: 'server_error', message: 'x' } } })}\n\n`],
+]) test(`a model service that fails for a moment is asked again and no action is repeated: ${name}`, async t => {
+  const h = await harness(t, round => round === 1 ? done([fn('once', 'A')]) : round === 2 ? failure : done([message]));
+  const result = await h.run();
+  assert.equal(result.normalizedReply.content, '核对完成。');
+  assert.equal(result.normalizedReply.completion.outcome, 'completed');
+  assert.deepEqual(h.executions, ['A']);
+  assert.equal(h.requests.length, 3);
+  assert.deepEqual(h.requests[2].body.input, h.requests[1].body.input, 'the same request, with the result of the first round in it');
+});
+
+for (const failure of [{ status: 429, error: { code: 'insufficient_quota' } }, { status: 401, error: { code: 'invalid_api_key' } }]) test(`a service that refuses for good is not asked again: ${failure.error.code}`, async t => {
+  const h = await harness(t, round => round === 1 ? done([fn('once', 'A')]) : failure);
+  await assert.rejects(h.run());
+  assert.equal(h.requests.length, 2);
+  assert.deepEqual(h.executions, ['A']);
 });
 
 test('calendar intermediate answer continues through venue and weather in one metered HTTP turn', async t => {

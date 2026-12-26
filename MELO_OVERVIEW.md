@@ -14,6 +14,10 @@
 
 ## 2. 当前事实
 
+- **模型服务临时出错** 12-26 起，三端自动重发同一个请求，最多两次，由共用核心 `shared/agent/modelRetry.js` 按状态码和错误码决定，额度用完、密钥不对这类不重试。只重发没有得到回答的那次请求，做过的操作不会再做。仍失败时，桌面对话里列出这一轮已经做过什么。一次要求超过 32 个工具调用时，先做前 32 个，其余请模型下一批再发。生成图片的请求不重发。
+
+- **MCP 服务的授权、时限和失败原因** 12-26 起，添加时可勾选给哪些现有 Agent 用，之后随时改（`src/services/agent/mcpAccess.js`）。一次调用默认 5 分钟没有动静才停，有进度就重新计时，每个服务可单独改（`src/mcp/callTime.js`）。连不上时写明原因（`src/mcp/connectionProblem.js`）。[规则](docs/mcp-connections-20261226.md)。
+
 - **远程外部工具的登录** 12-26 起，要网页登录的远程服务在「自定义 → 高级 → MCP 服务」里点登录，标准 OAuth 流程，不分哪一家。令牌在 Mac 上加密，密钥在系统钥匙串，自动续期。谷歌、GitHub、Slack 要用户自己注册应用，Adobe 现在不能接。入口 `src/mcp/login/serverSignIn.js`。真实账号还没登录过。[规则和各家情况](docs/mcp-connections-20261226.md)。
 
 - **外部工具服务（MCP）** 12-26 起，写坏的工具只跳过它自己，断线自动重连一次，可能已经做过的操作不重做，每个对话用自己的浏览器页面，“不要联网”拦下所有会联网的外部工具。内置浏览器改用 Melo 自带的 playwright-core。入口 `src/mcp/manager.js`、`connection.js`。真机 Mac 未装。[规则和配置](docs/mcp-connections-20261226.md)。

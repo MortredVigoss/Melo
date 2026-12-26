@@ -52,6 +52,21 @@ enum MeloError: LocalizedError {
     case message(String)
     var errorDescription: String? { if case .message(let text) = self { return String(localized: String.LocalizationValue(text)) }; return nil }
 }
+/// The service answered a request with an error. What it said is kept apart from the sentence for the user: whether
+/// the request is sent again is decided from these facts (shared/agent/modelRetry.js).
+struct ModelServiceFailure: LocalizedError {
+    var message: String
+    var status: Int? = nil
+    var codes: [String] = []
+    var retryAfterMs: Double? = nil
+    var errorDescription: String? { MeloError.message(message).errorDescription }
+    var facts: [String: Any] {
+        var facts: [String: Any] = ["kind": status == nil ? "stream" : "http", "codes": codes]
+        if let status { facts["status"] = status }
+        if let retryAfterMs { facts["retryAfterMs"] = retryAfterMs }
+        return facts
+    }
+}
 struct DeletedChat: Codable, Equatable {
     var id: String
     var deletedAt: String

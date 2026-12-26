@@ -392,8 +392,11 @@ final class CodexResponsesTransport: AgentModelTransport, @unchecked Sendable {
                 if http.statusCode == 413 { throw RequestTooLarge(message: message) }
                 throw MeloError.message(message)
             }
-            if http.statusCode == 429 { throw MeloError.message("已达到 Codex 使用限额，请检查 ChatGPT 订阅与 Codex 用量。") }
-            throw MeloError.message("模型服务暂时不可用，请稍后重试。")
+            let message = http.statusCode == 429 ? "已达到 Codex 使用限额，请检查 ChatGPT 订阅与 Codex 用量。" : "模型服务暂时不可用，请稍后重试。"
+            if imageMode { throw MeloError.message(message) }
+            var errorBody = Data()
+            for try await byte in bytes { errorBody.append(byte); if errorBody.count > 16_384 { break } }
+            throw Network.serviceFailure(http, data: errorBody, message: message)
         }
         // Read and parse off the main thread: an image reply is megabytes of
         // base64, and byte-by-byte work here would stall the interface.
