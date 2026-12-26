@@ -6,7 +6,7 @@
 现在：服务在未读和通知里带上 `requestId`，页面记下用户在窗口前时屏幕上出现过的最终回复，读到对应的未读就标为看过。中途离开、人不在窗口前、之后又来的提醒和下一条回复，照样算没看过。
 链路：`liveRuns.js:tell` → `runRoutes.js` → `runs/controller.js:rememberReply`、`markSeen` → `POST /api/runs/seen`；屏幕上的回复由 `chat/controller.js:savedReply` 给出。`RunMonitor.swift` 只按名字取字段，多一个字段不影响它，没有改。手机没有这份列表。[规则](docs/background-runs-20261225.md)
 测试：浏览器旅程把列表扣到切走之后才放行，原有断言和时限都没动。旧产品代码跑它 8 次失败 8 次。修后两路并行，原测试 16 次、新测试 16 次全部通过，原测试里有 5 次真的遇到列表晚到。另补控制器、登记和接口的单测。
-验证：快速档选中 196 个 JS 测试文件，1164 项里 2 项失败、1 项跳过。`localSettings.launchAtLogin` 把产品代码还原成 master 后同样失败。`mcpAgents.browser.test.js` 是原有的偶发失败：同一负载下 master 24 次失败 8 次，修后 24 次失败 6 次，原因是测试在服务列表画出来之前就去展开它，另行处理。门禁因此没有全绿。没轮到的设置浏览器验收单独补跑通过，快查 9 项通过。运行目录 `.tmp/test-runs/run-LXZ1GU`，埋点日志在 `.tmp/stop-run-flake-20261226/`。
+验证：快速档选中 196 个 JS 测试文件，1164 项里 2 项失败、1 项跳过。`localSettings.launchAtLogin` 把产品代码还原成 master 后同样失败。`mcpAgents.browser.test.js` 是原有的偶发失败：同一负载下 master 24 次失败 8 次，修后 24 次失败 6 次，与这次改动无关，已在 `claude/mcp-agents-flake-20261226`（a8ea69ba）查清并修好。门禁因此没有全绿。没轮到的设置浏览器验收单独补跑通过，快查 9 项通过。运行目录 `.tmp/test-runs/run-LXZ1GU`，埋点日志在 `.tmp/stop-run-flake-20261226/`。
 未覆盖：出错且没有保存回复的一轮，在 0.3 秒内切走时仍会留下“没有完成”的标记。没有在安装的 Mac 应用里试，没有推送和安装。
 
 ## 2026-12-26 — 工具调用剩下的 5 个问题 · claude/tool-followups-20261226
