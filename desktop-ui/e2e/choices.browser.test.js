@@ -27,7 +27,9 @@ function reply(request) {
   if (userText === MORE) return toolResults.length ? '没有删除。' : { toolCalls: [{ name: 'file_delete', arguments: { paths: ['plan.md'], reason: null } }] };
   return '不客气。';
 }
-const internal = { interpretation: ({ userText }) => reading(JSON.parse(userText).message === GOAL ? { restrictions: [{ limit: 'noNetwork', quote: '不要联网', standing: false }] } : {}) };
+const OFFLINE = { limit: 'noNetwork', quote: '不要联网', standing: false };
+// The reader is asked again for the answer, and finds the limit in what the user had said before.
+const internal = { interpretation: ({ userText }) => reading([GOAL, ONE_WAY].includes(JSON.parse(userText).message) ? { restrictions: [OFFLINE] } : {}) };
 
 // Work first, then a question; Melo is killed; the answer is tapped in a new process.
 test('a question keeps the work done before it, across a restart, and its answers grant nothing', { timeout: 120_000 }, journey({
@@ -41,8 +43,10 @@ test('a question keeps the work done before it, across a restart, and its answer
   await page.locator('.file-safety-shell [data-action=file-safety-allow][data-scope=once]').click();
   const choices = () => page.locator('.message-choices .message-choice');
   await page.locator('.message-choices.is-question').waitFor();
-  assert.deepEqual((await choices().allInnerTexts()).map(text => text.replace(/\s+/g, ' ').trim()), [`1 ${BOTH_WAYS}`, `2 ${ONE_WAY} 推荐 能去的地方更多`]);
-  assert.ok((await page.locator('.message.assistant').last().innerText()).includes(QUESTION));
+  assert.deepEqual((await choices().allInnerTexts()).map(text => text.replace(/\s+/g, ' ').trim()), [BOTH_WAYS, `${ONE_WAY} 推荐 能去的地方更多`]);
+  const order = await page.locator('.message.assistant').last().evaluate(message => ['.message-bubble', '.message-choices', '.model-receipt', '.message-actions'].map(part => message.querySelector(part)?.getBoundingClientRect().top));
+  assert.ok(order.every((top, index) => !index || top > order[index - 1]), `the answers stand below the question, before the records: ${order}`);
+  assert.ok((await page.locator('.message.assistant .message-bubble').last().innerText()).includes(QUESTION));
   await page.screenshot({ path: `${PICTURES}question.png` });
   const written = (await stat(file)).mtimeMs, records = join(melo.home, 'desktop/pending-questions');
   assert.deepEqual(await readdir(records), [`${chatId}.json`]);
@@ -81,55 +85,37 @@ test('a question keeps the work done before it, across a restart, and its answer
   assert.equal(await readFile(file, 'utf8'), '周六出发');
 }));
 
-const PLAN = '给我三个整理照片的方案，先别动手', PLANS = ['按时间分', '按地点分', '按人物分'];
-const TEXT = PLANS.map((name, index) => `${index + 1}. ${name}：新建 photos.md 说明`).join('\n');
-const OFFER = { name: 'ask_user', arguments: { question: '用哪个方案？', plans: true, options: PLANS.map((label, index) => ({ label, detail: null, recommended: index === 1 || null })) } };
-const readings = [];
-const DO = name => ({ name: 'file_write', arguments: { path: 'photos.md', content: name } });
+const LONG = '讲讲这条路线', DAYS = Array.from({ length: 30 }, (_, day) => `第 ${day + 1} 站：先走一段山路，再沿着湖边骑行，傍晚回到镇上。`).join('\n\n');
+const LAST = `就这些。\n[NEXT: ${MORE} | ${THANKS}]`, REST = Promise.withResolvers();
 
-// The user wants plans first. The chosen one is carried out at once: "先别动手" held only until then.
-test('plans end with numbered answers; one is carried out when it is tapped, or with conditions of the user', { timeout: 120_000 }, journey({
-  entry: 'src/server.js', locale: 'zh-CN', env: { MELO_INTERPRETATION: 'restrictions=model,continuation=model' },
-  model: {
-    // Written without its plans, the question goes back to the model.
-    reply: ({ userText, toolResults }) => userText.startsWith(PLAN) ? toolResults.length ? { text: TEXT, toolCalls: [OFFER] } : { toolCalls: [OFFER] }
-      : toolResults.length ? `${userText}：整理好了。\n[DONE: photos.md]` : { toolCalls: [DO(userText)] },
-    internal: { interpretation: ({ userText }) => {
-      const { message, question } = JSON.parse(userText);
-      readings.push([message, question?.offered]);
-      return reading(message.startsWith(PLAN) ? { restrictions: [{ limit: 'writeFiles', quote: '先别动手', standing: false }] } : { continuesPrevious: Boolean(question) });
-    } },
-  },
-}, async ({ melo, model, openPage }) => {
-  const chatId = await melo.openChat(), file = join(melo.home, 'workspaces', 'chats', chatId, 'photos.md');
+test('what to say next comes into view after a long answer, unless the user is reading further up', { timeout: 120_000 }, journey({
+  entry: 'src/server.js', locale: 'zh-CN',
+  model: { reply: ({ userText }) => userText === LONG ? `${DAYS}\n\n${LAST}` : userText === THANKS ? DAYS.slice(0, 200) : { stream: [`${DAYS}\n\n`, REST.promise, LAST] } },
+}, async ({ melo, openPage }) => {
+  await melo.openChat();
   const page = await openPage(), composer = page.locator('#composer');
-  const ask = async text => { await composer.fill(text); await composer.press('Enter'); await page.locator('.message-choices.is-question').waitFor(); };
-  const allow = async () => {
-    await page.locator('.file-safety-shell [data-action=file-safety-allow][data-scope=once]').click();
-    await page.waitForFunction(() => !document.querySelector('[data-action=stop-send]') && !document.querySelector('.message-choices.is-question'));
-  };
-  await ask(PLAN);
-  assert.match(model.turns()[1].toolResults[0].output, /not written out/);
-  assert.match(await page.locator('.message.assistant').last().innerText(), /按时间分[\s\S]*按地点分[\s\S]*按人物分[\s\S]*用哪个方案/);
-  await page.screenshot({ path: `${PICTURES}plans.png` });
-  await page.locator('.message-choice').nth(1).click();
-  await allow();
-  assert.equal(await readFile(file, 'utf8'), PLANS[1], 'the plan was carried out in the turn of the tap');
+  await page.setViewportSize({ width: 1100, height: 700 });
+  const place = () => page.evaluate(() => {
+    const view = document.querySelector('.thread-scroll-region'), area = view.getBoundingClientRect(), last = [...document.querySelectorAll('.message-choice')].at(-1)?.getBoundingClientRect();
+    return { top: Math.round(view.scrollTop), shown: Boolean(last && last.top >= area.top && last.bottom <= area.bottom) };
+  });
+  const send = async text => { await composer.fill(text); await composer.press('Enter'); };
+  const settled = async () => { await page.locator('.message-choices.is-next').waitFor(); await page.waitForTimeout(1500); return place(); };
+  // The whole answer arrives at once, when the page has just moved down to the message before it.
+  await send(THANKS);
+  await page.locator('.message.assistant:not(.is-streaming) .message-actions').waitFor();
+  await send(LONG);
+  assert.equal((await settled()).shown, true, JSON.stringify(await place()));
+  await page.screenshot({ path: `${PICTURES}next-long.png` });
 
-  await ask(`${PLAN}，再来一次`);
-  await composer.fill('不要动原图');
-  await page.locator('.message-choice-extend').nth(0).click();
-  await page.locator('.message-choice-extend').nth(2).click();
-  assert.equal(await composer.inputValue(), '3 + 不要动原图', 'the number goes in front of what was written, and the last one counts');
-  await page.waitForFunction(() => document.activeElement?.id === 'composer');
-  await page.screenshot({ path: `${PICTURES}plans-condition.png` });
-  await composer.press('Enter');
-  await allow();
-  assert.equal(await readFile(file, 'utf8'), '3 + 不要动原图');
-  assert.deepEqual(readings.at(-1), ['3 + 不要动原图', PLANS.map((name, index) => `${index + 1}. ${name}`)], 'whoever reads the message knows what the number stands for');
-  const sent = JSON.stringify(model.turns().at(-1).body);
-  assert.match(sent, /by number: 1\. 按时间分 \| 2\. 按地点分 \| 3\. 按人物分/);
-  assert.equal(await page.locator('.message-choices.is-question').count(), 0, 'and nothing is asked again');
+  await send('再讲一遍');
+  await page.locator('.message.assistant.is-streaming').getByText('第 30 站').waitFor();
+  await page.locator('.thread-scroll-region').hover();
+  await page.mouse.wheel(0, -900);
+  await page.waitForTimeout(800);
+  const reading = await place();
+  REST.resolve();
+  assert.deepEqual(await settled(), { top: reading.top, shown: false }, 'the page stays where the user reads');
 }));
 
 const TASK = '每周整理一次相册。', CREATE = { action: 'create', title: '整理相册', instructions: TASK, repeat: 'daily', at: '09:00', commands: [], weekdays: null, everyMinutes: null, id: null };

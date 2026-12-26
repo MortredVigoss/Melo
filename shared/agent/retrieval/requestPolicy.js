@@ -1,4 +1,5 @@
 import { connectorTraits } from '../media/connectorTraits.js';
+import { AGENT_LOOP_CONTRACT } from '../loopContract.js';
 import { deniedByLimits } from './toolNeeds.js';
 
 // Enforces the limits of a turn on its tools: in the catalog, and again at
@@ -38,8 +39,10 @@ export const hostedToolAllowed = (id, policy = {}) => policy.networkUnconfirmed 
 
 /** Same user restrictions at catalog and execution boundaries, including members. */
 export function requestAllowsTool(tool, policy = {}, args) {
-  if (policy.toolsForbidden) return false;
   const id = typeof tool === 'string' ? tool : String(tool?.id || '');
+  // A question to the user reads and changes nothing, and forbidding tools does not forbid asking.
+  if (id === AGENT_LOOP_CONTRACT.choices.tool.name) return true;
+  if (policy.toolsForbidden) return false;
   if (deniedByLimits(typeof tool === 'string' ? undefined : tool, id, policy, args)) return false;
   // The same holds for these two wherever they are checked.
   if (policy.networkUnconfirmed && ['native_web_search', 'remote_media'].includes(id)) return false;

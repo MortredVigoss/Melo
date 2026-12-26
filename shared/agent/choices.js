@@ -24,7 +24,7 @@ function optionsOf(value, question) {
     seen.add(label);
     rows.push({ label, ...(detail && detail !== label ? { detail } : {}), ...(question && row.recommended === true ? { recommended: true } : {}) });
   }
-  // One recommendation at most. The order stays: the answers are numbered, and the text above may use the numbers.
+  // One recommendation at most. The order stays: the text above may number its plans, and the user may say "the third".
   const best = rows.find(row => row.recommended);
   return rows.slice(0, question ? LIMITS.maxOptions : LIMITS.suggestions).map(row => row === best ? row : (({ recommended, ...rest }) => rest)(row));
 }
@@ -53,19 +53,20 @@ export const questionOf = message => message?.role === 'assistant' && message.ch
 /** The question that the message at `index` follows directly. The message need not answer it. */
 export const questionBefore = (messages, index) => questionOf((messages || [])[index - 1]);
 
+// The numbers are for whoever reads: the pages show none, but a user may well answer with the place of an answer.
 const numbered = options => options.map((row, index) => `${index + 1}. ${row.label}`);
 
-/** The option the user's message is, word for word or by its number alone, or null. Anything more is read by the model. */
+/** The option the user's message is, word for word, or null. Anything else, "3" as well, is read by the model. */
 export function pickedOption(choices, text) {
   const question = choices?.kind === 'question' ? normalizeChoices(choices) : null, said = oneLine(text);
   if (!question || !said) return null;
-  return question.options[/^\d$/u.test(said) ? Number(said) - 1 : -1] || question.options.find(row => row.label === said) || null;
+  return question.options.find(row => row.label === said) || null;
 }
 
-/** The draft with the number of an answer in front, for the user to add their conditions: "2 + ...". */
-export function draftWithNumber(draft, number, options) {
-  const taken = options.map((_, index) => `${index + 1} + `).find(start => draft.startsWith(start)) || '';
-  return `${number} + ${draft.slice(taken.length)}`;
+/** The draft with an answer in front, for the user to add their conditions: "Sunday + ...". It takes the place of another one. */
+export function draftWithOption(draft, option, options) {
+  const taken = options.map(row => `${row.label} + `).find(start => draft.startsWith(start)) || '';
+  return `${option.label} + ${draft.slice(taken.length)}`;
 }
 
 /** An assistant message as the model reads it: with the answers that were offered under its question. */

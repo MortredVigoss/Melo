@@ -1596,7 +1596,7 @@ func pageFixture(_ call: ResponsesFunctionCall, text: String) -> PhoneToolResult
             assert(PhoneAsking.spoken(stored[1]).contains("Saturday"))
             let history = stored + [ChatMessage(role: "user", content: "Sunday")]
             let resumed = PhonePendingWork(directory: directory).resumed(history, chatID: "c")
-            assert(resumed?["picked"] as? Bool == true && PhonePendingWork(directory: directory).resumed(history, chatID: "other") == nil)
+            assert(resumed?["instructions"] is String && PhonePendingWork(directory: directory).resumed(history, chatID: "other") == nil)
             log = Log(); h = hooks(log); h.asking.resumed = resumed; h.asking.suggests = true
             h.asking.definition = PhoneAsking.definition(messages: history, inputTokens: 100_000)
             let answering = ScriptedTransport { input in
@@ -1613,7 +1613,8 @@ func pageFixture(_ call: ResponsesFunctionCall, text: String) -> PhoneToolResult
             assert(done.choices?.kind == "next" && done.choices?.options.map(\.label) == ["Add a packing list", "Make it Saturday"])
             assert(AgentLoop.draftText("Done.\n[NEXT: Add a pack") == "Done.\n" && AgentLoop.draftText("Done.\n[NE") == "Done.\n")
             assert(AgentLoop.finishingRules(ask: true, next: false).contains("ask_user") && !AgentLoop.finishingRules(ask: false, next: true).contains("ask_user"))
-            assert(PhoneAsking.draft("1 + by train", number: 2, of: 3) == "2 + by train" && PhoneAsking.draft("by train", number: 1, of: 3) == "1 + by train")
+            let two = MessageChoices(["kind": "question", "question": "Which day?", "options": [["label": "Saturday"], ["label": "Sunday"]]])!
+            assert(PhoneAsking.draft("Saturday + by train", option: two.options[1], of: two) == "Sunday + by train" && PhoneAsking.draft("by train", option: two.options[0], of: two) == "Saturday + by train")
             assert(AgentLoop.finishingRules(ask: false, next: true).contains("[NEXT:") && !AgentLoop.finishingRules(ask: false, next: false).contains("[NEXT:"))
             // Another version of Melo may drop the field or give it another shape: the message stays the same.
             var plain = message; plain.choices = nil

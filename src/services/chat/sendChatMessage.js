@@ -299,10 +299,9 @@ async function executeChatTurn({
   const stopUnlessSaving = () => { if (!stoppedReading) signal?.throwIfAborted(); };
   // Resolve inherited constraints before prefetch, not after the attachment
   // has been enriched. Pass exactly the same live view on to the graph.
-  // What the last turn had done before it asked, and what the user had ruled out then (shared/agent/askUser.js).
-  const resumed = context.unattended ? null : await readPendingWork(home, chat, trimmed);
-  const limitsOf = value => narrowTurnPolicy(initialTurnPolicy(value), resumed?.limits);
-  const networkPolicy = supplementPolicy(chatId, limitsOf(readBeforeDownload), context);
+  const networkPolicy = supplementPolicy(chatId, initialTurnPolicy(readBeforeDownload), context);
+  // What the last turn had done before it asked the user something (shared/agent/askUser.js).
+  const resumed = context.unattended ? null : await readPendingWork(home, chat);
   context = Object.freeze({...context,requestToolPolicy:networkPolicy});
   const textDerivedAttachments = trimmed && requestAllowsTool('fetch_url', networkPolicy)
     ? promoteTextUrlsToAttachments(linksToFetch(trimmed, familyReading(readBeforeDownload, 'routing')?.urlsToRead).join('\n'), attachments)
@@ -440,7 +439,7 @@ async function executeChatTurn({
   const reading = await pendingReading;
   signal?.throwIfAborted();
   // The same live policy, narrowed by the limits the interpretation found.
-  const readPolicy = limitsOf(reading);
+  const readPolicy = initialTurnPolicy(reading);
   context = Object.freeze({ ...context, interpretation: reading,
     ...(hasNewLimits(networkPolicy, readPolicy) ? { requestToolPolicy: restrictTurn(networkPolicy, narrowTurnPolicy(networkPolicy, readPolicy)) } : {}) });
   if (familyReading(reading, 'continuation') && continuedRequest(trimmed, chat.messages, reading)) await persistResumedTask(context, userMessage.id, chat);

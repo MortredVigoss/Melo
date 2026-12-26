@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { choicesAsText, choicesField, draftWithNumber, messageForModel, normalizeChoices, pickedOption } from './choices.js';
+import { choicesAsText, choicesField, draftWithOption, messageForModel, normalizeChoices, pickedOption } from './choices.js';
 import { ASK_USER_DEFINITION, ASK_USER_NAME, askedQuestion, mayAsk, questionReply, resumedWork, suggestedNext, workRecord } from './askUser.js';
 import { AGENT_LOOP_CONTRACT } from './loopContract.js';
 import { evaluate } from './index.js';
@@ -11,7 +11,7 @@ const question = (extra = {}) => ({ kind: 'question', question: 'Which day?', op
 const asked = extra => ({ role: 'assistant', content: 'Which day?', choices: question(extra) }), said = content => ({ role: 'user', content });
 
 test('whatever wrote the field, only what can be shown and tapped is kept', () => {
-  assert.deepEqual(normalizeChoices(question()).options, [{ label: 'Saturday' }, { label: 'Sunday', detail: 'quieter', recommended: true }], 'the order stays, so the numbers are those of the text');
+  assert.deepEqual(normalizeChoices(question()).options, [{ label: 'Saturday' }, { label: 'Sunday', detail: 'quieter', recommended: true }], 'the order stays, as in the text');
   const crowded = normalizeChoices(question({ options: ['A', 'A', '', 'B', 'C', 'D', 'E', 'F', 'G'].map(label => ({ label, recommended: true, run: 'rm' })) }));
   assert.deepEqual(crowded.options, [{ label: 'A', recommended: true }, { label: 'B' }, { label: 'C' }, { label: 'D' }, { label: 'E' }, { label: 'F' }], 'no double, no empty and no unknown field, one recommendation');
   const long = normalizeChoices(question({ options: [{ label: `${'x'.repeat(LIMITS.labelChars - 1)}😀` }, { label: 'b' }] }));
@@ -20,17 +20,17 @@ test('whatever wrote the field, only what can be shown and tapped is kept', () =
   assert.deepEqual(choicesField({ role: 'user', choices: question() }), {}, 'the user offers no answers');
 });
 
-test('an answer is picked word for word or by its number alone; the model reads the rest with the same numbers', () => {
+test('an answer is picked word for word; the model reads the rest and knows the order', () => {
   assert.equal(pickedOption(question(), ' Saturday ').label, 'Saturday');
   assert.equal(pickedOption(question(), 'Saturday, but late'), null);
-  assert.equal(pickedOption(question(), '2').label, 'Sunday');
-  for (const text of ['0', '3', '12', '2 + in the morning']) assert.equal(pickedOption(question(), text), null);
+  // The page shows no numbers: "2" may be the second answer or two of something. Only a reader can tell.
+  for (const text of ['2', 'the second', 'Sunday + in the morning']) assert.equal(pickedOption(question(), text), null);
   assert.match(choicesAsText('Which day?', question()), /^Which day\?\n\n1\. Saturday\n2\. Sunday — quieter\n\n/);
   assert.doesNotMatch(choicesAsText('Which day?', question(), { spoken: true }), /\d/);
   assert.equal(choicesAsText('Done.', { kind: 'next', options: [{ label: 'More' }] }), 'Done.');
   assert.match(messageForModel('Which day?', question()), /1\. Saturday \| 2\. Sunday/);
   const { options } = question();
-  assert.deepEqual([draftWithNumber('', 2, options), draftWithNumber('1 + by train', 2, options), draftWithNumber('by train', 1, options)], ['2 + ', '2 + by train', '1 + by train']);
+  assert.deepEqual([draftWithOption('', options[1], options), draftWithOption('Saturday + by train', options[1], options), draftWithOption('by train', options[0], options)], ['Sunday + ', 'Sunday + by train', 'Saturday + by train']);
 });
 
 test('a question needs its answers, and two in a row without work are enough', () => {
@@ -49,8 +49,10 @@ test('a question needs its answers, and two in a row without work are enough', (
 test('plans the user asked for have to be written out, and offering them is work', () => {
   const plans = { question: 'Which plan?', options: ['A', 'B', 'C'].map(label => ({ label })), plans: true };
   assert.match(askedQuestion(plans).output, /not written out/);
-  const { ok, choices, plans: planned } = askedQuestion(plans, { written: '1. A\n2. B\n3. C' });
-  assert.deepEqual([ok, planned, choices.worked, choices.plans], [true, true, true, undefined]);
+  const written = '1. A\n2. B\n3. C', { ok, choices } = askedQuestion(plans, { written });
+  assert.deepEqual([ok, choices.worked, choices.plans], [true, true, undefined]);
+  // A model may forget to say that its answers are plans. They stand in its text all the same.
+  assert.deepEqual([askedQuestion({ ...plans, plans: null }, { written }), askedQuestion({ ...plans, plans: null }, { written: 'One thing first.' }).choices.worked], [{ ok, choices }, undefined]);
   const again = { role: 'assistant', content: '', choices };
   assert.equal(mayAsk([said('plans'), again, said('others'), again, said('others')]), true, 'asked for plans again, Melo may offer them again');
   assert.equal(askedQuestion({ question: 'Which?', options: Array.from({ length: LIMITS.maxOptions + 1 }, (_, index) => ({ label: `${index}` })) }).ok, false, 'none is dropped silently');
@@ -66,7 +68,7 @@ test('suggestions come from the last line of a finished ordinary answer and neve
   assert.equal(suggestedNext('Here is the plan.', { outcome: 'completed' }), null);
 });
 
-const work = { messageId: 'm1', at: '2026-12-26T00:00:00.000Z', limits: { fetchForbidden: true, networkUnconfirmed: true, unknown: true }, effects: { successful: ['w:plan.md'], uncertain: ['c:1', 'c:1', 7] },
+const work = { messageId: 'm1', at: '2026-12-26T00:00:00.000Z', effects: { successful: ['w:plan.md'], uncertain: ['c:1', 'c:1', 7] },
   calls: [{ id: 'w1', arguments: { path: 'plan.md', content: 'api_key="sk-abcdefghijklmnopqrstuvwxyz123456"' } }],
   observations: [{ type: 'tool', id: 'w1', name: 'file_write', effect: 'write', ok: true, executed: true, output: 'written' }, { type: 'tool', id: 'x', name: 'bash', effect: 'write', ok: false, executed: false },
     { type: 'source', url: 'https://a.example', reading: 'extracted', text: 'opens at nine' }, { type: 'source', url: 'https://b.example', reading: 'snippet', text: 'only a hit' }] };
@@ -75,13 +77,12 @@ test('what was done before the question comes back to the turn that answers it',
   const record = JSON.parse(JSON.stringify(workRecord(work)));
   assert.deepEqual(record.steps.map(row => row.tool || row.page), ['file_write', 'https://a.example'], 'refused calls and mere search hits are no work');
   assert.doesNotMatch(JSON.stringify(record), /sk-abcdefghij/);
-  assert.deepEqual([record.limits, record.effects], [['fetchForbidden'], { successful: ['w:plan.md'], uncertain: ['c:1'] }]);
-  const tapped = resumedWork(record, { choices: question(), text: 'Saturday' }), typed = resumedWork(record, { choices: question(), text: 'Saturday, and you may go online' });
-  assert.deepEqual([tapped.limits, typed.limits], [{ fetchForbidden: true }, {}], 'a tapped answer lifts no limit; a written one is read');
-  assert.deepEqual([tapped.effects.successfulEffects, tapped.effects.continued, tapped.observations.map(row => row.type)], [['w:plan.md'], true, ['tool', 'source']]);
-  assert.match(tapped.instructions, /opens at nine/);
+  assert.deepEqual(record.effects, { successful: ['w:plan.md'], uncertain: ['c:1'] });
+  const resumed = resumedWork(record);
+  assert.deepEqual([resumed.effects.successfulEffects, resumed.effects.continued, resumed.observations.map(row => row.type)], [['w:plan.md'], true, ['tool', 'source']]);
+  assert.match(resumed.instructions, /opens at nine/);
   assert.equal(resumedWork({ version: 2, steps: [] }), null);
-  assert.equal(resumedWork(workRecord({}), { choices: question(), text: 'Sunday' }).instructions, null);
+  assert.equal(resumedWork(workRecord({})).instructions, null);
 });
 
 test('a record too long for the model loses old results before it loses that something was changed', () => {
@@ -99,6 +100,7 @@ test('the phones reach the same rules through the bridge', () => {
   assert.equal(run({ action: 'definition', messages: [said('plan')] }).name, ASK_USER_NAME);
   assert.equal(run({ action: 'definition', messages: [asked(), said('a'), asked(), said('b')] }), null);
   const { choices } = run({ action: 'ask', arguments: { question: 'Which day?', options: question().options } });
-  assert.equal(run({ action: 'resume', record: run({ action: 'record', work }), choices, text: 'Sunday' }).picked, true);
+  assert.match(run({ action: 'text', content: 'Which day?', choices }), /1\. Saturday/);
+  assert.match(run({ action: 'resume', record: run({ action: 'record', work }) }).instructions, /opens at nine/);
   assert.throws(() => run({ action: 'other' }), row => row.code === 'UNKNOWN_OPERATION');
 });

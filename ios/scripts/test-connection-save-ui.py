@@ -28,22 +28,28 @@ def sim(*args):
 
 QUESTION = {'question': 'Which day?', 'options': [{'label': 'Saturday'}, {'label': 'Sunday', 'detail': 'Quieter', 'recommended': True}]}
 
-PLANS = {'question': 'Which plan?', 'plans': True, 'options': [{'label': 'By train'}, {'label': 'By bus', 'recommended': True}, {'label': 'By bike'}]}
+PLANS = {'question': 'Which plan?', 'options': [{'label': 'By train'}, {'label': 'By bus', 'recommended': True}, {'label': 'By bike'}]}
+
+LONG = ''.join(f'Stop {stop}: a walk along the lake.\n\n' for stop in range(1, 41))
 
 def asking(messages):
     """The conversation of testAQuestionOutlivesARestartAndATappedAnswerGoesOn, by what the request already holds: a step, a question, and an answer that goes on."""
     def call(name, arguments):
         return {'content': None, 'tool_calls': [{'index': 0, 'id': f'{name}-{len(messages)}', 'type': 'function', 'function': {'name': name, 'arguments': json.dumps(arguments)}}]}
     sent = [m.get('content') for m in messages if m['role'] == 'user']
-    if any(str(text).startswith('3 + my notes') for text in sent):
+    if any(str(text).startswith('By bike + my notes') for text in sent):
         numbered = any('1. By train | 2. By bus | 3. By bike' in str(m.get('content')) for m in messages)
-        return {'content': 'By bike, as you noted.' if numbered else 'The numbers are missing.'}
+        if messages[-1]['role'] != 'tool':
+            return call('calculator', {'action': 'math', 'expression': '3*14'})  # carried out in the turn of the choice
+        done = '42' in str(messages[-1].get('content'))
+        return {'content': 'By bike, as you noted.' if numbered and done else 'The answers or the step are missing.'}
     if any('three plans' in str(text) for text in sent):
+        time.sleep(6)  # the user reads further up meanwhile
         return {**call('ask_user', PLANS), 'content': '1. By train\n2. By bus\n3. By bike'}
     if any(str(text).startswith('Sunday') for text in sent):
         # The step before the question is given to this turn; its result is only there.
         earlier = any('calculator' in str(text) and '4242' in str(text) for text in sent)
-        return {'content': ('Sunday, for 4242 in all.' if earlier else 'The earlier step is missing.')+'\n[NEXT: Add a packing list | Make it Saturday]'}
+        return {'content': (LONG+'Sunday, for 4242 in all.' if earlier else 'The earlier step is missing.')+'\n[NEXT: Add a packing list | Make it Saturday]'}
     if messages[-1]['role'] != 'tool':
         return call('calculator', {'action': 'math', 'expression': '2121*2'})
     return {**call('ask_user', QUESTION), 'content': 'Two tickets come to 4242.'}

@@ -528,19 +528,26 @@ final class ConnectionSaveTests: XCTestCase {
         XCTAssertEqual(choices.count, 2)
         XCTAssertEqual(composer.value as? String, "my notes", "A tapped answer leaves the draft alone.")
         XCTAssertFalse(app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "[NEXT")).firstMatch.exists)
+        XCTAssertTrue(choices.element(boundBy: 0).isHittable && choices.element(boundBy: 1).isHittable, "Nobody scrolled: the end of the long answer comes into view with what to say next.")
         capture("The answer goes on and offers what to say next")
 
-        // Plans the user asked for. The plus takes a number into the composer, where a condition is added.
+        // Plans the user asked for. While they are written the user reads further up, and the page stays there.
         composer.tap(); composer.typeText(" three plans ")
         app.buttons["发送消息"].tap()
-        let extend = app.buttons.matching(identifier: "chat.choice.extend")
+        let messages = app.scrollViews["chat.messages"], extend = app.buttons.matching(identifier: "chat.choice.extend")
+        for _ in 0..<3 { messages.swipeDown() }
+        XCTAssertFalse(extend.firstMatch.waitForExistence(timeout: 10) && extend.firstMatch.isHittable, "The page stays where the user reads.")
+        capture("The page stays where the user reads")
+        for _ in 0..<12 where !(extend.element(boundBy: 2).exists && extend.element(boundBy: 2).isHittable) { messages.swipeUp() }
+        // The plus takes an answer into the composer, where a condition is added.
         XCTAssertTrue(extend.element(boundBy: 2).waitForExistence(timeout: stepTimeout), "Each plan can be taken with conditions.")
+        capture("An answer to tap for each plan")
         extend.element(boundBy: 0).tap(); extend.element(boundBy: 2).tap()
         composer.typeText("my notes")
-        XCTAssertEqual(composer.value as? String, "3 + my notes")
+        XCTAssertEqual(composer.value as? String, "By bike + my notes")
         capture("Plans, and the third with a condition")
         app.buttons["发送消息"].tap()
-        XCTAssertTrue(app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "By bike, as you noted.")).firstMatch.waitForExistence(timeout: stepTimeout), "The model reads the same numbers.")
+        XCTAssertTrue(app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "By bike, as you noted.")).firstMatch.waitForExistence(timeout: stepTimeout), "The model knows the answers and their order.")
     }
 
     func testSaveKeyThenReopenAndUseConnection() throws {

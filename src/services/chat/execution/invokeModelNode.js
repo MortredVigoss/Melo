@@ -221,7 +221,7 @@ export function createInvokeModelNode(turn) {
     if (continuationTeam) coreTurn.update('inherit-effects', { successfulEffects: continuationTeam.results.flatMap(member => member.meta?.effects?.successful || []), uncertainEffects: continuationTeam.results.flatMap(member => member.meta?.effects?.uncertain || []) });
     // What an earlier turn had done before it asked the user (pendingQuestion.js). It joins like a supplement: the
     // fitter keeps it with this turn, and neither the planning nor the reviewer takes it for words of the user.
-    let question = null, planned = false;
+    let question = null;
     const { resumedWork } = privateTurn;
     if (resumedWork) {
       coreTurn.resume(resumedWork);
@@ -501,7 +501,6 @@ export function createInvokeModelNode(turn) {
         const asked = coreTurn.ask(askCalls[0].arguments, turn.text);
         if (asked.ok) {
           question = asked.choices;
-          planned = asked.plans === true;
           finalReply = asked.reply;
           sseEmitter?.('execution_event', { kind: 'pipeline', id: 'ask:user', module: 'compute', messageId: 'stage.askUser', status: 'completed', output: question.question });
           break;
@@ -852,7 +851,7 @@ export function createInvokeModelNode(turn) {
     const out = { goalReplyForText: reply => coreTurn.goalReply(reply, config.replyLanguage), completionForReply: reply => coreTurn.receipt(latestUserMessage, reply, terminalReason || coreTurn.reason), reply: finalReply, hadToolCalls, limitFallback: deliveredAtLimit && !userSignal?.aborted, next: 'finalize' };
     if (question) {
       out.choices = question;
-      out.work = workRecord({ observations: coreTurn.observations, effects: coreTurn.effects, limits: planned ? {} : turnTools.round().policy, at: nowIso(),
+      out.work = workRecord({ observations: coreTurn.observations, effects: coreTurn.effects, at: nowIso(),
         calls: toolChainTurns.flatMap(row => row.toolCalls) });
     } else out.suggestionsFor = outcome => suggestedNext(finalReply, { state: coreTurn.goalState, outcome });
     if (continuationTeam) out.team = continuationTeam;

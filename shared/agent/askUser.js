@@ -1,7 +1,6 @@
 import { AGENT_LOOP_CONTRACT, contractRegExp, fillTemplate } from './loopContract.js';
-import { messageForModel, choicesAsText, normalizeChoices, pickedOption, questionOf } from './choices.js';
+import { messageForModel, choicesAsText, normalizeChoices, questionOf } from './choices.js';
 import { settleOpenClaim } from './openClaim.js';
-import { TURN_LIMITS } from './turnAccess.js';
 
 // How the Agent asks the user something, shared by all Hosts (2026-12-26).
 //
@@ -9,6 +8,9 @@ import { TURN_LIMITS } from './turnAccess.js';
 // nothing waits in memory for the answer, which may come tomorrow or after a restart. What the turn had done
 // is saved on the device that did it (`workRecord`) and given back to the turn that answers (`resumedWork`),
 // whether the user tapped or wrote. The host drops the record once an answer has been delivered.
+//
+// The record holds no limits. What the user had ruled out is read again from their own words together with the
+// answer (interpretation/request.js): a limit that only put off acting until they had chosen has ended, any other holds.
 const POLICY = AGENT_LOOP_CONTRACT.choices, LIMITS = POLICY.limits, { fields } = POLICY.tool;
 export const ASK_USER_NAME = POLICY.tool.name;
 export const ASK_USER_ALONE = POLICY.tool.aloneOutput;
@@ -41,18 +43,19 @@ export function mayAsk(messages = [], { inputTokens } = {}) {
 }
 
 /**
- * The Agent's call, checked. `worked`: whether this turn used a tool before it asked; writing out the plans the
- * user asked for is work as well. `written` is the text of the same response, where such plans have to stand.
+ * The Agent's call, checked. `worked`: whether this turn used a tool before it asked. Writing out what the answers
+ * stand for is work as well, whether or not the Agent says that they are plans; `written` is that text.
  */
 export function askedQuestion(args, { worked = false, written = '' } = {}) {
   const refuse = problem => ({ ok: false, output: fillTemplate(POLICY.tool.invalidTemplate, { problem }) });
   if (typeof args?.question !== 'string' || !args.question.trim()) return refuse('the question is empty.');
-  const plans = args.plans === true;
-  if (plans && !String(written || '').trim()) return refuse('the plans are not written out in the text of this response.');
-  // None is dropped silently: the numbers have to be those of the text.
+  const text = String(written || '').replace(/\s+/gu, ' ').trim();
+  if (args.plans === true && !text) return refuse('the plans are not written out in the text of this response.');
+  // None is dropped silently: the answers have to be those of the text.
   if (args.options?.length > LIMITS.maxOptions) return refuse(`it has more than ${LIMITS.maxOptions} answers.`);
-  const choices = normalizeChoices({ kind: 'question', question: args.question, options: args.options, worked: worked || plans });
-  return choices ? { ok: true, choices, ...(plans ? { plans } : {}) } : refuse(`it needs ${LIMITS.minOptions} to ${LIMITS.maxOptions} different answers.`);
+  const choices = normalizeChoices({ kind: 'question', question: args.question, options: args.options });
+  if (choices && (worked || args.plans === true || choices.options.every(row => text.includes(row.label)))) choices.worked = true;
+  return choices ? { ok: true, choices } : refuse(`it needs ${LIMITS.minOptions} to ${LIMITS.maxOptions} different answers.`);
 }
 
 /** The message a question is delivered with: what the Agent wrote before it, then the question. */
@@ -74,9 +77,7 @@ export function suggestedNext(reply, { state = null, outcome = '' } = {}) {
 
 const SECRETS = AGENT_LOOP_CONTRACT.redaction.patterns.map(entry => [contractRegExp(entry, 'g'), entry.replacement]);
 const safe = (value, max) => SECRETS.reduce((text, [pattern, replacement]) => text.replace(pattern, replacement), typeof value === 'string' ? value : value === undefined ? '' : JSON.stringify(value)).slice(0, max).replace(/[\uD800-\uDBFF]$/u, '');
-// What was only not known about the asking message is read again for the answer.
 const READ = new Set(['extracted', 'partial', 'provider']);
-const LASTING = Object.freeze(TURN_LIMITS.filter(name => !name.endsWith('Unconfirmed')));
 
 /** The steps within `max` characters. The oldest results give way first; that something was changed is kept to the last. */
 function fit(steps, max) {
@@ -91,11 +92,10 @@ function fit(steps, max) {
 
 /**
  * What a turn that ends with a question had done, for the turn that answers it. `observations` are the rows of
- * completion.js, `calls` the arguments the host kept of its calls, `effects` the fingerprints of the reducer and
- * `limits` the policy of the turn, none for plans: a limit that stood until the user had chosen ends with the
- * choice, and the others are read again from the user's own words. Secrets are taken out here; the record stays on the device that made it.
+ * completion.js, `calls` the arguments the host kept of its calls and `effects` the fingerprints of the reducer.
+ * Secrets are taken out here; the record stays on the device that made it.
  */
-export function workRecord({ observations = [], calls = [], effects = {}, limits = {}, messageId = '', at = '' } = {}) {
+export function workRecord({ observations = [], calls = [], effects = {}, messageId = '', at = '' } = {}) {
   const given = new Map((Array.isArray(calls) ? calls : []).filter(call => call?.id).map(call => [String(call.id), call.arguments]));
   const steps = (Array.isArray(observations) ? observations : []).flatMap(row => {
     // The lines of a result list are in the output of the search itself.
@@ -108,26 +108,22 @@ export function workRecord({ observations = [], calls = [], effects = {}, limits
   });
   const prints = rows => [...new Set((Array.isArray(rows) ? rows : []).filter(value => typeof value === 'string' && value.length <= 256))].slice(-256);
   return { version: 1, messageId: String(messageId), at: String(at), steps: fit(steps, LIMITS.recordChars),
-    effects: { successful: prints(effects?.successful), uncertain: prints(effects?.uncertain) }, limits: LASTING.filter(name => limits?.[name] === true) };
+    effects: { successful: prints(effects?.successful), uncertain: prints(effects?.uncertain) } };
 }
 
 /**
  * The saved work for the turn that answers; null when there is none. `instructions` is null when nothing had been
- * done. `limits` hold when the user tapped an answer: its words are the Agent's and cannot lift what the user has
- * ruled out. What the user writes in their own words is read together with their earlier messages instead.
- * `observations` put the saved steps on the record of the new turn, so that an answer which rests on them, or says
+ * done. `observations` put the saved steps on the record of the new turn, so that an answer which rests on them, or says
  * what was carried out, is judged by all that was done.
  */
-export function resumedWork(record, { choices = null, text = '', maxChars = LIMITS.recordChars } = {}) {
+export function resumedWork(record, { maxChars = LIMITS.recordChars } = {}) {
   if (record?.version !== 1) return null;
   const steps = fit(Array.isArray(record.steps) ? record.steps : [], Math.min(LIMITS.recordChars, Math.max(LIMITS.shortResultChars, maxChars)));
-  const picked = Boolean(pickedOption(choices, text));
   const observations = steps.map((row, index) => ({ id: `earlier:${index}`, earlier: true, ok: row.ok !== false, executed: !row.member,
     ...(row.page ? { type: 'source', url: row.page, reading: row.reading, text: row.result } : row.member ? { type: 'handoff', name: row.member, text: row.result }
       : { type: 'tool', name: row.tool, effect: row.changes ? 'write' : 'read', output: row.result || '', ...(row.arguments ? { binding: row.arguments } : {}) }) }));
-  return { instructions: steps.length ? POLICY.resumeInstruction + '\n' + JSON.stringify(steps) : null, picked, observations,
-    effects: { successfulEffects: record.effects?.successful || [], uncertainEffects: record.effects?.uncertain || [], continued: true },
-    limits: picked ? Object.fromEntries((Array.isArray(record.limits) ? record.limits : []).filter(name => LASTING.includes(name)).map(name => [name, true])) : {} };
+  return { instructions: steps.length ? POLICY.resumeInstruction + '\n' + JSON.stringify(steps) : null, observations,
+    effects: { successfulEffects: record.effects?.successful || [], uncertainEffects: record.effects?.uncertain || [], continued: true } };
 }
 
 /** For Hosts behind the JSON bridge. */
@@ -143,7 +139,7 @@ export function askUserOperation({ action, ...input } = {}) {
     case 'forModel': return messageForModel(input.content, input.choices);
     case 'text': return choicesAsText(input.content, input.choices, { spoken: input.spoken === true });
     case 'record': return workRecord(input.work);
-    case 'resume': return resumedWork(input.record, { choices: input.choices, text: input.text, maxChars: input.maxChars });
+    case 'resume': return resumedWork(input.record, { maxChars: input.maxChars });
     default: throw Object.assign(new Error('Unknown ask_user action.'), { code: 'UNKNOWN_OPERATION' });
   }
 }

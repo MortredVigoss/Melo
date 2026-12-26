@@ -4,7 +4,7 @@ import { amendmentLimits } from '../../../../shared/agent/interpretation/limits.
 import { readFlag } from '../../../../shared/agent/interpretation/reading.js';
 import { restrictTurn } from '../../../runtime/turnAccess.js';
 import { currentRequestContext } from '../../../runtime/requestScope.js';
-import { summarizeAgentPrompt, TOOLS_PROHIBITED_PROMPT } from '../systemPrompt.js';
+import { summarizeAgentPrompt, TOOLS_PROHIBITED_PROMPT, ASKING_STAYS_PROMPT } from '../systemPrompt.js';
 import { requestAllowsTool } from '../../../../shared/agent/retrieval/requestPolicy.js';
 import { denialKey } from '../../../../shared/agent/retrieval/toolNeeds.js';
 import { TASK_PROGRESS_DEFINITION, TASK_PROGRESS_NAME } from '../../../../shared/agent/taskEvaluation.js';
@@ -24,7 +24,9 @@ function present(sections, profile, policy, tools, session, guidance, routing) {
     !policy.toolsForbidden || !['tool-routing', 'connectors', 'coding'].includes(section.id)).map(section => {
     if (policy.toolsForbidden && section.id === 'agent') return { ...section, text: summarizeAgentPrompt(profile, { toolsProhibited:true }) };
     if (section.id !== 'tools') return section;
-    if (policy.toolsForbidden) return { ...section, text: TOOLS_PROHIBITED_PROMPT };
+    // What is left then is the question to the user. Without native calls its form has to be in the prompt.
+    if (policy.toolsForbidden) return { ...section, text: [TOOLS_PROHIBITED_PROMPT, tools.length ? ASKING_STAYS_PROMPT : '',
+      tools.length && !session.native ? buildToolsSystemPrompt(tools, { includeExamples:false, protocol:session.protocol }) : ''].filter(Boolean).join('\n\n') };
     return { ...section, text: [guidance, buildToolsSystemPrompt(tools,
       { includeExamples:false, native:session.native, protocol:session.protocol })].filter(Boolean).join('\n\n') };
   });
@@ -76,7 +78,7 @@ export function createTurnToolPolicy({ livePolicy = value => value, graphState, 
   }
 
   // Asking the user is the lead's own step; a member hands its open point over instead.
-  if (!policy.toolsForbidden && !graphState.allowLiveSpeech && mayAsk(messages, { inputTokens })) {
+  if (!graphState.allowLiveSpeech && mayAsk(messages, { inputTokens })) {
     tools.push({ id: ASK_USER_NAME, name: ASK_USER_NAME, description: ASK_USER_DEFINITION.description, parametersSchema: ASK_USER_DEFINITION.parameters });
   }
 

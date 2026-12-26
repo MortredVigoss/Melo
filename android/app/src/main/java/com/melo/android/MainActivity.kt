@@ -266,7 +266,12 @@ private data class ChatTimelineItem(val id: String, val at: String, val message:
         }
         handledRun = turn?.runId
     }
-    LaunchedEffect(chat.messages.size, turn?.visibleDraft?.length, deviceRuns.lastOrNull()?.steps?.size) { if (list.layoutInfo.totalItemsCount > 0) list.animateScrollToItem(list.layoutInfo.totalItemsCount - 1) }
+    // The page follows the conversation until the user moves away from its end, and again once they are back or send something.
+    var following by remember(chat.id) { mutableStateOf(true) }
+    LaunchedEffect(list) { list.interactionSource.interactions.collect { if (it is androidx.compose.foundation.interaction.DragInteraction.Start) following = false } }
+    LaunchedEffect(list) { snapshotFlow { !list.isScrollInProgress && !list.canScrollForward }.collect { if (it) following = true } }
+    LaunchedEffect(chat.messages.size) { if (chat.messages.lastOrNull()?.role == "user") following = true }
+    LaunchedEffect(chat.messages.size, turn?.visibleDraft?.length, deviceRuns.lastOrNull()?.steps?.size) { if (following && list.layoutInfo.totalItemsCount > 0) list.animateScrollToItem(list.layoutInfo.totalItemsCount - 1) }
     Column(Modifier.fillMaxSize()) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
             val agent = data.agents.find { it.id == chat.agentId }
@@ -279,6 +284,7 @@ private data class ChatTimelineItem(val id: String, val at: String, val message:
             IconButton(onClick = { scriptLibrary = true }, enabled = !busy, modifier = Modifier.testTag("chat-cache-open")) { Icon(Icons.Outlined.History, "操作缓存") }
             IconButton(onClick = { options = true }, enabled = !busy) { Icon(Icons.Outlined.Tune, "对话设置") }
         }
+        val open = chat.messages.lastOrNull()?.takeIf { !busy && it.role == "assistant" && it.choices != null && (it.question != null || data.settings.suggestNext) }
         LazyColumn(Modifier.weight(1f).fillMaxWidth().padding(horizontal = 16.dp).testTag("chat-timeline"), state = list, verticalArrangement = Arrangement.spacedBy(14.dp), contentPadding = PaddingValues(vertical = 12.dp)) {
             if (chat.messages.isEmpty() && deviceRuns.isEmpty()) item { EmptyPage("开始这段对话", "消息与草稿保存在这台设备；模型服务需要网络。") }
             items(timeline, key = { it.id }) { row ->
@@ -292,6 +298,9 @@ private data class ChatTimelineItem(val id: String, val at: String, val message:
                     Surface(color = if (message.role == "user") MeloGold.copy(alpha = .10f) else MeloSurface, shape = RoundedCornerShape(16.dp), modifier = Modifier.widthIn(max = 760.dp)) {
                         Column(Modifier.padding(14.dp)) { SelectionContainer { if (message.role == "assistant") ReplyContent(message.content) else Text(message.content, style = MaterialTheme.typography.bodyLarge) }; if (message.attachments.isNotEmpty()) Text("${message.attachments.size} 张参考图片", color = MeloGold) }
                     }
+                    // Right below what the answer says; what can be done with it follows.
+                    if (message.id == open?.id) MessageChoices(message, reveal = { following },
+                        onExtend = { label, labels -> draft = draftWithOption(draft, label, labels); composerFocus.requestFocus() }) { onSend(it, emptyList(), false) }
                     if (message.role == "assistant") Row {
                         TextButton(onClick = { speech?.language = Locale.getDefault(); speech?.speak(message.content, TextToSpeech.QUEUE_FLUSH, null, message.id) }) { Text("朗读") }
                         TextButton(onClick = { context.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, message.content), "分享回复")) }) { Text("分享") }
@@ -299,10 +308,6 @@ private data class ChatTimelineItem(val id: String, val at: String, val message:
                     }
                 }
                 }
-            }
-            chat.messages.lastOrNull()?.takeIf { !busy && it.role == "assistant" && it.choices != null && (it.question != null || data.settings.suggestNext) }?.let { last ->
-                item(key = "choices-${last.id}") { MessageChoices(last, onShown = { list.animateScrollToItem(list.layoutInfo.totalItemsCount - 1) },
-                    onExtend = { number, count -> draft = draftWithNumber(draft, number, count); composerFocus.requestFocus() }) { onSend(it, emptyList(), false) } }
             }
             if (turn != null) item { Column { if (turn.visibleDraft.isNotBlank()) ReplyContent(turn.visibleDraft); Text(if (turn.phase.isBlank()) "生成中 · 尚未保存为完整回复" else turn.phase, color = MeloMuted, style = MaterialTheme.typography.labelSmall) } }
             // The question is unanswered when the last message is the user's and the chat's last run has ended,

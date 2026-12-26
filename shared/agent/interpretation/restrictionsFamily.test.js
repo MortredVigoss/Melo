@@ -26,6 +26,8 @@ test('each limit closes exactly the tools it is about', () => {
   })) assert.deepEqual(blocked(policy([name])), expected, name);
   // Every limit the reader can report reaches the policy.
   for (const name of LIMIT_NAMES) assert.ok(TURN_LIMITS.some(key => policy([name])[key] === true), name);
+  // Asking the user something reads and changes nothing.
+  for (const name of LIMIT_NAMES) assert.equal(requestAllowsTool('ask_user', policy([name])), true, name);
   assert.deepEqual(blocked(policy([])), []);
 });
 

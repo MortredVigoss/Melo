@@ -30,13 +30,6 @@ internal suspend fun SharedCoreRuntime.forModel(message: Message): Message = mes
     message.copy(content = askUser("forModel", buildJsonObject { put("content", message.content); put("choices", asked) }).jsonPrimitive.content)
 } ?: message
 
-/** The saved work for the message the user sends now. [messages] ends with that message. */
-internal suspend fun SharedCoreRuntime.earlierWork(work: JsonObject?, messages: List<Message>): JsonObject? {
-    val index = messages.indexOfFirst { it.id == work?.text("messageId") }
-    if (work == null || index < 0) return null
-    return askUser("resume", buildJsonObject {
-        put("record", work); put("text", messages.last().content)
-        // Only a message that directly follows the question can be one of its answers.
-        put("choices", messages[index].choices.takeIf { index == messages.size - 2 } ?: JsonNull)
-    }) as? JsonObject
-}
+/** The saved work for the message the user sends now, while the question is still part of the conversation. */
+internal suspend fun SharedCoreRuntime.earlierWork(work: JsonObject?, messages: List<Message>): JsonObject? =
+    work?.takeIf { row -> messages.any { it.id == row.text("messageId") } }?.let { askUser("resume", buildJsonObject { put("record", it) }) as? JsonObject }

@@ -35,7 +35,7 @@ import { collectTeamPlan } from '../../teamPanel.js';
 import { streamApi, joinRun } from './api.js';
 import { bindChatContext, chatApi, getBootstrap, setBootstrap, render, bgRender, notify, applyBootstrap, applyBootstrapPreservingDrafts, refreshBootstrap, activeChat, isOverview, leaveOverview, newChatSelection, setNewChatReasoning, selectNewChatAgent, activeChatAgentProfile, allChatAgentProfiles, closeModelPicker, toolPermissions, setToolPermissions, commandPaletteOpen, voiceLanguage, handleComposerCommand, handleSpeakMessage, handleDeleteChat, stopCurrentTts, _isTtsActive, _streamTtsStart, _streamTtsPushChunk, setStreamTtsBuffer, _streamTtsOnToolCall, _streamTtsReset, _streamTtsFlush, notifyLocalCompletion, shouldSendOnEnter, promoteTextUrlsToAttachments, receiveExecutionScene, cancelLiveScene, captureThreadAnchor, restoreThreadAnchor, truncate } from './context.js';
 import { slashPaletteMatches, replyRunsElsewhere, runCanBeLeft, VOICE_CALL_ENDPOINT_KEY } from './composerSelectors.js';
-import { draftWithNumber } from '../../../shared/agent/choices.js';
+import { draftWithOption } from '../../../shared/agent/choices.js';
 import { openChoices } from './messageChoices.js';
 export { slashPaletteMatches, replyRunsElsewhere, voiceCallEndpoint, isPdfAttachment, attachmentIcon, attachmentLabel } from './composerSelectors.js';
 import { chatState, resetChatState } from './state.js';
@@ -1235,7 +1235,10 @@ function updateThreadAutoFollow(scroller) {
 
   const maxScroll = Math.max(scroller.scrollHeight - scroller.clientHeight, 0);
   const distanceFromBottom = Math.max(0, maxScroll - scroller.scrollTop);
-  const nextAutoFollow = distanceFromBottom <= 56;
+  // Only moving up means that the user is reading further up. Content that grew below, or a page update that put the
+  // position back, reports a scroll away from the bottom as well: the end of a long answer then stayed out of view.
+  const movedUp = scroller.scrollTop < chatState.lastKnownScrollTop - 1;
+  const nextAutoFollow = distanceFromBottom <= 56 || (chatState.threadAutoFollow && !movedUp);
   const autoFollowChanged = nextAutoFollow !== chatState.threadAutoFollow;
   chatState.threadAutoFollow = nextAutoFollow;
   // Always track the last known scroll position so we can restore it after re-renders
@@ -1272,6 +1275,7 @@ function syncThreadViewport() {
   if (isNewThread) {
     chatState.lastThreadChatId = chat.id;
     chatState.threadAutoFollow = true;
+    chatState.lastKnownScrollTop = 0;
   }
 
   const signature = `${chat.id}:${chat.messages.length}:${chat.updatedAt || ''}:${
@@ -1397,7 +1401,7 @@ export const chatActions = {
   },
   'extend-choice': ({ trigger }) => {
     const { option, options } = shownChoice(trigger);
-    if (option) setComposerText(draftWithNumber(chatState.composer, options.indexOf(option) + 1, options));
+    if (option) setComposerText(draftWithOption(chatState.composer, option, options));
     render();
     focusComposerSoon();
   },

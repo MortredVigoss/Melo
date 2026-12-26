@@ -22,6 +22,7 @@ import { DATE_CONTINUITY_RULE } from './dateContext.js';
 //                                       into sections; callers render them
 //                                       with contextBudget.renderPromptSections
 
+import { AGENT_LOOP_CONTRACT } from '../../../shared/agent/loopContract.js';
 import { finishingRules } from '../../../shared/agent/openClaim.js';
 import { buildReActOperatingInstructions } from '../../prompts.js';
 import { DEFAULT_CONFIG } from '../../config.js';
@@ -36,6 +37,7 @@ import {
 // answer needs is said once, to the one who writes it, on every turn.
 
 export const TOOLS_PROHIBITED_PROMPT = 'The user explicitly prohibited tools for this turn. Answer from the available context and state any information gaps without executing tools.';
+export const ASKING_STAYS_PROMPT = `This does not include ${AGENT_LOOP_CONTRACT.choices.tool.name}, which only puts a question to the user: use it under its own rules.`;
 
 // Capability names as the model sees them. The legacy `tools` array is no
 // longer consulted here: it defaulted to "everything" for new agents whose

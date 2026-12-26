@@ -192,12 +192,12 @@ import Combine
     private var checkedChoices: (id: String, stored: MessageChoices, shown: MessageChoices?)?
     private var pendingWork: PhonePendingWork { .init(directory: file.deletingLastPathComponent().appendingPathComponent("PendingQuestions")) }
     /// What can be tapped below the last answer; nothing while a reply is under way.
-    func openChoices(_ chatID: String, suggestNext: Bool) -> MessageChoices? {
-        guard !isSending(chatID), let chat = chats.first(where: { $0.id == chatID }),
+    func openChoices(_ chatID: String, suggestNext: Bool) -> (messageID: String, choices: MessageChoices)? {
+        guard !isSending(chatID), !awaitingReply(chatID), let chat = chats.first(where: { $0.id == chatID }),
               let last = chat.messages.last(where: { !PhoneToolTrace.isTrace($0) }), let stored = last.choices, stored.isQuestion || suggestNext else { return nil }
         // The page asks on every redraw; the same message has the same answer.
         if checkedChoices?.id != last.id || checkedChoices?.stored != stored { checkedChoices = (last.id, stored, PhoneAsking.shown(last)) }
-        return checkedChoices?.shown
+        return checkedChoices?.shown.map { (last.id, $0) }
     }
     private func recovery(for chatID: String) -> ReplyCheckpoint? {
         guard !isSending(chatID), let record = scenes(for: chatID).last, record.status == "interrupted",

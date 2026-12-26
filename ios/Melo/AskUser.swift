@@ -31,10 +31,10 @@ struct PhoneAsking {
         guard let choices = message.choices, choices.isQuestion else { return message.content }
         return value("forModel", ["content": message.content, "choices": choices.object]) as? String ?? message.content
     }
-    /// The draft with the number of an answer in front, for the user to add their conditions (`draftWithNumber`).
-    static func draft(_ draft: String, number: Int, of count: Int) -> String {
-        let taken = (1...max(1, count)).map { "\($0) + " }.first { draft.hasPrefix($0) } ?? ""
-        return "\(number) + " + draft.dropFirst(taken.count)
+    /// The draft with an answer in front, for the user to add their conditions (`draftWithOption`).
+    static func draft(_ draft: String, option: MessageChoices.Option, of choices: MessageChoices) -> String {
+        let taken = choices.options.map { $0.label + " + " }.first { draft.hasPrefix($0) } ?? ""
+        return option.label + " + " + draft.dropFirst(taken.count)
     }
     /// What may be shown below a message, whoever wrote the field.
     static func shown(_ message: ChatMessage) -> MessageChoices? {
@@ -53,13 +53,10 @@ struct PhonePendingWork {
         try BackgroundReplyStorage.write(JSONSerialization.data(withJSONObject: record), to: file(chatID))
     }
     func clear(_ chatID: String) { try? FileManager.default.removeItem(at: file(chatID)) }
-    /// The saved work for the message the user sends now. `messages` ends with that message.
+    /// The saved work for the message the user sends now, while the question is still part of the conversation.
     func resumed(_ messages: [ChatMessage], chatID: String) -> [String: Any]? {
-        guard let text = messages.last?.content, let data = try? Data(contentsOf: file(chatID)),
-              let record = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-              let index = messages.firstIndex(where: { $0.id == record["messageId"] as? String }) else { return nil }
-        // Only a message that directly follows the question can be one of its answers.
-        let choices = index == messages.count - 2 ? messages[index].choices?.object : nil
-        return PhoneAsking.value("resume", ["record": record, "text": text, "choices": choices as Any? ?? NSNull()]) as? [String: Any]
+        guard let data = try? Data(contentsOf: file(chatID)), let record = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              messages.contains(where: { $0.id == record["messageId"] as? String }) else { return nil }
+        return PhoneAsking.value("resume", ["record": record]) as? [String: Any]
     }
 }

@@ -25,7 +25,7 @@
     ],
     "graph": {
       "modules": 809,
-      "edges": 2829,
+      "edges": 2830,
       "roots": [
         "src",
         "desktop-ui",
@@ -4412,6 +4412,7 @@
           "desktop-ui/desktopReachability.browser.test.js",
           "desktop-ui/developmentPatch.browser.test.js",
           "desktop-ui/e2e/chatPage.browser.test.js",
+          "desktop-ui/e2e/choicePlans.browser.test.js",
           "desktop-ui/e2e/choices.browser.test.js",
           "desktop-ui/e2e/commandSandbox.browser.test.js",
           "desktop-ui/e2e/homeLevelAndNext.browser.test.js",

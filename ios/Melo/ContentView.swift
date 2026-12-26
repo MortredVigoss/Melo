@@ -362,7 +362,13 @@ struct ChatView: View {
     @State var chatID: String
     let navigate: (Int) -> Void
     @State private var followReplyDraft = true
+    @State private var threadEnd = ThreadEnd()
     @State private var readingExecution: String?
+    /// Whether the page follows its end: until the user drags away from it, and again once they are back.
+    private func follows() -> Bool {
+        if threadEnd.isInView { followReplyDraft = true }
+        return RunProgress.shouldFollow(followReplyDraft, reading: readingExecution)
+    }
     @State private var historyVisible = ChatView.previewHistory
     private static var previewHistory: Bool {
         #if DEBUG && targetEnvironment(simulator)
@@ -397,6 +403,66 @@ struct ChatView: View {
     @State private var renaming = false
     @State private var editedTitle = ""
     private var chat: Conversation? { store.chats.first { $0.id == chatID } }
+    @ViewBuilder private func row(_ message: ChatMessage, divider: TopicDivider?, open: (messageID: String, choices: MessageChoices)?, reader: ScrollViewProxy) -> some View {
+        if let divider { TopicDividerView(divider: divider) { target in withAnimation { reader.scrollTo(target, anchor: .top) } } }
+        if PhoneToolTrace.isTrace(message) {
+            ToolTraceRow(content: message.content).id(message.id)
+            MessageImages(messageID: message.id, preview: { imagePreview = $0 }, edit: useImage)
+        } else {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack { if message.role == "user" { LocalProfileBadge(size: 24) } else if let persona = store.preferences.messageAgents?[message.id], let agent = store.preferences.agents.first(where: { $0.id == persona.agentID }) { AgentAvatar(agent: agent, size: 24) } else { Image(systemName: "sparkles") }; Text(message.role == "user" ? localName : (store.preferences.messageAgents?[message.id]?.name ?? "Melo")).font(.caption.weight(.semibold)); Spacer(); Button { UIPasteboard.general.string = ReplyDocument.plainText(message.content) } label: { Image(systemName: "doc.on.doc").font(.caption2).foregroundStyle(.tertiary) }.accessibilityLabel("复制消息") }.foregroundStyle(message.role == "user" ? Color.secondary : meloAccent)
+            let parts = ChatReplyParts(message.content, assistant: message.role == "assistant")
+            if !parts.body.isEmpty { ReplyContentView(blocks: parts.body) }
+            MessageImages(messageID: message.id, preview: { imagePreview = $0 }, edit: useImage)
+            // Right below what the answer says; its records follow.
+            if let open, open.messageID == message.id {
+                MessageChoicesView(choices: open.choices, extend: { option in
+                    draft = PhoneAsking.draft(draft, option: option, of: open.choices); composerFocused = true
+                }) { store.send($0, chatID: chatID) }.disabled(needsUser).id("choices")
+            }
+            let run = store.execution(for: message.id)
+            if run != nil || !parts.patches.isEmpty {
+                RunDisclosure(selection: $readingExecution, key: message.id, reader: reader,
+                              record: run, patches: parts.patches)
+            }
+            if let run {
+                HStack {
+                    Button { executionRunID = run.runId; showExecution = true } label: { Label("回看任务空间", systemImage: "atom").font(.caption) }.disabled(needsUser)
+                    Spacer()
+                    Menu {
+                        Text("请求模型：\(run.requestedModel.isEmpty ? CapabilityCopy.localized("未选择") : run.requestedModel)")
+                        Text("服务返回：\(run.returnedModel ?? CapabilityCopy.localized("未提供，不推断"))")
+                    } label: { Text(run.returnedModel ?? "返回模型未提供").font(MeloType.meta()).foregroundStyle(.secondary).lineLimit(1) }.accessibilityLabel("查看本轮模型信息")
+                }
+            }
+            if let receipts = store.preferences.messageModels?[message.id], !receipts.isEmpty {
+                Menu {
+                    ForEach(Array(receipts.enumerated()), id: \.offset) { _, receipt in
+                        if receipt.purpose == "intent-judge" { Text("用途：额外快速 · 意图判断") }
+                        if receipt.simulated { Text("模拟调用 · 未验证真实模型") }
+                        Text("请求模型：\(receipt.requestedModel)")
+                        Text("服务返回：\(receipt.reportedModel.isEmpty ? CapabilityCopy.localized("未提供，不推断") : receipt.reportedModel)")
+                    }
+                } label: { Label("本轮模型记录", systemImage: "cpu").font(.caption2) }
+            }
+            if store.preferences.searchedMessages?.contains(message.id) == true { Label("已联网检索", systemImage: "globe").font(.caption2).foregroundStyle(meloGold) }
+            ForEach(store.preferences.messageSources?[message.id] ?? []) { source in
+                if let url = URL(string: source.url) {
+                    HStack {
+                        Link(destination: url) { Label(source.title, systemImage: "arrow.up.right").font(.caption).lineLimit(2) }
+                        Spacer(minLength: 6)
+                        Button { UIPasteboard.general.url = url } label: { Image(systemName: "doc.on.doc").font(.caption).touchTarget() }.accessibilityLabel("复制来源链接：\(source.title)")
+                    }
+                }
+            }
+        }.padding(.vertical, 12).padding(.leading, 18).padding(.trailing, 10)
+        .background(message.role == "user" ? meloGold.opacity(0.065) : Color.clear, in: RoundedRectangle(cornerRadius: 22))
+        .overlay(alignment: .leading) {
+            VStack(spacing: 6) { Circle().fill(meloGold.opacity(0.7)).frame(width: 4, height: 4); Rectangle().fill(LinearGradient(colors: [meloGold.opacity(0.3), meloGold.opacity(0.04)], startPoint: .top, endPoint: .bottom)).frame(width: 0.5) }.padding(.vertical, 20).padding(.leading, 10)
+        }.id(message.id)
+        .onAppear { if message.role == "assistant" { store.markRendered(message.id) } }
+        }
+    }
     var body: some View {
         VStack(spacing: 0) {
             HStack(spacing: 8) {
@@ -421,8 +487,9 @@ struct ChatView: View {
             VStack(spacing: 0) {
         ScrollViewReader { reader in
             let dividers = TopicDividers.dividers(chatID: chatID, messages: chat?.messages ?? [])
+            let open = store.openChoices(chatID, suggestNext: suggestNext)
             ScrollView {
-                LazyVStack(alignment: .leading, spacing: 16) {
+                VStack(alignment: .leading, spacing: 16) {
                     if chat == nil {
                         Text("这段对话已被删除").foregroundStyle(.secondary)
                         Button("开启新对话") { if let id = store.newChat() { chatID = id } }
@@ -434,65 +501,13 @@ struct ChatView: View {
                             ForEach(["帮我梳理一个想法", "一起拟一份今天的计划", "帮我润色一段文字"], id: \.self) { text in Button { draft = text } label: { HStack { Text(text); Spacer(); Image(systemName: "arrow.up.left") }.font(.subheadline).padding(15).background(.white.opacity(0.04), in: RoundedRectangle(cornerRadius: 15)) }.foregroundStyle(.secondary) }
                         }.padding(.top, 45).padding(.horizontal, 8)
                     }
-                    ForEach(chat?.messages ?? []) { message in
-                        if let divider = dividers[message.id] { TopicDividerView(divider: divider) { target in withAnimation { reader.scrollTo(target, anchor: .top) } } }
-                        if PhoneToolTrace.isTrace(message) {
-                            ToolTraceRow(content: message.content).id(message.id)
-                            MessageImages(messageID: message.id, preview: { imagePreview = $0 }, edit: useImage)
-                        } else {
-                        VStack(alignment: .leading, spacing: 10) {
-                            HStack { if message.role == "user" { LocalProfileBadge(size: 24) } else if let persona = store.preferences.messageAgents?[message.id], let agent = store.preferences.agents.first(where: { $0.id == persona.agentID }) { AgentAvatar(agent: agent, size: 24) } else { Image(systemName: "sparkles") }; Text(message.role == "user" ? localName : (store.preferences.messageAgents?[message.id]?.name ?? "Melo")).font(.caption.weight(.semibold)); Spacer(); Button { UIPasteboard.general.string = ReplyDocument.plainText(message.content) } label: { Image(systemName: "doc.on.doc").font(.caption2).foregroundStyle(.tertiary) }.accessibilityLabel("复制消息") }.foregroundStyle(message.role == "user" ? Color.secondary : meloAccent)
-                            let parts = ChatReplyParts(message.content, assistant: message.role == "assistant")
-                            if !parts.body.isEmpty { ReplyContentView(blocks: parts.body) }
-                            MessageImages(messageID: message.id, preview: { imagePreview = $0 }, edit: useImage)
-                            let run = store.execution(for: message.id)
-                            if run != nil || !parts.patches.isEmpty {
-                                RunDisclosure(selection: $readingExecution, key: message.id, reader: reader,
-                                              record: run, patches: parts.patches)
-                            }
-                            if let run {
-                                HStack {
-                                    Button { executionRunID = run.runId; showExecution = true } label: { Label("回看任务空间", systemImage: "atom").font(.caption) }.disabled(needsUser)
-                                    Spacer()
-                                    Menu {
-                                        Text("请求模型：\(run.requestedModel.isEmpty ? CapabilityCopy.localized("未选择") : run.requestedModel)")
-                                        Text("服务返回：\(run.returnedModel ?? CapabilityCopy.localized("未提供，不推断"))")
-                                    } label: { Text(run.returnedModel ?? "返回模型未提供").font(MeloType.meta()).foregroundStyle(.secondary).lineLimit(1) }.accessibilityLabel("查看本轮模型信息")
-                                }
-                            }
-                            if let receipts = store.preferences.messageModels?[message.id], !receipts.isEmpty {
-                                Menu {
-                                    ForEach(Array(receipts.enumerated()), id: \.offset) { _, receipt in
-                                        if receipt.purpose == "intent-judge" { Text("用途：额外快速 · 意图判断") }
-                                        if receipt.simulated { Text("模拟调用 · 未验证真实模型") }
-                                        Text("请求模型：\(receipt.requestedModel)")
-                                        Text("服务返回：\(receipt.reportedModel.isEmpty ? CapabilityCopy.localized("未提供，不推断") : receipt.reportedModel)")
-                                    }
-                                } label: { Label("本轮模型记录", systemImage: "cpu").font(.caption2) }
-                            }
-                            if store.preferences.searchedMessages?.contains(message.id) == true { Label("已联网检索", systemImage: "globe").font(.caption2).foregroundStyle(meloGold) }
-                            ForEach(store.preferences.messageSources?[message.id] ?? []) { source in
-                                if let url = URL(string: source.url) {
-                                    HStack {
-                                        Link(destination: url) { Label(source.title, systemImage: "arrow.up.right").font(.caption).lineLimit(2) }
-                                        Spacer(minLength: 6)
-                                        Button { UIPasteboard.general.url = url } label: { Image(systemName: "doc.on.doc").font(.caption).touchTarget() }.accessibilityLabel("复制来源链接：\(source.title)")
-                                    }
-                                }
-                            }
-                        }.padding(.vertical, 12).padding(.leading, 18).padding(.trailing, 10)
-                        .background(message.role == "user" ? meloGold.opacity(0.065) : Color.clear, in: RoundedRectangle(cornerRadius: 22))
-                        .overlay(alignment: .leading) {
-                            VStack(spacing: 6) { Circle().fill(meloGold.opacity(0.7)).frame(width: 4, height: 4); Rectangle().fill(LinearGradient(colors: [meloGold.opacity(0.3), meloGold.opacity(0.04)], startPoint: .top, endPoint: .bottom)).frame(width: 0.5) }.padding(.vertical, 20).padding(.leading, 10)
-                        }.id(message.id)
-                        .onAppear { if message.role == "assistant" { store.markRendered(message.id) } }
+                    let messages = chat?.messages ?? [], older = ThreadEnd.older(of: messages.count)
+                    if older > 0 {
+                        LazyVStack(alignment: .leading, spacing: 16) {
+                            ForEach(messages.prefix(older)) { row($0, divider: dividers[$0.id], open: open, reader: reader) }
                         }
                     }
-                    if !store.awaitingReply(chatID), let choices = store.openChoices(chatID, suggestNext: suggestNext) {
-                        MessageChoicesView(choices: choices, extend: { number in
-                            draft = PhoneAsking.draft(draft, number: number, of: choices.options.count); composerFocused = true
-                        }) { store.send($0, chatID: chatID) }.disabled(needsUser).padding(.horizontal, 12)
-                    }
+                    ForEach(messages.dropFirst(older)) { row($0, divider: dividers[$0.id], open: open, reader: reader) }
                     // The answer while it is being written: the card of a reply, without the rail that marks a
                     // saved message. It is replaced by the saved message when the reply ends.
                     if store.isSending(chatID) {
@@ -534,7 +549,7 @@ struct ChatView: View {
                         }
                     }
                     Color.clear.frame(height: 1).id("bottom")
-                }.padding(16)
+                }.frame(maxWidth: .infinity, alignment: .leading).padding(16).background { ThreadEnd.Probe(end: threadEnd) }
             }.scrollDismissesKeyboard(.interactively)
             .composerDismissal($composerFocused)
             .accessibilityIdentifier("chat.messages")
@@ -547,22 +562,26 @@ struct ChatView: View {
                     readingExecution = nil
                 }
             }
-            .onChange(of: chatID) { _, _ in readingExecution = nil }
+            .onChange(of: chatID) { _, _ in readingExecution = nil; followReplyDraft = true }
             // The keyboard and the figure both resize this viewport after send.
             // Follow until the user starts reading a previous message or a file.
             .onChange(of: viewport.size.height) { _, _ in
-                if store.isSending(chatID) && RunProgress.shouldFollow(followReplyDraft, reading: readingExecution) {
+                if store.isSending(chatID) && follows() {
                     reader.scrollTo("bottom", anchor: .bottom)
                 }
             }
-            .onChange(of: store.replyDrafts[chatID]) { _, _ in if RunProgress.shouldFollow(followReplyDraft, reading: readingExecution) { reader.scrollTo("bottom", anchor: .bottom) } }
+            .onChange(of: store.replyDrafts[chatID]) { _, _ in if follows() { reader.scrollTo("bottom", anchor: .bottom) } }
             .onChange(of: chat?.messages.count) { _, _ in
-                guard readingExecution == nil else { return }
-                if store.isSending(chatID) && !followReplyDraft { return }
+                guard follows() else { return }
                 if store.isSending(chatID) { reader.scrollTo("bottom", anchor: .bottom) }
                 else { withAnimation { reader.scrollTo("bottom", anchor: .bottom) } }
             }
-            .onAppear { reader.scrollTo("bottom", anchor: .bottom) }
+            // The answers come into view once they are laid out: they are added after the message was scrolled to.
+            .onChange(of: open?.messageID) { _, shown in if shown != nil && follows() { Task { withAnimation { reader.scrollTo("choices") } } } }
+            .onAppear {
+                reader.scrollTo("bottom", anchor: .bottom)
+                if open != nil { Task { reader.scrollTo("choices") } }
+            }
         }.frame(maxWidth: .infinity, maxHeight: .infinity).clipped()
          if portraitHeight > 0 {
              let until = store.portraitReadingDeadline(for: chatID)
@@ -812,40 +831,54 @@ struct TaskHandoffView: View {
     }
 }
 
-/// A `[工具轨迹]` record (shared/protocol/agent-loop.json): what a stopped reply
-/// had already run, kept for the next turn. Compact, like the desktop: no
-/// avatar, model receipt, copy or read-aloud.
-/// The answers to a question, or messages the user may want to send next, below the last answer.
+/// The end of the conversation. A lazy list guesses the height of what it has not laid out. With a long answer beside
+/// short messages the guess moved the end, the page moved after it, and the app laid out without end (2026-12-26). So
+/// the last messages are laid out for good, and only what is further up is lazy.
+final class ThreadEnd {
+    /// How many messages stay lazy. It grows in steps, so that a new message rarely moves others to the lazy part.
+    static func older(of count: Int) -> Int { max(0, count - 10) / 10 * 10 }
+    fileprivate weak var probe: UIView?
+    /// Whether the end is in view. The scroll view itself is asked, and only when something new arrives.
+    var isInView: Bool {
+        var view = probe?.superview
+        while let next = view, !(next is UIScrollView) { view = next.superview }
+        guard let scroll = view as? UIScrollView else { return false }
+        return scroll.contentOffset.y + scroll.bounds.height - scroll.adjustedContentInset.bottom >= scroll.contentSize.height - 24
+    }
+    struct Probe: UIViewRepresentable {
+        let end: ThreadEnd
+        func makeUIView(context: Context) -> UIView { let view = UIView(); view.isUserInteractionEnabled = false; end.probe = view; return view }
+        func updateUIView(_ view: UIView, context: Context) { end.probe = view }
+    }
+}
+/// The answers to a question, or messages the user may want to send next, right below what the last answer says.
 struct MessageChoicesView: View {
     let choices: MessageChoices
-    /// Takes the number of an answer into the composer, where the user adds conditions of their own.
-    let extend: (Int) -> Void
+    /// Takes an answer into the composer, where the user adds conditions of their own.
+    let extend: (MessageChoices.Option) -> Void
     let send: (String) -> Void
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             if !choices.isQuestion { Text("接下来可以说").font(.caption).foregroundStyle(.secondary) }
-            ForEach(Array(choices.options.enumerated()), id: \.element) { index, option in
-                // An answer is one card: its number and words send it, the plus beside them takes it into the composer.
+            ForEach(choices.options, id: \.self) { option in
+                // An answer is one card: its words send it, the plus beside them takes it into the composer.
                 HStack(spacing: 0) {
                     Button { send(option.label) } label: {
-                        HStack(alignment: .firstTextBaseline, spacing: 12) {
-                            if choices.isQuestion { Text(index + 1, format: .number).font(.subheadline.weight(.medium)).foregroundStyle(meloGold) }
-                            VStack(alignment: .leading, spacing: 3) {
-                                HStack(alignment: .firstTextBaseline, spacing: 8) {
-                                    Text(verbatim: option.label).font(.subheadline).multilineTextAlignment(.leading)
-                                    if option.recommended == true { Text("推荐").font(.caption2).foregroundStyle(meloGold) }
-                                }
-                                if let detail = option.detail { Text(verbatim: detail).font(.caption).foregroundStyle(.secondary).multilineTextAlignment(.leading) }
+                        VStack(alignment: .leading, spacing: 3) {
+                            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                                Text(verbatim: option.label).font(.subheadline).multilineTextAlignment(.leading)
+                                if option.recommended == true { Text("推荐").font(.caption2).foregroundStyle(meloGold) }
                             }
+                            if let detail = option.detail { Text(verbatim: detail).font(.caption).foregroundStyle(.secondary).multilineTextAlignment(.leading) }
                         }
                         .padding(.horizontal, 14).padding(.vertical, 9)
                         .frame(maxWidth: choices.isQuestion ? .infinity : nil, minHeight: 44, alignment: .leading).contentShape(Rectangle())
                     }.buttonStyle(.plain).accessibilityIdentifier("chat.choice")
                     if choices.isQuestion {
                         Rectangle().fill(meloGold.opacity(0.28)).frame(width: 1)
-                        Button { extend(index + 1) } label: {
+                        Button { extend(option) } label: {
                             Image(systemName: "plus").font(.footnote).foregroundStyle(.secondary).frame(width: 44).frame(minHeight: 44, maxHeight: .infinity).contentShape(Rectangle())
-                        }.buttonStyle(.plain).accessibilityLabel("加上条件").accessibilityValue(Text(index + 1, format: .number)).accessibilityIdentifier("chat.choice.extend")
+                        }.buttonStyle(.plain).accessibilityLabel("加上条件").accessibilityValue(Text(verbatim: option.label)).accessibilityIdentifier("chat.choice.extend")
                     }
                 }
                 .fixedSize(horizontal: false, vertical: true)
@@ -856,6 +889,9 @@ struct MessageChoicesView: View {
         }.frame(maxWidth: .infinity, alignment: .leading)
     }
 }
+/// A `[工具轨迹]` record (shared/protocol/agent-loop.json): what a stopped reply
+/// had already run, kept for the next turn. Compact, like the desktop: no
+/// avatar, model receipt, copy or read-aloud.
 struct ToolTraceRow: View {
     let content: String
     private var failed: Bool {

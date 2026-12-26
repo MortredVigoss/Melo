@@ -1,8 +1,8 @@
 // What the user can tap below the last answer (shared/agent/choices.js): the answers to a question Melo asked, or
-// messages they may want to send next. Tapping sends the label as an ordinary message. The answers are numbered as
-// the model wrote them; ＋ puts the number into the composer, where the user adds conditions of their own. One input
-// for both, so attachments, voice and the draft work as always. They belong to the last
-// message only; once something follows it they are gone, and nothing has to be cleaned up.
+// messages they may want to send next. They stand right below what the answer says, before its records. Tapping sends
+// the label as an ordinary message; ＋ puts it into the composer, where the user adds conditions of their own. One
+// input for both, so attachments, voice and the draft work as always. They belong to the last message only; once
+// something follows it they are gone, and nothing has to be cleaned up.
 import { normalizeChoices } from '../../../shared/agent/choices.js';
 import { t, ui } from '../../i18n.js';
 import { isToolTraceMessage } from './messageToolTrace.js';
@@ -21,10 +21,10 @@ export function renderChoices(open, escape) {
     ${options.map((option, index) => {
       const data = ui`data-message-id="${escape(messageId)}" data-choice="${index}"`;
       const button = ui`<button type="button" class="message-choice" data-action="send-choice" ${data}>
-        ${asks ? ui`<b>${index + 1}</b>` : ''}<span>${escape(option.label)}${option.recommended ? ui` <em>${escape(t('推荐'))}</em>` : ''}${option.detail ? ui`<small>${escape(option.detail)}</small>` : ''}</span>
+        ${escape(option.label)}${option.recommended ? ui` <em>${escape(t('推荐'))}</em>` : ''}${option.detail ? ui`<small>${escape(option.detail)}</small>` : ''}
       </button>`;
       if (!asks) return button;
-      const extend = `${index + 1} + ${escape(t('加上条件'))}`;
+      const extend = `${escape(option.label)} + ${escape(t('加上条件'))}`;
       return ui`<div class="message-choice-row${option.recommended ? ' is-recommended' : ''}">${button}<button type="button" class="message-choice-extend" data-action="extend-choice" ${data} aria-label="${extend}" title="${extend}">＋</button></div>`;
     }).join('')}
     ${asks ? ui`<p>${escape(t('点一下就按它做；点 ＋ 加上你的条件，也可以直接打字'))}</p>` : ''}

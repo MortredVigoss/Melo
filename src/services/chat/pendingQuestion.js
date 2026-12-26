@@ -21,7 +21,7 @@ export async function clearPendingWork(home, chatId) {
 }
 
 /** The saved work for the message the user sends now, or null. An unreadable file only costs the shortcut. */
-export async function readPendingWork(home, chat, text) {
+export async function readPendingWork(home, chat) {
   const path = fileOf(home, chat.id);
   if (!path) return null;
   let record;
@@ -30,7 +30,5 @@ export async function readPendingWork(home, chat, text) {
     if (error.code !== 'ENOENT') console.warn(`[question.work] ${error.message}`);
     return null;
   }
-  const index = chat.messages.findIndex(message => message.id === record?.messageId);
-  // Only a message that directly follows the question can be one of its answers.
-  return index < 0 ? null : resumedWork(record, { text, choices: index === chat.messages.length - 1 ? chat.messages[index].choices : null });
+  return chat.messages.some(message => message.id === record?.messageId) ? resumedWork(record) : null;
 }

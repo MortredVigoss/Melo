@@ -3,7 +3,7 @@ import { maskQuotations } from '../quotedText.js';
 import { UNSPACED_SCRIPT } from '../unspacedScripts.js';
 import { extractTextUrls } from '../media/textUrls.js';
 import { interpretationSchema } from './schema.js';
-import { questionBefore, questionForReading } from '../choices.js';
+import { pickedOption, questionBefore, questionForReading } from '../choices.js';
 
 const POLICY = AGENT_LOOP_CONTRACT.interpretation;
 const SYSTEM_PROMPT = POLICY.instructions.join('\n') + '\nSchema:\n' + JSON.stringify(interpretationSchema());
@@ -75,7 +75,7 @@ export function interpretationInput({ text = '', messages = [], attachments = {}
   const rows = Array.isArray(messages) ? messages.slice() : [];
   if (rows.at(-1)?.role === 'user' && rows.at(-1).content === current) rows.pop();
   const earlier = rows.filter(row => row?.role === 'user' && !row.isToolResult && typeof row.content === 'string' && row.content.trim()).map(row => row.content);
-  const question = questionForReading(questionBefore(rows, rows.length));
+  const asked = questionBefore(rows, rows.length), question = questionForReading(asked);
   const links = [], recent = earlier.slice(-POLICY.input.previousMessages);
   const message = clip(current, POLICY.input.messageChars, links), currentLinks = links.slice(0, POLICY.input.links);
   const previous = recent.map(value => clip(value, POLICY.input.previousChars, links));
@@ -85,6 +85,8 @@ export function interpretationInput({ text = '', messages = [], attachments = {}
     attachments: { current: kinds(attachments.current), previous: kinds(attachments.previous) },
     links: currentLinks,
     ...(question ? { question } : {}),
+    // One of the offered answers, word for word: then it belongs to the task the assistant asked about, for certain.
+    picked: Boolean(pickedOption(asked, current)),
     proof: { message: message.proof, previous: previous.map(row => row.proof) },
     // The reader saw less than the user wrote. A missing limit then proves nothing.
     clipped: message.clipped,

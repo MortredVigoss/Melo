@@ -234,6 +234,7 @@ function renderTopicDivider(divider) {
 
 function renderMessageList(chat) {
   const { messages: windowed, hiddenCount } = activeMessageWindow(chat);
+  const open = chatState.sending && chatState.streamingChatId === chat?.id ? null : openChoices(chat, getBootstrap().settings?.localPreferences);
   const dividers = new Map(topicDividers(chat?.messages || []).map(divider => [divider.messageId, divider]));
   return ui`
     <div class="message-list">
@@ -252,9 +253,10 @@ function renderMessageList(chat) {
               </div>
               ${renderMessageBlocks(shownMessage(message))}
               ${renderAssistantVizMount(message)}
+              ${open?.messageId === message.id ? ui`${renderMessageAttachments(message)}${renderChoices(open, escapeHtml)}` : ''}
               ${renderMessageToolResults(message)}
               ${renderMessageRefs(message)}
-              ${renderMessageAttachments(message)}
+              ${open?.messageId === message.id ? '' : renderMessageAttachments(message)}
               ${renderModelReceipt(message, escapeHtml)}
               ${renderSceneReplay(message)}
               ${renderMessageActions(message)}`}
@@ -262,7 +264,6 @@ function renderMessageList(chat) {
           `,
         )
         .join('')}
-      ${chatState.sending && chatState.streamingChatId === chat?.id ? '' : renderChoices(openChoices(chat, getBootstrap().settings?.localPreferences), escapeHtml)}
       ${renderStreamingAssistantMessage(chat)}
     </div>
   `;
