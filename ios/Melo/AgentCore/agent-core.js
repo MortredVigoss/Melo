@@ -6292,6 +6292,7 @@ function resumedWork(record, { choices = null, text = '', maxChars = LIMITS.reco
 function askUserOperation({ action, ...input } = {}) {
   switch (action) {
     case 'definition': return mayAsk(input.messages, { inputTokens: input.inputTokens }) ? ASK_USER_DEFINITION : null;
+    case 'room': return roomForChoices(input.inputTokens);
     case 'ask': return askedQuestion(input.arguments, { worked: input.worked === true });
     case 'alone': return ASK_USER_ALONE;
     case 'reply': return questionReply(input.reply, input.choices);

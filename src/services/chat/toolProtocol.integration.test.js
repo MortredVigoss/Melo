@@ -111,7 +111,7 @@ test('anthropic: tools with cache_control, tool_use parsed, tool_result sent bac
   assert.equal(h.requests.length, 2, 'the tool call and the answer');
   assert.ok(h.requests.every(r => r.path === '/v1/messages' && r.headers['x-api-key'] === 'fixture-key'));
   const first = h.requests[0].body;
-  assert.deepEqual(first.tools.map(t => [t.name, Object.keys(t).sort().join(',')]), [['fixture_lookup', 'cache_control,description,input_schema,name']]);
+  assert.deepEqual(first.tools.map(t => [t.name, Object.keys(t).sort().join(',')]), [['fixture_lookup', 'description,input_schema,name'], ['ask_user', 'cache_control,description,input_schema,name']]);
   assert.deepEqual(first.tools.at(-1).cache_control, { type: 'ephemeral' });
   assert.deepEqual(first.tools[0].input_schema, { type: 'object', properties: { query: { type: 'string' }, limit: { type: 'integer' } }, required: ['query'] });
   assert.deepEqual(first.tool_choice, { type: 'auto' });
@@ -162,7 +162,7 @@ test('chat-completions (opt-in): tools/tool_choice, tool_calls echoed back, tool
   assert.equal(h.requests.length, 2, 'the tool call and the answer');
   assert.ok(h.requests.every(r => r.path === '/v1/chat/completions' && r.headers.authorization === 'Bearer fixture-key'));
   const first = h.requests[0].body;
-  assert.deepEqual(first.tools.map(t => t.function.name), ['fixture_lookup']);
+  assert.deepEqual(first.tools.map(t => t.function.name), ['fixture_lookup', 'ask_user']);
   assert.deepEqual(first.tools.slice(0, 1), [{ type: 'function', function: { name: 'fixture_lookup', description: 'Read the requested fixture entry.',
     parameters: { type: 'object', properties: { query: { type: 'string' }, limit: { type: 'integer' } }, required: ['query'] } } }]);
   assert.equal(first.tool_choice, 'auto');
@@ -230,7 +230,7 @@ test('responses: unchanged request shape and the same protocol-neutral chain is 
   assert.deepEqual(executions, ['A']);
   assert.equal(requests.length, 2, 'the tool call and the answer');
   assert.ok(requests.every(r => r.path === '/v1/responses'));
-  assert.deepEqual(requests[0].body.tools.map(t => [t.name, t.strict]), [['fixture_lookup', true]]);
+  assert.deepEqual(requests[0].body.tools.map(t => [t.name, t.strict]), [['fixture_lookup', true], ['ask_user', true]]);
   assert.deepEqual(requests[0].body.tools.slice(0, 1), [{ type: 'function', name: 'fixture_lookup', description: 'Read the requested fixture entry.', strict: true,
     parameters: { type: 'object', properties: { query: { type: 'string' }, limit: { anyOf: [{ type: 'integer' }, { type: 'null' }] } }, required: ['query', 'limit'], additionalProperties: false } }]);
   assert.equal(requests[0].body.tool_choice, 'auto'); assert.equal(requests[0].body.parallel_tool_calls, true);

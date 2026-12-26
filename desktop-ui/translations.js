@@ -2798,6 +2798,8 @@ const rows = [
 ["这些项目单独设过权限，在那里还要另外打开：{0}", "These projects have permissions of their own, so turn it on there as well: {0}", "次のプロジェクトには個別の権限があるため、そちらでも有効にしてください：{0}", "다음 프로젝트는 권한이 따로 설정되어 있어 거기서도 켜야 합니다: {0}", "Estos proyectos tienen permisos propios; actívalo también allí: {0}"],
 ["一次调用多久没有动静就停止等待", "Stop waiting when one call stays silent for", "1 回の呼び出しで応答がないときに待つ時間", "한 번의 호출에서 반응이 없을 때 기다리는 시간", "Dejar de esperar si una llamada no da señales durante"],
 ["推荐", "Recommended", "おすすめ", "추천", "Recomendado"],
+["向你提问", "Asked you a question", "あなたへの質問", "질문함", "Pregunta para ti"],
+["保存提问前的进度", "Saving the work before the question", "質問までの作業を保存", "질문 전까지의 작업 저장", "Guardando el trabajo previo a la pregunta"],
 ["接下来可以说", "You could say next", "次に言えること", "이어서 할 수 있는 말", "Lo que podrías decir ahora"],
 ["也可以直接打字回答", "Or type your own answer", "自由に入力して答えることもできます", "직접 입력해서 답해도 됩니다", "También puedes escribir tu respuesta"],
 ["回答后给出可点的下一句", "Suggest what to say next", "回答のあとに次のひと言を提案", "답변 뒤에 이어서 할 말 제안", "Sugerir qué decir después de una respuesta"],

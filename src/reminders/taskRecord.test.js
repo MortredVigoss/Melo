@@ -1,7 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { makeSchedule } from './schedule.js';
 import { ReminderScheduler } from './scheduler.js';
-import { approveCommand, claimRun, newTask, settleRun } from './taskRecord.js';
+import { answeredTask, approveCommand, claimRun, newTask, settleRun } from './taskRecord.js';
 
 const NOON = new Date(2026, 0, 10, 12).getTime();
 
@@ -70,6 +71,20 @@ test('the daily allowance is taken before a run and corrected after it, and star
   settleRun(task, { requestId: second.requestId, outcome: 'completed', tokens: 60_000 }, NOON);
   assert.throws(() => claimRun(task, NOON), { code: 'TASK_DAY_LIMIT' });
   assert.equal(claimRun(task, NOON + 86400_000).reserved, 60_000);
+});
+
+test('a task that asked waits, and keeps its times once the question is answered', () => {
+  const daily = newTask({ ...input, schedule: makeSchedule({ kind: 'daily', time: '09:00' }, NOON) }, NOON);
+  const ask = (task, waiting) => settleRun(task, { requestId: claimRun(task, NOON).requestId, outcome: 'needs_user', tokens: 10, waiting }, NOON);
+  ask(daily);
+  assert.equal(daily.status, 'waiting');
+  answeredTask(daily, NOON);
+  assert.equal(daily.status, 'ready');
+  assert.ok(daily.nextRunAt > NOON, 'it runs again at its own time, not at once');
+  const command = newTask(input, NOON);
+  ask(command, [{ command: 'make', inputs: [] }]);
+  answeredTask(command, NOON);
+  assert.equal(command.status, 'waiting', 'an answer approves no command');
 });
 
 test('deleting the conversation removes its reminders but keeps the task, paused and without its approvals', async () => {

@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "sha256": "94a6824cdc8b7dd63874c135f9dc66eedd8218178ea1db5fa0b4eb9df020d314",
+  "sha256": "0d328a49677670c62f7bb1753f74896331ad8c60fd9aad9b314e50997b495434",
   "sources": {
     "shared/agent/index.js": "c96b80419f5c5238b9ec249dece5d4594d3a41b4e506631787688197f19b821e",
     "shared/agent/usageBudget.js": "805a65be4d6deedd1f9935a9e21106668ce80437072af865a1916940df02d34f",
@@ -57,7 +57,7 @@
     "src/shared/conversationTopics.js": "c8056fc9d1377e20bdbabdf060759db0ba82cafda7df4d7bb554758cfc2e3e5c",
     "shared/agent/loopLimits.js": "16a9262fae2fca1e2147ada0167ea9ca1cb764e9c14890eaf55ad7dafc958fb1",
     "shared/agent/modelRetry.js": "356c4a0b4236a6107cd968c438ce358cc4696f17c0a8c694032f2904636f93a5",
-    "shared/agent/askUser.js": "d56e41b2417cae334190ef806173a95bc16494a9cb0a728de8872191fefab7dd",
+    "shared/agent/askUser.js": "4a25abe3fb2c50293b35310be56efc50913e8988ccf02851eec535eab344133f",
     "shared/agent/turnAccess.js": "1d33d9b5d5cfbadb0219444dcc687003c9b1fb07a9f223ed7dc12e637e813283",
     "shared/agent/media/appLinks.js": "a290171899d088db0f3e8dbd5201d9d4f934686915efb4a30eca1fdae1733669",
     "shared/agent/trace.js": "de2add9eac23a40de97591383cd2139e81711ae758c513cc00e374e45a642222",
