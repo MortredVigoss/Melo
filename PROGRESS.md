@@ -7,6 +7,7 @@
 边界：整轮的期限在没有登记的运行里照常走，卡自己的 120 秒期限不变。七个工具都已有 `observesOwnLifecycle`，不用改。`shared/` 没改，手机没有这个通用时限。
 测试：`executor.approvalClock.test.js` 用假时钟跑 10 项，撤掉修复有 9 项失败，剩下一项是本来就停钟的登记运行。快速档通过（run-d11HHZ）：Swift 通过，JS 429 项中 428 项首轮通过，1 项超时后隔离复测通过。
 发现未改：`file_move` 没有声明 `permissionGate`，移动一次要点两张卡。上面超时的那项是 `backgroundRun.browser.test.js` 第 78 行，从列表停止任务后列表偶尔不消失；同样负载下未改的 master 8 次失败 2 次，改后 8 次全过，另一轮单独跑 6 次失败 1 次，是原有问题。
+对齐 master `5a7b5a22` 后复测通过（run-RVJDzC）。#95 让工具连续被拒后多一次写回答的请求，iPhone `ReplyLatencyTests` 没跟着改，在 master 上一直是红的，这里只改了它的预期。
 未覆盖：真实模型、真机 Mac 应用。
 
 ## 2026-12-26 — 每一项只检查一遍，不再按词句猜用户的意思 · claude/agent-simplify-20261226
