@@ -75,7 +75,6 @@ class PhoneWorkflowFlowTest {
             server.dispatcher = object : Dispatcher() {
                 override fun dispatch(request: RecordedRequest): MockResponse {
                     val raw = request.body.readUtf8(); val body = MeloJson.parseToJsonElement(raw).jsonObject
-                    if (raw.contains("You are Melo's task completion checker")) return response("""{"decision":"complete","reasonType":"fulfilled","reason":"The published open-app subgoal is the entire user request","nextStep":"","requirements":[{"text":"Open settings","kind":"external_effect","status":"met","evidenceIds":["native-open"]}]}""")
                     val offered = body["tools"]!!.jsonArray.map { it.jsonObject["function"]!!.jsonObject.text("name") }
                     assertFalse("Cache replay must not make any child-model request", "android_device" in offered)
                     assertTrue("phone_tap" in offered); assertFalse("phone_use" in offered); assertTrue("phone_workflow" in offered); assertTrue("run_workflow" in offered)
@@ -96,7 +95,7 @@ class PhoneWorkflowFlowTest {
             val run = state.deviceRuns.single { it.taskContext?.chatId == chat.id }
             assertEquals(run.error, "achieved", run.status); assertEquals("unified", run.executionMode)
             assertEquals(0, run.modelRequests); assertEquals("visible_facts", run.verification)
-            assertEquals(recipe.id, run.scriptId); assertEquals(2, parentRequests); assertEquals(3, server.requestCount)
+            assertEquals(recipe.id, run.scriptId); assertEquals(2, parentRequests); assertEquals(2, server.requestCount)
             assertEquals(recipe.id, run.cacheId); assertEquals(1, state.deviceScripts.single { it.id == recipe.id }.hits)
             assertTrue(state.chats.first { it.id == chat.id }.messages.last().content.contains("Android"))
         }

@@ -1024,26 +1024,6 @@ export async function editImageViaCodex({
   return { ...result, editSpec: editSpec || null };
 }
 
-/**
- * Convenience: edit → save to disk. Mirrors generateAndSaveImageViaCodex.
- */
-export async function editAndSaveImageViaCodex({ outputPath, ...rest }) {
-  if (!outputPath) throw new Error('editAndSaveImageViaCodex: outputPath required');
-  const result = await editImageViaCodex(rest);
-  await writeFile(outputPath, result.buffer);
-  return {
-    path: outputPath,
-    bytes: result.buffer.length,
-    mimeType: result.mimeType,
-    model: result.model,
-    reportedModel: result.reportedModel,
-    requestedQuality: rest.quality || 'auto',
-    reportedQuality: result.reportedQuality,
-    editSpec: result.editSpec,
-    sourceUrl: null,
-  };
-}
-
 // ─── Helpers ────────────────────────────────────────────────────────────────
 
 async function safeReadText(response) {

@@ -25,11 +25,9 @@ let builds = 0, reviews = 0;
 const model = createServer(async (request, response) => {
   const chunks = []; for await (const chunk of request) chunks.push(chunk);
   const body = JSON.parse(Buffer.concat(chunks).toString());
-  const checking = JSON.stringify(body.messages).includes("Melo's task completion checker");
-  const checkingInput = checking ? body.messages.filter(message => message.role === 'user').map(message => { try { return JSON.parse(message.content); } catch { return {}; } }).find(value => value.observations) : null;
   const reviewing = JSON.stringify(body.messages).includes('Review the fixed candidate');
-  const turn = checking ? 0 : reviewing ? ++reviews : ++builds;
-  const content = checking ? JSON.stringify({ decision: 'complete', reasonType: 'fulfilled', reason: 'Fixture evidence satisfies this bounded stage', nextStep: '', requirements: [{ text: checkingInput.goal, kind: checkingInput.observations.some(row => row.name === 'candidate_write') ? 'external_effect' : 'external_fact', status: 'met', evidenceIds: checkingInput.observations.filter(row => row.ok && row.executed).map(row => row.id) }] }) : reviewing
+  const turn = reviewing ? ++reviews : ++builds;
+  const content = reviewing
     ? turn <= 2 ? `<tool_call>${JSON.stringify({ name: 'candidate_read', arguments: { path: turn === 1 ? '@evidence' : 'app.cjs' } })}</tool_call>` : JSON.stringify({ status: 'completed', review: 'approve', conclusion: 'Fixture reviewer checked fixed source and passing verification receipt', evidence: ['@evidence', 'app.cjs'], unfinished: [] })
     : turn === 1 ? `<tool_call>${JSON.stringify({ name: 'candidate_write', arguments: { path: 'app.cjs', expectedHash: digest('module.exports = 1;\n'), content: 'module.exports = 2;\n' } })}</tool_call>` : JSON.stringify({ status: 'completed', conclusion: 'Changed the candidate to return 2', changedFiles: ['app.cjs'], unfinished: [] });
   if (!body.stream) {

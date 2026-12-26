@@ -12,7 +12,7 @@ import { createGoldGalaxy } from './taskSpaceOrbit.js';
 const decisionName = decision => ({ complete: t('核验通过'), deliver: t('直接回答'), continue: t('继续补证'), needs_user: t('等你补充'), partial: t('部分满足') })[decision] || decision || '';
 const requirementKindName = kind => ({ response: t('回答'), context: t('上下文'), constraint: t('条件'), external_fact: t('外部事实'), external_effect: t('外部操作') })[kind] || kind;
 const requirementStateName = status => ({ met: t('已满足'), missing: t('缺失'), unavailable: t('无法获取') })[status] || status;
-const reviewReason = code => ({ GOAL_DELIVERY_SUPPORTED: t('每项要求都有证据'), SELF_CONTAINED_ANSWER: t('不需要外部证据的回答'), INDEPENDENT_REVIEW_PASSED: t('独立复核通过'), INDEPENDENT_REVIEW_UNAVAILABLE: t('没能独立复核'), GOAL_COVERAGE_MISSING: t('有要求缺少证据'),
+const reviewReason = code => ({ GOAL_DELIVERY_SUPPORTED: t('每项要求都有证据'), SELF_CONTAINED_ANSWER: t('不需要外部证据的回答'), INDEPENDENT_REVIEW_PASSED: t('独立复核通过'), INDEPENDENT_REVIEW_UNAVAILABLE: t('没能独立复核'), INDEPENDENT_REVIEW_DOUBTS: t('复核有不同意见，已附在回答后'), INDEPENDENT_REVIEW_RETURNED: t('复核提出疑点，退回修改'), GOAL_COVERAGE_MISSING: t('有要求缺少证据'),
   GOAL_INCOMPLETE: t('还有要求没完成'), GOAL_CORRECTION_LIMIT: t('补证次数已用完'), GOAL_NO_NEXT_STEP: t('没有可做的下一步'), GOAL_NEEDS_USER: t('需要你提供信息'),
   GOAL_CHECK_INVALID: t('核验结果无效'), GOAL_EVIDENCE_INVALID: t('核验引用了无效证据'), GOAL_CHECK_UNAVAILABLE: t('核验没有返回结果'), GOAL_UNAVAILABLE: t('核验未能完成') })[code] || code || '';
 const heatState = status => ({ met: 'verified', unavailable: 'failed' })[status] || 'missing';

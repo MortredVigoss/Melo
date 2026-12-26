@@ -3,17 +3,16 @@ import { toolForDefinition } from '../tools/toolProtocol.js';
 import { traceProviderPayload, traceEvent } from './loopTrace.js';
 import { hostedToolAllowed, requestAllowsTool } from '../../shared/agent/retrieval/requestPolicy.js';
 
-const HOSTED = new Set(['web_search', 'web_search_preview', 'image_generation']);
+const HOSTED = new Set(['web_search', 'web_search_preview']);
 function toolId(spec) {
   if (spec.type === 'web_search' || spec.type === 'web_search_preview') return 'native_web_search';
-  if (spec.type === 'image_generation') return 'image_generation';
   return spec.function?.name || spec.name || spec.type;
 }
 
 // The model request is still a valid text/vision request when hosted
 // operations are withdrawn. Never mutate the provider's cached catalog,
 // the user's text or the transcript of earlier calls.
-export function scopeProviderPayload(payload, policy, originalInput) {
+export function scopeProviderPayload(payload, policy) {
   if (!policy || !Array.isArray(payload.tools)) return payload;
   const tools = payload.tools.filter(spec => {
     const tool = toolForDefinition(spec);
@@ -34,20 +33,19 @@ export function scopeProviderPayload(payload, policy, originalInput) {
     next.include = next.include.filter(field => !field.startsWith('web_search_call.'));
     if (!next.include.length) delete next.include;
   }
-  if (originalInput && !tools.some(spec => toolId(spec) === 'image_generation')) next.input = originalInput;
   return next;
 }
 
 // The trace writer can yield. Reproject until the serialized body still
 // matches the live grant. Each iteration must remove at least one tool.
 // There is no await between the final check and the transport invocation.
-export async function sendModelRequest(fetchImpl, endpoint, init, payload, originalInput) {
+export async function sendModelRequest(fetchImpl, endpoint, init, payload) {
   const policy = currentRequestContext()?.requestToolPolicy;
-  let request = scopeProviderPayload(payload,policy,originalInput);
+  let request = scopeProviderPayload(payload,policy);
   for (;;) {
     const body = await traceProviderPayload(request);
     init.signal?.throwIfAborted();
-    const current = scopeProviderPayload(request,policy,originalInput);
+    const current = scopeProviderPayload(request,policy);
     if (current === request) {
       traceEvent('model.transport.started', {source:'provider-wire'});
       return fetchImpl(endpoint,{...init,body});

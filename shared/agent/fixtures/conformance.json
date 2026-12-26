@@ -1,6 +1,6 @@
 [
   {
-    "name": "plain chat does not touch network or screen",
+    "name": "a host that cannot search says so and offers what it has",
     "ok": true,
     "input": {
       "version": 1,
@@ -24,42 +24,17 @@
       }
     },
     "expected": {
-      "route": "none",
-      "tools": []
-    }
-  },
-  {
-    "name": "unknown hosted support never implies web search",
-    "ok": true,
-    "input": {
-      "version": 1,
-      "op": "plan",
-      "request": {
-        "text": "Surry Hills 有什么好吃的餐厅",
-        "capabilities": {
-          "executors": [
-            "web_search",
-            "fetch_url",
-            "phone_use"
-          ],
-          "grants": [
-            "web_search",
-            "fetch_url",
-            "phone_use"
-          ],
-          "hostedSearch": "unknown"
-        },
-        "config": {}
-      }
-    },
-    "expected": {
-      "route": "unavailable",
+      "backend": null,
       "reason": "SEARCH_UNAVAILABLE",
-      "tools": []
+      "availableTools": [
+        "fetch_url",
+        "phone_use"
+      ],
+      "nativeSearchAvailable": false
     }
   },
   {
-    "name": "verified hosted search needs no phone",
+    "name": "verified hosted search serves the turn",
     "ok": true,
     "input": {
       "version": 1,
@@ -83,11 +58,12 @@
       }
     },
     "expected": {
-      "route": "hosted-search",
-      "tools": [
-        "fetch_url"
+      "backend": "hosted",
+      "availableTools": [
+        "fetch_url",
+        "phone_use"
       ],
-      "backend": "hosted"
+      "nativeSearchAvailable": true
     }
   },
   {
@@ -120,71 +96,10 @@
       }
     },
     "expected": {
-      "route": "http-search",
-      "tools": [
+      "backend": "http",
+      "availableTools": [
+        "fetch_url",
         "web_search",
-        "fetch_url"
-      ]
-    }
-  },
-  {
-    "name": "explicit Maps launch preserves phone intent",
-    "ok": true,
-    "input": {
-      "version": 1,
-      "op": "plan",
-      "request": {
-        "text": "打开 Google Maps 搜索餐厅",
-        "capabilities": {
-          "executors": [
-            "web_search",
-            "fetch_url",
-            "phone_use"
-          ],
-          "grants": [
-            "web_search",
-            "fetch_url",
-            "phone_use"
-          ],
-          "hostedSearch": "unknown"
-        },
-        "config": {}
-      }
-    },
-    "expected": {
-      "route": "phone",
-      "tools": [
-        "phone_use"
-      ]
-    }
-  },
-  {
-    "name": "explicit Xiaohongshu preserves source",
-    "ok": true,
-    "input": {
-      "version": 1,
-      "op": "plan",
-      "request": {
-        "text": "用小红书搜索 Surry Hills 餐厅",
-        "capabilities": {
-          "executors": [
-            "web_search",
-            "fetch_url",
-            "phone_use"
-          ],
-          "grants": [
-            "web_search",
-            "fetch_url",
-            "phone_use"
-          ],
-          "hostedSearch": "unknown"
-        },
-        "config": {}
-      }
-    },
-    "expected": {
-      "route": "phone",
-      "tools": [
         "phone_use"
       ]
     }
@@ -210,16 +125,63 @@
           ],
           "hostedSearch": "verified"
         },
-        "config": {}
+        "config": {},
+        "interpretation": {
+          "modes": {
+            "restrictions": "model"
+          },
+          "text": "不要联网，只根据对话回答餐厅问题",
+          "ok": true,
+          "value": {
+            "version": 1,
+            "truncated": false,
+            "clipped": false,
+            "taskType": "factual",
+            "risk": "normal",
+            "restrictions": {
+              "noTools": false,
+              "noLocalTools": false,
+              "noNetwork": true,
+              "noSearch": false,
+              "contextOnly": false,
+              "deniedCapabilities": [],
+              "deniedEffects": [
+                "send",
+                "generate_media"
+              ],
+              "sources": [
+                {
+                  "limit": "noNetwork",
+                  "source": "message"
+                }
+              ]
+            },
+            "effects": [],
+            "effectsComplete": true,
+            "needsCurrentData": false,
+            "continuesPrevious": false,
+            "replyLanguage": "zh",
+            "refersToPreviousAttachment": false,
+            "urlsToRead": []
+          }
+        }
       }
     },
     "expected": {
-      "route": "none",
-      "tools": []
+      "backend": null,
+      "reason": "SEARCH_FORBIDDEN",
+      "network": {
+        "searchForbidden": true,
+        "fetchForbidden": true
+      },
+      "urls": [],
+      "availableTools": [
+        "phone_use"
+      ]
     }
   },
   {
-    "name": "direct URL is fetched without broad search",
+    "name": "an address in the message is known to the page tool",
     "ok": true,
     "input": {
       "version": 1,
@@ -243,12 +205,12 @@
       }
     },
     "expected": {
-      "route": "fetch-url",
-      "tools": [
-        "fetch_url"
-      ],
       "urls": [
         "https://example.com/menu"
+      ],
+      "availableTools": [
+        "fetch_url",
+        "phone_use"
       ]
     }
   },
@@ -273,38 +235,10 @@
       }
     },
     "expected": {
-      "route": "unavailable",
+      "backend": null,
       "reason": "SEARCH_NOT_GRANTED",
-      "tools": []
-    }
-  },
-  {
-    "name": "quoted device instructions are data",
-    "ok": true,
-    "input": {
-      "version": 1,
-      "op": "plan",
-      "request": {
-        "text": "翻译 \"打开微信搜索餐厅\"",
-        "capabilities": {
-          "executors": [
-            "web_search",
-            "fetch_url",
-            "phone_use"
-          ],
-          "grants": [
-            "web_search",
-            "fetch_url",
-            "phone_use"
-          ],
-          "hostedSearch": "unknown"
-        },
-        "config": {}
-      }
-    },
-    "expected": {
-      "route": "none",
-      "tools": []
+      "availableTools": [],
+      "nativeSearchAvailable": false
     }
   },
   {
@@ -337,9 +271,11 @@
       }
     },
     "expected": {
-      "route": "browser-search",
-      "tools": [
-        "web_search"
+      "backend": "browser",
+      "availableTools": [
+        "fetch_url",
+        "web_search",
+        "phone_use"
       ]
     }
   },
@@ -748,8 +684,15 @@
     "input": {
       "version": 1,
       "op": "boardSkillsRequest",
-      "arguments": { "query": "部署 CDK", "limit": 5 },
-      "config": { "board": { "endpoint": "https://board.example.com/" } },
+      "arguments": {
+        "query": "部署 CDK",
+        "limit": 5
+      },
+      "config": {
+        "board": {
+          "endpoint": "https://board.example.com/"
+        }
+      },
       "kind": "search"
     },
     "ok": true,
@@ -766,8 +709,18 @@
     "input": {
       "version": 1,
       "op": "boardSkillsResult",
-      "result": { "name": "pdf", "commit": "abc1234", "body": "# PDF", "files": ["scripts/a.py"] },
-      "observation": { "fetchedAt": "2026-12-02T00:00:00Z", "kind": "get" }
+      "result": {
+        "name": "pdf",
+        "commit": "abc1234",
+        "body": "# PDF",
+        "files": [
+          "scripts/a.py"
+        ]
+      },
+      "observation": {
+        "fetchedAt": "2026-12-02T00:00:00Z",
+        "kind": "get"
+      }
     },
     "ok": true,
     "expected": {
@@ -775,7 +728,9 @@
       "status": "ok",
       "name": "pdf",
       "body": "# PDF",
-      "files": ["scripts/a.py"]
+      "files": [
+        "scripts/a.py"
+      ]
     }
   },
   {
@@ -890,64 +845,7 @@
     }
   },
   {
-    "name": "search algorithms do not request public web lookup",
-    "input": {
-      "version": 1,
-      "op": "plan",
-      "request": {
-        "text": "实现一个搜索算法",
-        "capabilities": {
-          "executors": [
-            "web_search",
-            "fetch_url",
-            "phone_use"
-          ],
-          "grants": [
-            "web_search",
-            "fetch_url",
-            "phone_use"
-          ],
-          "hostedSearch": "unknown"
-        }
-      }
-    },
-    "ok": true,
-    "expected": {
-      "route": "none",
-      "tools": []
-    }
-  },
-  {
-    "name": "a missing link is clarified instead of invented",
-    "input": {
-      "version": 1,
-      "op": "plan",
-      "request": {
-        "text": "帮我打开链接读一下",
-        "capabilities": {
-          "executors": [
-            "web_search",
-            "fetch_url",
-            "phone_use"
-          ],
-          "grants": [
-            "web_search",
-            "fetch_url",
-            "phone_use"
-          ],
-          "hostedSearch": "unknown"
-        }
-      }
-    },
-    "ok": true,
-    "expected": {
-      "route": "unavailable",
-      "reason": "MISSING_URL",
-      "tools": []
-    }
-  },
-  {
-    "name": "link references resolve visible conversation URLs",
+    "name": "an address in the conversation is known to the page tool",
     "input": {
       "version": 1,
       "op": "plan",
@@ -976,52 +874,8 @@
     },
     "ok": true,
     "expected": {
-      "route": "fetch-url",
-      "tools": [
-        "fetch_url"
-      ],
       "urls": [
         "https://example.com/menu"
-      ]
-    }
-  },
-  {
-    "name": "app follow-ups preserve the explicit source",
-    "input": {
-      "version": 1,
-      "op": "plan",
-      "request": {
-        "text": "第二家还开着吗",
-        "messages": [
-          {
-            "role": "user",
-            "content": "打开 Google Maps 查餐厅"
-          },
-          {
-            "role": "assistant",
-            "content": "Fixture A, Fixture B"
-          }
-        ],
-        "capabilities": {
-          "executors": [
-            "web_search",
-            "fetch_url",
-            "phone_use"
-          ],
-          "grants": [
-            "web_search",
-            "fetch_url",
-            "phone_use"
-          ],
-          "hostedSearch": "unknown"
-        }
-      }
-    },
-    "ok": true,
-    "expected": {
-      "route": "phone",
-      "tools": [
-        "phone_use"
       ]
     }
   },
@@ -1054,9 +908,12 @@
     },
     "ok": true,
     "expected": {
-      "route": "unavailable",
+      "backend": null,
       "reason": "SEARCH_UNAVAILABLE",
-      "tools": []
+      "availableTools": [
+        "fetch_url",
+        "phone_use"
+      ]
     }
   },
   {
@@ -1165,239 +1022,6 @@
     }
   },
   {
-    "name": "flight clarification retains upstream lookup continuity",
-    "ok": true,
-    "input": {
-      "version": 1,
-      "op": "plan",
-      "request": {
-        "text": "两个人",
-        "messages": [
-          {
-            "role": "user",
-            "content": "帮我查一下今天悉尼到墨尔本航班"
-          },
-          {
-            "role": "assistant",
-            "content": "几个人？"
-          },
-          {
-            "role": "user",
-            "content": "两个人"
-          }
-        ],
-        "config": {
-          "search": {
-            "backend": "http",
-            "endpoint": "https://fixture.invalid/search"
-          }
-        },
-        "capabilities": {
-          "executors": [
-            "web_search"
-          ],
-          "grants": [
-            "web_search"
-          ]
-        }
-      }
-    },
-    "expected": {
-      "route": "http-search"
-    }
-  },
-  {
-    "name": "explicit Maps source keeps phone routing",
-    "ok": true,
-    "input": {
-      "version": 1,
-      "op": "plan",
-      "request": {
-        "text": "用 Google Maps 搜索 Surry Hills 餐厅",
-        "messages": [],
-        "config": {
-          "search": {
-            "backend": "http",
-            "endpoint": "https://fixture.invalid/search"
-          }
-        },
-        "capabilities": {
-          "executors": [
-            "web_search",
-            "phone_use"
-          ],
-          "grants": [
-            "web_search",
-            "phone_use"
-          ]
-        }
-      }
-    },
-    "expected": {
-      "route": "phone"
-    }
-  },
-  {
-    "name": "App follow-ups retain the source through several turns",
-    "ok": true,
-    "input": {
-      "version": 1,
-      "op": "plan",
-      "request": {
-        "text": "第三家呢",
-        "messages": [
-          {
-            "role": "user",
-            "content": "用小红书搜 Surry Hills 餐厅"
-          },
-          {
-            "role": "user",
-            "content": "第二家呢"
-          }
-        ],
-        "config": {
-          "search": {
-            "backend": "http",
-            "endpoint": "https://fixture.invalid/search"
-          }
-        },
-        "capabilities": {
-          "executors": [
-            "web_search",
-            "phone_use"
-          ],
-          "grants": [
-            "web_search",
-            "phone_use"
-          ]
-        }
-      }
-    },
-    "expected": {
-      "route": "phone"
-    }
-  },
-  {
-    "name": "phone refusal cannot be read as consent",
-    "ok": true,
-    "input": {
-      "version": 1,
-      "op": "plan",
-      "request": {
-        "text": "不要用手机，搜索 Surry Hills 餐厅",
-        "messages": [],
-        "config": {
-          "search": {
-            "backend": "http",
-            "endpoint": "https://fixture.invalid/search"
-          }
-        },
-        "capabilities": {
-          "executors": [
-            "web_search",
-            "phone_use"
-          ],
-          "grants": [
-            "web_search",
-            "phone_use"
-          ]
-        }
-      }
-    },
-    "expected": {
-      "route": "http-search"
-    }
-  },
-  {
-    "name": "old App task cannot hijack a new public lookup",
-    "ok": true,
-    "input": {
-      "version": 1,
-      "op": "plan",
-      "request": {
-        "text": "搜索 Surry Hills 餐厅",
-        "messages": [
-          {
-            "role": "user",
-            "content": "用小红书搜餐厅"
-          }
-        ],
-        "config": {
-          "search": {
-            "backend": "http",
-            "endpoint": "https://fixture.invalid/search"
-          }
-        },
-        "capabilities": {
-          "executors": [
-            "web_search",
-            "phone_use"
-          ],
-          "grants": [
-            "web_search",
-            "phone_use"
-          ]
-        }
-      }
-    },
-    "expected": {
-      "route": "http-search"
-    }
-  },
-  {
-    "name": "required search cannot complete with model text alone",
-    "ok": true,
-    "input": {
-      "version": 1,
-      "op": "advance",
-      "state": {
-        "version": 1,
-        "runId": "search-evidence",
-        "turnId": "chat",
-        "status": "running",
-        "startedAt": 1000,
-        "lastNow": 1000,
-        "deadline": 601000,
-        "limits": {
-          "rounds": 10,
-          "callsPerRound": 8,
-          "errors": 3,
-          "stagnant": 5
-        },
-        "allowedTools": [
-          "web_search"
-        ],
-        "requiredTools": [
-          "web_search"
-        ],
-        "successfulTools": [],
-        "pendingTools": {},
-        "rounds": 1,
-        "awaitingModel": true,
-        "callIds": [],
-        "pending": [],
-        "permitted": [],
-        "phoneTasks": [],
-        "rejections": {},
-        "errors": 0,
-        "roundSucceeded": false,
-        "stagnant": 0,
-        "progressKeys": [],
-        "reason": null
-      },
-      "event": {
-        "runId": "search-evidence",
-        "turnId": "chat",
-        "type": "complete"
-      },
-      "now": 1000
-    },
-    "expected": {
-      "status": "blocked",
-      "reason": "MISSING_TOOL_EVIDENCE"
-    }
-  },
-  {
     "name": "successful permitted search allows final completion",
     "ok": true,
     "input": {
@@ -1418,9 +1042,6 @@
           "stagnant": 5
         },
         "allowedTools": [
-          "web_search"
-        ],
-        "requiredTools": [
           "web_search"
         ],
         "successfulTools": [
@@ -1459,77 +1080,6 @@
     }
   },
   {
-    "name": "brunch plus navigation uses staged research",
-    "input": {
-      "version": 1,
-      "op": "plan",
-      "request": {
-        "text": "推荐 Surry Hills brunch，然后导航",
-        "capabilities": {
-          "executors": [
-            "web_search",
-            "fetch_url",
-            "phone_use"
-          ],
-          "grants": [
-            "web_search",
-            "fetch_url",
-            "phone_use"
-          ],
-          "hostedSearch": "unknown"
-        },
-        "config": {
-          "search": {
-            "backend": "http",
-            "endpoint": "https://fixture.invalid/search"
-          }
-        }
-      }
-    },
-    "ok": true,
-    "expected": {
-      "route": "http-search",
-      "tools": [
-        "web_search",
-        "fetch_url",
-        "phone_use"
-      ],
-      "requiredTools": [],
-      "suggestedRequiredTools": [
-        "phone_use"
-      ]
-    }
-  },
-  {
-    "name": "execution questions do not repeat phone effects",
-    "input": {
-      "version": 1,
-      "op": "plan",
-      "request": {
-        "text": "为什么没有打开 Google Map 帮我导航？调用了什么工具？",
-        "capabilities": {
-          "executors": [
-            "web_search",
-            "fetch_url",
-            "phone_use"
-          ],
-          "grants": [
-            "web_search",
-            "fetch_url",
-            "phone_use"
-          ],
-          "hostedSearch": "unknown"
-        }
-      }
-    },
-    "ok": true,
-    "expected": {
-      "route": "none",
-      "reason": "execution-explanation",
-      "tools": []
-    }
-  },
-  {
     "name": "shared Markdown block parser preserves code literals",
     "input": {
       "version": 1,
@@ -1551,7 +1101,7 @@
     ]
   },
   {
-    "name": "retry keeps current configured research and navigation",
+    "name": "a retry that was read as one stands for the earlier task",
     "input": {
       "version": 1,
       "op": "plan",
@@ -1585,152 +1135,47 @@
             "backend": "http",
             "provider": "brave"
           }
+        },
+        "interpretation": {
+          "modes": {
+            "continuation": "model"
+          },
+          "text": "再试一次",
+          "ok": true,
+          "value": {
+            "version": 1,
+            "truncated": false,
+            "clipped": false,
+            "taskType": "factual",
+            "risk": "normal",
+            "restrictions": {
+              "noTools": false,
+              "noLocalTools": false,
+              "noNetwork": false,
+              "noSearch": false,
+              "contextOnly": false,
+              "deniedCapabilities": [],
+              "deniedEffects": [],
+              "sources": []
+            },
+            "effects": [],
+            "effectsComplete": true,
+            "needsCurrentData": false,
+            "continuesPrevious": true,
+            "replyLanguage": "zh",
+            "refersToPreviousAttachment": false,
+            "urlsToRead": []
+          }
         }
       }
     },
     "ok": true,
     "expected": {
-      "route": "http-search",
-      "tools": [
-        "web_search",
+      "backend": "http",
+      "resolvedGoal": "推荐 Surry Hills brunch 然后导航\n再试一次",
+      "availableTools": [
         "fetch_url",
-        "phone_use"
-      ],
-      "continuation": "explicit-retry"
-    }
-  },
-  {
-    "name": "retry preserves no-phone restriction",
-    "input": {
-      "version": 1,
-      "op": "plan",
-      "request": {
-        "text": "再试一次，不要操作手机",
-        "messages": [
-          {
-            "role": "user",
-            "content": "推荐 Surry Hills brunch 然后导航"
-          }
-        ],
-        "capabilities": {
-          "executors": [
-            "web_search",
-            "fetch_url",
-            "phone_use"
-          ],
-          "grants": [
-            "web_search",
-            "fetch_url",
-            "phone_use"
-          ],
-          "hostedSearch": "unknown"
-        },
-        "config": {
-          "search": {
-            "backend": "http",
-            "provider": "brave"
-          }
-        }
-      }
-    },
-    "ok": true,
-    "expected": {
-      "route": "http-search",
-      "tools": [
         "web_search",
-        "fetch_url"
-      ]
-    }
-  },
-  {
-    "name": "retry preserves no-network restriction across turns",
-    "input": {
-      "version": 1,
-      "op": "plan",
-      "request": {
-        "text": "再试一次",
-        "messages": [
-          {
-            "role": "user",
-            "content": "推荐 Surry Hills brunch 然后导航"
-          },
-          {
-            "role": "user",
-            "content": "再试一次，不联网"
-          }
-        ],
-        "capabilities": {
-          "executors": [
-            "web_search",
-            "fetch_url",
-            "phone_use"
-          ],
-          "grants": [
-            "web_search",
-            "fetch_url",
-            "phone_use"
-          ],
-          "hostedSearch": "unknown"
-        },
-        "config": {
-          "search": {
-            "backend": "http",
-            "provider": "brave"
-          }
-        }
-      }
-    },
-    "ok": true,
-    "expected": {
-      "route": "none",
-      "tools": []
-    }
-  },
-  {
-    "name": "retry keeps the app scope of an earlier concrete follow-up",
-    "input": {
-      "version": 1,
-      "op": "plan",
-      "request": {
-        "text": "再试一次",
-        "messages": [
-          {
-            "role": "user",
-            "content": "用小红书找 Surry Hills brunch"
-          },
-          {
-            "role": "assistant",
-            "content": "A and B"
-          },
-          {
-            "role": "user",
-            "content": "第二家呢"
-          }
-        ],
-        "capabilities": {
-          "executors": [
-            "web_search",
-            "fetch_url",
-            "phone_use"
-          ],
-          "grants": [
-            "web_search",
-            "fetch_url",
-            "phone_use"
-          ]
-        },
-        "config": {
-          "search": {
-            "backend": "http",
-            "provider": "brave"
-          }
-        }
-      }
-    },
-    "ok": true,
-    "expected": {
-      "route": "phone",
-      "tools": [
         "phone_use"
       ]
     }
@@ -1786,8 +1231,6 @@
           "write",
           "web_search"
         ],
-        "requiredTools": [],
-        "toolDependencies": {},
         "successfulTools": [],
         "pendingTools": {},
         "rounds": 0,
@@ -1845,8 +1288,6 @@
           "write",
           "web_search"
         ],
-        "requiredTools": [],
-        "toolDependencies": {},
         "successfulTools": [],
         "pendingTools": {},
         "rounds": 1,
@@ -2195,8 +1636,6 @@
           "write",
           "web_search"
         ],
-        "requiredTools": [],
-        "toolDependencies": {},
         "successfulTools": [],
         "pendingTools": {},
         "rounds": 1,
@@ -2485,8 +1924,6 @@
           "write",
           "web_search"
         ],
-        "requiredTools": [],
-        "toolDependencies": {},
         "successfulTools": [],
         "pendingTools": {},
         "rounds": 1,
@@ -2553,8 +1990,6 @@
           "write",
           "web_search"
         ],
-        "requiredTools": [],
-        "toolDependencies": {},
         "successfulTools": [],
         "pendingTools": {},
         "rounds": 1,
@@ -2619,8 +2054,6 @@
           "write",
           "web_search"
         ],
-        "requiredTools": [],
-        "toolDependencies": {},
         "successfulTools": [],
         "pendingTools": {},
         "rounds": 1,
@@ -2689,8 +2122,6 @@
           "write",
           "web_search"
         ],
-        "requiredTools": [],
-        "toolDependencies": {},
         "successfulTools": [],
         "pendingTools": {},
         "rounds": 3,
@@ -2770,8 +2201,6 @@
           "write",
           "web_search"
         ],
-        "requiredTools": [],
-        "toolDependencies": {},
         "successfulTools": [],
         "pendingTools": {
           "third": "read"
@@ -2859,8 +2288,6 @@
           "write",
           "web_search"
         ],
-        "requiredTools": [],
-        "toolDependencies": {},
         "successfulTools": [
           "read"
         ],
@@ -2939,8 +2366,6 @@
           "write",
           "web_search"
         ],
-        "requiredTools": [],
-        "toolDependencies": {},
         "successfulTools": [
           "read"
         ],
@@ -3055,8 +2480,6 @@
         "allowedTools": [
           "android_device"
         ],
-        "requiredTools": [],
-        "toolDependencies": {},
         "successfulTools": [
           "android_device"
         ],
@@ -3158,8 +2581,6 @@
         "allowedTools": [
           "android_device"
         ],
-        "requiredTools": [],
-        "toolDependencies": {},
         "successfulTools": [
           "android_device"
         ],
@@ -3235,8 +2656,6 @@
         "allowedTools": [
           "android_device"
         ],
-        "requiredTools": [],
-        "toolDependencies": {},
         "successfulTools": [
           "android_device"
         ],
@@ -3335,8 +2754,6 @@
         "allowedTools": [
           "android_device"
         ],
-        "requiredTools": [],
-        "toolDependencies": {},
         "successfulTools": [],
         "pendingTools": {},
         "rounds": 1,
@@ -3421,8 +2838,6 @@
         "allowedTools": [
           "android_device"
         ],
-        "requiredTools": [],
-        "toolDependencies": {},
         "successfulTools": [],
         "pendingTools": {},
         "rounds": 1,
@@ -3653,7 +3068,7 @@
     }
   },
   {
-    "name": "completion: research irrelevant body",
+    "name": "completion: the words of a page are not matched against the answer",
     "ok": true,
     "input": {
       "version": 1,
@@ -3676,12 +3091,12 @@
       }
     },
     "expected": {
-      "outcome": "partial",
-      "goalState": "unverified"
+      "outcome": "completed",
+      "goalState": "supported"
     }
   },
   {
-    "name": "completion: research only snippet",
+    "name": "completion: a snippet is no read page",
     "ok": true,
     "input": {
       "version": 1,
@@ -3704,12 +3119,12 @@
       }
     },
     "expected": {
-      "outcome": "partial",
-      "reason": "RELEVANT_READ_SOURCE_MISSING"
+      "outcome": "completed",
+      "reason": "ANSWER_DELIVERED"
     }
   },
   {
-    "name": "completion: research empty result",
+    "name": "completion: an answer without any lookup is delivered",
     "ok": true,
     "input": {
       "version": 1,
@@ -3722,12 +3137,12 @@
       }
     },
     "expected": {
-      "outcome": "blocked",
-      "reason": "RELEVANT_READ_SOURCE_MISSING"
+      "outcome": "completed",
+      "reason": "ANSWER_DELIVERED"
     }
   },
   {
-    "name": "completion: research invented citation",
+    "name": "completion: an address in the answer does not change what was read",
     "ok": true,
     "input": {
       "version": 1,
@@ -3750,12 +3165,12 @@
       }
     },
     "expected": {
-      "outcome": "partial",
-      "reason": "RELEVANT_READ_SOURCE_MISSING"
+      "outcome": "completed",
+      "reason": "SOURCES_READ"
     }
   },
   {
-    "name": "completion: research query echo only",
+    "name": "completion: a source without text is no read page",
     "ok": true,
     "input": {
       "version": 1,
@@ -3780,12 +3195,12 @@
       }
     },
     "expected": {
-      "outcome": "partial",
-      "reason": "RELEVANT_READ_SOURCE_MISSING"
+      "outcome": "completed",
+      "reason": "ANSWER_DELIVERED"
     }
   },
   {
-    "name": "completion: write success not achieved",
+    "name": "completion: a write that a tool reported is recorded",
     "ok": true,
     "input": {
       "version": 1,
@@ -3805,9 +3220,9 @@
       }
     },
     "expected": {
-      "outcome": "partial",
+      "outcome": "completed",
       "kind": "action",
-      "goalState": "unverified"
+      "goalState": "supported"
     }
   },
   {
@@ -3836,7 +3251,7 @@
     }
   },
   {
-    "name": "completion: different verified subtask",
+    "name": "completion: a check of another goal verifies nothing",
     "ok": true,
     "input": {
       "version": 1,
@@ -3856,8 +3271,8 @@
       }
     },
     "expected": {
-      "outcome": "blocked",
-      "goalState": "unverified"
+      "outcome": "completed",
+      "goalState": "not_applicable"
     }
   },
   {
@@ -4189,7 +3604,7 @@
     }
   },
   {
-    "name": "completion: lookup with reply format still needs evidence",
+    "name": "completion: the words of a lookup request demand nothing",
     "input": {
       "version": 1,
       "op": "completion",
@@ -4200,13 +3615,13 @@
     },
     "ok": true,
     "expected": {
-      "kind": "research",
-      "outcome": "blocked",
-      "reason": "RELEVANT_READ_SOURCE_MISSING"
+      "kind": "answer",
+      "outcome": "completed",
+      "reason": "ANSWER_DELIVERED"
     }
   },
   {
-    "name": "completion: write with no tools is unverified",
+    "name": "completion: the words of a write request demand nothing",
     "input": {
       "version": 1,
       "op": "completion",
@@ -4217,13 +3632,13 @@
     },
     "ok": true,
     "expected": {
-      "kind": "action",
-      "outcome": "blocked",
-      "reason": "GOAL_TERMINAL_EVIDENCE_MISSING"
+      "kind": "answer",
+      "outcome": "completed",
+      "reason": "ANSWER_DELIVERED"
     }
   },
   {
-    "name": "completion: quoted denial cannot waive evidence",
+    "name": "completion: a quoted denial changes nothing",
     "input": {
       "version": 1,
       "op": "completion",
@@ -4234,8 +3649,8 @@
     },
     "ok": true,
     "expected": {
-      "kind": "research",
-      "outcome": "blocked"
+      "kind": "answer",
+      "outcome": "completed"
     }
   },
   {
@@ -4260,8 +3675,8 @@
     "ok": true,
     "expected": {
       "kind": "action",
-      "outcome": "partial",
-      "goalState": "unverified"
+      "outcome": "completed",
+      "goalState": "supported"
     }
   },
   {
@@ -4281,7 +3696,7 @@
     }
   },
   {
-    "name": "goal retains original on explicit continuation",
+    "name": "goal retains the original of a message read as a continuation",
     "input": {
       "version": 1,
       "op": "goal",
@@ -4300,7 +3715,38 @@
           "role": "user",
           "content": "继续"
         }
-      ]
+      ],
+      "interpretation": {
+        "modes": {
+          "continuation": "model"
+        },
+        "text": "继续",
+        "ok": true,
+        "value": {
+          "version": 1,
+          "truncated": false,
+          "clipped": false,
+          "taskType": "factual",
+          "risk": "normal",
+          "restrictions": {
+            "noTools": false,
+            "noLocalTools": false,
+            "noNetwork": false,
+            "noSearch": false,
+            "contextOnly": false,
+            "deniedCapabilities": [],
+            "deniedEffects": [],
+            "sources": []
+          },
+          "effects": [],
+          "effectsComplete": true,
+          "needsCurrentData": false,
+          "continuesPrevious": true,
+          "replyLanguage": "zh",
+          "refersToPreviousAttachment": false,
+          "urlsToRead": []
+        }
+      }
     },
     "ok": true,
     "expected": {
@@ -4308,7 +3754,8 @@
     }
   },
   {
-    "name": "goal candidate after calendar requires checking",
+    "name": "goal: whoever looked it up answers",
+    "ok": true,
     "input": {
       "version": 1,
       "op": "goal",
@@ -4316,252 +3763,130 @@
       "state": {
         "version": 1,
         "id": "goal-fixture",
-        "original": "查演唱会当天天气",
+        "original": "周日天气？",
         "amendments": [],
         "revision": 1,
-        "phase": "checking",
+        "phase": "working",
         "corrections": 0,
         "requirements": [],
         "decision": null,
         "reason": "",
-        "candidate": "请给我地址",
-        "availableTools": [
-          "web_search"
-        ],
-        "research": true
+        "candidate": "",
+        "availableTools": []
       },
       "observations": [
         {
-          "id": "calendar",
-          "type": "tool",
-          "name": "calendar_list_events",
+          "id": "p",
+          "type": "source",
+          "name": "fetch_url",
           "ok": true,
           "executed": true,
-          "output": "Concert on 31 October, place unspecified."
+          "url": "https://fixture.invalid/w",
+          "reading": "extracted",
+          "text": "Sunday 17 to 23 C"
         }
       ],
       "candidate": {
-        "reply": "请给我地址",
-        "roundsLeft": 7,
+        "reply": "17–23°C。",
         "tools": [
           "web_search"
-        ],
-        "research": true
+        ]
       }
     },
-    "ok": true,
     "expected": {
-      "phase": "checking"
+      "phase": "finished",
+      "decision": "deliver",
+      "reason": "ANSWER_DELIVERED"
     }
   },
   {
-    "name": "public venue lookup continues",
+    "name": "goal: after a lookup the answer goes out with its open point",
+    "ok": true,
     "input": {
       "version": 1,
       "op": "goal",
-      "action": "review",
+      "action": "candidate",
       "state": {
         "version": 1,
         "id": "goal-fixture",
-        "original": "查演唱会当天天气",
+        "original": "周日天气？",
         "amendments": [],
         "revision": 1,
-        "phase": "checking",
+        "phase": "working",
         "corrections": 0,
         "requirements": [],
         "decision": null,
         "reason": "",
-        "candidate": "请给我地址",
-        "availableTools": [
-          "web_search"
-        ],
-        "research": true
+        "candidate": "",
+        "availableTools": []
       },
       "observations": [
         {
-          "id": "calendar",
-          "type": "tool",
-          "name": "calendar_list_events",
+          "id": "p",
+          "type": "source",
+          "name": "fetch_url",
           "ok": true,
           "executed": true,
-          "output": "Concert on 31 October, place unspecified."
+          "url": "https://fixture.invalid/w",
+          "reading": "extracted",
+          "text": "Sunday 17 to 23 C"
         }
       ],
-      "response": "{\"decision\": \"needs_user\", \"reasonType\": \"lookup_missing\", \"reason\": \"缺少地点\", \"nextStep\": \"查场馆和天气\", \"requirements\": [{\"text\": \"演唱会天气\", \"kind\": \"external_fact\", \"status\": \"missing\", \"evidenceIds\": []}]}"
+      "candidate": {
+        "reply": "17–23°C。\n[UNCERTAIN: 降雨概率]",
+        "tools": [
+          "web_search"
+        ]
+      }
     },
-    "ok": true,
     "expected": {
+      "phase": "finished",
+      "decision": "deliver",
+      "openClaim": "降雨概率"
+    }
+  },
+  {
+    "name": "goal: an open point the Agent has not looked up sends it on once",
+    "ok": true,
+    "input": {
+      "version": 1,
+      "op": "goal",
+      "action": "candidate",
+      "state": {
+        "version": 1,
+        "id": "goal-fixture",
+        "original": "周日天气？",
+        "amendments": [],
+        "revision": 1,
+        "phase": "working",
+        "corrections": 0,
+        "requirements": [],
+        "decision": null,
+        "reason": "",
+        "candidate": "",
+        "availableTools": []
+      },
+      "observations": [],
+      "candidate": {
+        "reply": "17–23°C。\n[UNCERTAIN: 降雨概率]",
+        "tools": [
+          "web_search"
+        ]
+      }
+    },
+    "expected": {
+      "phase": "working",
       "decision": "continue",
-      "corrections": 1,
-      "phase": "working"
+      "reviewReused": true,
+      "explanation": "降雨概率",
+      "asked": {
+        "claim": true
+      }
     }
   },
   {
-    "name": "ambiguous private choice waits",
-    "input": {
-      "version": 1,
-      "op": "goal",
-      "action": "review",
-      "state": {
-        "version": 1,
-        "id": "goal-fixture",
-        "original": "查演唱会当天天气",
-        "amendments": [],
-        "revision": 1,
-        "phase": "checking",
-        "corrections": 0,
-        "requirements": [],
-        "decision": null,
-        "reason": "",
-        "candidate": "请给我地址",
-        "availableTools": [
-          "web_search"
-        ],
-        "research": true
-      },
-      "observations": [
-        {
-          "id": "calendar",
-          "type": "tool",
-          "name": "calendar_list_events",
-          "ok": true,
-          "executed": true,
-          "output": "Concert on 31 October, place unspecified."
-        }
-      ],
-      "response": "{\"decision\": \"needs_user\", \"reasonType\": \"ambiguity\", \"reason\": \"缺少地点\", \"nextStep\": \"查场馆和天气\", \"requirements\": [{\"text\": \"演唱会天气\", \"kind\": \"external_fact\", \"status\": \"missing\", \"evidenceIds\": []}]}"
-    },
+    "name": "goal: the second time the answer goes out",
     "ok": true,
-    "expected": {
-      "decision": "needs_user",
-      "phase": "finished"
-    }
-  },
-  {
-    "name": "incomplete task stops on correction cap",
-    "input": {
-      "version": 1,
-      "op": "goal",
-      "action": "review",
-      "state": {
-        "version": 1,
-        "id": "goal-fixture",
-        "original": "查演唱会当天天气",
-        "amendments": [],
-        "revision": 1,
-        "phase": "checking",
-        "corrections": 2,
-        "requirements": [],
-        "decision": null,
-        "reason": "",
-        "candidate": "请给我地址",
-        "availableTools": [
-          "web_search"
-        ],
-        "research": true
-      },
-      "observations": [
-        {
-          "id": "calendar",
-          "type": "tool",
-          "name": "calendar_list_events",
-          "ok": true,
-          "executed": true,
-          "output": "Concert on 31 October, place unspecified."
-        }
-      ],
-      "response": "{\"decision\": \"continue\", \"reasonType\": \"lookup_missing\", \"reason\": \"缺少地点\", \"nextStep\": \"查场馆和天气\", \"requirements\": [{\"text\": \"演唱会天气\", \"kind\": \"external_fact\", \"status\": \"missing\", \"evidenceIds\": []}]}"
-    },
-    "ok": true,
-    "expected": {
-      "decision": "partial",
-      "reason": "GOAL_CORRECTION_LIMIT"
-    }
-  },
-  {
-    "name": "a read without a typed requirement cannot verify a write",
-    "input": {
-      "version": 1,
-      "op": "goal",
-      "action": "review",
-      "state": {
-        "version": 1,
-        "id": "goal-untyped",
-        "original": "Create report.txt",
-        "amendments": [],
-        "revision": 1,
-        "phase": "checking",
-        "corrections": 0,
-        "requirements": [],
-        "decision": null,
-        "reason": "",
-        "candidate": "Created report.txt",
-        "availableTools": [
-          "file_read",
-          "file_write"
-        ]
-      },
-      "observations": [
-        {
-          "id": "read",
-          "type": "tool",
-          "name": "file_read",
-          "ok": true,
-          "executed": true,
-          "output": "Read instructions."
-        }
-      ],
-      "response": "{\"decision\":\"complete\",\"requirements\":[{\"text\":\"Create report.txt\",\"status\":\"met\",\"evidenceIds\":[\"read\"]}]}"
-    },
-    "ok": true,
-    "expected": {
-      "decision": "partial",
-      "reason": "GOAL_CHECK_INVALID"
-    }
-  },
-  {
-    "name": "goal rejects invented source",
-    "input": {
-      "version": 1,
-      "op": "goal",
-      "action": "review",
-      "state": {
-        "version": 1,
-        "id": "goal-fixture",
-        "original": "查演唱会当天天气",
-        "amendments": [],
-        "revision": 1,
-        "phase": "checking",
-        "corrections": 0,
-        "requirements": [],
-        "decision": null,
-        "reason": "",
-        "candidate": "请给我地址",
-        "availableTools": [
-          "web_search"
-        ],
-        "research": true
-      },
-      "observations": [
-        {
-          "id": "calendar",
-          "type": "tool",
-          "name": "calendar_list_events",
-          "ok": true,
-          "executed": true,
-          "output": "Concert on 31 October, place unspecified."
-        }
-      ],
-      "response": "{\"decision\": \"complete\", \"requirements\": [{\"text\": \"weather\", \"kind\": \"external_fact\", \"status\": \"met\", \"evidenceIds\": [\"invented\"]}]}"
-    },
-    "ok": true,
-    "expected": {
-      "decision": "partial",
-      "reason": "GOAL_EVIDENCE_INVALID"
-    }
-  },
-  {
-    "name": "goal check has a separate bounded allowance after the last work round",
     "input": {
       "version": 1,
       "op": "goal",
@@ -4569,46 +3894,372 @@
       "state": {
         "version": 1,
         "id": "goal-fixture",
-        "original": "查演唱会当天天气",
+        "original": "周日天气？",
         "amendments": [],
         "revision": 1,
-        "phase": "checking",
+        "phase": "working",
         "corrections": 0,
         "requirements": [],
         "decision": null,
         "reason": "",
-        "candidate": "请给我地址",
-        "availableTools": [
-          "web_search"
-        ],
-        "research": true
-      },
-      "observations": [
-        {
-          "id": "calendar",
-          "type": "tool",
-          "name": "calendar_list_events",
-          "ok": true,
-          "executed": true,
-          "output": "Concert on 31 October, place unspecified."
+        "candidate": "",
+        "availableTools": [],
+        "asked": {
+          "claim": true
         }
-      ],
+      },
+      "observations": [],
       "candidate": {
-        "reply": "candidate",
-        "roundsLeft": 0,
+        "reply": "17–23°C。\n[UNCERTAIN: 降雨概率]",
         "tools": [
           "web_search"
         ]
       }
     },
+    "expected": {
+      "phase": "finished",
+      "decision": "deliver",
+      "openClaim": "降雨概率"
+    }
+  },
+  {
+    "name": "goal: without a tool there is nothing to go on with",
     "ok": true,
+    "input": {
+      "version": 1,
+      "op": "goal",
+      "action": "candidate",
+      "state": {
+        "version": 1,
+        "id": "goal-fixture",
+        "original": "周日天气？",
+        "amendments": [],
+        "revision": 1,
+        "phase": "working",
+        "corrections": 0,
+        "requirements": [],
+        "decision": null,
+        "reason": "",
+        "candidate": "",
+        "availableTools": []
+      },
+      "observations": [],
+      "candidate": {
+        "reply": "17–23°C。\n[UNCERTAIN: 降雨概率]",
+        "tools": []
+      }
+    },
+    "expected": {
+      "phase": "finished",
+      "decision": "deliver",
+      "openClaim": "降雨概率"
+    }
+  },
+  {
+    "name": "goal: a wanted action that no tool tried is asked for",
+    "ok": true,
+    "input": {
+      "version": 1,
+      "op": "goal",
+      "action": "candidate",
+      "state": {
+        "version": 1,
+        "id": "goal-fixture",
+        "original": "Trag das ein",
+        "amendments": [],
+        "revision": 1,
+        "phase": "working",
+        "corrections": 0,
+        "requirements": [],
+        "decision": null,
+        "reason": "",
+        "candidate": "",
+        "availableTools": [],
+        "delivery": {
+          "requested": [
+            "write"
+          ]
+        }
+      },
+      "observations": [
+        {
+          "id": "p",
+          "type": "source",
+          "name": "fetch_url",
+          "ok": true,
+          "executed": true,
+          "url": "https://fixture.invalid/w",
+          "reading": "extracted",
+          "text": "Sunday 17 to 23 C"
+        }
+      ],
+      "candidate": {
+        "reply": "Fertig",
+        "tools": [
+          "web_search"
+        ]
+      }
+    },
+    "expected": {
+      "phase": "working",
+      "decision": "continue",
+      "asked": {
+        "action": true
+      }
+    }
+  },
+  {
+    "name": "goal: a high-risk answer waits for its reviewer",
+    "ok": true,
+    "input": {
+      "version": 1,
+      "op": "goal",
+      "action": "candidate",
+      "state": {
+        "version": 1,
+        "id": "goal-fixture",
+        "original": "这个药一天要吃几次",
+        "amendments": [],
+        "revision": 1,
+        "phase": "working",
+        "corrections": 0,
+        "requirements": [],
+        "decision": null,
+        "reason": "",
+        "candidate": "",
+        "availableTools": []
+      },
+      "observations": [
+        {
+          "id": "p",
+          "type": "source",
+          "name": "fetch_url",
+          "ok": true,
+          "executed": true,
+          "url": "https://fixture.invalid/w",
+          "reading": "extracted",
+          "text": "Sunday 17 to 23 C"
+        }
+      ],
+      "candidate": {
+        "reply": "一天两次。\n[HIGH RISK: 用药]",
+        "tools": [
+          "web_search"
+        ]
+      }
+    },
     "expected": {
       "phase": "checking",
-      "decision": null
+      "highRisk": "用药",
+      "independentReview": {
+        "status": "pending"
+      }
     }
   },
   {
-    "name": "goal check failure preserves partial state",
+    "name": "goal: a host may decide that none is needed",
+    "ok": true,
+    "input": {
+      "version": 1,
+      "op": "goal",
+      "action": "candidate",
+      "state": {
+        "version": 1,
+        "id": "goal-fixture",
+        "original": "这个药一天要吃几次",
+        "amendments": [],
+        "revision": 1,
+        "phase": "working",
+        "corrections": 0,
+        "requirements": [],
+        "decision": null,
+        "reason": "",
+        "candidate": "",
+        "availableTools": []
+      },
+      "observations": [
+        {
+          "id": "p",
+          "type": "source",
+          "name": "fetch_url",
+          "ok": true,
+          "executed": true,
+          "url": "https://fixture.invalid/w",
+          "reading": "extracted",
+          "text": "Sunday 17 to 23 C"
+        }
+      ],
+      "candidate": {
+        "reply": "一天两次。",
+        "tools": [
+          "web_search"
+        ],
+        "independentReview": false
+      }
+    },
+    "expected": {
+      "phase": "finished",
+      "decision": "deliver"
+    }
+  },
+  {
+    "name": "goal: a named problem sends the answer back once",
+    "ok": true,
+    "input": {
+      "version": 1,
+      "op": "goal",
+      "action": "review",
+      "state": {
+        "version": 1,
+        "id": "goal-fixture",
+        "original": "这个药一天要吃几次",
+        "amendments": [],
+        "revision": 1,
+        "phase": "checking",
+        "corrections": 0,
+        "requirements": [],
+        "decision": null,
+        "reason": "",
+        "candidate": "一天两次。",
+        "availableTools": [],
+        "independentReview": {
+          "status": "pending"
+        }
+      },
+      "observations": [],
+      "response": "{\"decision\":\"revise\",\"problems\":[{\"statement\":\"一天两次\",\"problem\":\"说明书写的是三次\",\"basis\":\"说明书\"}]}"
+    },
+    "expected": {
+      "phase": "working",
+      "decision": "continue",
+      "corrections": 1,
+      "independentReview": {
+        "status": "returned",
+        "doubts": [
+          {
+            "statement": "一天两次",
+            "problem": "说明书写的是三次",
+            "basis": "说明书"
+          }
+        ]
+      }
+    }
+  },
+  {
+    "name": "goal: after that it is delivered with the objection",
+    "ok": true,
+    "input": {
+      "version": 1,
+      "op": "goal",
+      "action": "review",
+      "state": {
+        "version": 1,
+        "id": "goal-fixture",
+        "original": "这个药一天要吃几次",
+        "amendments": [],
+        "revision": 1,
+        "phase": "checking",
+        "corrections": 1,
+        "requirements": [],
+        "decision": null,
+        "reason": "",
+        "candidate": "一天两次。",
+        "availableTools": [],
+        "independentReview": {
+          "status": "pending"
+        }
+      },
+      "observations": [],
+      "response": "{\"decision\":\"revise\",\"problems\":[{\"statement\":\"一天两次\",\"problem\":\"说明书写的是三次\",\"basis\":\"说明书\"}]}"
+    },
+    "expected": {
+      "phase": "finished",
+      "decision": "deliver",
+      "reason": "INDEPENDENT_REVIEW_DOUBTS",
+      "independentReview": {
+        "status": "done",
+        "doubts": [
+          {
+            "statement": "一天两次",
+            "problem": "说明书写的是三次",
+            "basis": "说明书"
+          }
+        ]
+      }
+    }
+  },
+  {
+    "name": "goal: a passed review",
+    "ok": true,
+    "input": {
+      "version": 1,
+      "op": "goal",
+      "action": "review",
+      "state": {
+        "version": 1,
+        "id": "goal-fixture",
+        "original": "这个药一天要吃几次",
+        "amendments": [],
+        "revision": 1,
+        "phase": "checking",
+        "corrections": 0,
+        "requirements": [],
+        "decision": null,
+        "reason": "",
+        "candidate": "一天两次。",
+        "availableTools": [],
+        "independentReview": {
+          "status": "pending"
+        }
+      },
+      "observations": [],
+      "response": "```json\n{\"decision\":\"pass\",\"problems\":[]}\n```"
+    },
+    "expected": {
+      "phase": "finished",
+      "decision": "deliver",
+      "reason": "INDEPENDENT_REVIEW_PASSED"
+    }
+  },
+  {
+    "name": "goal: a reply that is no verdict is no review",
+    "ok": true,
+    "input": {
+      "version": 1,
+      "op": "goal",
+      "action": "review",
+      "state": {
+        "version": 1,
+        "id": "goal-fixture",
+        "original": "这个药一天要吃几次",
+        "amendments": [],
+        "revision": 1,
+        "phase": "checking",
+        "corrections": 0,
+        "requirements": [],
+        "decision": null,
+        "reason": "",
+        "candidate": "一天两次。",
+        "availableTools": [],
+        "independentReview": {
+          "status": "pending"
+        }
+      },
+      "observations": [],
+      "response": "Looks fine."
+    },
+    "expected": {
+      "phase": "finished",
+      "decision": "deliver",
+      "reason": "INDEPENDENT_REVIEW_UNAVAILABLE",
+      "independentReview": {
+        "status": "unavailable"
+      }
+    }
+  },
+  {
+    "name": "goal: a reviewer that cannot run",
+    "ok": true,
     "input": {
       "version": 1,
       "op": "goal",
@@ -4616,7 +4267,7 @@
       "state": {
         "version": 1,
         "id": "goal-fixture",
-        "original": "查演唱会当天天气",
+        "original": "这个药一天要吃几次",
         "amendments": [],
         "revision": 1,
         "phase": "checking",
@@ -4624,19 +4275,183 @@
         "requirements": [],
         "decision": null,
         "reason": "",
-        "candidate": "请给我地址",
-        "availableTools": [
-          "web_search"
-        ],
-        "research": true
+        "candidate": "一天两次。",
+        "availableTools": [],
+        "independentReview": {
+          "status": "pending"
+        }
       }
     },
-    "ok": true,
     "expected": {
-      "decision": "partial",
       "phase": "finished",
-      "reason": "GOAL_CHECK_UNAVAILABLE"
+      "decision": "deliver",
+      "reason": "INDEPENDENT_REVIEW_UNAVAILABLE",
+      "independentReview": {
+        "status": "unavailable"
+      }
     }
+  },
+  {
+    "name": "goal reply: the note follows the answer",
+    "ok": true,
+    "input": {
+      "version": 1,
+      "op": "goal",
+      "action": "reply",
+      "locale": "zh",
+      "state": {
+        "version": 1,
+        "id": "goal-fixture",
+        "original": "这个药一天要吃几次",
+        "amendments": [],
+        "revision": 1,
+        "phase": "finished",
+        "corrections": 0,
+        "requirements": [],
+        "decision": null,
+        "reason": "",
+        "candidate": "一天两次。",
+        "availableTools": [],
+        "independentReview": {
+          "status": "unavailable"
+        }
+      },
+      "reply": "一天两次。"
+    },
+    "expected": "一天两次。\n\n审核未完成：这条回答涉及较高风险，请先当作参考，采取行动前再向可靠来源或专业人士确认。"
+  },
+  {
+    "name": "goal reply: an open point becomes a sentence",
+    "ok": true,
+    "input": {
+      "version": 1,
+      "op": "goal",
+      "action": "reply",
+      "locale": "zh",
+      "state": {
+        "version": 1,
+        "id": "goal-fixture",
+        "original": "周日天气？",
+        "amendments": [],
+        "revision": 1,
+        "phase": "finished",
+        "corrections": 0,
+        "requirements": [],
+        "decision": null,
+        "reason": "",
+        "candidate": "",
+        "availableTools": []
+      },
+      "reply": "17–23°C。\n[UNCERTAIN: 降雨概率]"
+    },
+    "expected": "17–23°C。\n\n没能查实：降雨概率"
+  },
+  {
+    "name": "delivery: an answer written at the limit says that the work can go on",
+    "ok": true,
+    "input": {
+      "version": 1,
+      "op": "goal",
+      "action": "reply",
+      "locale": "zh",
+      "state": {
+        "version": 1,
+        "id": "goal-fixture",
+        "original": "布洛芬能和华法林一起吃吗？",
+        "amendments": [],
+        "revision": 1,
+        "corrections": 0,
+        "requirements": [],
+        "decision": null,
+        "reason": "",
+        "candidate": "不建议同时服用。",
+        "availableTools": [],
+        "phase": "finished",
+        "limitDelivery": true,
+        "answerWritten": false
+      },
+      "reply": "目前查到两条。"
+    },
+    "expected": "目前查到两条。\n\n发送“继续”我接着补。"
+  },
+  {
+    "name": "review: after a correction only the points that were raised are looked at",
+    "ok": true,
+    "input": {
+      "version": 1,
+      "op": "goal",
+      "action": "review",
+      "state": {
+        "version": 1,
+        "id": "goal-fixture",
+        "original": "布洛芬能和华法林一起吃吗？",
+        "amendments": [],
+        "revision": 1,
+        "corrections": 1,
+        "requirements": [],
+        "decision": null,
+        "reason": "",
+        "candidate": "不建议同时服用。",
+        "availableTools": [],
+        "phase": "checking",
+        "independentReview": {
+          "status": "pending",
+          "doubts": [
+            {
+              "statement": "可以一起吃",
+              "problem": "会增加出血风险",
+              "basis": "说明书"
+            }
+          ]
+        }
+      },
+      "response": "{\"open\":[]}"
+    },
+    "expected": {
+      "version": 1,
+      "id": "goal-fixture",
+      "original": "布洛芬能和华法林一起吃吗？",
+      "amendments": [],
+      "revision": 1,
+      "corrections": 1,
+      "requirements": [],
+      "candidate": "不建议同时服用。",
+      "availableTools": [],
+      "phase": "finished",
+      "explanation": "",
+      "decision": "deliver",
+      "reason": "INDEPENDENT_REVIEW_PASSED",
+      "independentReview": {
+        "status": "done"
+      }
+    }
+  },
+  {
+    "name": "delivery: an answer written before the limit is delivered as it is",
+    "ok": true,
+    "input": {
+      "version": 1,
+      "op": "goal",
+      "action": "reply",
+      "locale": "zh",
+      "state": {
+        "version": 1,
+        "id": "goal-fixture",
+        "original": "周日天气？",
+        "amendments": [],
+        "revision": 1,
+        "phase": "finished",
+        "corrections": 0,
+        "requirements": [],
+        "decision": null,
+        "reason": "",
+        "candidate": "",
+        "availableTools": [],
+        "answerWritten": true
+      },
+      "reply": "17–23°C。"
+    },
+    "expected": "17–23°C。"
   },
   {
     "name": "budget reply zh 运行时间 1 分钟",
@@ -5206,8 +5021,6 @@
         "allowedTools": [
           "read"
         ],
-        "requiredTools": [],
-        "toolDependencies": {},
         "successfulTools": [],
         "pendingTools": {},
         "rounds": 0,
@@ -5266,8 +5079,6 @@
         "allowedTools": [
           "read"
         ],
-        "requiredTools": [],
-        "toolDependencies": {},
         "successfulTools": [],
         "pendingTools": {},
         "rounds": 0,
@@ -5326,8 +5137,6 @@
         "allowedTools": [
           "read"
         ],
-        "requiredTools": [],
-        "toolDependencies": {},
         "successfulTools": [],
         "pendingTools": {},
         "rounds": 0,
@@ -5386,8 +5195,6 @@
         "allowedTools": [
           "read"
         ],
-        "requiredTools": [],
-        "toolDependencies": {},
         "successfulTools": [],
         "pendingTools": {},
         "rounds": 0,
@@ -5498,8 +5305,6 @@
         "allowedTools": [
           "fetch_url"
         ],
-        "requiredTools": [],
-        "toolDependencies": {},
         "successfulTools": [],
         "pendingTools": {},
         "rounds": 0,
@@ -5557,8 +5362,6 @@
         "allowedTools": [
           "fetch_url"
         ],
-        "requiredTools": [],
-        "toolDependencies": {},
         "successfulTools": [
           "web_search"
         ],
@@ -5629,8 +5432,6 @@
         "allowedTools": [
           "fetch_url"
         ],
-        "requiredTools": [],
-        "toolDependencies": {},
         "successfulTools": [
           "web_search"
         ],

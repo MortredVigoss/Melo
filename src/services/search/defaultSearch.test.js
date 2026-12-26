@@ -22,8 +22,8 @@ test('without saved search settings, a weather question is searched with the bui
 
   const plan = buildSharedSearchPlan({ latestUserMessage: '墨尔本明天天气怎么样', config,
     capabilities: { executors: ['web_search', 'fetch_url'], grants: ['web_search', 'fetch_url'], hostedSearch: 'unknown', browserSearch: true } });
-  assert.equal(plan.route, 'melo-web', `routed to search, not "${plan.sharedPlan.reason}"`);
-  assert.ok(plan.exposedNetworkTools.includes('web_search'));
+  assert.equal(plan.backend, 'browser', `served by the built-in search, not "${plan.reason}"`);
+  assert.ok(plan.availableTools.includes('web_search'));
 
   let legacyCalls = 0;
   const tool = createCompatibleSearchTool({ id: 'web_search', run: async args => { legacyCalls += 1; return { ok: true, output: `results for ${args.query}` }; } });

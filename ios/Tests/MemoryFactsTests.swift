@@ -9,12 +9,9 @@ import Foundation
         assert(MobileMemoryExtraction.extract(message: .init(role: "assistant", content: "我喜欢咖啡"), chatID: "chat-a", agentID: "melo", projectID: nil, source: source).isEmpty)
         var fact = facts[0]; _ = try fact.validated()
         let live: Set<String> = ["chat-a", "chat-b"]
-        for greeting in ["你好", " hi! ", "谢谢。", "THANK YOU"] {
-            let recalled = MobileMemoryRecall.recall([fact], query: greeting, chatID: "chat-a", projectID: nil, agentID: "melo", liveChats: live)
-            assert(recalled.facts.isEmpty && !recalled.semantic)
-            assert(!MobileMemoryRecall.isStandaloneGreeting(greeting, hasAttachments: true))
-        }
-        for followup in ["好", "ok", "继续", "你好，推荐饮料", "什么是 hi"] { assert(!MobileMemoryRecall.isStandaloneGreeting(followup)) }
+        // What is always known about the user is known in a turn that only says hello, too, as on the desktop.
+        var name = fact; name.scope = "personal"; name.category = "user_identity"
+        assert(MobileMemoryRecall.recall([name], query: "你好", chatID: "chat-a", projectID: nil, agentID: "melo", liveChats: live).facts == [name])
         var merged = fact; merged.mergedInto = "promoted:winner"
         assert(merged.effectiveStatus == "historical" && !merged.eligible(chat: "chat-a", project: nil, agent: "melo", liveChats: live))
         let decodedMerged = try JSONDecoder().decode(MobileMemoryFact.self, from: JSONEncoder().encode(merged))

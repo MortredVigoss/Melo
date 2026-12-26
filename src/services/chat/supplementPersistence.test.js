@@ -50,7 +50,8 @@ function watchNetwork(t,onPageRequest=()=>{throw new Error('unexpected request')
   });
   return seen;
 }
-const { beginSupplements, addSupplement, takeSupplements, endSupplements } = await import('./supplements.js');
+const { beginSupplements, addSupplement, takeSupplements, endSupplements, readSupplements } = await import('./supplements.js');
+const { limitsReader } = await import('../../testSupport/messageReading.js');
 const { loadState } = await import('../../state/stateStore.js');
 const { messageVisibleText } = await import('../../domain/message/messageBlocks.js');
 const { buildModelMessagesFromChat } = await import('./messageBuilder.js');
@@ -344,9 +345,9 @@ test('a real committed parent accepts a single continuation and replays it witho
   assert.equal(chat.messages.filter(m=>m.metadata?.turnRequestId===follow.requestId&&m.role==='user').length,1);
 });
 
-test('an accepted network revocation prevents URL preprocessing before model dispatch',async t=>{
+test('a link sent alone is not fetched ahead once the user has added something: the addition may forbid it',async t=>{
   const chatId='sup-chat-1',requestId='preprocess-revocation',home=TEST_HOME;
-  const content='请阅读 https://example.org/original-preprocess-check';
+  const content='https://example.org/original-preprocess-check';
   const run=beginSupplements(chatId,{requestId,home},content);
   t.after(()=>endSupplements(chatId,run));
   const network=watchNetwork(t);
@@ -355,9 +356,9 @@ test('an accepted network revocation prevents URL preprocessing before model dis
   assert.deepEqual(network,{lookups:0,requests:0,aborts:0});
 });
 
-test('a revocation during URL extraction aborts only its own live network work',async t=>{
+test('an addition while a link is fetched ahead stops that fetch, and only that one',async t=>{
   const chatId='sup-chat-1',requestId='during-preprocessing',home=TEST_HOME;
-  const content='请阅读 https://example.org/live-preprocess-check';
+  const content='https://example.org/live-preprocess-check';
   const run=beginSupplements(chatId,{requestId,home},content);
   t.after(()=>endSupplements(chatId,run));
   const {remoteMediaSignal}=await import('./supplements.js');
@@ -369,18 +370,7 @@ test('a revocation during URL extraction aborts only its own live network work',
   assert.equal(remoteMediaSignal(chatId,{home,requestId:'different'}).aborted,false);
 });
 
-test('a supplemental ban on network requests stops link preprocessing before any fetch',async t=>{
-  const chatId='sup-chat-1',requestId='request-ban',home=TEST_HOME;
-  const content='请阅读 https://example.org/no-network-request-probe';
-  const run=beginSupplements(chatId,{requestId,home},content);
-  t.after(()=>endSupplements(chatId,run));
-  const network=watchNetwork(t);
-  assert.ok(addSupplement(chatId,'不要发出任何网络请求',{requestId,supplementId:'block-network',home}));
-  await sendChatMessage({chatId,requestId,content,skipBootstrap:true});
-  assert.deepEqual(network,{lookups:0,requests:0,aborts:0});
-});
-
-test('a quoted link in an explicit denial never starts attachment prefetch',async t=>{
+test('a link inside a sentence is left to the model, which knows what the sentence asks',async t=>{
   const network=watchNetwork(t);
   await sendChatMessage({chatId:'sup-chat-1',requestId:'deny-quoted-url',content:'请勿点开此链接 “https://example.org/no-prefetch”',skipBootstrap:true});
   assert.deepEqual(network,{lookups:0,requests:0,aborts:0});
@@ -389,9 +379,10 @@ test('a quoted link in an explicit denial never starts attachment prefetch',asyn
 test('the persisted restriction survives a delayed continuation with a valid parent and unchanged key',async t=>{
   const {getDesktopBootstrap}=await import('../desktop/bootstrap.js');
   const chatId='sup-chat-1', requestId='restricted-parent', home=TEST_HOME;
-  const content='不要联网，hello';
+  const content='hello';
   const run=beginSupplements(chatId,{requestId,home},content);
   t.after(()=>endSupplements(chatId,run));
+  readSupplements(chatId,{requestId,home},limitsReader({'adjust it':['noNetwork']}));
   const note = {requestId,home,supplementId:'one'};
   assert.ok(addSupplement(chatId,'adjust it',note));
   const parent=await sendChatMessage({chatId,requestId,content,mode:'chat',skipBootstrap:true});

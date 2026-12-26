@@ -10,7 +10,7 @@ import { runSubAgent as fixtureSubAgent } from '../../../testSupport/directAgent
 const routeOptions = { scope: 'step', benefit: { kind: 'specialized_context', reason: 'Isolate this member phase from the remaining task.' } };
 const goal = 'Find the venue forecast and the event list, then save a note';
 const tools = ['web_search', 'fetch_url', 'calculator', 'file_read', 'file_write'];
-const catalog = internalRouteCatalog(goal, tools);
+const catalog = internalRouteCatalog(tools);
 const job = (role, task, index) => ({ ...startInternalJob({ catalog, goal, args: { ...routeOptions, role, task }, callId: `call-${index}` }), index, id: `job-${index}` });
 const settle = () => new Promise(resolve => setTimeout(resolve, 5));
 
@@ -146,7 +146,6 @@ test('through the real sub-agent loop a member keeps its full share, not the 32k
   assert.ok(requests.length >= 1 && !/limit-delivery/.test(String(requests[0].purpose || '')) && requests[0].budgetPhase !== 'delivery', JSON.stringify({ purpose: requests[0]?.purpose, phase: requests[0]?.budgetPhase }));
   assert.match(String(requests[0].messages?.[0]?.content || ''), /Task:/);
   assert.equal(requests[0].nativeWebSearchEnabled, false, 'members never use provider-hosted search');
-  assert.equal(requests[0].nativeImageGenerationEnabled, false);
   assert.ok(events.every(event => String(event.id).startsWith('internal:1') || String(event.id).startsWith('job-1:') || String(event.id).startsWith('routing:budget:')), JSON.stringify(events.map(e => e.id)));
 });
 test('B evaluation: every member draws from the original root pool, nested pools never widen, and members search narrower', async () => {
@@ -170,7 +169,7 @@ test('B evaluation: every member draws from the original root pool, nested pools
 });
 test('A4-1: a member with gated tools asks once on a task-scope card before starting, and runs whatever the answer is', async () => {
   const tools = ['web_search', 'fetch_url', 'calculator', 'file_read', 'file_write', 'reminders_create', 'clipboard'];
-  const catalog = internalRouteCatalog(goal, tools);
+  const catalog = internalRouteCatalog(tools);
   const exec = (task, index) => ({ ...startInternalJob({ catalog, goal, args: { ...routeOptions, role: 'execute', task }, callId: `exec-${index}` }), index, id: `job-${index}` });
   const requests = []; let runs = 0; const events = [];
   const approvals = {
@@ -252,25 +251,19 @@ test('C3: a member child budget covers its whole round allowance, not a single 9
   assert.equal(seen[0].calls, TASK_EVALUATION_POLICY.member.calls); assert.equal(seen[0].calls, 16);
 });
 
-// 2026-11-10 latency audit L3: a reading member used to check its own report
-// with one more model round before the lead saw it, and the lead's check then
-// covered the same observations again. Readers now hand off directly, as the
-// iPhone loop does; a job that writes keeps its own check.
-test('L3: readers hand off without their own completion check, a writing job keeps it', async () => {
+// Only a member that can change something keeps a refused call outside its role as a failure.
+test('L3: the reading jobs run as read-only members, the writing job does not', async () => {
   const seen = {};
-  const kinds = {};
-  const run = async options => { seen[options.roleId] = options.completionCheck; kinds[options.roleId] = options.receiptKind; return { ok: true, output: 'done', meta: { observations: [], effects: { successful: [], uncertain: [] } } }; };
+  const run = async options => { seen[options.roleId] = options.readOnly; return { ok: true, output: 'done', meta: { observations: [], effects: { successful: [], uncertain: [] } } }; };
   const everyTool = ['web_search', 'fetch_url', 'calculator', 'file_read', 'file_write', 'mcp:melo-public-media:search_posts'];
-  const all = internalRouteCatalog(goal, everyTool);
+  const all = internalRouteCatalog(everyTool);
   const jobs = ['research', 'social', 'lookup', 'calculate', 'execute'].map((role, index) => ({ ...startInternalJob({ catalog: all, goal, args: { ...routeOptions, role, task: role + ' step' }, callId: `check-${index}` }), index: index + 1, id: `job-${role}` }));
   assert.equal(jobs.every(entry => !entry.error), true, JSON.stringify(jobs.map(entry => entry.error)));
   await runInternalMembers({ jobs, goal, run, config: { authMode: 'codex', model: 'm' }, approvals: { tool: () => null, check: async () => 'allow', request: async () => ({ decision: 'task' }) } });
-  assert.deepEqual(seen, { 'job-research': false, 'job-social': false, 'job-lookup': false, 'job-calculate': false, 'job-execute': true });
-  // A retrieval job's receipt needs a read source; a lookup or a calculation needs its reply.
-  assert.deepEqual([kinds['job-research'], kinds['job-social'], kinds['job-lookup'], kinds['job-calculate']], ['research', 'research', 'answer', 'answer']);
+  assert.deepEqual(seen, { 'job-research': true, 'job-social': true, 'job-lookup': true, 'job-calculate': true, 'job-execute': false });
 });
 
-test('L3: through the real loop a research member sends no check request and its receipt comes from the page it read', async () => {
+test('L3: through the real loop a member that has answered hands over at once, and its receipt comes from the page it read', async () => {
   const { registerTool, unregisterTool } = await import('../../../tools/registry.js');
   let reads = 0;
   const tool = { id: 'fetch_url', name: 'Fetch URL', description: 'Read a page', requiresPermission: false, readOnly: true, capability: 'network', parametersSchema: { type: 'object', properties: { url: { type: 'string' } }, required: ['url'] },
@@ -279,31 +272,18 @@ test('L3: through the real loop a research member sends no check request and its
   const original = getTool('fetch_url');
   unregisterTool('fetch_url'); registerTool(tool);
   try {
-    const run = async completionCheck => {
-      const requests = [];
-      const replyFn = async options => {
-        requests.push(/task completion checker/.test(options.systemPrompt) ? 'check' : 'work');
-        if (requests.at(-1) === 'check') return JSON.stringify({ decision: 'complete', evaluationValid: true, needsEvaluation: false, turnKind: 'task', reasonType: 'fulfilled', reason: 'ok', nextStep: '', requirements: [{ text: 'forecast', kind: 'external_fact', status: 'met', evidenceIds: ['read-1:source:0'] }] });
-        return requests.filter(kind => kind === 'work').length === 1 ? `<tool_call>${JSON.stringify({ id: 'read-1', name: 'fetch_url', arguments: { url: 'https://fixture.invalid/forecast' } })}</tool_call>`
-          : 'Tomorrow: 15 to 19 C, partly cloudy. Source: https://fixture.invalid/forecast';
-      };
-      const result = await fixtureSubAgent({ task: 'Find tomorrow\'s harbour forecast.', config: { authMode: 'unset', model: 'fixture', replyLanguage: 'en' }, allowedToolIds: ['fetch_url'], replyFn, maxTokens: 200000, ...(completionCheck === undefined ? {} : { completionCheck }) });
-      return { requests, result };
-    };
-    const direct = await run(false);
-    assert.deepEqual(direct.requests, ['work', 'work'], 'no completion check request');
-    assert.equal(direct.result.ok, true);
-    assert.equal(direct.result.meta.completion.outcome, 'completed');
-    assert.equal(direct.result.meta.completion.reason, 'RELEVANT_SOURCES_READ', 'the receipt rests on the read page');
-    assert.match(direct.result.output, /15 to 19 C/);
-    const checked = await run(undefined);
-    assert.deepEqual(checked.requests, ['work', 'work', 'check'], 'a delegated member keeps its check by default');
-    assert.equal(checked.result.meta.completion.reason, 'GOAL_DELIVERY_SUPPORTED');
-    assert.equal(reads, 2);
+    let requests = 0;
+    const replyFn = async () => ++requests === 1 ? `<tool_call>${JSON.stringify({ id: 'read-1', name: 'fetch_url', arguments: { url: 'https://fixture.invalid/forecast' } })}</tool_call>`
+      : 'Tomorrow: 15 to 19 C, partly cloudy. Source: https://fixture.invalid/forecast';
+    const result = await fixtureSubAgent({ task: 'Find tomorrow\'s harbour forecast.', config: { authMode: 'unset', model: 'fixture', replyLanguage: 'en' }, allowedToolIds: ['fetch_url'], replyFn, maxTokens: 200000 });
+    assert.deepEqual([requests, reads], [2, 1], 'nobody is asked about the answer');
+    assert.equal(result.ok, true);
+    assert.deepEqual([result.meta.completion.outcome, result.meta.completion.reason], ['completed', 'SOURCES_READ']);
+    assert.match(result.output, /15 to 19 C/);
   } finally { unregisterTool('fetch_url'); if (original) registerTool(original); }
 });
 
-test('L3: a source in another language than the assignment still makes the handoff observed; an unread requested URL does not', async () => {
+test('L3: a source in another language than the assignment still makes the handoff observed', async () => {
   const { registerTool, unregisterTool } = await import('../../../tools/registry.js');
   const { getTool } = await import('../../../tools/registryCore.js');
   const original = getTool('fetch_url');
@@ -319,8 +299,6 @@ test('L3: a source in another language than the assignment still makes the hando
     };
     // A Chinese assignment answered from an English page, without the URL in the report.
     assert.equal((await handoffFor('查一下明天墨尔本的天气')).status, 'observed');
-    // The assignment named a URL that was never read.
-    assert.equal((await handoffFor('读一下 https://fixture.invalid/other-page 上的明天墨尔本天气')).status, 'partial');
   } finally { unregisterTool('fetch_url'); if (original) registerTool(original); }
 });
 
@@ -328,17 +306,16 @@ test('L3: a reader that answers without reading anything is not reported as obse
   const replyFn = async () => 'Tomorrow will be 19 C.';
   const outcomes = await runInternalMembers({ jobs: [job('research', 'Find tomorrow\'s harbour forecast', 9)], goal, config: { authMode: 'unset', model: 'fixture', replyLanguage: 'en' }, replyFn, run: options => fixtureSubAgent(options) });
   const handoff = JSON.parse(outcomes[0].handoff);
-  assert.equal(handoff.status, 'partial');
+  assert.equal(handoff.status, 'unverified');
   assert.deepEqual(handoff.evidence, []);
 });
 
-// 2026-11-10 agent audit. A read-only member has no completion check of its own, so the lead's check
-// is the only one. The member's rows used to reach the lead cut for a prompt (3 000 characters after
-// one search and one read), and the check could not see a passage beyond the cut.
-test('L3: the lead\'s completion check sees the passage a member read, wherever it is on the page', async () => {
+// 2026-11-10 agent audit. A member's rows used to reach the lead cut for a prompt (3 000 characters after one
+// search and one read), and whoever reviewed the answer could not see a passage beyond the cut.
+test('L3: a reviewer sees the passage a member read, wherever it is on the page', async () => {
   const { registerTool, unregisterTool } = await import('../../../tools/registry.js');
   const { getTool } = await import('../../../tools/registryCore.js');
-  const { startGoal, goalCandidate, goalReviewRequest, reviewGoal } = await import('../../../../shared/agent/goal.js');
+  const { startGoal, goalCandidate, goalReviewRequest } = await import('../../../../shared/agent/goal.js');
   const { memberEvidence, MEMBER_EVIDENCE_CHARS } = await import('../../../agents/subAgent.js');
   const filler = index => `<area description="District ${index}"><forecast-period><text type="precis">Sunny.</text><element type="air_temperature_maximum">31</element></forecast-period></area>\n`;
   const melbourne = '<area description="Melbourne"><forecast-period start-time-local="2026-11-11"><element type="air_temperature_minimum">15</element><element type="air_temperature_maximum">19</element><text type="precis">Partly cloudy.</text></forecast-period></area>\n';
@@ -356,19 +333,16 @@ test('L3: the lead\'s completion check sees the passage a member read, wherever 
     const replyFn = async () => ++work === 1 ? `<tool_call>${JSON.stringify({ id: 'find', name: 'web_search', arguments: { query: 'Melbourne forecast' } })}</tool_call>`
       : work === 2 ? `<tool_call>${JSON.stringify({ id: 'read', name: 'fetch_url', arguments: { url: 'https://fixture.invalid/IDV10450.xml' } })}</tool_call>`
       : 'Melbourne tomorrow: min 15, max 19, partly cloudy. Source: https://fixture.invalid/IDV10450.xml';
-    const result = await fixtureSubAgent({ task: 'Find tomorrow\'s Melbourne forecast.', config: { authMode: 'unset', model: 'fixture', replyLanguage: 'en' }, allowedToolIds: ['web_search', 'fetch_url'], replyFn, maxTokens: 200000, completionCheck: false });
+    const result = await fixtureSubAgent({ task: 'Find tomorrow\'s Melbourne forecast.', config: { authMode: 'unset', model: 'fixture', replyLanguage: 'en' }, allowedToolIds: ['web_search', 'fetch_url'], replyFn, maxTokens: 200000 });
     assert.equal(result.ok, true);
-    // What the lead loop does with a member's rows (invokeModelNode.js), then the lead's own check.
+    // What the lead loop does with a member's rows (invokeModelNode.js), then what the reviewer is given.
     const lead = result.meta.observations.map(row => ({ ...row, id: `job-1:${row.id}` }));
     const source = lead.find(row => row.type === 'source' && row.url === 'https://fixture.invalid/IDV10450.xml');
     assert.match(source.text, /air_temperature_maximum">19</, 'the row the lead holds still has the passage');
     const reply = '墨尔本明天最低 15°C，最高 19°C，Partly cloudy。来源：https://fixture.invalid/IDV10450.xml';
-    const state = goalCandidate(startGoal('明天墨尔本天气多少'), { reply, observations: lead, tools: ['route_task'], research: true, roundsLeft: 4 });
-    const shown = JSON.parse(goalReviewRequest(state, lead).messages[0].content).observations.find(row => row.id === source.id);
+    const state = goalCandidate(startGoal('明天墨尔本天气多少'), { reply, observations: lead, tools: ['route_task'], independentReview: true });
+    const shown = JSON.parse(goalReviewRequest(state, lead).messages[0].content).evidence.find(row => row.id === source.id);
     assert.match(shown.text, /Melbourne/); assert.match(shown.text, /air_temperature_minimum">15</); assert.match(shown.text, /Partly cloudy/);
-    const decided = reviewGoal(state, JSON.stringify({ decision: 'complete', evaluationValid: true, needsEvaluation: false, turnKind: 'task', reasonType: 'fulfilled', reason: 'ok', nextStep: '',
-      requirements: [{ text: '明天墨尔本气温', kind: 'external_fact', status: 'met', evidenceIds: [source.id] }] }), lead);
-    assert.equal(decided.decision, 'complete');
   } finally { for (const id of ['fetch_url', 'web_search']) unregisterTool(id); for (const tool of originals) if (tool) registerTool(tool); }
   // The total a member hands back is bounded, and the newest rows are the ones kept whole.
   const rows = Array.from({ length: 30 }, (_, index) => ({ id: 'r' + index, type: 'source', ok: true, executed: true, url: 'https://fixture.invalid/' + index, text: String(index).padStart(2, '0') + 'x'.repeat(19998) }));

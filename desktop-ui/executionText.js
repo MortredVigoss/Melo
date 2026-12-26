@@ -16,7 +16,7 @@ export const TOOL_NAMES = Object.freeze({
   file_read: '读取文件', file_write: '写入文件', file_edit: '修改文件', file_delete: '删除文件', file_restore: '恢复文件', file_move: '移动文件', file_mkdir: '新建文件夹',
   bash: '运行命令', command_output: '读取命令输出', glob: '查找文件', grep: '搜索代码', web_search: '联网搜索', native_web_search: '联网搜索', fetch_url: '读取网页', web_screenshot: '网页截图',
   image: '生成图片', image_edit: '修改图片', native_image_generation: '生成图片', delegate: '交给其他 Agent', search_history: '查找对话记录', read_history: '读取对话原文', calculator: '计算',
-  load_tools: '加载工具说明', route_task: '分派给成员', raise_risk: '标为高风险', task_progress: '更新任务进度', knowledge: '知识库', translate: '翻译', clipboard: '剪贴板', reminder: '提醒', scheduled_task: '定时任务',
+  load_tools: '加载工具说明', route_task: '分派给成员', task_progress: '更新任务进度', knowledge: '知识库', translate: '翻译', clipboard: '剪贴板', reminder: '提醒', scheduled_task: '定时任务',
   device_location: '本机定位', pdf: 'PDF 文档', xlsx: '表格文件', media_info: '读取媒体信息', media_api: '媒体服务',
   browser_open: '打开网页', browser_snapshot: '读取页面内容', browser_click: '点击页面', browser_fill: '填写页面', browser_wait_for: '等待页面', browser_close: '关闭页面',
 });
@@ -47,6 +47,8 @@ export const RUN_REASONS = Object.freeze({
   GOAL_CHECK_UNAVAILABLE: '核验没有返回结果', GOAL_CHECK_INVALID: '核验结果无效', GOAL_EVIDENCE_INVALID: '核验引用了无效证据', GOAL_UNAVAILABLE: '核验未能完成',
   GOAL_COVERAGE_MISSING: '有要求缺少证据', GOAL_INCOMPLETE: '还有要求没完成', GOAL_CORRECTION_LIMIT: '补证次数已用完', GOAL_NO_NEXT_STEP: '没有可做的下一步',
   GOAL_NEEDS_USER: '需要你提供信息', GOAL_DELIVERY_SUPPORTED: '每项要求都有证据', SELF_CONTAINED_ANSWER: '不需要外部证据的回答', INDEPENDENT_REVIEW_PASSED: '独立复核通过', INDEPENDENT_REVIEW_UNAVAILABLE: '没能独立复核',
+  INDEPENDENT_REVIEW_DOUBTS: '复核有不同意见，已附在回答后', INDEPENDENT_REVIEW_RETURNED: '复核提出疑点，退回修改', OPEN_CLAIM: '有一处没能查实，已在回答中说明', SOURCES_READ: '已读取来源', ACTIONS_RECORDED: '操作已执行',
+  REQUESTED_ACTION_NOT_PERFORMED: '你要的操作还没有执行', NO_TOOL_SUCCEEDED: '用到的工具都没有成功', ACTIONS_PARTLY_RECORDED: '操作只完成了一部分', COUNT_NOT_REACHED: '还没达到你要的数量', VERIFIED_TERMINAL_STATE: '已在设备上确认结果',
 });
 export const reasonText = code => Object.hasOwn(RUN_REASONS, code) ? t(RUN_REASONS[code]) : '';
 const CODE = /^[A-Z][A-Z0-9_]{2,63}$/;

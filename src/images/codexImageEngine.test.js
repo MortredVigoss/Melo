@@ -16,7 +16,6 @@ import {
   generateAndSaveImageViaCodex,
   parseSseEventBlock,
   editImageViaCodex,
-  editAndSaveImageViaCodex,
   buildEditPromptText,
 } from './codexImageEngine.js';
 import { mkdtemp, rm, readFile } from 'node:fs/promises';
@@ -793,62 +792,6 @@ test('editImageViaCodex rejects missing / undersized inputs', async () => {
   );
 });
 
-test('editAndSaveImageViaCodex writes the edited image to disk', async () => {
-  const fetchImpl = async (url, init) => {
-    const body = JSON.parse(init.body);
-    const isStage1 = !body.tools;
-    if (isStage1) {
-      return mockResponseFromEvents([
-        sseEvent({
-          type: 'response.completed',
-          response: {
-            output: [
-              { type: 'message', content: [{ text: 'Subject: x\nPreserve: a' }] },
-            ],
-          },
-        }),
-      ]);
-    }
-    return mockResponseFromEvents([
-      sseEvent({
-        type: 'response.output_item.done',
-        item: {
-          type: 'image_generation_call',
-          status: 'completed',
-          result: fakeImageBytes(4096).toString('base64'),
-        },
-      }),
-    ]);
-  };
-
-  const dir = await mkdtemp(join(tmpdir(), 'melo-edit-test-'));
-  try {
-    const outputPath = join(dir, 'edited.png');
-    const meta = await editAndSaveImageViaCodex({
-      outputPath,
-      prompt: 'tweak it',
-      sourceImageBytes: fakeImageBytes(2048),
-      sourceImageMime: 'image/png',
-      fetchImpl,
-      credentialProvider: async () => loggedInCredential(),
-    });
-    assert.equal(meta.path, outputPath);
-    assert.ok(meta.bytes > 0);
-    assert.equal(meta.mimeType, 'image/png');
-    assert.match(meta.editSpec, /Subject: x/);
-
-    const onDisk = await readFile(outputPath);
-    assert.equal(onDisk.length, meta.bytes);
-    assert.deepEqual(
-      Array.from(onDisk.subarray(0, 4)),
-      [0x89, 0x50, 0x4e, 0x47],
-      'on-disk file must start with PNG magic bytes',
-    );
-  } finally {
-    await rm(dir, { recursive: true, force: true });
-  }
-});
-
 test('image engine keeps requested language model separate from provider-reported model', async () => {
   const frames=[];
   const result=await generateImageViaCodex({prompt:'one image',model:'gpt-6.1-sol',credentialProvider:async()=>loggedInCredential(),onPreview:(data,index)=>frames.push(index),fetchImpl:async()=>mockResponseFromEvents([
@@ -918,12 +861,9 @@ test('saving an image preserves lower service quality without upgrading or regen
   };
   try {
     const generated = await generateAndSaveImageViaCodex({...options, outputPath:join(dir,'generated.png')});
-    const edited = await editAndSaveImageViaCodex({...options, outputPath:join(dir,'edited.png'), sourceImageBytes:Buffer.from(fakePngBase64(4096),'base64'), sourceImageMime:'image/png', skipVisionAnalysis:true});
-    for (const result of [generated,edited]) {
-      assert.equal(result.requestedQuality,'high'); assert.equal(result.reportedQuality,'low');
-      assert.equal((await readFile(result.path)).length,4096);
-    }
-    assert.equal(calls,2);
+    assert.equal(generated.requestedQuality,'high'); assert.equal(generated.reportedQuality,'low');
+    assert.equal((await readFile(generated.path)).length,4096);
+    assert.equal(calls,1);
   } finally { await rm(dir,{recursive:true,force:true}); }
 });
 

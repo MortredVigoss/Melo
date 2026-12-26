@@ -211,38 +211,6 @@ export function getSkillRunStats(options = {}) {
 }
 
 /**
- * Return a map of { skillId → lastRunAt(ms) } for every skill that has
- * run within the given window (default 30 days). Single GROUP BY query —
- * cheap enough to call on every matcher invocation.
- *
- * Used by the skill matcher's recency boost. Returns an empty Map if the
- * DB isn't available.
- */
-export function getSkillLastRunMap({ windowDays = 30 } = {}) {
-  const out = new Map();
-  const database = getDb();
-  if (!database) return out;
-  const cutoff = Date.now() - Math.max(1, windowDays) * 24 * 60 * 60 * 1000;
-  try {
-    const rows = database.prepare(`
-      SELECT skill_id AS skillId, MAX(started_at) AS lastRunAt
-      FROM skill_runs
-      WHERE started_at >= ?
-      GROUP BY skill_id
-    `).all(cutoff);
-    for (const row of rows) {
-      if (row?.skillId && Number.isFinite(row.lastRunAt)) {
-        out.set(row.skillId, Number(row.lastRunAt));
-      }
-    }
-  } catch (err) {
-    // Best-effort; recency boost is a nice-to-have, not load-bearing.
-    console.warn('[skillRuns] lastRun query failed:', err?.message || err);
-  }
-  return out;
-}
-
-/**
  * Drop rows older than the given window. Called opportunistically to
  * keep the table bounded. Never throws.
  */

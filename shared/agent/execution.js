@@ -39,6 +39,7 @@ function nativeSceneEvent(event) {
 // holds and whether the rest can still be read; a result without a page length
 // (older hosts) keeps the earlier wording.
 function fetchedSummary(result) {
+  if (result.found) return `已在网页里找到 ${result.found} 处，全文 ${result.length} 字符。内容时效仍需核对。`;
   const read = String(result.text || '').length;
   if (!result.truncated || !Number.isFinite(result.length)) return `已读取网页文本 ${read} 字符${result.truncated ? '（已截断）' : ''}。内容时效仍需核对。`;
   const start = Number.isFinite(result.offset) ? result.offset : 0;

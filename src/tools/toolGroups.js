@@ -17,8 +17,7 @@ export function toolGroupOf(toolId) {
 // Browser automation additionally needs the user's explicit local opt-in.
 export function wantedToolGroups({ searchPlan = null, env = {} } = {}) {
   const wanted = new Set(['documents', 'media']);
-  if (booleanSetting(env.MELO_CDP_ENABLED) === true && !searchPlan?.sharedPlan?.network?.fetchForbidden &&
-      !['user-disabled-network', 'network-forbidden'].includes(searchPlan?.reason)) wanted.add('browser');
+  if (booleanSetting(env.MELO_CDP_ENABLED) === true && !searchPlan?.network?.fetchForbidden) wanted.add('browser');
   return wanted;
 }
 

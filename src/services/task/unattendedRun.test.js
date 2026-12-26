@@ -75,7 +75,7 @@ test('a run writes in its own folder, uses an approved command and is recorded i
   await run(task, 'Nothing new.');
   assert.equal((await loadState({ home })).chats.find(row => row.id === task.chatId).messages.length, 4, 'later runs continue the same conversation');
   await drainPostTurnTasks(home);
-  assert.ok(model.requests.every(request => ['turn', 'check'].includes(request.kind)), 'no request is made after the turn, outside its allowance');
+  assert.ok(model.requests.every(request => request.kind === 'turn'), 'no request is made after the turn, outside its allowance');
 });
 
 test('deleting waits for the user, and the run then changes nothing more', async () => {

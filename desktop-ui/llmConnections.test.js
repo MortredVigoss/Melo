@@ -68,7 +68,7 @@ test('read-only connection refreshes revisions; editing preserves conflicts unti
  const {renderLlmConnections:markup,editLlmConnection:change,handleLlmConnection:act}=await import('./llmConnections.js?conflict-test');
  const config={authMode:'local',llmConnections:{providers:LLM_PROVIDERS,activeId:'local',profiles:[{id:'local',providerId:'local',baseUrl:'http://localhost:11434/v1',model:'one',revision:1}]}};
  let dom,failRefresh=false;const render=()=>{dom?.window.close();dom=new JSDOM(markup(config));};
- const hooks={config,render,refresh:async()=>{if(failRefresh)throw new Error('offline');},api:async(_url,{body})=>{assert.equal(body.revision,2);throw new Error('连接已发生变化，请刷新后重试。');}};
+ const hooks={config,render,refresh:async()=>{if(failRefresh)throw new Error('offline');},api:async(_url,{body})=>{assert.equal(body.revision,2);throw Object.assign(new Error('changed elsewhere'),{code:'LLM_PROFILE_CONFLICT'});}};
  render();config.llmConnections.profiles[0]={...config.llmConnections.profiles[0],model:'two',revision:2};render();assert.equal(dom.window.document.querySelector('[name=model]').value,'two');
  await act('llm-edit',hooks);const field=dom.window.document.querySelector('[name=model]');field.value='my draft';change(field,config);
  config.llmConnections.profiles[0]={...config.llmConnections.profiles[0],model:'other editor',revision:3};render();assert.equal(dom.window.document.querySelector('[name=model]').value,'my draft');

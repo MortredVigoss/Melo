@@ -7,7 +7,7 @@ const domains = {xiaohongshu:['xiaohongshu.com','xhslink.com','xhslink.cn','redn
 const family = host => Object.keys(domains).find(k => domains[k].some(d => host===d || host.endsWith('.'+d)));
 const postId = (url, platform) => platform==='douyin' ? url.pathname.match(/\/(?:video|note)\/(\d{8,25})(?:\/|$)/)?.[1] :
   url.pathname.match(/\/(?:explore|discovery\/item)\/([a-f0-9]{24})(?:\/|$)/i)?.[1];
-function assigned(html, name) {
+export function assignedState(html, name) {
   const parts=html.matchAll(/<script\b[^>]*>([\s\S]*?)<\/script\s*>/gi);
   for (const [,code] of parts) {
     const m=code.trim().match(/^window\.([A-Z_]+)\s*=\s*([\s\S]+?)\s*;?$/);
@@ -23,11 +23,11 @@ export function publicPostSource(html, href) {
   const u=new URL(href), platform=family(u.hostname), id=postId(u,platform);
   if (!platform || !id) return null;
   if(platform==='douyin'){
-    const v=assigned(html,'_SSR_DATA')?.data?.storeState?.detail?.videoData?.result;
+    const v=assignedState(html,'_SSR_DATA')?.data?.storeState?.detail?.videoData?.result;
     if(!v || String(v.gid)!==id || typeof v.title!=='string' || !v.title.trim()) return null;
     return {url:mediaEndpoints.douyinPublicVideo+id,text:v.title.trim(),reading:'partial',kind:'author-caption'};
   }
-  const state=assigned(html,'__INITIAL_STATE__');
+  const state=assignedState(html,'__INITIAL_STATE__');
   const note=state?.note?.noteDetailMap?.[id]?.note || state?.noteData?.data?.noteData || state?.noteData?.data?.note;
   if(!note || (note.noteId || note.id)!==id || typeof note.desc!=='string' || !note.desc.trim()) return null;
   return {url:mediaEndpoints.xiaohongshuNote+id,text:note.desc.trim(),reading:'extracted',kind:'note-text'};

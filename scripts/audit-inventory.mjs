@@ -130,7 +130,6 @@ const LEDGER = [
   { id: 'L3', title: '路由提示词硬写"先搜"', file: 'shared/agent/search.js', pattern: /Search public sources first/ },
   { id: 'L4', title: 'Hosted 搜索缺回执时替换模型回答', file: 'src/services/chat/execution/invokeModelNode.js', pattern: /本轮未收到可核对的 Search completed/ },
   { id: 'L5', title: '研究回执要求回复原样含来源 URL', file: 'shared/agent/completion.js', pattern: /String\(reply\)\.includes\(row\.url\)/ },
-  { id: 'L6', title: '分类模型写死 gpt-4o-mini', file: 'src/retrieval/intentRouter.js', pattern: /gpt-4o-mini/ },
   { id: 'L7', title: '视觉能力按模型名正则', file: 'src/media/visionCapability.js', pattern: /^\s*\/\^gpt-4o\/i/m },
   { id: 'L8', title: '前端用 7860 端口正则判断自定义声音', file: 'desktop-ui/app.js', pattern: /127\\\.0\\\.0\\\.1:7860/ },
   { id: 'L9', title: '任务 owner 固定四个内置 id', file: 'src/domain/task/taskService.js', pattern: /TASK_OWNERS\s*=\s*\['main'/ },

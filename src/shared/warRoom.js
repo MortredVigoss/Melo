@@ -211,6 +211,7 @@ export const finishedOperations = scene => (scene?.operations || []).filter(op =
 // itself; otherwise the receipt's outcome decides, and only a completed run
 // whose receipt says completed reads as delivered (verified only when the
 // goal state is verified or supported).
+const RECORDED = Object.freeze(['SOURCES_READ', 'ACTIONS_RECORDED']);
 export const DELIVERY_STATES = Object.freeze(['continue', 'ready', 'checking', 'check-failed', 'delivered-verified', 'delivered', 'delivered-unverified', 'partial', 'needs-user', 'budget', 'blocked', 'cancelled', 'failed', 'interrupted', 'ended']);
 const REQUEST_FAILURE = /^(REQUEST_FAILED|PROVIDER_ERROR|MODEL_[A-Z_]+)$/;
 export function deliveryStatus(scene, snapshot = sceneEvaluation(scene).snapshot) {
@@ -225,6 +226,7 @@ export function deliveryStatus(scene, snapshot = sceneEvaluation(scene).snapshot
   if (scene.status === 'interrupted' || outcome === 'interrupted') return 'interrupted';
   if (scene.status === 'failed' && (!outcome || outcome === 'failed' || REQUEST_FAILURE.test(String(receipt?.reason || scene.stopReason || '')))) return 'failed';
   if (!outcome) return 'ended';
-  if (outcome === 'completed') return scene.status !== 'completed' ? 'failed' : ['verified', 'supported'].includes(receipt?.goalState) ? 'delivered-verified' : receipt?.goalState === 'not_applicable' ? 'delivered' : 'delivered-unverified';
+  // Having read sources or done the work is no check of the answer: only a reviewer or the device itself is one.
+  if (outcome === 'completed') return scene.status !== 'completed' ? 'failed' : RECORDED.includes(receipt?.reason) ? 'delivered' : ['verified', 'supported'].includes(receipt?.goalState) ? 'delivered-verified' : receipt?.goalState === 'not_applicable' ? 'delivered' : 'delivered-unverified';
   return { unverified: 'delivered-unverified', partial: 'partial', needs_user: 'needs-user', budget_exhausted: 'budget' }[outcome] || 'blocked';
 }

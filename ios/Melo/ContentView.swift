@@ -435,7 +435,10 @@ struct ChatView: View {
                     }
                     ForEach(chat?.messages ?? []) { message in
                         if let divider = dividers[message.id] { TopicDividerView(divider: divider) { target in withAnimation { reader.scrollTo(target, anchor: .top) } } }
-                        if PhoneToolTrace.isTrace(message) { ToolTraceRow(content: message.content).id(message.id) } else {
+                        if PhoneToolTrace.isTrace(message) {
+                            ToolTraceRow(content: message.content).id(message.id)
+                            MessageImages(messageID: message.id, preview: { imagePreview = $0 }, edit: useImage)
+                        } else {
                         VStack(alignment: .leading, spacing: 10) {
                             HStack { if message.role == "user" { LocalProfileBadge(size: 24) } else if let persona = store.preferences.messageAgents?[message.id], let agent = store.preferences.agents.first(where: { $0.id == persona.agentID }) { AgentAvatar(agent: agent, size: 24) } else { Image(systemName: "sparkles") }; Text(message.role == "user" ? localName : (store.preferences.messageAgents?[message.id]?.name ?? "Melo")).font(.caption.weight(.semibold)); Spacer(); Button { UIPasteboard.general.string = ReplyDocument.plainText(message.content) } label: { Image(systemName: "doc.on.doc").font(.caption2).foregroundStyle(.tertiary) }.accessibilityLabel("复制消息") }.foregroundStyle(message.role == "user" ? Color.secondary : meloAccent)
                             let parts = ChatReplyParts(message.content, assistant: message.role == "assistant")

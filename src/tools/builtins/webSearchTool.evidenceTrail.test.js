@@ -99,41 +99,17 @@ test('evidenceTrail: aborted weather-fast-path produces shape-stable trail with 
   assert.ok(result.meta?.spanId);
 });
 
-test('evidenceTrail: time-sensitive definition query records api-direct.skip reason=time-sensitive and falls through to SERP', async () => {
-  // Codex G-2b round-5 (2026-05-14) closeout: `what is the latest Node.js
-  // version` matches the implicit definition shape but the time-sensitive
-  // keyword (`latest`) means Wikipedia would likely return stale data.
-  // The api-direct phase must skip with reason='time-sensitive' so SERP
-  // gets a chance to find current info.  We use a pre-aborted signal to
-  // catch the immediately-following serp phase's `fail aborted-mid-loop`
-  // entry, which proves api-direct didn't short-circuit.
-  const ac = new AbortController();
-  ac.abort();
-  const result = await webSearchTool.run(
-    { query: 'what is the latest Node.js version', noCache: true },
-    { signal: ac.signal },
-  );
-  const apiEntry = result.evidenceTrail.find(e => e.tier === 'api-direct');
-  assert.equal(apiEntry?.outcome, 'skip');
-  assert.equal(apiEntry?.reason, 'time-sensitive');
-  assert.equal(apiEntry?.method, 'wikipedia',
-    'method=wikipedia so trail analysis can distinguish "no provider knows" from "Wikipedia gated"');
-  // serp phase ran next (and got aborted by the pre-aborted signal).
-  const serpEntry = result.evidenceTrail.find(e => e.tier === 'serp');
-  assert.equal(serpEntry?.outcome, 'fail');
-  assert.equal(serpEntry?.reason, 'aborted-mid-loop');
-});
-
-test('evidenceTrail: time-sensitive Chinese definition (什么是最新...) also gates', async () => {
-  const ac = new AbortController();
-  ac.abort();
-  const result = await webSearchTool.run(
-    { query: '什么是最新的 React 框架', noCache: true },
-    { signal: ac.signal },
-  );
-  const apiEntry = result.evidenceTrail.find(e => e.tier === 'api-direct');
-  assert.equal(apiEntry?.outcome, 'skip');
-  assert.equal(apiEntry?.reason, 'time-sensitive');
+test('evidenceTrail: a question that sounds like a definition is searched on the web', async () => {
+  // Its wording used to hand it to Wikipedia alone unless the model had stated a freshness (2026-12-26).
+  // The aborted signal stops the turn at the web search, which proves that this is where it went.
+  for (const [query, freshness] of [['what is the latest Node.js version', 'recent'], ['什么是澳洲打工度假签证的最新年龄限制', 'any']]) {
+    const ac = new AbortController();
+    ac.abort();
+    const { evidenceTrail } = await webSearchTool.run({ query, freshness, noCache: true }, { signal: ac.signal });
+    const entry = tier => { const row = evidenceTrail.find(e => e.tier === tier); return [row?.outcome, row?.reason]; };
+    assert.deepEqual(entry('api-direct'), ['skip', 'no-provider-match'], query);
+    assert.deepEqual(entry('serp'), ['fail', 'aborted-mid-loop'], query);
+  }
 });
 
 test('evidenceTrail: abort during Wikipedia fetch — api-direct owns the bail, serp gets skip aborted-by-prev-phase', async () => {
@@ -143,9 +119,8 @@ test('evidenceTrail: abort during Wikipedia fetch — api-direct owns the bail, 
   // got recorded as api-direct.fail aborted + serp.fail aborted-mid-loop
   // (double current-phase entry).  Now api-direct hands off via
   // bailAbortedWebSearch so it owns the bail and serp is properly downstream
-  // skip.  Use `wiki:` explicit prefix to bypass time-sensitive gate (so we
-  // actually reach provider.fetch) AND have the pre-aborted signal flow
-  // through to fetchFromWikipedia's abort catch.
+  // skip.  The `wiki:` prefix names the site, so provider.fetch is reached
+  // and the pre-aborted signal flows through to its abort catch.
   const ac = new AbortController();
   ac.abort();
   const result = await webSearchTool.run(
@@ -171,8 +146,7 @@ test('evidenceTrail: abort during Wikipedia fetch — api-direct owns the bail, 
 test('evidenceTrail: aborted at first network phase records serp.fail; api-direct still shows its real (sync) outcome', async () => {
   // Non-weather query + noCache=true with a pre-aborted signal:
   //   • cache phase → skip noCache=true (sync, never paid network)
-  //   • api-direct → no provider matched ("fixture query foo bar baz"
-  //     isn't a definition shape).  api-direct has no abort gates so it
+  //   • api-direct → the query names no site.  api-direct has no abort gates so it
   //     reports its REAL outcome `skip no-provider-match`, not a spurious
   //     `fail aborted-mid-loop`.  This was the post-Codex-G-2b-round-5
   //     fix: gate-skip semantics must survive a pre-aborted signal so
@@ -522,10 +496,7 @@ test('free text never dispatches to a weather provider or discards the requested
     const result = await webSearchTool.run({query, noCache:true}, {signal:AbortSignal.abort()});
     assert.equal(result.aborted, true);
     assert.ok(result.evidenceTrail.some(e => e.tier === 'serp' && e.outcome === 'fail'), query);
-    if (/^[a-z]/.test(query)) {
-      assert.notEqual(result.meta.intent.kind,'weather',query);
-      assert.equal(result.meta.intent.timeSensitive,false,query);
-    }
+    assert.equal(result.meta.intent.kind,'general',query);
   }
   assert.deepEqual(sent, []);
   const location = 'Sainte-Anne de Bellevue';

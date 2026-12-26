@@ -14,7 +14,7 @@ import { turnModel } from '../conversationSelection.js';
 
 // One structured request that reads only the user's own words. It never throws
 // and never decides anything by itself: a failed request yields no value, and the
-// rules decide for that turn (shared/agent/interpretation/reading.js).
+// answering model understands the message alone (shared/agent/interpretation/reading.js).
 const CACHE_LIMIT = 200;
 const cache = new Map();
 export function clearInterpretationCache() { cache.clear(); }
@@ -65,7 +65,7 @@ export function readerOptions({ connection, model }) {
   return { purpose: 'interpretation', providerProfile: 'fast', authMode, apiProtocol: connection.apiProtocol, apiKey: connection.apiKey, baseUrl: connection.baseUrl, model,
     ...(model === interpreter[authMode] && interpreterReasoning[authMode] ? { fastReasoningEffort: interpreterReasoning[authMode] } : {}),
     ...(authMode === 'codex' ? { outputSchema: OUTPUT_SCHEMA } : {}),
-    nativeWebSearchEnabled: false, nativeImageGenerationEnabled: false };
+    nativeWebSearchEnabled: false };
 }
 
 // A reading is cut off at its deadline by design, and then nobody reports what it

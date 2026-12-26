@@ -8,6 +8,7 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class DeviceActionSessionTest {
+    private fun JsonObject.with(name: String, value: Boolean) = JsonObject(this + (name to JsonPrimitive(value)))
     private fun args(action: String, vararg fields: Pair<String, String>) = buildJsonObject { put("action", action); fields.forEach { put(it.first, it.second) } }
     private class Native : DeviceExecutor {
         var begun = 0; var ended = 0; var page = "Saved home"; var sequence = 0
@@ -80,9 +81,9 @@ class DeviceActionSessionTest {
     }
     @Test fun titleOnlyCannotFinishPlaybackAndPlaybackEvidenceCanBeAddedWithoutReopening() = runBlocking {
         val native = Native(); val saved = mutableListOf<DeviceRun>()
-        val session = DeviceActionSession(native, "scope", DeviceRun(goal = "Play Saved home", connectionName = "root"), { saved += it }, {}, playbackRequired = true)
+        val session = DeviceActionSession(native, "scope", DeviceRun(goal = "Play Saved home", connectionName = "root"), { saved += it }, {})
         var screen = session.execute(args("open_app", "package_name" to "fixture.app"))
-        fun finish(id: String) = args("finish", "outcome" to "achieved", "summary" to "Playing Saved home", "screen_id" to id, "expected_package" to "fixture.app", "visible_text" to "Saved home")
+        fun finish(id: String) = args("finish", "outcome" to "achieved", "summary" to "Playing Saved home", "screen_id" to id, "expected_package" to "fixture.app", "visible_text" to "Saved home").with("playing", true)
         val rejected = session.execute(finish(screen.data.text("screen_id")))
         assertFalse(rejected.ok); assertEquals("playback_unverified", rejected.data.text("code")); assertEquals("running", saved.last().status)
         native.playback = buildJsonObject { put("source", "media_session"); put("state", "playing"); put("title", "Saved home"); put("package_name", "fixture.app") }
@@ -91,6 +92,14 @@ class DeviceActionSessionTest {
         assertTrue(accepted.ok); assertEquals("media.playing", accepted.data["native_completion"]!!.jsonObject.text("predicate"))
         assertEquals(1, native.actions.count { it == "open_app" })
         session.close(rootCompleted = true); assertEquals("achieved", saved.last().status)
+    }
+    @Test fun theWordingOfTheGoalAsksForNoPlaybackCheck() = runBlocking {
+        val native = Native()
+        val session = DeviceActionSession(native, "scope", DeviceRun(goal = "播放量最高的视频是哪个", connectionName = "root"), {}, {})
+        val screen = session.execute(args("open_app", "package_name" to "fixture.app"))
+        val done = session.execute(args("finish", "outcome" to "achieved", "summary" to "Saved home", "screen_id" to screen.data.text("screen_id"), "expected_package" to "fixture.app", "visible_text" to "Saved home"))
+        assertTrue(done.data.toString(), done.ok)
+        assertFalse(DeviceActionSession(Native(), "scope", DeviceRun(goal = "x", connectionName = "root"), {}, {}).execute(args("home").with("playing", true)).ok)
     }
     @Test fun partialTaskRetainsVerifiedSearchAndReplaysWithNewParameter() = runBlocking {
         val native = Native(); val recipes = mutableListOf<DeviceScript>()

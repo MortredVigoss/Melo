@@ -62,7 +62,7 @@ class SharedCoreTurn private constructor(private val runtime: SharedCoreRuntime,
         private fun fingerprint(name: String, args: JsonObject) = java.security.MessageDigest.getInstance("SHA-256")
             .digest((name + canonical(args)).toByteArray()).joinToString("") { "%02x".format(it) }
 
-        suspend fun open(context: Context, runId: String, turnId: String, allowedTools: List<String>, rounds: Int, timeoutMs: Int = 600_000, requiredTools: List<String> = emptyList(), toolDependencies: JsonObject = buildJsonObject {}, callsPerRound: Int = 32, finalReport: Boolean = false, budget: SharedRunBudget? = null): SharedCoreTurn {
+        suspend fun open(context: Context, runId: String, turnId: String, allowedTools: List<String>, rounds: Int, timeoutMs: Int = 600_000, callsPerRound: Int = 32, finalReport: Boolean = false, budget: SharedRunBudget? = null): SharedCoreTurn {
             val runtime = SharedCoreRuntime.open(context)
             try {
                 val reply = runtime.evaluate(buildJsonObject {
@@ -70,8 +70,6 @@ class SharedCoreTurn private constructor(private val runtime: SharedCoreRuntime,
                     put("turn", buildJsonObject {
                         put("runId", runId); put("turnId", turnId); put("now", SystemClock.elapsedRealtime())
                         put("allowedTools", JsonArray(allowedTools.map { JsonPrimitive(it) }))
-                        put("requiredTools", JsonArray(requiredTools.map { JsonPrimitive(it) }))
-                        put("toolDependencies", toolDependencies)
                         put("limits", buildJsonObject { put("rounds", rounds); put("finalReport", finalReport); put("timeoutMs", timeoutMs); put("callsPerRound", callsPerRound) })
                     })
                 })

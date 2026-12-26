@@ -5,7 +5,6 @@ private final class CountingTransport: AgentModelTransport {
     let timeoutCap: TimeInterval = 10
     var calls = 0
     func round(_ input: AgentLoopRequest) async throws -> AgentRound { calls += 1; return AgentRound(text: "Must never run") }
-    func complete(system: String, messages: [ChatMessage], timeout: TimeInterval) async throws -> String { calls += 1; return "Must never run" }
 }
 
 @main struct SharedPolicyUnavailableTests {

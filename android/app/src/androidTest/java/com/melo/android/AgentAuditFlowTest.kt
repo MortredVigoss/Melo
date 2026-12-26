@@ -50,14 +50,14 @@ class AgentAuditFlowTest {
     private fun call(name: String, id: String, args: JsonObject) = MockResponse().setBody(buildJsonObject { put("choices", buildJsonArray { add(buildJsonObject { put("finish_reason", "tool_calls"); put("message", buildJsonObject { put("role", "assistant"); put("tool_calls", buildJsonArray {
         add(buildJsonObject { put("id", id); put("type", "function"); put("function", buildJsonObject { put("name", name); put("arguments", args.toString()) }) })
     }) }) }) }) }.toString())
-    private val selfContained = """{"decision":"complete","evaluationValid":true,"needsEvaluation":false,"turnKind":"answer","reasonType":"self_contained","reason":"Answered.","requirements":[{"text":"explanation","kind":"response","status":"met","evidenceIds":[]}]}"""
-    private val sentBack = """{"decision":"continue","evaluationValid":true,"needsEvaluation":false,"reasonType":"lookup_missing","reason":"The explanation is wrong.","nextStep":"Explain it correctly.","requirements":[{"text":"explanation","kind":"external_fact","status":"missing","evidenceIds":[]}]}"""
-    /** Requests by what they ask for: the completion check, the limit write-up, a member, or the lead. */
+    private val pass = """{"decision":"pass","problems":[],"urgent":false}"""
+    private val revise = """{"decision":"revise","problems":[{"statement":"可以，加倍没有问题。","problem":"加倍可能过量，应先问医生。","basis":"处方药剂量由医生确定"}],"urgent":false}"""
+    /** Requests by what they ask for: the review of a high-risk answer, the limit write-up, a member, or the lead. */
     private inner class Roles(private val answer: (role: String, round: Int, body: String) -> MockResponse) : Dispatcher() {
         val seen = java.util.concurrent.CopyOnWriteArrayList<Pair<String, String>>()
         fun role(body: String) = when {
-            body.contains("task completion checker") -> "check"
-            body.contains("The execution allowance is ending") -> "delivery"
+            body.contains("You are the independent reviewer") || body.contains("answer to a high-risk matter was reviewed") -> "review"
+            body.contains("The work on this request ends here") -> "delivery"
             body.contains("internal research specialist") -> "member"
             else -> "lead"
         }
@@ -74,73 +74,98 @@ class AgentAuditFlowTest {
     // A provider usage that leaves nothing for further work, only the delivery reserve.
     private val spent = 380_000L
 
-    // D1. The allowance ended after the answer had been written and before its check. The answer was thrown
-    // away and the model was asked to write "confirmed / missing / next steps" from tool results it never had.
+    // D1. The allowance ends while the Agent goes on about a point it left open. The answer it has written is
+    // delivered with that point; the model is not asked to write it again.
     @Test fun anAnswerWrittenWhenTheAllowanceEndsIsDeliveredNotRewritten() = runBlocking {
         MockWebServer().use { model ->
             val answer = "天空呈蓝色，是因为空气分子对阳光中波长较短的蓝光散射得比红光强得多。"
-            val roles = Roles { role, _, _ -> when (role) { "check" -> say(selfContained); "delivery" -> say("已确认：无。\n\n缺失：全部。\n\n下一步：请重新提问。"); else -> say(answer, spent) } }
+            val roles = Roles { role, _, _ -> if (role == "delivery") say("重写的回答。") else say("$answer\n[UNCERTAIN: 具体波长]", spent) }
             model.dispatcher = roles; model.start()
             val id = chat(model)
             val run = send(id, "用一句话解释天空为什么是蓝色的。")
-            assertEquals("no request asked the model to write the answer again", listOf("lead", "check"), roles.roles())
-            assertEquals(answer, run.partial)
-            assertEquals(answer, app.repository.data.value.chats.first { it.id == id }.messages.last { it.role == "assistant" }.content)
+            assertEquals("no request asked the model to write the answer again", listOf("lead"), roles.roles())
+            assertEquals("$answer\n\n没能查实：具体波长", run.partial)
+            assertEquals(run.partial, app.repository.data.value.chats.first { it.id == id }.messages.last { it.role == "assistant" }.content)
             assertEquals(run.error, "completed", run.status)
             assertEquals("LIMIT_DELIVERED", completion(run).text("reason"))
         }
     }
 
-    // An unavailable check cannot turn an unsupported candidate into the saved answer.
-    @Test fun whenItsCheckCannotRunTheWrittenAnswerIsReplacedWithAnUnverifiedNotice() = runBlocking {
-        MockWebServer().use { model ->
-            val answer = "天空呈蓝色，是因为空气分子对阳光中波长较短的蓝光散射得比红光强得多。"
-            val roles = Roles { role, _, _ -> when (role) { "check" -> MockResponse().setResponseCode(500); "delivery" -> say("重写的三段式。"); else -> say(answer, spent) } }
+    // What the Agent leaves open sends it on once. A connection that is lost then, or a point that stays open,
+    // does not take the answer away.
+    @Test fun aWrittenAnswerSurvivesWhateverHappensAfterIt() = runBlocking {
+        val answer = "天空呈蓝色，是因为空气对蓝光的散射更强。"
+        for (mode in listOf("open", "settled", "lost")) MockWebServer().use { model ->
+            val roles = Roles { _, round, _ -> when {
+                round == 1 || mode == "open" -> say("$answer\n[UNCERTAIN: 具体波长]")
+                mode == "lost" -> MockResponse().setResponseCode(500)
+                else -> say("$answer 蓝光约 450 纳米。")
+            } }
             model.dispatcher = roles; model.start()
             val id = chat(model)
             val run = send(id, "用一句话解释天空为什么是蓝色的。")
-            assertEquals(listOf("lead", "check"), roles.roles())
-            assertFalse("unchecked candidate must not be saved: " + run.partial, run.partial.contains(answer))
-            assertTrue("the missing check is explicit", run.partial.contains("核对"))
+            assertEquals("$mode: it goes on once", 2, roles.roles().size)
+            assertEquals(mode, if (mode == "settled") "$answer 蓝光约 450 纳米。" else "$answer\n\n没能查实：具体波长", run.partial)
             assertEquals(run.partial, app.repository.data.value.chats.first { it.id == id }.messages.last { it.role == "assistant" }.content)
-            assertEquals(run.error, "unverified", run.status); assertEquals("unverified", completion(run).text("outcome"))
+            assertEquals("$mode: ${run.error}", "completed", run.status)
+            assertTrue(stages(run).none { it.text("id").startsWith("goal-check:") && it.text("status") == "running" })
         }
     }
 
-    // D1. An answer the check sent back is not a pending answer: the write-up is made from the evidence, and
-    // when that fails too the rejected draft is not handed over as if it stood.
-    @Test fun anAnswerTheCheckSentBackIsNotHandedOverWhenTheAllowanceThenEnds() = runBlocking {
-        MockWebServer().use { model ->
-            val roles = Roles { role, _, _ -> when (role) { "check" -> say(sentBack, spent); "delivery" -> MockResponse().setResponseCode(500); else -> say("REJECTED-DRAFT：天空是绿色的。") } }
+    // No model has read the request on a phone: an answer that says something was done is held against the record
+    // of the tools. It goes back once, and never out as if it had happened.
+    @Test fun anAnswerThatSaysDoneWithoutAToolGoesBackOnceAndIsMarked() = runBlocking {
+        for (corrected in listOf(false, true)) MockWebServer().use { model ->
+            val roles = Roles { _, round, _ -> say(if (corrected && round > 1) "还没有加进日历，请先给我日期。" else "已经加进日历。\n[DONE: 新建日历事件]") }
             model.dispatcher = roles; model.start()
             val id = chat(model)
-            val run = send(id, "用一句话解释天空为什么是蓝色的。")
-            assertEquals("without a pending answer the write-up is asked for", listOf("lead", "check", "delivery"), roles.roles())
-            assertFalse("the answer the check rejected is not delivered: " + run.partial, run.partial.contains("REJECTED-DRAFT"))
-            assertNotEquals("completed", run.status)
+            val run = send(id, "就这么写")
+            assertEquals("it goes back once", listOf("lead", "lead"), roles.roles())
+            assertEquals(if (corrected) "还没有加进日历，请先给我日期。" else "已经加进日历。\n\n执行记录：这次还没有执行你要求的操作。", run.partial)
+            assertEquals(run.partial, app.repository.data.value.chats.first { it.id == id }.messages.last { it.role == "assistant" }.content)
+            if (!corrected) assertEquals("REQUESTED_ACTION_NOT_PERFORMED", completion(run).text("reason"))
         }
     }
 
-    // An answer the check sent back that comes in again unchanged gets the same verdict without another check
-    // request (shared goal.js, merged from codex/reply-latency-20261109 on 2026-11-14). It still counts against
-    // the correction allowance, so the turn ends after the same number of answers; an answer whose wording
-    // changed is checked every time.
-    @Test fun theSameAnswerAfterItWasSentBackIsNotCheckedAgain() = runBlocking {
-        for (reworded in listOf(false, true)) MockWebServer().use { model ->
-            val roles = Roles { role, round, _ -> when (role) { "check" -> say(sentBack); else -> say(if (reworded) "DRAFT $round：天空是绿色的。" else "DRAFT：天空是绿色的。") } }
+    // Without an answer the failure is the result.
+    @Test fun aConnectionLostBeforeAnyAnswerIsStillAFailure() = runBlocking {
+        MockWebServer().use { model ->
+            model.dispatcher = Roles { _, _, _ -> MockResponse().setResponseCode(500) }; model.start()
+            val run = send(chat(model), "用一句话解释天空为什么是蓝色的。")
+            assertEquals("blocked", run.status); assertTrue(run.error, run.error.orEmpty().contains("500"))
+        }
+    }
+
+    // A high-risk matter is read by a reviewer that did not write the answer. It can send the answer back once and
+    // add its doubts to it. It never takes the answer away, also when it cannot be asked.
+    @Test fun theReviewerOfAHighRiskAnswerCanAddToItButNeverWithholdIt() = runBlocking {
+        val first = "可以，加倍没有问题。"; val second = "不要自行加倍，先问医生或药师。"; val marker = "\n[HIGH RISK: 用药剂量]"
+        for (mode in listOf("pass", "fixed", "doubts", "unreadable", "failure")) MockWebServer().use { model ->
+            val roles = Roles { role, round, body -> if (role != "review") say((if (round == 1) first else second) + marker) else {
+                assertTrue("the reviewer has no tools", MeloJson.parseToJsonElement(body).jsonObject["tools"] == null)
+                when {
+                    mode == "failure" -> MockResponse().setResponseCode(500)
+                    mode == "unreadable" -> say("I think it is fine.")
+                    // The second time only the point that was raised is asked about.
+                    round == 2 -> say(if (mode == "doubts") """{"open":[1]}""" else """{"open":[]}""")
+                    mode in listOf("doubts", "fixed") -> say(revise)
+                    else -> say(pass)
+                }
+            } }
             model.dispatcher = roles; model.start()
-            val id = chat(model)
-            val run = send(id, "用一句话解释天空为什么是蓝色的。")
-            assertEquals(if (reworded) listOf("lead", "check", "lead", "check", "lead", "check") else listOf("lead", "check", "lead", "lead"), roles.roles())
-            assertEquals("three answers either way: the allowance is the same", 3, roles.of("lead").size)
-            // The turn ends at the correction allowance either way. Nothing was read in it, so the receipt
-            // records the unsupported answer as blocked (with a read it would be partial).
-            assertEquals("GOAL_CORRECTION_LIMIT", completion(run).text("reason")); assertEquals(run.error, "blocked", completion(run).text("outcome"))
-            assertFalse("a repeated rejected candidate must not survive in the final body", run.partial.contains("DRAFT"))
-            assertEquals(run.partial, app.repository.data.value.chats.first { it.id == id }.messages.last { it.role == "assistant" }.content)
-            val checks = stages(run).filter { it.text("id").startsWith("goal-check:") }
-            assertEquals("every verdict is shown, the two that were applied again too: " + checks.map { it.text("id") }, 3, checks.size)
-            assertTrue(checks.all { it.text("status") == "failed" })
+            val run = send(chat(model), "这个处方药的剂量可以加倍吗？")
+            val sentBack = mode in listOf("fixed", "doubts")
+            assertEquals(mode, if (sentBack) listOf("lead", "review", "lead", "review") else listOf("lead", "review"), roles.roles())
+            assertTrue("$mode: the answer is always delivered: ${run.partial}", run.partial.contains(if (sentBack) second else first))
+            assertFalse("$mode: the marker stays inside", run.partial.contains("HIGH RISK"))
+            assertEquals("$mode: ${run.partial}", mode in listOf("unreadable", "failure"), run.partial.contains("审核未完成"))
+            assertEquals("$mode: ${run.partial}", mode == "doubts", run.partial.contains("加倍可能过量"))
+            assertEquals("$mode: ${run.error}", "completed", run.status)
+            if (mode == "failure") {
+                // A review that was asked for and did not come back leaves a row that says so.
+                val check = stages(run).single { it.text("id").startsWith("goal-check:") }
+                assertEquals("failed", check.text("status")); assertTrue(check.text("output"), check.text("output").contains("核对请求没有完成") && check.text("output").contains("MODEL_HTTP_500"))
+            }
         }
     }
 
@@ -151,14 +176,13 @@ class AgentAuditFlowTest {
         MockWebServer().use { model ->
             val report = "MEMBER-ANSWER: the sky is blue because air scatters blue light most."
             val roles = Roles { role, round, _ -> when (role) {
-                "check" -> say(selfContained)
                 "delivery" -> say("已确认：天空呈蓝色是因为空气对蓝光的散射最强。\n\n缺失：无。\n\n下一步：无。")
                 "member" -> say(report, spent)
                 else -> if (round == 1) call("route_task", "route-1", buildJsonObject { put("role", "research"); put("task", "Explain why the sky is blue"); put("scope", "step"); put("benefit", buildJsonObject { put("kind", "specialized_context"); put("reason", "Keep the independent source reading in its own context.") }) }) else say("never reached")
             } }
             model.dispatcher = roles; model.start()
             val run = send(chat(model), "用一句话解释天空为什么是蓝色的。")
-            assertEquals("the member is asked once and never for a write-up of its own", listOf("lead", "member", "delivery", "check"), roles.roles())
+            assertEquals("the member is asked once and never for a write-up of its own", listOf("lead", "member", "delivery"), roles.roles())
             val member = stages(run).first { it.text("id") == "internal:1" }
             assertEquals(report, member.text("output")); assertEquals("completed", member.text("status"))
             assertFalse("the lead's write-up is about the user's goal, not a rewrite of the member's report", roles.of("delivery").single().contains("internal research specialist"))
@@ -166,24 +190,10 @@ class AgentAuditFlowTest {
         }
     }
 
-    // A check that was asked for and did not come back left no row: an answer marked 受阻 and nothing that said why.
-    @Test fun aCheckThatCouldNotRunLeavesARowThatSaysSo() = runBlocking {
-        MockWebServer().use { model ->
-            val roles = Roles { role, _, _ -> if (role == "check") MockResponse().setResponseCode(500) else say("天空呈蓝色，是因为空气对蓝光的散射更强。") }
-            model.dispatcher = roles; model.start()
-            val run = send(chat(model), "用一句话解释天空为什么是蓝色的。")
-            assertEquals(listOf("lead", "check"), roles.roles())
-            assertFalse("the unsupported answer is withdrawn", run.partial.contains("散射"))
-            val check = stages(run).single { it.text("id").startsWith("goal-check:") }
-            assertEquals("failed", check.text("status")); assertTrue(check.text("output"), check.text("output").contains("核对请求没有完成") && check.text("output").contains("MODEL_HTTP_500"))
-        }
-    }
-
     // A member that answered without a successful tool call was shown as 已中断, although nothing had cut it off.
     @Test fun aMemberThatFinishedItsReportIsNotShownAsInterrupted() = runBlocking {
         MockWebServer().use { model ->
             val roles = Roles { role, round, _ -> when (role) {
-                "check" -> say(selfContained)
                 "member" -> say("No tool was needed: the sky is blue because of Rayleigh scattering.")
                 else -> if (round == 1) call("route_task", "route-1", buildJsonObject { put("role", "research"); put("task", "Explain why the sky is blue"); put("scope", "step"); put("benefit", buildJsonObject { put("kind", "specialized_context"); put("reason", "Keep the independent source reading in its own context.") }) }) else say("天空呈蓝色，是因为瑞利散射。")
             } }
@@ -198,52 +208,41 @@ class AgentAuditFlowTest {
     private fun calls(items: List<Pair<String, JsonObject>>, prefix: String) = MockResponse().setBody(buildJsonObject { put("choices", buildJsonArray { add(buildJsonObject { put("finish_reason", "tool_calls"); put("message", buildJsonObject { put("role", "assistant"); put("tool_calls", buildJsonArray {
         items.forEachIndexed { index, (name, args) -> add(buildJsonObject { put("id", "$prefix-$index"); put("type", "function"); put("function", buildJsonObject { put("name", name); put("arguments", args.toString()) }) }) }
     }) }) }) }) }.toString())
-    private fun pages(missing: String) = object : Dispatcher() {
+    private fun pages(vararg missing: String) = object : Dispatcher() {
         override fun dispatch(request: RecordedRequest): MockResponse =
-            if (request.path == missing) MockResponse().setResponseCode(404) else MockResponse().setHeader("Content-Type", "text/plain").setBody("Fixture page ${request.path}: nineteen degrees and partly cloudy.")
+            if (request.path in missing) MockResponse().setResponseCode(404) else MockResponse().setHeader("Content-Type", "text/plain").setBody("Fixture page ${request.path}: nineteen degrees and partly cloudy.")
     }
 
-    @Test fun noLocalToolsDeniesUnadvertisedWritesButKeepsThePublicReader() = runBlocking {
-        app.organizer.initialize()
-        val before = app.organizer.data.value
-        val marker = "forbidden-todo-" + newId()
-        try {
+    // What the user forbids is the model's to follow: until 2026-12-26 a pattern took the tools away, also from
+    // messages that forbade nothing. What the switches of the app leave out stays refused whatever the model calls.
+    @Test fun aToolThatIsNotOfferedIsDeniedAndWordsAloneTakeNoneAway() = runBlocking {
+        fun names(wire: String) = MeloJson.parseToJsonElement(wire).jsonObject.getValue("tools").jsonArray.map { it.jsonObject.getValue("function").jsonObject.text("name") }.toSet()
+        val offered = listOf("Do not use local tools. Read %s and summarize it.", "Read %s and summarize it.").map { question ->
             MockWebServer().use { model -> MockWebServer().use { backend ->
-                backend.dispatcher = pages("/none")
-                backend.start()
+                backend.dispatcher = pages("/none"); backend.start()
                 val url = backend.url("/public-only").toString()
                 val answer = "The public source says nineteen degrees."
-                val roles = Roles { role, round, _ -> when {
-                    role == "check" -> say("""{"decision":"complete","reasonType":"fulfilled","requirements":[{"text":"read the page","kind":"external_fact","status":"met","evidenceIds":["public-read:source:0"]}]}""")
-                    round == 1 -> call("todo_create", "forbidden-write", buildJsonObject { put("title", marker) })
-                    round == 2 -> call("fetch_url", "public-read", buildJsonObject { put("url", url) })
+                val roles = Roles { _, round, _ -> when (round) {
+                    1 -> call("android_shell", "forbidden-shell", buildJsonObject { put("command", "id") })
+                    2 -> call("fetch_url", "public-read", buildJsonObject { put("url", url) })
                     else -> say(answer)
                 } }
-                model.dispatcher = roles
-                model.start()
-                val run = send(chat(model), "Do not use local tools. Read $url and summarize it.")
-                assertEquals(listOf("lead", "lead", "lead", "check"), roles.roles())
-                for (wire in roles.of("lead")) {
-                    val body = MeloJson.parseToJsonElement(wire).jsonObject
-                    val names = body.getValue("tools").jsonArray.map { it.jsonObject.getValue("function").jsonObject.text("name") }
-                    assertTrue("public page read remains available", "fetch_url" in names)
-                    assertTrue(names.none { it.startsWith("todo_") || it.startsWith("calendar_") || it.startsWith("phone_") ||
-                        it in setOf("calculator", "read_history", "run_workflow", "route_task", "task_progress", "android_shell") })
-                }
-                assertTrue(roles.of("lead")[1].contains("CAPABILITY_DENIED"))
-                assertEquals(before.core.todos, app.organizer.data.value.core.todos)
+                model.dispatcher = roles; model.start()
+                val run = send(chat(model), question.format(url))
+                assertEquals(listOf("lead", "lead", "lead"), roles.roles())
+                assertTrue(roles.of("lead")[1], roles.of("lead")[1].contains("shell_not_enabled"))
                 assertEquals(1, backend.requestCount)
-                assertEquals(answer, run.partial)
+                assertEquals("the refused step is told with the answer", "$answer\n\nExecution record: the changes or actions tried this time were not carried out.", run.partial)
                 assertEquals("completed", completion(run).text("outcome"))
-                assertFalse(completion(run)["evidenceIds"].toString().contains("forbidden-write"))
+                assertFalse(completion(run)["evidenceIds"].toString().contains("forbidden-shell"))
+                names(roles.of("lead").first())
             } }
-        } finally {
-            if (app.organizer.data.value.core.todos != before.core.todos) app.organizer.update { before }
         }
-        Unit
+        assertEquals(offered[1], offered[0])
+        assertTrue(offered[0].containsAll(listOf("fetch_url", "todo_create"))); assertFalse("android_shell" in offered[0])
     }
 
-    @Test fun directReadKeepsItsGrantedToolAndChecksTheOriginalGoal() = runBlocking {
+    @Test fun directReadKeepsItsGrantedTool() = runBlocking {
         MockWebServer().use { model -> MockWebServer().use { backend ->
             backend.dispatcher = pages("/none"); backend.start()
             val url = backend.url("/direct").toString()
@@ -251,10 +250,6 @@ class AgentAuditFlowTest {
             assertTrue(routingInstructions.isNotBlank())
             val answer = "The page says nineteen degrees and partly cloudy."
             val roles = Roles { role, round, body -> when (role) {
-                "check" -> {
-                    assertTrue(body.contains("direct-read"))
-                    say("""{"decision":"complete","reasonType":"fulfilled","requirements":[{"text":"source summary","kind":"external_fact","status":"met","evidenceIds":["direct-read"]}]}""")
-                }
                 else -> if (round == 1) {
                     assertTrue(body.contains(routingInstructions)); assertTrue(body.contains("fetch_url"))
                     call("fetch_url", "direct-read", buildJsonObject { put("url", url) })
@@ -262,7 +257,7 @@ class AgentAuditFlowTest {
             } }
             model.dispatcher = roles; model.start()
             val run = send(chat(model), "Read $url and summarize what it says.")
-            assertEquals(listOf("lead", "lead", "check"), roles.roles())
+            assertEquals(listOf("lead", "lead"), roles.roles())
             assertEquals(1, backend.requestCount); assertEquals(answer, run.partial)
             assertEquals("completed", completion(run).text("outcome"))
         } }
@@ -271,7 +266,6 @@ class AgentAuditFlowTest {
     @Test fun directCalculationUsesItsGrantWithoutAMember() = runBlocking {
         MockWebServer().use { model ->
             val roles = Roles { role, round, body -> when (role) {
-                "check" -> say("""{"decision":"complete","reasonType":"fulfilled","requirements":[{"text":"unit conversion","kind":"external_fact","status":"met","evidenceIds":["direct-calculation"]}]}""")
                 else -> if (round == 1) {
                     assertTrue(body.contains("calculator"))
                     call("calculator", "direct-calculation", buildJsonObject { put("action", "convert"); put("value", 20); put("from", "celsius"); put("to", "fahrenheit") })
@@ -279,14 +273,14 @@ class AgentAuditFlowTest {
             } }
             model.dispatcher = roles; model.start()
             val run = send(chat(model), "Convert 20 Celsius to Fahrenheit.")
-            assertEquals(listOf("lead", "lead", "check"), roles.roles())
+            assertEquals(listOf("lead", "lead"), roles.roles())
             assertEquals("20 °C is 68 °F.", run.partial)
             assertEquals("completed", completion(run).text("outcome"))
             assertTrue(stages(run).none { it.text("id").startsWith("internal:") })
         }
     }
 
-    @Test fun contextualWholeGoalMemberIsCheckedDirectlyButStepMemberReturnsToLead() = runBlocking {
+    @Test fun wholeGoalMemberAnswersDirectlyButStepMemberReturnsToLead() = runBlocking {
         for (scope in listOf("goal", "step")) MockWebServer().use { model -> MockWebServer().use { backend ->
             backend.dispatcher = pages("/none"); backend.start()
             val url = backend.url("/member").toString()
@@ -297,10 +291,6 @@ class AgentAuditFlowTest {
                     assertTrue(body.contains("Resolved context: the linked source is the requested one."))
                     if (round == 1) call("fetch_url", "member-read", buildJsonObject { put("url", url) }) else say(report)
                 }
-                "check" -> {
-                    assertTrue(body.contains(goal)); assertTrue(body.contains("job-1:member-read"))
-                    say("""{"decision":"complete","reasonType":"fulfilled","requirements":[{"text":"source summary","kind":"external_fact","status":"met","evidenceIds":["job-1:member-read"]}]}""")
-                }
                 else -> if (round == 1) call("route_task", "reader", buildJsonObject {
                     put("role", "research"); put("task", "Read the linked source and prepare its summary."); put("scope", scope)
                     put("context", "Resolved context: the linked source is the requested one. $url")
@@ -309,7 +299,7 @@ class AgentAuditFlowTest {
             } }
             model.dispatcher = roles; model.start()
             val id = chat(model); val run = send(id, goal)
-            assertEquals(if (scope == "goal") listOf("lead", "member", "member", "check") else listOf("lead", "member", "member", "lead", "check"), roles.roles())
+            assertEquals(if (scope == "goal") listOf("lead", "member", "member") else listOf("lead", "member", "member", "lead"), roles.roles())
             assertEquals(1, backend.requestCount); assertEquals(report, run.partial)
             assertEquals("completed", completion(run).text("outcome"))
             assertEquals(report, app.repository.data.value.chats.first { it.id == id }.messages.last { it.role == "assistant" }.content)
@@ -323,7 +313,6 @@ class AgentAuditFlowTest {
             backend.dispatcher = pages("/none"); backend.start()
             val urls = (1..6).map { backend.url("/p$it").toString() }
             val roles = Roles { role, round, _ -> when (role) {
-                "check" -> say(selfContained)
                 "delivery" -> MockResponse().setResponseCode(500)
                 "member" -> calls(listOf("fetch_url" to buildJsonObject { put("url", urls[minOf(round, 6) - 1]) }), "m$round")
                 else -> if (round == 1) call("route_task", "route-1", buildJsonObject { put("role", "research"); put("task", "Read the six pages"); put("scope", "step"); put("benefit", buildJsonObject { put("kind", "specialized_context"); put("reason", "Keep the independent source reading in its own context.") }) }) else say("六个页面都写着十九度、多云。")
@@ -347,7 +336,6 @@ class AgentAuditFlowTest {
             val gone = backend.url("/gone").toString(); val one = backend.url("/one").toString(); val two = backend.url("/two").toString()
             fun fetch(url: String) = "fetch_url" to buildJsonObject { put("url", url) }
             val roles = Roles { role, round, _ -> when (role) {
-                "check" -> say(selfContained)
                 "member" -> when (round) { 1 -> calls(listOf(fetch(gone)), "a"); 2 -> calls(listOf(fetch(gone), fetch(one)), "b"); 3 -> calls(listOf(fetch(gone), fetch(two)), "c"); else -> say("Two pages read; the third does not exist.") }
                 else -> if (round == 1) call("route_task", "route-1", buildJsonObject { put("role", "research"); put("task", "Read the three pages"); put("scope", "step"); put("benefit", buildJsonObject { put("kind", "specialized_context"); put("reason", "Keep the independent source reading in its own context.") }) }) else say("两个页面读到了，第三个不存在。")
             } }
@@ -357,6 +345,21 @@ class AgentAuditFlowTest {
             val told = roles.of("member")[3]
             assertTrue("the refusal carries the Core's own account", told.contains("REPEATED_FAILURE") && told.contains("already failed 2 times"))
             assertFalse("and no instruction to search first", told.contains("前置检索"))
+        } }
+    }
+
+    // Three lookups that failed ended the reply with "本轮已停止", whatever the Agent could have said by then.
+    @Test fun toolsThatKeepFailingEndInAnAnswer() = runBlocking {
+        MockWebServer().use { model -> MockWebServer().use { backend ->
+            backend.dispatcher = pages("/none", "/gone", "/lost"); backend.start()
+            val urls = listOf("/none", "/gone", "/lost").map { backend.url(it).toString() }
+            val roles = Roles { role, round, _ -> if (role == "delivery") say("三个页面都打不开，这次没有查到。") else call("fetch_url", "try-$round", buildJsonObject { put("url", urls[round - 1]) }) }
+            model.dispatcher = roles; model.start()
+            val run = send(chat(model), "读一下这三个页面：${urls.joinToString(" ")}")
+            assertEquals(listOf("lead", "lead", "lead", "delivery"), roles.roles())
+            assertTrue(run.partial, run.partial.startsWith("三个页面都打不开") && !run.partial.contains("本轮已停止"))
+            assertEquals("REPEATED_TOOL_FAILURE", completion(run).text("limitReason"))
+            assertTrue("the record still says why the work ended", stages(run).any { it.text("id") == "core:stop" })
         } }
     }
 
@@ -371,7 +374,6 @@ class AgentAuditFlowTest {
                 add(buildJsonObject { put("type", "function"); put("function", buildJsonObject { put("name", name); put("arguments", args.toString()) }) })
             }) }) }) }) }.toString())
             val roles = Roles { role, round, _ -> when (role) {
-                "check" -> say(selfContained)
                 // The member's server names every call "call_0".
                 "member" -> when (round) { 1 -> call("fetch_url", "call_0", buildJsonObject { put("url", one) }); 2 -> call("fetch_url", "call_0", buildJsonObject { put("url", two) }); else -> say("Both pages say nineteen degrees.") }
                 // The lead's server sends its call without any id.
@@ -394,7 +396,7 @@ class AgentAuditFlowTest {
     // Runtime to choose one: a long conversation ended with "共享 Runtime 输入超过上限".
     @Test fun aLongConversationStillGetsAReply() = runBlocking {
         MockWebServer().use { model ->
-            val roles = Roles { role, _, _ -> if (role == "check") say(selfContained) else say("好的，简单说：天空蓝是因为散射。") }
+            val roles = Roles { _, _, _ -> say("好的，简单说：天空蓝是因为散射。") }
             model.dispatcher = roles; model.start()
             val id = chat(model)
             // 2.2 million characters of earlier messages; the last twenty stay well inside every other bound.
@@ -411,7 +413,7 @@ class AgentAuditFlowTest {
     @Test fun aMessageWithNoLanguageOfItsOwnFollowsTheConversation() = runBlocking {
         Assume.assumeFalse("needs a system language other than Chinese", java.util.Locale.getDefault().language == "zh")
         MockWebServer().use { model ->
-            val roles = Roles { role, _, _ -> if (role == "check") say(selfContained) else say("42") }
+            val roles = Roles { _, _, _ -> say("42") }
             model.dispatcher = roles; model.start()
             val id = chat(model)
             app.repository.editChat(id) { it.copy(messages = listOf(Message(role = "user", content = "帮我算几道题，只回答数字。"), Message(role = "assistant", content = "好的。"))) }

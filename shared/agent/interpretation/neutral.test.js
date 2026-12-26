@@ -1,49 +1,33 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { AGENT_LOOP_CONTRACT } from '../loopContract.js';
-import { classifyLocalRequest, isStandaloneGreeting } from '../retrieval/intentRouter.js';
+import { isStandaloneGreeting } from '../greeting.js';
 import { continuedRequest } from '../retrieval/continuation.js';
-import { actionEvidence, planRequest } from '../search.js';
-import { goalCandidate, startGoal } from '../goal.js';
+import { planRequest } from '../search.js';
+import { startGoal } from '../goal.js';
 import { interpretedLimits } from './limits.js';
 import { readFlag } from './reading.js';
 
-// The words below are what the rules look for. When a family is set to `model`
-// and no reading arrives, the rules decide it, and the user is asked before
-// anything that a mistake of the rules could make them pay for.
-const names = ['web_search', 'fetch_url', 'phone_use'];
-const failed = (family, text) => ({ modes: { [family]: 'model' }, text, ok: false, reason: 'TIMEOUT' });
+// A family that is set to `model` and got no reading is left to the answering model, like one that nobody
+// reads separately. What could cost the user something is asked first.
+const names = ['web_search', 'fetch_url', 'phone_use'], families = AGENT_LOOP_CONTRACT.interpretation.families;
+const failed = text => ({ modes: Object.fromEntries(families.map(family => [family, 'model'])), text, ok: false, reason: 'TIMEOUT' });
 const plan = (text, interpretation) => planRequest({ text, interpretation, messages: [], config: { search: { backend: 'http', endpoint: 'https://search.invalid' } }, capabilities: { executors: names, grants: names } });
-const goalFields = (text, interpretation) => { const { original, ...state } = startGoal(text, 'g', [{ role: 'user', content: text }], interpretation); return state; };
 const history = [{ role: 'user', content: 'sort my notes' }, { role: 'assistant', content: 'failed' }];
 
-const FAMILIES = {
-  intent: { words: ['hello', 'write a poem', 'fix the bug in this function', 'is this contract legal'], decide: (text, reading) => [classifyLocalRequest(text, { interpretation: reading }), isStandaloneGreeting({ text, interpretation: reading })] },
-  routing: { words: ['latest news today', 'thanks', 'recommend a cafe near me'], decide: (text, reading) => [plan(text, reading), goalFields(text, reading)] },
-  continuation: { words: ['retry', 'thanks'], decide: (text, reading) => continuedRequest(text, history, reading) },
-  delivery: { words: ['create a.txt', 'delete old.txt', 'thanks'], decide: (text, reading) => [startGoal(text, 'g', [], reading).delivery, goalCandidate(startGoal(text, 'g', [], reading), { reply: 'ok', tools: [] }).evidenceRequired] },
-};
-
-for (const [family, { words, decide }] of Object.entries(FAMILIES)) test(`${family}: without a reading the rules decide, exactly as while the switch says rules`, () => {
-  assert.ok(new Set(words.map(text => JSON.stringify(decide(text, null)))).size > 1, 'the rules do tell these messages apart');
-  for (const text of words) for (const reading of [failed(family, text), { ...failed(family, text), skipped: true }]) assert.deepEqual(decide(text, reading), decide(text, null), text);
-});
-
-test('authorization: without a reading the plan of the rules stands, and the user is asked before a device or a picture service is used', () => {
-  for (const text of ['Open Google Maps', 'thanks']) {
-    const { deviceUnconfirmed, ...missing } = plan(text, failed('authorization', text));
-    assert.deepEqual(missing, plan(text, null), text); assert.equal(deviceUnconfirmed, true);
-    assert.deepEqual([actionEvidence({ ...missing, deviceUnconfirmed }).ok, actionEvidence({ ...missing, deviceUnconfirmed }).confirm], [false, true], 'also when the rules planned device work');
-    assert.deepEqual(interpretedLimits(failed('authorization', text)), { mediaUnconfirmed: true });
-    assert.deepEqual(plan(text, { ...failed('authorization', text), skipped: true }), plan(text, null), 'a connection that is never asked keeps the rules without a question');
+test('without a reading no decision is taken from the words of a message', () => {
+  for (const text of ['retry', 'latest news today', 'do not go online', 'Open Google Maps', 'create a.txt', 'is this contract legal']) for (const reading of [null, failed(text), { ...failed(text), skipped: true }]) {
+    assert.deepEqual(plan(text, reading), plan('x', null), text);
+    assert.equal(continuedRequest(text, history, reading), null, text);
+    const goal = startGoal(text, 'g', history, reading);
+    assert.deepEqual([goal.original, goal.delivery, goal.highRisk], [text, undefined, undefined], text);
   }
-  // Nor does opening a media link, or guidance to a place, slip past the question.
-  for (const route of [{ mediaHandoffRequested: true }, { route: 'http-search', research: { navigate: true } }]) assert.equal(actionEvidence({ ...route, deviceUnconfirmed: true }, ['https://example.com/a'], true).confirm, true);
+  assert.deepEqual([isStandaloneGreeting({ text: 'hello' }), isStandaloneGreeting({ text: 'hello', interpretation: failed('hello') }), isStandaloneGreeting({ text: 'hello, open my notes' })], [true, true, false], 'a greeting is recognized only as a whole message');
 });
 
-test('without a reading of the limits the user is asked, and the limits the rules find still hold', () => {
-  assert.deepEqual(interpretedLimits(failed('restrictions', 'x')), { networkUnconfirmed: true });
-  assert.equal(plan('do not go online', failed('restrictions', 'do not go online')).network.fetchForbidden, true);
+test('the user is asked before a tool goes online or makes media when a reading was due and did not arrive', () => {
+  assert.deepEqual(interpretedLimits(failed('x')), { networkUnconfirmed: true, mediaUnconfirmed: true });
+  for (const reading of [null, { ...failed('x'), skipped: true }]) assert.deepEqual(interpretedLimits(reading), {});
 });
 
 test('every family has a default of its own, and an open field is never taken for a yes', () => {

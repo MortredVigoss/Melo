@@ -197,7 +197,8 @@ test('one reading of how a run ended on every host, from the records each host r
   const desktop = (status, completion) => { const scene = createExecutionScene({ runId: `d-${status}-${completion?.outcome}`, chatId: 'c' }); finishExecutionScene(scene, { status, message: completion ? { id: 'm', metadata: { completion } } : { id: 'm' } }); return deliveryStatus(scene, null); };
   const rows = [
     // host, how it ended, expected
-    ['android', android('completed', '', { version: 1, outcome: 'completed', goalState: 'supported', reason: 'RELEVANT_SOURCES_READ' }), 'delivered-verified'],
+    ['android', android('completed', '', { version: 1, outcome: 'completed', goalState: 'supported', reason: 'SOURCES_READ' }), 'delivered'],
+    ['android', android('completed', '', { version: 1, outcome: 'completed', goalState: 'supported', reason: 'INDEPENDENT_REVIEW_PASSED' }), 'delivered-verified'],
     ['android', android('partial', 'TASK_INCOMPLETE', { version: 1, outcome: 'partial', goalState: 'unverified', reason: 'TASK_INCOMPLETE' }), 'partial'],
     ['android', android('needs_user', 'NEEDS_USER', { version: 1, outcome: 'needs_user', goalState: 'unverified', reason: 'NEEDS_USER' }), 'needs-user'],
     ['android', android('budget_exhausted', 'BUDGET_EXHAUSTED', receipt('BUDGET_EXHAUSTED')), 'budget'],

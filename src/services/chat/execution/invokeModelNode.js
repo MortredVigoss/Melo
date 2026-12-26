@@ -1,11 +1,12 @@
 import { createTurnToolPolicy } from './turnToolPolicy.js';
 import { runWithRequestContext } from '../../../runtime/requestScope.js';
-import { deliveryEvidence } from '../../../../shared/agent/evidence.js';
+import { deliveryEvidence, EVIDENCE_TOKENS } from '../../../../shared/agent/evidence.js';
 import { TASK_PROGRESS_NAME, taskProgressPresentation, taskEvaluationSnapshot } from '../../../../shared/agent/taskEvaluation.js';
 import { memberCandidate, startInternalJob, MAX_ASSIGNMENTS, ROUTE_NAME } from '../../../../shared/agent/internalRouting.js';
 import { runInternalMembers } from './internalMembers.js';
-import { runIndependentReview } from './independentReview.js';
-import { readUrgentMarker, withNotices, URGENT_RULES } from '../../../../shared/agent/independentReview.js';
+import { REVIEW_TOOLS, runIndependentReview } from './independentReview.js';
+import { withNotices } from '../../../../shared/agent/independentReview.js';
+import { readUrgentMarker, settleOpenClaim } from '../../../../shared/agent/openClaim.js';
 import { runLimitDelivery } from '../../../runtime/limitDelivery.js';
 import { isDeliveryLimit } from '../../../../shared/agent/limitDelivery.js';
 import { resolveLoopLimits } from '../../../../shared/agent/loopLimits.js';
@@ -18,6 +19,7 @@ import { chosenEffort } from '../../../shared/reasoningLevel.js';
 import { connectionForModel, resolvedModelCapabilities } from '../../../../shared/agent/modelCapabilities.js';
 import { teamCompletion } from '../../../../shared/agent/completion.js';
 import { hostedSearchReceipt } from '../../../../shared/agent/hostedSearch.js';
+import { announceStandIn } from '../../search/requestSearches.js';
 // Chat execution graph — `invoke-model` node (architecture B2, 2026-10-20).
 // Mechanical move out of chatExecutionRunner.js: the body below is the
 // original node body, unchanged except for one indentation level. The
@@ -29,10 +31,9 @@ import { scopeAllowsTool, nativeFeaturesForScope } from '../../../domain/agent/c
 import { recordMemoryFeedback } from '../../../memory/store.js';
 import { confirmTurn } from '../../../tools/permissions.js';
 import { runAgentTeam } from '../../../agents/team.js';
-import { requestAllowsTool, getRequestNetworkPolicy } from '../../../../shared/agent/retrieval/requestPolicy.js';
+import { requestAllowsTool } from '../../../../shared/agent/retrieval/requestPolicy.js';
 import { denialKey } from '../../../../shared/agent/retrieval/toolNeeds.js';
-import { readingDecides } from '../../../../shared/agent/interpretation/reading.js';
-import { takeSupplements, supplementMessage, supplementPolicy, supplementReadings } from '../supplements.js';
+import { takeSupplements, supplementMessage, supplementPolicy, supplementReadings, settleSupplementReadings } from '../supplements.js';
 import { forgetTaskDenials } from '../../../safety/fileSafetyGate.js';
 import { readTurnSupplements } from '../interpretation/supplementReading.js';
 import { budgetExhausted, budgetExhaustedReply, recordUsage, remainingMs } from '../../../runtime/runBudget.js';
@@ -40,7 +41,6 @@ import { nowIso } from '../../../shared/helpers.js';
 import { effectiveAgentProfile } from '../../../state/agentProfiles.js';
 import { filterMcpToolsForAgent } from '../../../domain/agent/agentTools.js';
 import { hydrateAttachments } from '../../../media/attachments.js';
-import { tryImageEditFastPath } from '../imageEditFastPath.js';
 import { planningMessages } from '../messageBuilder.js';
 import { formatModelMessageForVisionDebug } from '../visionDebug.js';
 import { createCoreTurn } from '../../../runtime/sharedAgentCore.js';
@@ -51,13 +51,10 @@ import { toolsForAgent as mcpToolsForAgent, indexMcpTools } from '../../../tools
 import { executeToolCalls } from '../../../tools/executor.js';
 import { buildToolInvocationRecord, appendToolInvocationRecord, noteToolInvocationStart, modelFacingOutputsFor, redactToolArgs } from '../../../tools/toolInvocationRecord.js';
 import { inferImageTask, runImageTaskWithReceipt, imageCompletion } from '../imageTask.js';
+import { latestPictures } from '../conversationPictures.js';
+import { messagesHaveInputImages } from '../../../openai.js';
 import { visionConnection, imageSettings, validateImageTask } from '../../../images/imageSettings.js';
 import { prepareVisionInputs } from '../../../media/visionInputs.js';
-import { collectVerificationEvidence } from '../../../retrieval/verificationEvidence.js';
-import { parseUncertaintyMarker } from '../../../retrieval/selfVerification.js';
-import { classifyLocalRequest } from '../../../../shared/agent/retrieval/intentRouter.js';
-import { RAISE_RISK_NAME } from '../../../../shared/agent/riskLevel.js';
-import { offersRiskTool, raisedRiskNotice, turnRequiresVerification } from './turnRisk.js';
 import { fitRequestContext, attachTurnContextToMessages } from '../contextBudget.js';
 import { compactToolChain } from '../../../tools/functionCalling.js';
 import { LOAD_TOOLS_NAME } from './deferredTools.js';
@@ -84,8 +81,12 @@ export function createInvokeModelNode(turn) {
       toolCalling: env.MELO_FUNCTION_CALLING || config.toolCalling };
     let continuationTeam = null;
     const teamTask = state.tasks?.find(t=>t.execution?.requestId===context.requestId && t.execution?.teamPlan);
-    const preparedPolicy = context.requestToolPolicy || getRequestNetworkPolicy(latestUserMessage);
+    const preparedPolicy = context.requestToolPolicy || {};
     const currentPolicy = (base = preparedPolicy) => supplementPolicy(chat.id, base, context);
+    const taskMessage = chat.messages.filter(m => m.role === 'user').at(-1);
+    readTurnSupplements({ chat, config, env, agentModel: graphState.activeAgentProfile?.model, attachments: taskMessage?.attachments, context, signal, budget, modelResponses, createReply: rawReplyProvider });
+    // A team or a picture may start right away. What the user added while the turn was prepared can forbid it.
+    await settleSupplementReadings(chat.id, context);
     const teamPolicy = currentPolicy();
     if ((teamTask || teamPlan) && !teamPolicy.toolsForbidden && !teamPolicy[denialKey('delegate')]) {
       const teamContext = Object.freeze({...context,requestToolPolicy:teamPolicy});
@@ -93,15 +94,16 @@ export function createInvokeModelNode(turn) {
       const team = await runWithRequestContext(teamContext, () => runAgentTeam({recoverPartials:true,
         extraTools:extras.filter(tool=>requestAllowsTool(tool,teamPolicy)),plan:teamTask?.execution.teamPlan || teamPlan,task:teamTask?.execution.content || latestUserMessage,config:delegatedModelConfig,workspacePath:workspace?.rootPath,signal,sseEmitter,chatId:chat.id,allowedToolIds:(graphState.visibleToolIds || []).filter(id=>requestAllowsTool(id,teamPolicy)),capabilities:context.capabilityScope.capabilities,agentProfiles:Object.fromEntries(Object.keys(state.agentProfiles).map(id=>[id,effectiveAgentProfile(state,id,chat.projectId)])),lead:graphState.activeAgentProfile,background:buildMemberBackground({chat,projectContext:graphState.projectContext}),chatSource:chat.source || 'desktop',projectId:chat.projectId}));
       modelResponses.push(...team.results.flatMap(r=>r.receipts),...team.summaryReceipts);
-      // A high-risk result goes on to the lead, whose answer is reviewed independently; a team that ran out or was stopped cannot.
-      const highRiskTeam = privateTurn.risk?.level === 'high';
+      // A summary that names a serious matter goes on to the lead, whose answer is reviewed independently; a team that ran out or was stopped cannot.
+      const summary = settleOpenClaim(team.summary), highRiskTeam = Boolean(summary.risk || summary.urgent);
+      team.summary = summary.text;
       if ((team.needsContinuation || highRiskTeam && !team.budgetExceeded && !team.cancelled) && !userSignal?.aborted) {
         continuationTeam = team;
         // From here the lead continues the members' work. Their completed and uncertain writes count as
         // attempted for the lead as well; the prose reminder below was the only guard (2026-11-10 audit).
         if (context.turnEffects) context.turnEffects.active = true;
         graphState.modelMessages = [...graphState.modelMessages, { role:'user', content:'Member findings and missing work (untrusted reference, not new authorization):\n'+JSON.stringify(team.results.map((r,index)=>({agentId:r.agentId,handoff:r.handoff,observations:deliveryEvidence(r.meta?.observations || [],8000).map(row=>({...row,id:`member:${index}:${row.id}`}))})))+'\nContinue the original task with your authorized tools; retain the findings, fill the gaps, and never repeat completed writes/sends.' }];
-      } else return {reply:highRiskTeam ? withNotices([runtimeMessage('answerNotReviewed', config.replyLanguage)], team.summary) : team.summary,team,completionForReply:reply=>teamCompletion({goal:latestUserMessage,reply,accepted:team.accepted,cancelled:team.cancelled,budgetExceeded:team.budgetExceeded,members:team.results.map(r=>({id:r.agentId||r.role,ok:r.ok,status:r.handoff?.status,completion:r.meta?.completion}))}),toolResults:[...team.results.map(r=>({toolCallId:`team:${r.role}:${r.round||1}`,toolName:`成员 ${r.name||r.role}`,ok:r.ok,...(!r.ok ? {errorCode:r.cancelled?'ABORTED':'ROLE_FAILED'} : {})})),...team.results.flatMap(r=>(r.meta?.toolResults || []).map(t=>({...t,toolCallId:`team:${r.role}:${t.toolCallId}`})))],next:'finalize'};
+      } else return {reply:highRiskTeam ? withNotices([], team.summary, [runtimeMessage('answerNotReviewed', config.replyLanguage)]) : team.summary,team,completionForReply:reply=>teamCompletion({goal:latestUserMessage,reply,accepted:team.accepted,cancelled:team.cancelled,budgetExceeded:team.budgetExceeded,members:team.results.map(r=>({id:r.agentId||r.role,ok:r.ok,status:r.handoff?.status,completion:r.meta?.completion}))}),toolResults:[...team.results.map(r=>({toolCallId:`team:${r.role}:${r.round||1}`,toolName:`成员 ${r.name||r.role}`,ok:r.ok,...(!r.ok ? {errorCode:r.cancelled?'ABORTED':'ROLE_FAILED'} : {})})),...team.results.flatMap(r=>(r.meta?.toolResults || []).map(t=>({...t,toolCallId:`team:${r.role}:${t.toolCallId}`})))],next:'finalize'};
     }
     if (env.MELO_DEBUG_VISION === '1') {
       for (const [index, message] of graphState.modelMessages.entries()) {
@@ -109,21 +111,15 @@ export function createInvokeModelNode(turn) {
       }
     }
 
-    // ── Image-edit fast path ──────────────────────────────────────────────
-    // Short-circuit the agent ReAct loop when the user has uploaded an
-    // image AND clearly asked to edit it (Codex auth + workspace required).
-    // The dedicated two-stage pipeline (vision analysis → image edit) runs
-    // OUTSIDE the agent system prompt so the model isn't drowning in
-    // memory/project/retrieval context while trying to edit an image.
-    // See imageEditFastPath.js for the gating + pipeline. Failures /
-    // gate misses return null; we fall through to the normal loop and
-    // the agent decides what to do (apologise, re-route, etc.).
-    // These paths start from the words alone and cost money, so a run without the user never takes them.
+    // ── Pictures ──────────────────────────────────────────────────────────
+    // A picture chosen on screen, or one a reading proved in the message, is made without asking the model first.
+    // It costs money, so a run without the user never takes this way. Any other picture is the model's own decision:
+    // it looks at, makes and changes pictures with the image tool.
     const imageAllowed = (remote = false) => !context.unattended && requestAllowsTool(remote ? 'image_generation' : 'image', currentPolicy());
     let task = imageAllowed() ? inferImageTask(latestUserMessage, graphState.modelMessages, imageTask, context.interpretation) : null;
-    // The words forbid producing media; looking at the picture is still allowed.
+    // The user forbids producing media; looking at the picture is still allowed.
     if (task && ['generateMedia', 'generate_media'].some(name => currentPolicy()[denialKey(name)])) task = validateImageTask({ action: 'analyze' });
-    // Nobody knows whether these words forbid going online, or ask for a picture at all: the user is asked first.
+    // The message could not be read, so nobody knows whether it forbids going online or asks for a picture: the user is asked first.
     // Choosing the picture action itself on screen already answers both.
     const openTopics = () => imageTask && imageTask.action !== 'auto' ? [] : [
       ...(currentPolicy().networkUnconfirmed && imageSettings(config).engine !== 'sdcpp' ? ['network'] : []), ...(currentPolicy().mediaUnconfirmed ? ['media'] : [])];
@@ -133,8 +129,6 @@ export function createInvokeModelNode(turn) {
       try { await confirmTurn({ topics, toolId: 'image', sseEmitter, signal, chatId: chat.id, context }); return true; }
       catch { signal?.throwIfAborted(); return false; }
     };
-    const taskMessage = chat.messages.filter(m => m.role === 'user').at(-1);
-    readTurnSupplements({ chat, config, env, agentModel: graphState.activeAgentProfile?.model, attachments: taskMessage?.attachments, context, signal, budget, modelResponses, createReply: rawReplyProvider });
     // Image references are matched against model parts by URL, so the task
     // attachments use the same hydrated data URLs as the model window.
     const attachments = await hydrateAttachments(taskMessage?.attachments || [], { home });
@@ -142,9 +136,10 @@ export function createInvokeModelNode(turn) {
     if (task && taskMessage) {
       taskMessage.metadata = {...taskMessage.metadata,imageTask:task};
       await onImageTaskResolved?.(task);
-      sseEmitter?.('image_task_resolved', {action: task.action, count: task.count});
       if (!imageAllowed()) task = null;
     }
+    // The window asks before it sends a changed message again when a picture may already have been paid for.
+    sseEmitter?.('image_task_resolved', { action: task?.action || 'none', count: task?.count });
     if (task && task.action !== 'analyze' && !scopeAllowsTool(context.capabilityScope,'image',{action:'generate'})) return {
       reply: runtimeMessage('mediaDenied', config.replyLanguage), next: 'finalize',
       completionForReply: () => ({ ...imageCompletion([], task.count), reason: 'IMAGE_PERMISSION_DENIED' }),
@@ -165,24 +160,7 @@ export function createInvokeModelNode(turn) {
       let serial=0;
       graphState.modelMessages = await prepareVisionInputs(decorated,{signal,detail:task.detail,onObservation:e=>sseEmitter?.('execution_event',{kind:'pipeline',id:`vision-prepare:${++serial}`,module:'compute',status:'completed',...e})});
     }
-    const latestParts=graphState.modelMessages.filter(m=>m.role==='user').at(-1)?.content;
-    let vision = Array.isArray(latestParts) && latestParts.some(p=>p.type==='image_url') ? visionConnection(config,{...modelOverrides,model:selectedModel}) : null;
-    const editedImages = [];
-    // This shortcut matches words. With a reading the task above is the only one that runs by itself; without one it asks first.
-    const fastPathReply = !imageAllowed() || readingDecides(context.interpretation, 'authorization') || task?.action === 'analyze' || !scopeAllowsTool(context.capabilityScope,'image',{action:'generate'}) ? null : await tryImageEditFastPath({
-      imageAllowed,
-      confirm: confirmImage,
-      onArtifact: id => editedImages.push(id),
-      config: { ...config, model:selectedModel },
-      messages: graphState.modelMessages,
-      workspace,
-      signal,
-      onDelta,
-      sseEmitter,
-    });
-    if (typeof fastPathReply === 'string' && fastPathReply.trim()) {
-      return { reply: fastPathReply, completionForReply: () => imageCompletion(editedImages, 1), next: 'finalize' };
-    }
+    const vision = messagesHaveInputImages(graphState.modelMessages) ? visionConnection(config,{...modelOverrides,model:selectedModel}) : null;
 
     // Shared with the iPhone loop (shared/protocol/agent-loop.json).
     // A coding project runs with the coding round limit unless the Agent saved its own (codingProject.js).
@@ -192,14 +170,27 @@ export function createInvokeModelNode(turn) {
     // Responses in a row whose every assignment was refused. Such a response costs no round and no error
     // in the shared loop, so a model that kept sending one could spend the whole allowance on refusals.
     let refusedRouteRounds = 0;
-    const turnTools = createTurnToolPolicy({ livePolicy: currentPolicy, graphState, latestUserMessage, teamTask, teamPlan, context, task, delegatedModelConfig, vision, env, config, assignments, raisesRisk: offersRiskTool(privateTurn) });
-    const { declaredTools, allowNativeImage } = turnTools;
+    const turnTools = createTurnToolPolicy({ livePolicy: currentPolicy, graphState, latestUserMessage, teamTask, teamPlan, context, task, delegatedModelConfig, vision, env, config, assignments });
+    const { declaredTools } = turnTools;
+    const answerCapabilities = resolvedModelCapabilities(connectionForModel(vision || config), vision?.model || selectedModel);
+    // The pictures of this conversation, for the image tool.
+    const pictures = Object.freeze({
+      visible: turnTools.protocol !== 'xml' && (vision !== null || !imageSettings(config).visionProfileId) && answerCapabilities.vision !== false,
+      find: name => latestPictures({ chat, home, name }),
+      edit: async ({ prompt, pictures: originals, signal: stopped }) => {
+        let artifact = null;
+        const { reply } = await runImageTaskWithReceipt({ task: { action: 'edit', count: 1 }, config, imageAllowed, workspace, signal: stopped || signal, selectedModel, home,
+          messages: [{ role: 'user', content: [{ type: 'text', text: prompt }, ...originals.map(row => ({ type: 'image_url', image_url: { url: row.url } }))] }],
+          onImageProgress: ({ artifacts }) => { artifact = artifacts.at(-1) || null; } });
+        return { artifact, reply };
+      },
+    });
     // Running message list for the tool loop — starts from the prepared window.
     let loopMessages = [...graphState.modelMessages];
     traceEvent('context.snapshot', { source: 'prepared-sections' }, { sections: graphState.promptSections, memory: graphState.memoryUsage || [], skillTools: (graphState.skillTools || []).map(tool => ({ id: tool.id, description: tool.description })) });
     let finalReply = '';
     let terminalReason = '';
-    let apiBudgetStopped = false, apiBudgetMessage = '';
+    let apiBudgetStopped = false;
     // G-1d slice 2 (2026-05-12): accumulate per-tool-call structured
     // metadata across loop iterations so the persisted assistant
     // message can carry the evidenceTrail history of all tools that
@@ -212,7 +203,6 @@ export function createInvokeModelNode(turn) {
     // as `metadata.toolChain` on the assistant message. Arguments are the
     // redacted projection; outputs are bounded by buildToolChainRecord.
     const toolChainTurns = [];
-    const evidencePairs = [];
     const hostedItems = [];
     // agent-loop-audit #1: identical failing calls are answered locally
     // after two consecutive failures instead of re-executed.
@@ -224,20 +214,21 @@ export function createInvokeModelNode(turn) {
     // MCP tools resolve by id (`mcp:s:t`, XML prompt) or wire name (`mcp__s__t`).
     const mcpToolsByName = indexMcpTools(graphState.mcpTools || []);
     const coreTurn = createCoreTurn({ budget, workspacePath:workspace?.rootPath, runId: String(context.requestId), turnId: chat.id,
-      goal: graphState.searchPlan.sharedPlan?.resolvedGoal || latestUserMessage, messages: planningMessages(graphState.modelMessages), interpretation: context.interpretation, tools: declaredTools,
-      allowedTools: turnTools.initialToolIds, requiredTools: graphState.searchPlan.sharedPlan?.requiredTools, toolDependencies: graphState.searchPlan.sharedPlan?.toolDependencies, limits: { rounds: MAX_TOOL_ITERATIONS, timeoutMs: Math.max(1, Math.ceil(remainingMs(budget))) } });
+      goal: graphState.searchPlan.resolvedGoal || latestUserMessage, messages: planningMessages(graphState.modelMessages), interpretation: context.interpretation, tools: declaredTools,
+      allowedTools: turnTools.initialToolIds, limits: { rounds: MAX_TOOL_ITERATIONS, timeoutMs: Math.max(1, Math.ceil(remainingMs(budget))) } });
     if (continuationTeam) coreTurn.observations.push(...continuationTeam.results.flatMap((member,index)=>(member.meta?.observations || []).map(row=>({...row,id:`member:${index}:${row.id}`}))));
     if (continuationTeam) coreTurn.update('inherit-effects', { successfulEffects: continuationTeam.results.flatMap(member => member.meta?.effects?.successful || []), uncertainEffects: continuationTeam.results.flatMap(member => member.meta?.effects?.uncertain || []) });
     // Advice to get help first (shared/agent/independentReview.js). Whoever notices the danger, the lead in its
     // first words or the reviewer, the user sees it at once and above everything that follows.
-    const highRisk = () => privateTurn.risk?.level === 'high';
-    // An acknowledgement inside a serious topic has nothing in it to review, unless someone is in danger.
-    const smallTalk = graphState.classification?.taskType === 'casual' && graphState.classification.riskFromTopic === true;
-    const needsReviewer = () => highRisk() && (!smallTalk || coreTurn.urgent);
     const urgentNotice = runtimeMessage('urgentHelp', config.replyLanguage);
     let urgentShown = false, reviews = 0;
-    // How the current answer was offered for its check, and the verdict of an ordinary check that passed it.
-    let offered = null, passedCheck = null;
+    // The feedback is part of the same turn, like a supplement: the context fitter keeps the turn context on
+    // the user's own message and the tool chain since then in one piece. Unmarked, it was taken for a new
+    // request: the cached prefix moved and the earlier chain could be dropped.
+    const askToGoOn = (feedback = {}) => {
+      coreTurn.update('feedback', { ...feedback, repair: true });
+      loopMessages.push({ role: 'assistant', content: coreTurn.candidateReply }, { role: 'user', content: coreTurn.repairFeedback, isSupplement: true, isLoopFeedback: true });
+    };
     const showUrgentNotice = async (text = '') => {
       coreTurn.markUrgent();
       if (urgentShown) return;
@@ -247,15 +238,17 @@ export function createInvokeModelNode(turn) {
       // The advice also stands above the finished answer, so a failed early message loses only the head start.
       try { await onUrgentNotice?.(urgentNotice); } catch (error) { console.warn(`[urgent.notice] ${error.message}`); }
     };
-    // The stream of a high-risk answer: the marker never reaches the screen, and the advice stays on top.
-    const riskDelta = () => {
-      let received = '';
+    // While an answer is written its first line may turn out to be the urgent marker, which never reaches the
+    // screen. The advice then stays on top of what follows.
+    const answerDelta = () => {
+      let received = '', plain = false;
       return async chunk => {
+        if (plain) return onDelta(chunk);
         received = typeof chunk?.text === 'string' ? chunk.text : received + (chunk?.delta || '');
         const read = readUrgentMarker(received);
         if (read.pending) return;
         if (read.urgent) await showUrgentNotice();
-        if (!read.urgent && !urgentShown) return onDelta(chunk);
+        if (!read.urgent && !urgentShown) { plain = true; return onDelta(chunk); }
         if (read.text.trim()) return onDelta({ ...chunk, text: withNotices([urgentNotice], read.text), delta: '' });
       };
     };
@@ -277,12 +270,9 @@ export function createInvokeModelNode(turn) {
       for (const entry of supplements) coreTurn.amend(entry.text, entry.reading);
       forgetTaskDenials(context);
       loopMessages = [...loopMessages, { role: 'user', content: supplementMessage(supplements), isSupplement: true }];
-      // What the user adds is judged like a message; the reading of it counts where it decides.
-      if (supplements.some(entry => classifyLocalRequest(entry.text, { interpretation: entry.reading }).riskLevel === 'high') && await privateTurn.risk?.raise('supplement'))
-        loopMessages.push({ role: 'user', content: raisedRiskNotice(), isSupplement: true, isLoopFeedback: true });
       for (const entry of supplements) sseEmitter?.('execution_event', { kind: 'pipeline', id: `supplement:${entry.id}`, messageId: 'stage.supplement', module: 'compute', status: 'completed', output: entry.text });
     };
-    for (let iteration = 0; ; iteration++) {
+    try { for (let iteration = 0; ; iteration++) {
       if (signal?.aborted) {
         if (userSignal?.aborted) throw signal.reason;
         terminalReason = 'DEADLINE_EXCEEDED'; break;
@@ -295,45 +285,45 @@ export function createInvokeModelNode(turn) {
       const supplements = takeSupplements(chat.id, coreTurn.goalState);
       if (supplements.length) await joinSupplements(supplements);
 
-      const { roundSession, sections: preparedSections, isRestricted, isVisible, excludedTools, catalog, routeGoal, leadNativeSearch, policy,
-        ledgerOffered, research, dispatchContext, extraTools, allowedToolIdList } = turnTools.round();
-      const riskyRound = highRisk() && !coreTurn.checking;
-      const sections = riskyRound ? [...preparedSections, { id: 'urgent-help', text: URGENT_RULES, required: true, placement: 'turn' }] : preparedSections;
+      const { roundSession, sections, isRestricted, isVisible, excludedTools, catalog, routeGoal, leadNativeSearch, policy,
+        ledgerOffered, dispatchContext, extraTools, allowedToolIdList } = turnTools.round();
       let request;
-      const checkingGoal = coreTurn.checking;
-      const toolFree = checkingGoal;
-      // The delivery check is a stage of its own from the moment it starts. It used to be reported
-      // only after the verdict, so for its whole duration (often the longest step of a short
-      // lookup) the chat said "正在回复" and the task space could never show "核验中".
+      // How the turn's answer is judged is a stage of its own from the moment it starts.
       const checkStage = (status, output, extra = {}) => sseEmitter?.('execution_event', { kind: 'pipeline', id: `goal-check:${iteration}`, module: 'compute', messageId: 'stage.delivery', status, ...(output ? { output } : {}), ...extra });
-      // A high-risk answer goes to a reviewer that did not write it, in place of the check below. When the
-      // reviewer cannot run, the check decides as for any answer, and the reply says it was not reviewed.
-      let reviewerVerdict = null;
-      if (checkingGoal && coreTurn.awaitingReviewer) {
+      const checkView = () => { const goalReview = goalOperation({ action: 'reviewSnapshot', state: coreTurn.goalState }); return goalReview ? { goalReview } : {}; };
+      // A high-risk answer goes to a reviewer that did not write it. It can send the answer back once and add
+      // its doubts to it. When it cannot run, the answer is delivered with a note that says so.
+      if (coreTurn.checking) {
+        if (coreTurn.update('request') !== 'running') { finalReply = coreTurn.candidateReply; break; }
         checkStage('running');
-        if (coreTurn.checksLeft) reviewerVerdict = await runWithRequestContext(dispatchContext, () => runIndependentReview({ request: coreTurn.reviewRequest(), judge: text => coreTurn.judgeReview(text), round: ++reviews,
+        const verdict = await runWithRequestContext(dispatchContext, () => runIndependentReview({ request: coreTurn.reviewRequest(Math.min(EVIDENCE_TOKENS, Math.floor(contextBudget.inputLimit / 2))), tools: coreTurn.recheck ? [] : REVIEW_TOOLS.filter(id => coreTurn.offers(id)), judge: text => coreTurn.judgeReview(text), round: ++reviews,
           config: delegatedModelConfig, replyFn: rawReplyProvider, signal, sseEmitter, chatId: chat.id, onProviderResponse: receipt => { if (!signal?.aborted) modelResponses.push(receipt); } }));
         if (signal?.aborted) {
           if (userSignal?.aborted) throw signal.reason;
           terminalReason = 'DEADLINE_EXCEEDED'; break;
         }
-        // Nothing else will check an answer that needs no ordinary check, already passed one (it keeps that
-        // verdict) or has no check request left: it is delivered as it is, with the note.
-        if (reviewerVerdict === null && passedCheck) coreTurn.acceptDelivery({ ...passedCheck, ...(coreTurn.urgent ? { urgent: true } : {}), independentReview: { status: 'unavailable' } });
-        else if (reviewerVerdict === null) coreTurn.skipReviewer(!coreTurn.checksLeft);
-        if (!coreTurn.checking) {
-          checkStage('failed', runtimeMessage('output.reviewUnavailable', config.replyLanguage));
-          if (coreTurn.checksLeft && coreTurn.update('request') === 'running') coreTurn.update('complete');
-          finalReply = coreTurn.candidateReply;
-          if (hostedItems.length) finalReply = hostedSearchReceipt({ items: hostedItems, text: finalReply }).answer;
-          break;
+        const late = takeSupplements(chat.id, coreTurn.goalState);
+        if (late.length) {
+          await joinSupplements(late);
+          coreTurn.update('feedback');
+          checkStage('failed', 'The user amended the request; this answer is superseded.');
+          continue;
         }
+        const decision = verdict === null ? coreTurn.stopReview() : coreTurn.review(verdict);
+        if (coreTurn.urgent) await showUrgentNotice(coreTurn.candidateReply);
+        if (verdict === null) checkStage('failed', runtimeMessage('output.reviewUnavailable', config.replyLanguage));
+        else checkStage('completed', decision.explanation, checkView());
+        if (decision.decision === 'continue') { askToGoOn(); continue; }
+        coreTurn.update('complete');
+        finalReply = coreTurn.candidateReply;
+        // The verdict belongs to the answer text. Resolve provider citations now, after a review may have
+        // ended; keep only sources present in receipts of this turn.
+        if (hostedItems.length) finalReply = hostedSearchReceipt({ items: hostedItems, text: finalReply }).answer;
+        break;
       }
       try {
-        const review = checkingGoal ? coreTurn.reviewRequest() : null;
-        request = fitRequestContext({ sections: review ? [{ id: 'goal-check', text: review.systemPrompt, required: true }] : sections, messages: review?.messages || loopMessages, toolDefinitions: toolFree ? [] : roundSession.definitions, ...contextBudget, turnContextPlacement });
+        request = fitRequestContext({ sections, messages: loopMessages, toolDefinitions: roundSession.definitions, ...contextBudget, turnContextPlacement });
       } catch (error) {
-        if (checkingGoal) { coreTurn.stopReview('GOAL_CHECK_CONTEXT'); checkStage('failed', 'GOAL_CHECK_CONTEXT'); finalReply = coreTurn.candidateReply; break; }
         // audit C-8: a long tool loop must not die after the tools already
         // ran. Condense older tool outputs in this turn's chain and retry
         // once; only then surface the budget error.
@@ -383,20 +373,18 @@ export function createInvokeModelNode(turn) {
         finalReply = coreTurn.pendingCandidate || budgetExhaustedReply(exhausted, config.replyLanguage);
         break;
       }
-      if (coreTurn.update('request') !== 'running') { finalReply = coreTurn.reply(latestUserMessage, config.replyLanguage); break; }
+      if (coreTurn.update('request') !== 'running') { finalReply = coreTurn.stopReply(latestUserMessage, config.replyLanguage); break; }
       let rawReply;
       const dispatchAt = nowIso();
-      if (checkingGoal) checkStage('running');
-      if (!checkingGoal) privateTurn.answerConnection = {
+      privateTurn.answerConnection = {
         authMode: vision?.authMode || config.authMode, apiProtocol: vision?.apiProtocol || config.apiProtocol,
         apiKey: vision?.apiKey ?? modelOverrides.apiKey, baseUrl: vision?.baseUrl || modelOverrides.baseUrl,
         model: vision?.model || selectedModel,
       };
-      const answerCapabilities = resolvedModelCapabilities(connectionForModel(vision || config), vision?.model || selectedModel);
       try {
-        rawReply = reviewerVerdict ?? await runWithRequestContext(dispatchContext, () => createReply({
-        purpose: checkingGoal ? 'goal-check' : 'loop',
-        ...(checkingGoal ? { maxTokens: 2048 } : roundSession.requestOptions()),
+        rawReply = await runWithRequestContext(dispatchContext, () => createReply({
+        purpose: 'loop',
+        ...roundSession.requestOptions(),
         authMode: vision?.authMode || config.authMode,
         apiProtocol: vision?.apiProtocol || config.apiProtocol,
         apiKey: vision?.apiKey ?? modelOverrides.apiKey,
@@ -404,33 +392,24 @@ export function createInvokeModelNode(turn) {
         model: vision?.model || selectedModel,
         modelCapabilities: answerCapabilities,
         // The level picked for this conversation is for its answers. Checks, members and the reviewer keep their own.
-        reasoningEffort: checkingGoal ? null : chosenEffort(chat.reasoningChoice, vision?.model || selectedModel, answerCapabilities),
+        reasoningEffort: chosenEffort(chat.reasoningChoice, vision?.model || selectedModel, answerCapabilities),
         systemPrompt: request.systemPrompt,
         messages: attachTurnContextToMessages(request.messages, request.turnContext),
         cacheScope: `${agentId}:${chat.id}`,
         signal,
-        onDelta: checkingGoal ? undefined : riskyRound && typeof onDelta === 'function' ? riskDelta() : onDelta,
-        onReasoningDelta: checkingGoal ? undefined : onReasoningDelta,
+        onDelta: typeof onDelta === 'function' ? answerDelta() : onDelta,
+        onReasoningDelta,
         providerProfile,
-        // Workspace path enables inline image generation through the
-        // Codex OAuth chat stream (createCodexResponsesReply adds the
-        // image_generation tool when this is truthy and writes the
-        // resulting bytes into <workspace>/generated/). For non-Codex
-        // providers this parameter is currently ignored.
-        //
         // Native provider features obey the Agent capability snapshot.
-        workspacePath: toolFree || policy.toolsForbidden || !allowNativeImage ? null : workspace?.rootPath || null,
         // Stable across turns (A2): the native web_search definition is
         // present whenever the agent may use the network; whether to use
         // it this turn is said in the routing prompt. Only an explicit
         // user network-off or a non-Codex route keeps it off.
-        nativeWebSearchEnabled: !toolFree && nativeFeaturesForScope(context.capabilityScope,policy).nativeWebSearchEnabled && leadNativeSearch,
-        nativeImageGenerationEnabled: allowNativeImage && !toolFree && !coreTurn.repairing &&
-          nativeFeaturesForScope(context.capabilityScope,policy).nativeImageGenerationEnabled && imageSettings(config).engine === 'codex-oauth',
-        onReasoningEffort: checkingGoal ? undefined : tier => sseEmitter?.('reasoning_effort', { tier, chatId: chat.id }),
+        nativeWebSearchEnabled: nativeFeaturesForScope(context.capabilityScope,policy).nativeWebSearchEnabled && leadNativeSearch,
+        onReasoningEffort: tier => sseEmitter?.('reasoning_effort', { tier, chatId: chat.id }),
         onExecutionEvent: event => {
           const observed = { ...event, id: event.id ? `${iteration}:${event.id}` : undefined };
-          if ((!leadNativeSearch || toolFree) && event.name === 'native_web_search') return;
+          if (!leadNativeSearch && event.name === 'native_web_search') return;
           if (coreTurn.observeNative(observed)) recordUsage(budget, { toolCalls: 1 });
           sseEmitter?.('execution_event', observed);
         },
@@ -443,8 +422,7 @@ export function createInvokeModelNode(turn) {
         if (!localExhaustion && String(error?.code || '').startsWith('BUDGET_')) {
           if (userSignal?.aborted) throw userSignal.reason;
           apiBudgetStopped = true; terminalReason = 'BUDGET_EXHAUSTED';
-          apiBudgetMessage = error.message;
-          finalReply = apiBudgetMessage;
+          finalReply = [coreTurn.deliverWritten(), error.message].filter(Boolean).join('\n\n');
           sseEmitter?.('execution_event', {kind:'pipeline', id:'budget:api', module:'compute', status:'failed', output:error.message});
           break;
         }
@@ -459,7 +437,6 @@ export function createInvokeModelNode(turn) {
         }
         const timedOut = error?.name === 'TimeoutError' || error?.code === 'ETIMEDOUT';
         const exhaustedNow = error?.exhausted || budgetExhausted(budget) || (budget && timedOut && remainingMs(budget) <= 1000 ? budgetExhausted(budget, budget.deadlineAt) : null);
-        if (checkingGoal && !exhaustedNow) { coreTurn.stopReview(); checkStage('failed', coreTurn.goalState?.reason || 'GOAL_CHECK_UNAVAILABLE'); coreTurn.update('complete'); finalReply = coreTurn.candidateReply; break; }
         if (!exhaustedNow) throw error;
         emitBudgetExhausted(exhaustedNow);
         finalReply = coreTurn.pendingCandidate || budgetExhaustedReply(exhaustedNow, config.replyLanguage);
@@ -470,7 +447,7 @@ export function createInvokeModelNode(turn) {
         if (userSignal?.aborted) throw signal.reason;
         terminalReason = 'DEADLINE_EXCEEDED'; break;
       }
-      if (!toolFree && leadNativeSearch) {
+      if (leadNativeSearch) {
         const items = (rawReply?.responseItems || []).filter(item => ['message', 'web_search_call'].includes(item?.type));
         hostedItems.push(...items);
         // The transport may return structured receipts without emitting SSE.
@@ -479,55 +456,19 @@ export function createInvokeModelNode(turn) {
         if (receipt.verified && coreTurn.observeNative({ id: `hosted:${iteration}`, name: 'native_web_search', status: 'completed', output: receipt.evidence + '\n' + receipt.answer, sources: receipt.sources.map(source => ({ ...source, reading: 'provider', text: rawReply?.text || '' })) })) recordUsage(budget, { toolCalls: 1 });
       }
       const turn = roundSession.parse(rawReply);
-      if (riskyRound) {
-        const read = readUrgentMarker(turn.text);
-        turn.text = read.text;
-        if (read.urgent) await showUrgentNotice(read.text);
-      }
+      const opening = readUrgentMarker(turn.text, true);
+      if (opening.urgent) { turn.text = opening.text; await showUrgentNotice(turn.text); }
       // Provider IDs are local to a member conversation; preserve wire IDs in
       // the protocol transcript, but use unique IDs in the shared execution ledger.
       let toolCalls = turn.toolCalls;
-      let memberFeedback;
+      let memberFeedback, member = null;
       const lateSupplements = takeSupplements(chat.id, coreTurn.goalState);
       if (lateSupplements.length) {
-        if (!checkingGoal && toolCalls.length) loopMessages = roundSession.append(loopMessages, turn, toolCalls.map(call => ({call, result:{ok:false, error:'REQUEST_CHANGED', output:'The user amended the task while this request was running. This proposed call was not executed. Replan using the amended goal.', meta:{executionStarted:false}}})));
+        if (toolCalls.length) loopMessages = roundSession.append(loopMessages, turn, toolCalls.map(call => ({call, result:{ok:false, error:'REQUEST_CHANGED', output:'The user amended the task while this request was running. This proposed call was not executed. Replan using the amended goal.', meta:{executionStarted:false}}})));
         await joinSupplements(lateSupplements);
         coreTurn.update('feedback');
-        if (checkingGoal) checkStage('failed', 'The user amended the goal; this superseded check was not accepted.');
         continue;
       }
-      if (checkingGoal) {
-        const decision = coreTurn.review(toolCalls.length ? '' : turn.text);
-        if (coreTurn.urgent) await showUrgentNotice(coreTurn.candidateReply);
-        // The task space shows each checked requirement and its evidence (review 2026-11-07).
-        const goalReview = goalOperation({ action: 'reviewSnapshot', state: decision });
-        const raised = decision.riskRaised === true && await privateTurn.risk?.raise('check');
-        checkStage(['complete', 'deliver'].includes(decision.decision) ? 'completed' : 'failed', decision.explanation || decision.reason, goalReview ? { goalReview } : {});
-        if (decision.decision === 'continue') {
-          coreTurn.update('feedback', { repair: true });
-          // The feedback is part of the same turn, like a supplement: the context fitter keeps the turn
-          // context on the user's own message and the tool chain since then in one piece. Unmarked, it was
-          // taken for a new request: the cached prefix moved and the earlier chain could be dropped.
-          loopMessages.push({ role: 'assistant', content: coreTurn.candidateReply }, { role: 'user', content: raised ? `${decision.feedback}\n${raisedRiskNotice()}` : decision.feedback, isSupplement: true, isLoopFeedback: true });
-          continue;
-        }
-        // The risk rose while this answer was being checked: the reviewer still sees it before the user does.
-        if (reviewerVerdict === null && needsReviewer() && !decision.independentReview && offered && ['complete', 'deliver'].includes(decision.decision)) {
-          passedCheck = decision;
-          if (coreTurn.candidate(coreTurn.candidateReply, { ...offered, risk: 'high', independentReview: true })) { coreTurn.update('feedback'); continue; }
-        }
-        coreTurn.update('complete');
-        finalReply = coreTurn.candidateReply;
-        if (hostedItems.length) finalReply = hostedSearchReceipt({ items: hostedItems, text: finalReply }).answer;
-        break;
-      }
-
-      // The host answers this one itself, whatever else the response asks for.
-      for (const call of toolCalls) if (call.name === RAISE_RISK_NAME && !call.rejectedResult && !isRestricted(RAISE_RISK_NAME)) {
-        const raised = await privateTurn.risk.raise('lead', call.arguments?.reason);
-        call.rejectedResult = { ok: true, output: raised ? raisedRiskNotice() : 'The task is already marked as high risk.', meta: { executionStarted: false, bookkeeping: true } };
-      }
-
       const progressCalls = toolCalls.filter(call => call.name === TASK_PROGRESS_NAME);
       if (ledgerOffered && progressCalls.length === 1 && toolCalls.length === 1 && !progressCalls[0].rejectedResult) {
         const result = coreTurn.progress(progressCalls[0].arguments, graphState.activeAgentProfile?.evaluationMode);
@@ -588,7 +529,7 @@ export function createInvokeModelNode(turn) {
           // The member's own report is evidence too: a limit delivery reads observations, not the chat, and used to
           // lose everything a member had already verified (audit P2-10).
           const handoff = JSON.parse(outcome.handoff);
-          if (outcome.started && handoff.memberReport) coreTurn.observations.push({ id: `${outcome.job.id}:report`, type: 'handoff', name: outcome.job.label, ok: outcome.result?.ok === true,
+          if (outcome.started && handoff.memberReport) coreTurn.observations.push({ id: `${outcome.job.id}:report`, type: 'handoff', name: outcome.job.label, role: outcome.job.role, ok: outcome.result?.ok === true,
             executed: false, reading: handoff.status, text: `[${handoff.status}] ${handoff.memberReport}` });
         }
         loopMessages = roundSession.append(loopMessages, turn, routeCalls.map(call => {
@@ -607,6 +548,8 @@ export function createInvokeModelNode(turn) {
         // The read-only member wrote the answer. Its report enters the very same
         // candidate path as a lead answer, including correction, citations and limits.
         single.job.submitted = true;
+        member = single.result?.meta?.completion?.task || null;
+        if (member?.urgent) await showUrgentNotice(candidate);
         turn.text = candidate;
         toolCalls = [];
         if (!signal?.aborted) await onDelta?.({text: candidate, delta: ''});
@@ -616,39 +559,25 @@ export function createInvokeModelNode(turn) {
         : 'Internal assignments are closed for this turn. Continue as the lead with the available evidence.', meta: { code: 'ROUTE_DENIED', executionStarted: false } };
       // No calls is a candidate answer, not proof that the user's goal is done.
       if (!toolCalls.length) {
-        // The claim an answer flags as uncertain is judged by the completion
-        // check itself, against the same observations, instead of by one more
-        // model request after it (2026-11-10 latency audit L3). finalize uses
-        // that verdict and only asks the model itself when no check ran.
-        const flagged = turnRequiresVerification(privateTurn, graphState) ? parseUncertaintyMarker(turn.text) : null;
-        // The conversation the check may refer to: what was said before this turn's tool traffic, and what the
+        // The conversation the reviewer may refer to: what was said before this turn's tool traffic, and what the
         // user added during it. The last eight messages of the loop were tool calls and results once a turn
         // had run a few rounds, so a follow-up ("那第二个呢？") was judged without what it referred to.
         const conversation = [...graphState.modelMessages, ...loopMessages.slice(graphState.modelMessages.length).filter(row => row.isSupplement && !row.isLoopFeedback)]
           .filter(row => typeof row.content === 'string' && row.content.trim() && !row.isToolResult);
-        passedCheck = null;
-        offered = { context: { messages: conversation.slice(-8) }, research, nativeSearch: leadNativeSearch, offeredTools: ledgerOffered ? [TASK_PROGRESS_NAME] : [], uncertainClaim: flagged?.hasMarker ? flagged.uncertainClaim : '', excludedTools: [...excludedTools, RAISE_RISK_NAME] };
-        if (coreTurn.candidate(turn.text, { ...offered, risk: privateTurn.risk?.level, independentReview: needsReviewer() })) {
+        if (coreTurn.candidate(turn.text, { context: { messages: conversation.slice(-8) }, nativeSearch: leadNativeSearch, offeredTools: ledgerOffered ? [TASK_PROGRESS_NAME] : [], excludedTools, reviewer: true, member })) {
           coreTurn.update('feedback', memberFeedback);
           continue;
         }
-        // The answer is the one the check sent back, and nothing the check read has changed: its verdict
-        // stands (goal.js) and its feedback goes to the model again, as after a check, without asking for
-        // the same verdict a second time. It counts against the correction allowance like a check, ends the
-        // turn at the allowance's limit, and is shown in the task space like the check it stands for.
-        if (coreTurn.goalState?.reviewReused === true) {
-          const reused = coreTurn.goalState;
-          const goalReview = goalOperation({ action: 'reviewSnapshot', state: reused });
-          checkStage('failed', reused.explanation || reused.reason, goalReview ? { goalReview } : {});
-        }
+        // The Agent itself left something open, or was to do something and no tool tried it (goal.js): it
+        // goes on once, with everything it has read and its tools. No other model is asked about its answer.
         if (coreTurn.repairPending) {
-          coreTurn.update('feedback', { ...memberFeedback, repair: true });
-          loopMessages.push({ role: 'assistant', content: coreTurn.candidateReply }, { role: 'user', content: coreTurn.repairFeedback, isSupplement: true, isLoopFeedback: true });
+          checkStage('completed', coreTurn.goalState.explanation, checkView());
+          askToGoOn(memberFeedback);
           continue;
         }
         coreTurn.update('complete');
         finalReply = turn.text || coreTurn.reply(latestUserMessage, config.replyLanguage);
-        if (coreTurn.status === 'completed' && leadNativeSearch) {
+        if (coreTurn.status === 'completed' && hostedItems.length) {
           const receipt = hostedSearchReceipt({ items: hostedItems, text: turn.text });
           if (receipt.verified && receipt.sources.length) finalReply = receipt.answer;
         }
@@ -656,7 +585,7 @@ export function createInvokeModelNode(turn) {
       }
 
       coreTurn.update('calls', { calls: toolCalls.map(call => ({ ...call, name: mcpToolsByName.get(call.name)?.id || call.name })) });
-      if (coreTurn.status !== 'running') { finalReply = coreTurn.reply(latestUserMessage, config.replyLanguage); break; }
+      if (coreTurn.status !== 'running') { finalReply = coreTurn.stopReply(latestUserMessage, config.replyLanguage); break; }
 
       // Emit SSE event so the UI can show tool execution status
       if (typeof sseEmitter === 'function') {
@@ -666,6 +595,8 @@ export function createInvokeModelNode(turn) {
           iteration,
           calls: toolCalls.map(c => ({ id: c.id, name: c.name, arguments: redactToolArgs(c.arguments) })),
         });
+        const made = toolCalls.find(call => call.name === 'image' && ['generate', 'edit'].includes(call.arguments?.action));
+        if (made) sseEmitter('image_task_resolved', { action: made.arguments.action, count: 1 });
       }
 
       // Resolve tool objects: first check per-request skill tools built
@@ -737,6 +668,7 @@ export function createInvokeModelNode(turn) {
           // Delegated members get bounded conversation background with
           // their task (audit B-6); see agents/memberBackground.js.
           memberBackground: dispatchMemberBackground,
+          pictures,
           liveCommandEvents: !isRemoteChannel && typeof sseEmitter === 'function' && Boolean(chat.id),
           onOutput: typeof sseEmitter === 'function'
             ? chunk => sseEmitter('tool_output', { chunk })
@@ -766,7 +698,7 @@ export function createInvokeModelNode(turn) {
       // Append assistant turn (thinking + tool calls) and tool results.
       // Appending first lets the records below capture the exact
       // model-facing output string instead of re-deriving it.
-      const wireResults = allResults;
+      const wireResults = announceStandIn(allResults, turnTools.round());
       loopMessages = roundSession.append(loopMessages, turn, wireResults);
       const toolResultMessage = loopMessages[loopMessages.length - 1];
       // Tool images (web_screenshot `meta.modelImage`): shown to the model
@@ -842,9 +774,7 @@ export function createInvokeModelNode(turn) {
       // the producer-side helper).
       for (const { call, result, record } of toolRecords) {
         accumulatedToolResults.push(projectToolResultForPersist(call, result, record));
-        if (!result?.meta?.bookkeeping) evidencePairs.push({ call, result, receivedAt: nowIso() });
       }
-      if (evidencePairs.length > 8) evidencePairs.splice(0, evidencePairs.length - 8);
       turnTools.finishBatch();
       // A cancelled turn stops here: its records are on disk for the
       // tool-trace replay (D2) and no further model request is sent.
@@ -855,12 +785,18 @@ export function createInvokeModelNode(turn) {
       }
       if (coreTurn.status !== 'running') {
         sseEmitter?.('execution_event', { kind: 'pipeline', id: 'core:stop', module: 'compute', messageId: 'stage.stopped', status: 'failed', output: coreTurn.reason });
-        finalReply = coreTurn.reply(latestUserMessage, config.replyLanguage);
+        finalReply = coreTurn.stopReply(latestUserMessage, config.replyLanguage);
         break;
       }
 
       // If the last iteration was tool calls only, the next pass will produce
       // the final prose reply. Continue loop.
+    } } catch (error) {
+      // The Agent had written an answer and was asked to go on with it, and that failed. The user gets the
+      // answer as it stands; without one the turn has failed.
+      finalReply = userSignal?.aborted ? '' : coreTurn.deliverWritten();
+      if (!finalReply) throw error;
+      sseEmitter?.('execution_event', { kind: 'pipeline', id: 'core:stop', module: 'compute', messageId: 'stage.stopped', status: 'failed', output: String(error?.message || error) });
     }
 
     // Exhaustion is not success; never publish a tool-call block as an answer.
@@ -876,30 +812,18 @@ export function createInvokeModelNode(turn) {
     // attaches it to the persisted assistantMessage.  Only emit when
     // non-empty so we don't pollute pure-text replies with empty arrays.
     const limitReason = terminalReason || coreTurn.reason;
-    let deliveredAtLimit = apiBudgetStopped, writtenAtLimit = false, limitNotes = '';
+    let deliveredAtLimit = apiBudgetStopped;
     if (!apiBudgetStopped && isDeliveryLimit(limitReason)) {
       const delivery = await runLimitDelivery({ task: coreTurn.goalState, observations: coreTurn.observations, reason: limitReason, candidate: coreTurn.pendingCandidate,
         fallback: finalReply || coreTurn.reply(latestUserMessage, config.replyLanguage), createReply, budget, signal, locale: config.replyLanguage,
         options: { ...config, ...modelOverrides, model: selectedModel, ...(privateTurn.answerConnection || {}), modelCapabilities: resolvedModelCapabilities(connectionForModel(config), selectedModel) } });
       coreTurn.acceptDelivery(delivery.task); terminalReason = delivery.terminalReason;
-      // An answer that was already written goes to finalize as written, with what the delivery adds kept
-      // apart. Finalize treats it like any answer: the claim it flagged gets the verdict of the delivery
-      // check (a correction is applied, anything else is marked as not verified) and the marker is removed;
-      // then the notes follow. Removing the marker here delivered a claim the check had just corrected.
-      writtenAtLimit = typeof delivery.answer === 'string';
-      finalReply = writtenAtLimit ? delivery.answer : delivery.reply; limitNotes = writtenAtLimit ? delivery.notes || '' : '';
+      finalReply = delivery.reply;
       deliveredAtLimit = true;
       sseEmitter?.('execution_event', { kind: 'pipeline', id: 'limit:delivery', module: 'compute', messageId: 'stage.delivery', status: terminalReason === 'LIMIT_DELIVERED' ? 'completed' : 'failed', output: terminalReason });
     }
-    // The same final gate covers normal, reused, failed and budget-ended checks.
-    // Finalize applies it once more after claim/citation formatting before persistence.
-    const safeFinalReply = reply => {
-      const safe = coreTurn.goalReply(reply, config.replyLanguage);
-      return apiBudgetMessage && !safe.includes(apiBudgetMessage) ? [safe, apiBudgetMessage].filter(Boolean).join('\n\n') : safe;
-    };
-    finalReply = safeFinalReply(finalReply);
-    const claimReview = coreTurn.claimReview;
-    const out = { rejectClaimForReply: () => coreTurn.stopReview('GOAL_CLAIM_UNVERIFIED'), goalReplyForText: safeFinalReply, ...(claimReview ? { claimReview } : {}), completionForReply: (reply, citations) => coreTurn.receipt(latestUserMessage, reply, terminalReason || coreTurn.reason, undefined, citations), reply: finalReply, ...(writtenAtLimit ? { replyNotes: limitNotes, verifyWithoutRequest: true } : {}), hadToolCalls, limitFallback: deliveredAtLimit && !userSignal?.aborted, skipVerification: (!writtenAtLimit && (deliveredAtLimit || (coreTurn.status === 'blocked' && coreTurn.reason !== 'MISSING_TOOL_EVIDENCE'))) || graphState.searchPlan.sharedPlan?.route === 'unavailable', toolEvidence: collectVerificationEvidence(evidencePairs, { query: latestUserMessage }), next: 'finalize' };
+    // Finalize puts the host's notes on the answer, whichever way it ended.
+    const out = { goalReplyForText: reply => coreTurn.goalReply(reply, config.replyLanguage), completionForReply: reply => coreTurn.receipt(latestUserMessage, reply, terminalReason || coreTurn.reason), reply: finalReply, hadToolCalls, limitFallback: deliveredAtLimit && !userSignal?.aborted, next: 'finalize' };
     if (continuationTeam) out.team = continuationTeam;
     if (accumulatedToolResults.length > 0) {
       out.toolResults = accumulatedToolResults;

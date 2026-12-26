@@ -1,11 +1,13 @@
 import { AGENT_LOOP_CONTRACT } from '../loopContract.js';
 import { PROVIDER_DEFAULTS } from '../providerDefaults.js';
 
-// Which reader decides each family: the lexical rules, the rules with the
-// interpretation recorded beside them, or the interpretation. Without a valid
+// Who understands each family of a message. `model`: a small request of its own
+// reads the message before the turn. `rules`: nobody reads it separately; the
+// answering model understands it like the rest of the conversation (the families
+// of this device, skills and memory, use their local rules). Without a valid
 // choice of the user each family follows its own default in the contract. A
-// default was earned by the readers that were evaluated; with any other one, or
-// for a host that does not name its reader, it stays with the rules.
+// separate reading was earned by the readers that were evaluated; with any other
+// one, or for a host that does not name its reader, the default is `rules`.
 const POLICY = AGENT_LOOP_CONTRACT.interpretation;
 const MEASURED = PROVIDER_DEFAULTS.auxiliary.measuredInterpreters;
 export const INTERPRETATION_FAMILIES = POLICY.families;
@@ -15,8 +17,10 @@ export const INTERPRETATION_MODES = POLICY.modes;
 const LOCAL_FAMILIES = POLICY.localFamilies;
 const SAVED = [...POLICY.families, ...LOCAL_FAMILIES];
 
+// `shadow` compared the word rules with a reading. Both went on 2026-12-26; a saved one had left the decision to the rules.
+const RENAMED = { shadow: 'rules' };
 const mode = value => {
-  const name = typeof value === 'string' ? value.trim().toLowerCase() : '';
+  const said = typeof value === 'string' ? value.trim().toLowerCase() : '', name = RENAMED[said] || said;
   return POLICY.modes.includes(name) ? name : null;
 };
 
@@ -29,7 +33,7 @@ export function normalizeInterpretation(input) {
   return saved;
 }
 
-/** `shadow`, or `family=mode,family=mode`. Later entries win; invalid entries are ignored. A bare mode means the families of the turn. */
+/** `model`, or `family=mode,family=mode`. Later entries win; invalid entries are ignored. A bare mode means the families of the turn. */
 export function parseInterpretationOverride(text) {
   const result = {};
   for (const entry of String(text || '').split(',')) {
@@ -54,18 +58,15 @@ export function interpretationModes(saved, override = '', measured = false) {
   return Object.freeze(Object.fromEntries(POLICY.families.map(family => [family, choices[family]])));
 }
 
-/** Whether a local family uses its model. It has nothing to compare in the background, so `shadow` keeps the rules. */
+/** Whether a local family uses its model. */
 export function localFamilyDecides(saved, override, family) {
   return LOCAL_FAMILIES.includes(family) && resolved(saved, override)[family] === 'model';
 }
 
-// A local family has nothing to compare, so it offers no `shadow`.
-const offered = family => LOCAL_FAMILIES.includes(family) ? POLICY.modes.filter(name => name !== 'shadow') : POLICY.modes;
-
 /** One row per family for a settings page: what is saved (null follows the default), what applies and whether this process overrides it. */
 export function interpretationSettings(saved, override = '', measured = false) {
   const choices = normalizeInterpretation(saved), overrides = parseInterpretationOverride(override), values = resolved(saved, override, measured), standard = defaults(measured);
-  return SAVED.map(family => ({ family, modes: offered(family), default: standard[family], saved: choices[family] || null, value: values[family], overridden: Object.hasOwn(overrides, family) }));
+  return SAVED.map(family => ({ family, modes: POLICY.modes, default: standard[family], saved: choices[family] || null, value: values[family], overridden: Object.hasOwn(overrides, family) }));
 }
 
 /**
@@ -77,7 +78,7 @@ export function updateInterpretation(saved, patch) {
   const next = normalizeInterpretation(saved);
   if (!patch || typeof patch !== 'object' || Array.isArray(patch)) throw new Error('Invalid interpretation settings.');
   for (const [family, value] of Object.entries(patch)) {
-    if (!SAVED.includes(family) || value !== null && !offered(family).includes(value)) throw new Error('Invalid interpretation settings.');
+    if (!SAVED.includes(family) || value !== null && !POLICY.modes.includes(value)) throw new Error('Invalid interpretation settings.');
     if (value === null) delete next[family]; else next[family] = value;
   }
   return next;

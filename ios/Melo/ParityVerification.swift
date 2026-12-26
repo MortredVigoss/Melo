@@ -71,14 +71,15 @@ import Foundation
                 p.knowledge = [teamNote] + (0..<14).map { KnowledgeNote(id: "extra-\($0)", title: "Extra", content: "other reference", updatedAt: timestamp()) }; p.chatKnowledge = [chat: Set(p.knowledge!.map(\.id))]
                 if let i = p.agents.firstIndex(where: { $0.id == "melo" }) {
                     p.agents[i].contextSources = nil
-                    p.agents[i].collaboration = .object(["canDelegate": .bool(true), "delegateTargets": .array([.string("writer")])])
+                    p.agents[i].collaboration = .object(["canDelegate": .bool(true), "delegateTargets": .array([.string("reporter")])])
                 }
-                var member = p.agents.first { $0.id == "writer" }!
-                member.instructions = "PROJECT_MEMBER_PERSONA"
+                // An Agent of the user's own: the retired built-in ones cannot join a team (2026-11-07).
+                var member = AgentProfile(id: "reporter", name: "Reporter", subtitle: "", symbol: "sparkles", instructions: "GLOBAL_PERSONA")
+                p.agents.append(member); member.instructions = "PROJECT_MEMBER_PERSONA"
                 p.projectAgents = [project.id: [member.id: member]]
             }
             let beforeTeam = requests.count
-            store.armTeam(.init(templateID: "research-build-review", members: ["writer"]), chatID: chat)
+            store.armTeam(.init(templateID: "research-build-review", members: ["reporter"]), chatID: chat)
             store.send("continue with the team", chatID: chat); try await settle()
             guard let memberRequest = requests.dropFirst(beforeTeam).first(where: { $0.1.contains("PROJECT_MEMBER_PERSONA") }),
                   memberRequest.1.contains("PROJECT_TEAM_GOAL"), memberRequest.1.contains("TEAM_KNOWLEDGE_EVIDENCE"),

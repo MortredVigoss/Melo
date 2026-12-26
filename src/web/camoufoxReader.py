@@ -22,7 +22,7 @@ def parse_cookie_header(cookie_header):
 
 def main():
     if len(sys.argv) < 2:
-        raise SystemExit("usage: camoufoxReader.py <url> [max_chars] [cookies] [overlay_script] [proxy]")
+        raise SystemExit("usage: camoufoxReader.py <url> [max_chars] [cookies] [overlay_script] [proxy] [page_script]")
 
     url = sys.argv[1]
     max_chars = int(sys.argv[2]) if len(sys.argv) > 2 and sys.argv[2].isdigit() else 20000
@@ -30,6 +30,7 @@ def main():
     overlay_script = sys.argv[4] if len(sys.argv) > 4 else ""
 
     proxy = sys.argv[5] if len(sys.argv) > 5 else ""
+    page_script = sys.argv[6] if len(sys.argv) > 6 else ""
 
     from camoufox.sync_api import Camoufox
 
@@ -50,6 +51,12 @@ def main():
                 pass
 
         page.goto(url, wait_until="domcontentloaded", timeout=30000)
+
+        # The caller looks for one thing in the page: its script closes overlays by the same rule and its answer is
+        # passed on as it is.
+        if page_script:
+            print(json.dumps({"method": "camoufox", "url": page.url, "page": page.evaluate(page_script)}, ensure_ascii=False))
+            return
 
         # Close login / app-prompt overlays. The script comes from the caller
         # (src/web/overlayCloser.js): this page carries the person's sign-in

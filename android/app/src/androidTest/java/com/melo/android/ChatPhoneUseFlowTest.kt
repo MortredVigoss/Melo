@@ -104,9 +104,7 @@ class ChatPhoneUseFlowTest {
                 assertTrue(shellPrefs.edit().putBoolean("enabled", shell).commit())
                 server.dispatcher = object : Dispatcher() {
                     override fun dispatch(request: RecordedRequest): MockResponse {
-                        val body = MeloJson.parseToJsonElement(request.body.clone().readUtf8()).jsonObject
-                        return if (PhoneLoopFixture.isReview(body)) review(true, conversational = true)
-                            else PhoneLoopFixture.answer("本轮没有操作设备。")
+                        return PhoneLoopFixture.answer("本轮没有操作设备。")
                     }
                 }
                 server.start()
@@ -126,19 +124,6 @@ class ChatPhoneUseFlowTest {
     }
 
     private fun device(id: String, args: JsonObject) = call("phone_action", id, args)
-    private fun review(complete: Boolean, conversational: Boolean = false, evidenceID: String = "finished") = MockResponse().setBody(buildJsonObject {
-        put("choices", buildJsonArray { add(buildJsonObject { put("finish_reason", "stop"); put("message", buildJsonObject {
-            put("role", "assistant"); put("content", buildJsonObject {
-                put("decision", if (complete) "complete" else "partial"); put("turnKind", if (conversational) "feedback" else "task")
-                put("reasonType", if (complete) "fulfilled" else "unavailable"); put("reason", "Fixture delivery check")
-                put("requirements", buildJsonArray { add(buildJsonObject {
-                    put("text", if (conversational) "Explain previous execution" else "Read fixture")
-                    put("kind", if (conversational) "response" else "external_fact"); put("status", if (complete) "met" else "missing")
-                    put("evidenceIds", buildJsonArray { if (complete && !conversational) add(evidenceID) })
-                }) })
-            }.toString())
-        }) }) })
-    }.toString())
 
     @Test fun fiveSavedApiKeysUseTheGlobalOrChatAccountOnTheWire() = runBlocking {
         MockWebServer().use { server ->
@@ -182,12 +167,12 @@ class ChatPhoneUseFlowTest {
             }.toString())
             server.enqueue(text("The calculation gives 68 F."))
             server.enqueue(text("At 20 C the equivalent is 68 F."))
-            server.enqueue(review(true,evidenceID = "job-1:actual")); server.start()
+            server.start()
             val id = chat(server,enabled=false)
             withContext(Dispatchers.Main) { assertTrue(app.engine.send(id,"Convert the fixture forecast of 20 Celsius to Fahrenheit and explain the result.")) }
             complete(id)
             assertTrue(app.repository.data.value.chats.first { it.id == id }.messages.last().content.contains("68 F"))
-            val wires = (1..6).map { Json.parseToJsonElement(server.takeRequest(5,TimeUnit.SECONDS)!!.body.readUtf8()).jsonObject }
+            val wires = (1..5).map { Json.parseToJsonElement(server.takeRequest(5,TimeUnit.SECONDS)!!.body.readUtf8()).jsonObject }
             fun names(body: JsonObject) = body["tools"]?.jsonArray.orEmpty().map { it.jsonObject["function"]!!.jsonObject["name"]!!.jsonPrimitive.content }
             assertTrue("route_task" in names(wires.first()))
             assertEquals(listOf("calculator"),names(wires[1]))
@@ -208,7 +193,6 @@ class ChatPhoneUseFlowTest {
             server.dispatcher = object : Dispatcher() {
                 override fun dispatch(request: RecordedRequest): MockResponse {
                     val body = MeloJson.parseToJsonElement(request.body.clone().readUtf8()).jsonObject
-                    if (body.toString().contains("You are Melo's task completion checker")) return review(true)
                     val offered = body["tools"]!!.jsonArray.map { it.jsonObject["function"]!!.jsonObject.text("name") }
                     // 2026-11-14: the model is offered one tool per kind of phone step; phone_action is what the loop calls each of them.
                     assertPhoneCatalog(body, granted = true); assertFalse("phone_action" in offered); assertTrue("todo_list" in offered); assertTrue("calendar_list_events" in offered)
@@ -250,8 +234,7 @@ class ChatPhoneUseFlowTest {
                 assertTrue(body.contains("captured-model")); assertTrue(body.contains("captured-agent-marker")); assertTrue(body.contains("captured-project-marker"))
                 assertFalse(body.contains("local-fixture-key"))
             }
-            // 2026-11-14: the finish named the app and a text the host found on the screen, and the turn did
-            // nothing else, so no check request is made; the task space says why.
+            // 2026-11-14: the finish named the app and a text the host found on the screen; the task space says so.
             assertNull(withContext(Dispatchers.IO) { server.takeRequest(1, TimeUnit.SECONDS) })
             assertEquals(3, server.requestCount); assertFalse(app.deviceAgent.runtime.value.running)
             val proof = saved.runs.last { it.chatId == id }.sharedScene!!["pipeline"]!!.jsonArray.map { it.jsonObject }.single { it.text("id") == "goal-proof" }
@@ -279,18 +262,41 @@ class ChatPhoneUseFlowTest {
     @Test fun blockedDeviceWorkReturnsToTheSameLoopForAnHonestExplanation() = runBlocking {
         MockWebServer().use { server ->
             server.enqueue(device("blocked", buildJsonObject { put("action", "finish"); put("outcome", "blocked"); put("summary", "Fixture 需要登录，未继续") }))
-            server.enqueue(final()); server.enqueue(review(false)); server.start(); val id = chat(server)
+            server.enqueue(final()); server.start(); val id = chat(server)
             withContext(Dispatchers.Main) { assertTrue(app.engine.send(id, "查看测试页面")) }; complete(id)
-            assertEquals(3, server.requestCount)
+            assertEquals(2, server.requestCount)
             assertEquals("blocked", app.repository.data.value.deviceRuns.last { it.taskContext?.chatId == id }.status)
             assertFalse(app.deviceAgent.runtime.value.running)
         }
     }
+    // 2026-12-26: after a search the user is asked once, on the real card, before the phone is touched.
+    @CoreFlow @Test fun afterASearchTheCardIsShownOnceAndItsAnswerDecides() = runBlocking {
+        for (agrees in listOf(true, false)) MockWebServer().use { server -> MockWebServer().use { backend ->
+            backend.dispatcher = object : Dispatcher() { override fun dispatch(request: RecordedRequest) = MockResponse().setHeader("Content-Type", "application/json")
+                .setBody("""{"results":[{"title":"Fixture","url":"https://fixture.invalid/a","snippet":"Fixture text"}]}""") }
+            server.enqueue(call("web_search", "search", buildJsonObject { put("query", "fixture") }))
+            server.enqueue(device("look", buildJsonObject { put("action", "observe") }))
+            if (agrees) server.enqueue(device("again", buildJsonObject { put("action", "observe"); put("detail", true) }))
+            server.enqueue(final()); server.start(); backend.start()
+            app.repository.change { it.copy(settings = it.settings.copy(agentRuntime = buildJsonObject { put("search", buildJsonObject { put("backend", "http"); put("endpoint", backend.url("/search").toString()) }) })) }
+            val id = chat(server)
+            withContext(Dispatchers.Main) { assertTrue(app.engine.send(id, "查一下这家店，再看看手机上的页面")) }
+            val pending = withTimeout(20_000) { app.deviceAgent.runtime.first { it.approval != null }.approval!! }
+            assertEquals("use", pending.kind); assertEquals(1, backend.requestCount); assertEquals(2, server.requestCount)
+            assertTrue("nothing is done before the answer", app.repository.data.value.deviceRuns.single { it.taskContext?.chatId == id }.steps.isEmpty())
+            withContext(Dispatchers.Main) { app.deviceAgent.confirmApproval(pending.id, agrees) }
+            complete(id)
+            val state = app.repository.data.value; val run = state.deviceRuns.single { it.taskContext?.chatId == id }
+            assertEquals(if (agrees) listOf("observe", "observe") else emptyList<String>(), run.steps.map { it.action })
+            assertEquals(!agrees, state.runs.last { it.chatId == id }.sharedScene.toString().contains("user_declined"))
+            assertFalse(app.deviceAgent.runtime.value.running)
+        } }
+    }
     @Test fun feedbackAboutNavigationNeverStartsAnotherDeviceTask() = runBlocking {
         MockWebServer().use { server ->
-            server.enqueue(MockResponse().setBody("""{"choices":[{"message":{"role":"assistant","content":"收到，这里应在验证导航开始后停止设备操作。"},"finish_reason":"stop"}]}""")); server.enqueue(review(true, conversational = true)); server.start(); val id = chat(server)
+            server.enqueue(MockResponse().setBody("""{"choices":[{"message":{"role":"assistant","content":"收到，这里应在验证导航开始后停止设备操作。"},"finish_reason":"stop"}]}""")); server.start(); val id = chat(server)
             withContext(Dispatchers.Main) { assertTrue(app.engine.send(id, "明明已经开始了导航，你这里还在一直找")) }; complete(id)
-            assertEquals(2, server.requestCount)
+            assertEquals(1, server.requestCount)
             assertEquals("completed", app.repository.data.value.runs.last { it.chatId == id }.status)
             assertEquals("answer", app.repository.data.value.runs.last { it.chatId == id }.sharedScene!!.getValue("completion").jsonObject.text("kind"))
             assertTrue(app.repository.data.value.deviceRuns.none { it.taskContext?.chatId == id })
@@ -298,14 +304,13 @@ class ChatPhoneUseFlowTest {
     }
     @Test fun disabledPhoneSkillKeepsNativeOrganizerButCannotStartDeviceSession() = runBlocking {
         MockWebServer().use { server ->
-            // An answer is followed by its completion check whenever the turn holds tools (2026-10-27).
-            server.enqueue(final()); server.enqueue(review(true, conversational = true)); server.start(); val id = chat(server, false)
+            server.enqueue(final()); server.start(); val id = chat(server, false)
             withContext(Dispatchers.Main) { assertTrue(app.engine.send(id, "普通问答")) }; complete(id)
             val body = server.takeRequest(2, TimeUnit.SECONDS)!!.body.readUtf8()
             val names = MeloJson.parseToJsonElement(body).jsonObject.getValue("tools").jsonArray.map { it.jsonObject.getValue("function").jsonObject.text("name") }
             assertPhoneCatalog(MeloJson.parseToJsonElement(body).jsonObject, granted = false)
             assertFalse(names.contains("phone_action")); assertTrue(names.none { it in PhoneTools.names }); assertFalse(names.contains("phone_use")); assertFalse(names.contains("android_device")); assertTrue(names.contains("todo_list"))
-            assertEquals(2, server.requestCount); assertTrue(app.repository.data.value.deviceRuns.none { it.taskContext?.chatId == id })
+            assertEquals(1, server.requestCount); assertTrue(app.repository.data.value.deviceRuns.none { it.taskContext?.chatId == id })
         }
     }
     @Test fun deletingChatDuringPlanningCannotStartADeviceTaskOrRestoreItsMessages() = runBlocking {
@@ -340,7 +345,6 @@ class ChatPhoneUseFlowTest {
         MockWebServer().use { server ->
             val previousTraceIds = java.io.File(app.filesDir, "traces").listFiles().orEmpty().map { it.name }.toSet()
             server.enqueue(MockResponse().setBody("""{"choices":[{"finish_reason":"stop","message":{"role":"assistant","content":"可以，请告诉我要搜索的区域。"}}]}"""))
-            server.enqueue(review(true, conversational = true))
             server.enqueue(MockResponse().setResponseCode(400).setBody("""{"error":{"type":"invalid_request_error","code":"unsupported_parameter","param":"messages[1].content","message":"private-provider-echo local-fixture-key"}}""")); server.start()
             val id = chat(server, stream = true)
             app.repository.change { state -> state.copy(settings = state.settings.copy(agentRuntime = buildJsonObject {
@@ -355,7 +359,7 @@ class ChatPhoneUseFlowTest {
             assertTrue(run.error.orEmpty().contains("messages[1].content")); assertTrue(run.error.orEmpty().contains("unsupported_parameter"))
             assertFalse(run.error.orEmpty().contains("private-provider-echo")); assertFalse(run.error.orEmpty().contains("local-fixture-key"))
             assertEquals(listOf("user", "assistant", "user"), saved.chats.first { it.id == id }.messages.map { it.role })
-            val requests = (1..3).map { withContext(Dispatchers.IO) { server.takeRequest(2, TimeUnit.SECONDS)!! } }
+            val requests = (1..2).map { withContext(Dispatchers.IO) { server.takeRequest(2, TimeUnit.SECONDS)!! } }
             val first = MeloJson.parseToJsonElement(requests.first().body.readUtf8()).jsonObject
             val followup = MeloJson.parseToJsonElement(requests.last().body.readUtf8()).jsonObject
             assertEquals(first["tools"], followup["tools"])
@@ -366,7 +370,7 @@ class ChatPhoneUseFlowTest {
             assertPhoneCatalog(followup, granted = true)
             assertTrue("web_search" in catalog); assertTrue("fetch_url" in catalog)
             assertEquals(listOf("system", "user", "assistant", "user"), followup["messages"]!!.jsonArray.map { it.jsonObject.text("role") })
-            assertTrue(saved.deviceRuns.none { it.taskContext?.chatId == id }); assertEquals(3, server.requestCount)
+            assertTrue(saved.deviceRuns.none { it.taskContext?.chatId == id }); assertEquals(2, server.requestCount)
             val trace = java.io.File(app.filesDir, "traces").listFiles()!!.filter { it.name !in previousTraceIds }.single { directory ->
                 val manifest = java.io.File(directory, "manifest.json")
                 manifest.exists() && MeloJson.parseToJsonElement(manifest.readText()).jsonObject.text("runId") == run.id

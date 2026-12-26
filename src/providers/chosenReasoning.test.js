@@ -19,7 +19,7 @@ const input = { model: 'some-model', systemPrompt: 'answer', messages: [{ role: 
 const CONNECTIONS = {
   'ChatGPT login': {
     level: body => body.reasoning?.effort, usual: 'medium',
-    send: (options, capture) => createCodexResponsesReply({ ...input, ...options, nativeWebSearchEnabled: false, nativeImageGenerationEnabled: false,
+    send: (options, capture) => createCodexResponsesReply({ ...input, ...options, nativeWebSearchEnabled: false,
       _credentialProvider: async () => ({ loggedIn: true, accountId: 'fixture', accessToken: 'fixture-token' }),
       _fetchImpl: async (_url, request) => { capture(request); return sse(completed); } }),
   },

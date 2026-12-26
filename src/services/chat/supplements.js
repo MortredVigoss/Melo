@@ -5,7 +5,6 @@ import { startGoal, amendGoal, remainingAmendmentChars } from '../../../shared/a
 import { turnAccessBinding, createTurnAccess, restrictTurn } from '../../runtime/turnAccess.js';
 import { amendmentLimits } from '../../../shared/agent/interpretation/limits.js';
 import { randomUUID } from 'node:crypto';
-import { getRequestNetworkPolicy } from '../../../shared/agent/retrieval/requestPolicy.js';
 import { AGENT_LOOP_CONTRACT } from '../../runtime/agentLoopContract.js';
 import { currentRequestContext } from '../../runtime/requestScope.js';
 
@@ -40,7 +39,7 @@ export function supplementPolicy(chatId, policy, context = currentRequestContext
 
 export function beginSupplements(chatId, { home, requestId } = {}, content = '') {
   if (!chatId) return null;
-  const access = createTurnAccess(getRequestNetworkPolicy(content));
+  const access = createTurnAccess();
   const run = { home, requestId, queued: [], used: [], byId: new Map(), readings: new Map(), access,
     get restrictions() { return access.restrictions; } };
   run.review = startGoal(content, '', [{ role:'user', content }]);
@@ -56,7 +55,7 @@ function startReading(run, entry) {
   run.readings.set(entry.id, reading.then(value => { run.access.restrict(amendmentLimits(value)); return value; }));
 }
 
-/** Have every supplement of this turn read as well as matched by the rules. `read(text, earlier)` never rejects. */
+/** Have every supplement of this turn read for what it forbids and asks for. `read(text, earlier)` never rejects. */
 export function readSupplements(chatId, context, read) {
   const run = current(chatId, context);
   if (!run) return;
@@ -64,7 +63,10 @@ export function readSupplements(chatId, context, read) {
   for (const entry of run.queued) startReading(run, entry);
 }
 
-/** The readings of these entries, in their order. Undefined where the rules alone decide. */
+/** Wait until everything the user has added so far is read, so its limits hold before work that costs something starts. */
+export const settleSupplementReadings = (chatId, context) => Promise.all(current(chatId, context)?.readings.values() || []);
+
+/** The readings of these entries, in their order. Undefined where nobody reads them separately. */
 export const supplementReadings = (chatId, entries, context) => Promise.all(entries.map(entry => current(chatId, context)?.readings.get(entry.id)));
 
 export function addSupplement(chatId, text, { requestId, supplementId, afterId, home = currentRequestContext()?.home } = {}) {
@@ -98,9 +100,10 @@ export function addSupplement(chatId, text, { requestId, supplementId, afterId, 
   }
   run.review = amendGoal(run.review, clean);
   const entry = { id, text: clean };
-  run.access.restrict(getRequestNetworkPolicy(clean));
   run.byId.set(id, entry);
   run.queued.push(entry);
+  // Nobody has read this yet, and it may forbid what is being fetched. The model opens the link itself once it has read both.
+  run.access.stopReadingAhead();
   startReading(run, entry);
   return entry;
 }

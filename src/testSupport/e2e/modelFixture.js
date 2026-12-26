@@ -1,15 +1,15 @@
 // A model provider on loopback for end-to-end journeys. The product sends its
 // real requests here; a journey only says what the model answers to a turn.
 //
-// Requests are told apart by the product's own prompts. The completion check and
-// memory extraction, which accompany ordinary turns, get a valid default answer;
-// `internal` overrides it. Any other request that is not a chat turn has kind
+// Requests are told apart by the product's own prompts. Memory extraction, which
+// accompanies ordinary turns, and the independent review of a high-risk answer get a
+// valid default answer; `internal` overrides it. Any other request that is not a chat turn has kind
 // `other` and fails the journey unless `internal.other` answers it, so a new
 // kind of request never counts as a turn by accident.
 import { createServer } from 'node:http';
 import { once } from 'node:events';
 import { AGENT_LOOP_CONTRACT } from '../../../shared/agent/loopContract.js';
-import { GOAL_REVIEW_INSTRUCTIONS } from '../../../shared/agent/goal.js';
+import { INDEPENDENT_REVIEW_RULES } from '../../../shared/agent/independentReview.js';
 import { TURN_CONTEXT_HEADER, TURN_CONTEXT_USER_MARKER } from '../../../shared/agent/contextBudget.js';
 import { buildReActOperatingInstructions } from '../../prompts.js';
 
@@ -18,7 +18,7 @@ const FIXTURE_KEY = 'fixture-key';
 
 const opening = value => String(value || '').split('\n')[0].slice(0, 60);
 const KINDS = [
-  ['check', opening(GOAL_REVIEW_INSTRUCTIONS)],
+  ['review', opening(INDEPENDENT_REVIEW_RULES)],
   // src/memory/sessionMemory.js keeps this prompt private.
   ['memory', 'You are a memory extraction assistant.'],
   // Only sent when a kind of judgement is set to the model; the journey says what it reads.
@@ -28,12 +28,7 @@ const KINDS = [
 // An empty text would match every request.
 if (KINDS.some(([, text]) => !text)) throw new Error('A product prompt the model fixture relies on is empty');
 
-export const COMPLETE_CHECK = Object.freeze({
-  decision: 'complete', turnKind: 'answer', reasonType: 'self_contained', reason: 'The reply answers the message.', nextStep: '',
-  evaluationValid: true, needsEvaluation: false,
-  requirements: [{ text: 'Answer the message', kind: 'response', status: 'met', evidenceIds: [] }],
-});
-const INTERNAL_REPLIES = { check: JSON.stringify(COMPLETE_CHECK), memory: '[]' };
+const INTERNAL_REPLIES = { review: JSON.stringify({ decision: 'pass', problems: [] }), memory: '[]' };
 
 const textOf = content => typeof content === 'string' ? content
   : Array.isArray(content) ? content.map(part => part?.text || '').join('') : '';

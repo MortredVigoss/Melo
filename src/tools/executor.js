@@ -300,6 +300,7 @@ async function runObservedTool(tool, args, options = {}) {
     ancestry: options.ancestry,
     maxDelegationDepth: options.maxDelegationDepth,
     memberBackground: options.memberBackground,
+    pictures: options.pictures,
     chatSource: options.chatSource,
     // Null is the legacy unrestricted caller; an array (including []) means the sub-agent
     // must stay within this whitelist. Tools like `agent` propagate this downward.

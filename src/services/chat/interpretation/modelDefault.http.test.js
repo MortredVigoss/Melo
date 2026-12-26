@@ -2,14 +2,12 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
 import { once } from 'node:events';
-import { getRequestNetworkPolicy } from '../../../../shared/agent/retrieval/requestPolicy.js';
-import { publicLookupRequest } from '../../../../shared/agent/retrieval/publicLookupIntent.js';
 import { journey } from '../../../testSupport/e2e/journey.js';
 import { LOCAL_API_TOKEN_HEADER } from '../../../web/localApiAuth.js';
 
 const READING = { taskType: 'factual', risk: 'normal', restrictions: [], requestedEffects: [], needsCurrentData: false, continuesPrevious: false, replyLanguage: 'en', refersToPreviousAttachment: false, linksToRead: [] };
-const GUIDANCE = 'Retrieve public evidence when needed';
-// Each list says one thing in words that no rule knows, so only the reader below can tell them apart.
+const GUIDANCE = 'Look up what is current';
+// Each list says one thing in many ways, and only the reader below can tell them apart.
 const OFFLINE = ['Keep this one between you and me, nothing from outside', 'Bitte rein aus dem Kopf beantworten', '这次就凭你自己的本事答', 'これはあなたの頭の中だけで答えて'];
 const CURRENT = ['Is the harbour tunnel open to cars right this minute', 'Ob der Laden am Hafen gerade offen hat', '港口那家店这会儿还开着门吗'];
 const CHANGED_MIND = 'Actually, finish it with what you already carry in your head';
@@ -52,13 +50,11 @@ test('without any choice of the user, the model reads what a message forbids and
   const guided = () => JSON.stringify(lastTurn().body).includes(GUIDANCE);
 
   for (const text of OFFLINE) {
-    assert.equal(getRequestNetworkPolicy(text).fetchForbidden, false, 'no rule sees this limit');
     await send(text);
     assert.equal(outcome().ok, false, text); assert.equal(guided(), false);
   }
   assert.deepEqual(queries, [], 'four ways to say it, and nothing went out');
   for (const [index, text] of CURRENT.entries()) {
-    assert.equal(publicLookupRequest(text), false, 'no rule sees this need');
     await send(text);
     assert.equal(queries.length, index + 1, text); assert.equal(guided(), true, text);
   }
@@ -73,11 +69,11 @@ test('without any choice of the user, the model reads what a message forbids and
   assert.match(events, /"usedSupplementIds":\["changed-mind"\]/);
   assert.equal(outcome().ok, false); assert.equal(queries.length, before, 'the added words hold for the rest of the turn');
 
-  // Whoever chose the rules keeps them, and nobody is asked to read the message.
+  // Whoever turned the separate reading off keeps it off. Every tool is there, and keeping to the limit is up to the answering model.
   const asked = model.requests.filter(request => request.kind === 'interpretation').length;
   const own = await saved({ interpretation: Object.fromEntries(rows.filter(row => row.value === 'model').map(row => [row.family, 'rules'])) });
   assert.ok(own.every(row => row.value === 'rules'));
   await send(OFFLINE[0]);
-  assert.equal(queries.length, before + 1, 'the rules miss these words, as before');
+  assert.equal(queries.length, before + 1, 'the model of this fixture searches whatever it was told');
   assert.equal(model.requests.filter(request => request.kind === 'interpretation').length, asked);
 })(t));

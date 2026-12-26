@@ -21,7 +21,6 @@
 | `MELO_SEARCH_TRAIL_LOG=1` | 启用 3 个搜索工具（fetch_url / social_link / web_search）的 JSONL trail 日志（落 `$MELO_HOME/desktop/search-trail-log/YYYY-MM-DD.jsonl`）。**默认 off**——无生产开销 + 无隐私泄漏。 | Phase 2 (5787a98) |
 | `MELO_MEMORY_TIERS_RECALL` | 启用分层 recall（attic+kg+memories）。`enabledTiers()` 默认 ON 之后保留为 backward-compat 灰度开关。 | Phase 7d-5α-A1 / 5-10 |
 | `MELO_DEBUG_MEMORY=1` | 单行诊断 memory 链路（recall / dreams / promotion） | Phase E |
-| `MELO_VERIFY_DEBUG=1` | 输出 chat verification 决策的单行诊断 | — |
 | `MELO_DC_DEBUG=1` | （historical）Discord polling 详细日志。**现在默认全开了**，写到 `$MELO_HOME/desktop/discord-debug.log` 不再需要 env。 | — |
 
 ### 外部 reader 配置（src/web/externalReaders.js）

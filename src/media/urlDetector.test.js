@@ -4,6 +4,7 @@ import {
   detectUrlKind,
   extractUrlsFromText,
   isSocialPreviewUrl,
+  linksToFetch,
   promoteTextUrlsToAttachments,
 } from './urlDetector.js';
 
@@ -94,4 +95,13 @@ test('promoteTextUrlsToAttachments: bare URL passed alone (composer Link path) r
   const result = promoteTextUrlsToAttachments('https://example.com/song.flac', []);
   assert.equal(result.length, 1);
   assert.equal(result[0].kind, 'audio');
+});
+
+test('without a reading only a message of nothing but links is opened ahead; with one its links are', () => {
+  const page = 'https://example.com/a', other = 'https://example.com/b';
+  assert.deepEqual(linksToFetch(page), [page]);
+  assert.deepEqual(linksToFetch(` ${page}\n${other}。`), [page, other]);
+  for (const text of [`${page} 这个链接是什么意思`, `Do not open ${page}`, 'no link']) assert.deepEqual(linksToFetch(text), [], text);
+  assert.deepEqual(linksToFetch(`${page} ${other}`, [other]), [other]);
+  assert.deepEqual(linksToFetch(page, []), [], 'the reading says to leave it closed');
 });

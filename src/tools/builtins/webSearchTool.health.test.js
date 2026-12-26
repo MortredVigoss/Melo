@@ -143,7 +143,7 @@ test('cache-hit path returns timings with cacheHit=true', async () => {
     { title: 'Fixture Result', url: 'https://example.com/a', snippet: 'hello world' },
   ];
   seedSerpCache(FIXTURE_QUERY, fixture);
-  const result = await webSearchTool.run({ query: FIXTURE_QUERY, num_results: 3 });
+  const result = await webSearchTool.run({ query: FIXTURE_QUERY, num_results: 3, freshness: 'any' });
   assert.equal(result.ok, true);
   assert.ok(result.meta, 'meta present');
   assert.ok(result.meta.timings, 'timings present');

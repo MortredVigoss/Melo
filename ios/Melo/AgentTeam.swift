@@ -27,10 +27,13 @@ struct TeamCall {
     let round: Int
     /// Prior handoffs for a member.
     let prior: [TeamHandoff]
+    /// A reviewer that sees the corrected work: only the points it raised are looked at again.
+    var recheck = false
     /// Text handed to the member after its task, exactly as the desktop does.
     var hints: String {
         guard !prior.isEmpty, let data = try? JSONEncoder().encode(prior) else { return "" }
-        return "前序交接记录（需要独立核对）：\n" + String(decoding: data, as: UTF8.self)
+        let note = recheck ? "下面是你上一轮的复核意见，和对方改完以后的交接记录。只核对你上一轮提出的问题是否已经解决；上一轮已经通过的部分不再重看，也不要提新的问题：" : "前序交接记录（需要独立核对）："
+        return note + "\n" + String(decoding: data, as: UTF8.self)
     }
 }
 
@@ -40,12 +43,16 @@ struct TeamMemberResult {
     let ok: Bool
     let output: String
     let handoff: TeamHandoff
+    /// The member finished and handed over a report, whatever the report says.
+    var reported = false
 }
 
 struct TeamOutcome {
     let mode: AgentTeam.Mode
     let results: [TeamMemberResult]
     let accepted: Bool
+    /// False when the reviewer broke or ran out: nobody has judged the work.
+    var reviewed = true
     let cancelled: Bool
     var timedOut: Bool
     var ok: Bool { !cancelled && !timedOut && accepted && !results.isEmpty && (mode == .reviewLoop || results.allSatisfy(\.ok)) }
@@ -158,14 +165,14 @@ enum AgentTeam {
     // MARK: Orchestration
 
     /// Runs one member with the team deadline; a late member is cancelled and reported as over budget.
-    private static func member(_ id: String, round: Int, prior: [TeamHandoff], task: String, deadline: Date, call: @escaping (TeamCall) async throws -> TeamReply) async -> (TeamMemberResult, timedOut: Bool) {
+    private static func member(_ id: String, round: Int, prior: [TeamHandoff], recheck: Bool = false, task: String, deadline: Date, call: @escaping (TeamCall) async throws -> TeamReply) async -> (TeamMemberResult, timedOut: Bool) {
         if Task.isCancelled { return (TeamMemberResult(memberID: id, round: round, ok: false, output: "已取消，未启动此成员。", handoff: handoff(task: task, output: "已取消，未执行。", ok: false, cancelled: true)), false) }
         let remaining = deadline.timeIntervalSinceNow
         if remaining <= 0 {
             var h = handoff(task: task, output: "团队预算已用完，未执行。", ok: false); h.status = "budget-exceeded"
             return (TeamMemberResult(memberID: id, round: round, ok: false, output: "团队已用完总预算，未启动此成员。", handoff: h), true)
         }
-        let request = TeamCall(kind: .member, memberID: id, round: round, prior: prior)
+        let request = TeamCall(kind: .member, memberID: id, round: round, prior: prior, recheck: recheck)
         enum Race { case done(Result<TeamReply, Error>), late }
         let outcome: Race
         do { outcome = .done(.success(try await PhoneDeadline.run(seconds: remaining) { try await call(request) })) }
@@ -183,7 +190,7 @@ enum AgentTeam {
             return (TeamMemberResult(memberID: id, round: round, ok: false, output: "团队预算已用完，成员被停止。", handoff: h), true)
         case .done(.success(let reply)):
             let record = handoff(task: task, output: reply.text, ok: true, completion: reply.completion)
-            return (TeamMemberResult(memberID: id, round: round, ok: record.status == "completed", output: reply.text, handoff: record), false)
+            return (TeamMemberResult(memberID: id, round: round, ok: record.status == "completed", output: reply.text, handoff: record, reported: true), false)
         case .done(.failure(let error)):
             let cancelled = Task.isCancelled || error is CancellationError || (error as? URLError)?.code == .cancelled
             let text = cancelled ? "已取消。" : error.localizedDescription
@@ -198,11 +205,11 @@ enum AgentTeam {
 
     static func runChecked(_ plan: Plan, task: String, deadline: Date = Date().addingTimeInterval(timeBudget), call: @escaping (TeamCall) async throws -> TeamReply, onResult: ((TeamMemberResult) -> Void)? = nil) async -> TeamOutcome {
         var results: [TeamMemberResult] = [], timedOut = false
-        func step(_ id: String, round: Int = 1, prior: [TeamHandoff]) async -> TeamMemberResult {
-            let (result, late) = await member(id, round: round, prior: prior, task: task, deadline: deadline, call: call)
+        func step(_ id: String, round: Int = 1, prior: [TeamHandoff], recheck: Bool = false) async -> TeamMemberResult {
+            let (result, late) = await member(id, round: round, prior: prior, recheck: recheck, task: task, deadline: deadline, call: call)
             timedOut = timedOut || late; results.append(result); onResult?(result); return result
         }
-        var accepted = plan.mode != .reviewLoop
+        var accepted = plan.mode != .reviewLoop, reviewed = accepted
         switch plan.mode {
         case .sequential:
             var prior: [TeamHandoff] = []
@@ -224,45 +231,51 @@ enum AgentTeam {
             results = ordered.compactMap { $0 }
             if plan.members.count > 1 { _ = await step(plan.members.last!, prior: results.map(\.handoff)) }
         case .reviewLoop:
-            var feedback: [TeamHandoff] = []
+            var feedback: [TeamHandoff] = [], earlier: TeamHandoff?
             for round in 1...maxRounds where !Task.isCancelled && !timedOut {
                 let build = await step(plan.members[0], round: round, prior: feedback)
-                let review = await step(plan.members[1], round: round, prior: [build.handoff])
+                // Everything is reviewed once. After a correction the reviewer gets its own report back and settles those points.
+                let review = await step(plan.members[1], round: round, prior: [earlier, build.handoff].compactMap { $0 }, recheck: earlier != nil)
                 accepted = build.ok && review.ok && review.handoff.review == "approve"
-                if accepted { break }
+                reviewed = review.reported
+                // A reviewer that broke or ran out has found nothing that could be corrected.
+                if accepted || !reviewed { break }
                 // The next build round sees its own previous handoff and the review of it.
-                feedback = [build.handoff, review.handoff]
+                earlier = review.handoff; feedback = [build.handoff, review.handoff]
             }
         }
-        return TeamOutcome(mode: plan.mode, results: results, accepted: accepted, cancelled: Task.isCancelled, timedOut: timedOut)
+        return TeamOutcome(mode: plan.mode, results: results, accepted: accepted, reviewed: reviewed, cancelled: Task.isCancelled, timedOut: timedOut)
     }
 
     /// The lead uses the remainder of the original team budget. URLSession and
-    /// provider tasks propagate cancellation; late text is never accepted.
-    static func summarize(deadline: Date, call: @escaping @Sendable () async throws -> String) async throws -> (text: String?, timedOut: Bool) {
+    /// provider tasks propagate cancellation; late text is never accepted. Nil: the digest of the handoffs
+    /// is the reply. The members had finished by then, so the team is not reported as out of time.
+    static func summarize(deadline: Date, call: @escaping @Sendable () async throws -> String) async throws -> String? {
         try Task.checkCancellation()
         let remaining = deadline.timeIntervalSinceNow
-        guard remaining > 0 else { return (nil, true) }
+        guard remaining > 0 else { return nil }
         do {
             let text = try await PhoneDeadline.run(seconds: remaining, call)
             try Task.checkCancellation()
-            return (usableSummary(text) ? text : nil, Date() >= deadline)
-        } catch is PhoneDeadline.Reached { return (nil, true) }
-        catch { if Task.isCancelled || error is CancellationError { throw CancellationError() }; return (nil, false) }
+            return usableSummary(text) ? text : nil
+        } catch { if Task.isCancelled || error is CancellationError { throw CancellationError() }; return nil }
     }
 
 
     // MARK: Reply
 
     private static let statusText = ["completed": "已完成", "failed": "未完成", "budget-exceeded": "超出预算", "cancelled": "已取消"]
+    private static func reviewState(_ outcome: TeamOutcome) -> String { outcome.accepted ? "复核已通过" : outcome.reviewed ? "复核未通过，结果需要继续修改" : "复核没有完成，实施结果未经复核" }
     /// Readable fallback when the lead cannot write the summary itself. Never shows raw JSON.
     static func digest(_ outcome: TeamOutcome, name: (String) -> String) -> String {
         let head = outcome.cancelled ? "团队已停止。" : outcome.timedOut ? "团队用完了总预算，已停止，结果不完整。"
-            : outcome.mode == .reviewLoop ? (outcome.accepted ? "复核已通过。" : "复核未通过，结果需要继续修改。") : outcome.ok ? "团队已完成。" : "团队未全部完成。"
+            : outcome.mode == .reviewLoop ? reviewState(outcome) + "。" : outcome.ok ? "团队已完成。" : "团队未全部完成。"
+        let latest = Dictionary(outcome.results.map { ($0.memberID, $0.round) }, uniquingKeysWith: max)
         let lines = outcome.results.map { r -> String in
             var parts = ["**\(name(r.memberID))**\(r.round > 1 ? "（第 \(r.round) 轮）" : "") · \(statusText[r.handoff.status] ?? (r.ok ? "已完成" : "未完成"))"]
             let conclusion = r.handoff.conclusion.trimmingCharacters(in: .whitespacesAndNewlines)
-            if !conclusion.isEmpty { parts.append(conclusion.count > 600 ? String(conclusion.prefix(600)) + "…" : conclusion) }
+            // What a member found is the result itself; only a round that a later one replaced is shortened.
+            if !conclusion.isEmpty { parts.append(conclusion.count > 600 && latest[r.memberID] != r.round ? String(conclusion.prefix(600)) + "…" : conclusion) }
             if !r.handoff.changedFiles.isEmpty { parts.append("改动文件：" + r.handoff.changedFiles.joined(separator: "、")) }
             if !r.handoff.unfinished.isEmpty && r.handoff.status != "completed" { parts.append("未完成：" + String(r.handoff.unfinished.joined(separator: "；").prefix(400))) }
             return parts.joined(separator: "\n")
@@ -275,7 +288,7 @@ enum AgentTeam {
         let entries = outcome.results.map { Entry(member: name($0.memberID), round: $0.round, handoff: $0.handoff) }
         let encoder = JSONEncoder(); encoder.outputFormatting = [.prettyPrinted, .withoutEscapingSlashes]
         let records = (try? encoder.encode(entries)).map { String(decoding: $0, as: UTF8.self) } ?? "[]"
-        let mode = outcome.mode.rawValue + (outcome.mode == .reviewLoop ? (outcome.accepted ? "（复核已通过）" : "（复核未通过）") : "")
+        let mode = outcome.mode.rawValue + (outcome.mode == .reviewLoop ? "（\(reviewState(outcome))）" : "")
         return "用户任务：\n\(task)\n\n协作方式：\(mode)\n\n成员交接记录：\n\(records)"
     }
     /// A summary is usable only when it is prose; otherwise fall back to the digest.

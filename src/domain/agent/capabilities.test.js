@@ -49,9 +49,9 @@ test('migration preview is stable, literal, and changes when permissions change'
  const state={agentProfiles:{main:{capabilities:preview.proposed}},projectAgentOverrides:{p:{main:{capabilities:emptyCapabilities()}}}};
  assert.deepEqual(effectiveAgentProfile(state,'main','p').capabilities,emptyCapabilities());
 });
-test('sub-agent native network and image features respect inherited capability snapshot',async()=>{
+test('hosted search of a member respects the inherited capability snapshot',async()=>{
  let seen;const result=await runSubAgent({task:'Answer only',config:{model:'test'},capabilities:emptyCapabilities(),replyFn:async request=>{seen=request;return 'Done';}});
- assert.equal(result.ok,true);assert.equal(seen.nativeWebSearchEnabled,false);assert.equal(seen.nativeImageGenerationEnabled,false);
+ assert.equal(result.ok,true);assert.equal(seen.nativeWebSearchEnabled,false);
 });
 
 test('collaboration.jobModels keeps only known internal jobs with valid connection ids, and a project override wins', async () => {

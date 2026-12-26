@@ -16,21 +16,11 @@ import { readCodexSseResponse, readChatCompletionsSseResponse } from './provider
 export { readCodexSseResponse } from './providers/streams.js';
 import { normalizeMessageContent, extractAssistantText, extractProviderErrorMessage } from './providers/responseText.js';
 import { requestEnvironment } from './runtime/requestScope.js';
-import { mkdir, writeFile } from 'node:fs/promises';
 import { arch, platform, release } from 'node:os';
-import { join } from 'node:path';
-import { randomBytes } from 'node:crypto';
 import { createCapabilityRecorder } from './runtime/capabilities.js';
 import { resolveRuntimePaths } from './runtime/paths.js';
 import { buildPromptCacheKey } from './retrieval/promptCacheKey.js';
 import { getCodexCredential } from './codexAuth.js';
-import { IMAGE_INTENT_RULES } from './images/imagePrompts.js';
-import { signWorkspaceFileUrl } from './web/urlSigning.js';
-import { detectImageMimeFromBytes } from './images/imageGen.js';
-// Shared message intent rules; messageBuilder depends only on the pure
-// context window, never on a provider-backed compactor.
-import { detectImageIntent } from './services/chat/messageBuilder.js';
-import { shouldUseNativeWebSearch } from './retrieval/searchRouter.js';
 
 const DEFAULT_CODEX_REQUEST_TIMEOUT_MS = 600000;
 const DEFAULT_PROVIDER_REQUEST_TIMEOUT_MS = 600000;
@@ -44,325 +34,12 @@ const CODEX_NATIVE_WEB_SEARCH_TOOL = Object.freeze({
   external_web_access: true,
 });
 
-// Inline image generation through the chat stream (Codex OAuth only).
-// When the active chat has a workspace path, we add this tool to the
-// `/codex/responses` payload so the model can call `image_generation`
-// mid-reply. The SSE handler decodes the resulting base64 result, writes
-// it into <workspace>/generated/img-…png, and injects a signed-URL
-// markdown link (`\n\n![generated image](url)\n\n`) into the streamed
-// reply. Downstream the URL → attachment promotion in
-// extractUrlAttachmentsFromText (sendChatMessage) picks up the .png
-// extension and produces an inline image attachment on the assistant
-// message — no caller-side wiring required.
-//
-// Why through the streamed text and not a separate callback channel?
-//   • Streaming naturally interleaves the model's prose with the image,
-//     matching how the user reads the reply ("Here's a cat: <image>").
-//   • TTS / quote / re-render passes already strip URLs from text so
-//     speech and search are unaffected.
-//   • One code path serves desktop + Telegram + Discord — every channel
-//     already respects markdown image URLs in assistant messages.
-// The single image_generation tool config we send to /codex/responses.
-//
-// Earlier cuts also tried `{ type: 'image_generation', input_fidelity:
-// 'high' }` for the edit case (uploaded image + edit prompt) so Codex
-// would preserve original details. The Codex backend rejected the
-// request — input_fidelity is part of OpenAI's standard Responses API
-// schema but the chatgpt.com /codex/responses proxy strips it. The
-// standalone codexImageEngine.js learned the same lesson: it ALSO only
-// sends input_fidelity when the caller explicitly opts in, never as
-// the default. So this constant is the single, simplest config that
-// Codex actually accepts; edit-mode behaviour now relies on the
-// instructions block + the fact that gpt-image's image_generation tool
-// natively reads the conversation's input_image parts as references.
-const CODEX_NATIVE_IMAGE_GENERATION_TOOL = Object.freeze({
-  type: 'image_generation',
-});
-
-// Appended to `instructions` when the conversation has an input_image AND
-// inline image generation is enabled. The default Codex behaviour, when
-// it sees "edit this screenshot" + a context image, is to fall back to
-// "I need a file path" — because nothing tells it the image_generation
-// tool can reference conversation input_image parts directly. This block
-// states the contract explicitly.
-//
-// Phrased aggressively (explicit "DO NOT") because the failure mode is
-// chronic: the model has years of training data telling it "to edit a
-// file you read it first", and a soft hint won't override that prior.
-//
-// User decision (2026-04-30): the conversation may keep historical
-// images across turns ("第 2 轮 '再改一下头发' 应该用刚才那张图"). The
-// instruction therefore lists explicit edit verbs but ALSO has an
-// equally explicit pass-through clause for non-edit turns ("画一张新图",
-// plain text Q&A) — so a stale historical image doesn't poison
-// unrelated turns. With input_fidelity unavailable on Codex, the
-// pass-through depends entirely on the model's own intent reading
-// (these EXCEPTIONS lines below) and gpt-image's default behaviour
-// of ignoring reference images that don't match the prompt.
-const CODEX_INLINE_IMAGE_EDIT_INSTRUCTION = [
-  'INLINE IMAGE EDITING:',
-  'The conversation carries one or more uploaded images as input_image parts.',
-  'When the user is asking to edit, modify, change, fix, replace, recolor, retouch,',
-  'translate, annotate, or otherwise update one of those images, you MUST call the',
-  'built-in image_generation tool directly. The tool reads the conversation input_image',
-  'as the edit reference automatically — you do not need to fetch, read, or locate the',
-  'file yourself. DO NOT ask the user for a file path. DO NOT call read_file or any',
-  'filesystem tool. DO NOT reply with text-only instructions ("please save this file',
-  "and tell me the path\"). Emit a faithful edit prompt retaining all user constraints and the",
-  'host app will display the result inline. If multiple images are attached, edit the',
-  'most recently uploaded one unless the user specifies otherwise.',
-  'For edits, preserve unrequested attributes; only change what the user explicitly asks to change.',
-  // Explicit pass-through. Required because the conversation may carry
-  // a stale uploaded image from earlier turns; this block must not push
-  // the model into edit-mode for unrelated follow-ups.
-  'EXCEPTIONS — treat this section as inactive when the user is:',
-  '(a) asking for a brand-new image unrelated to anything they uploaded',
-  '("draw a fresh cat", "画一张新图"); answer with image_generation but do',
-  'NOT base the result on any historical reference image. Or',
-  '(b) asking a plain question that has nothing to do with images;',
-  'just answer normally without invoking image_generation at all.',
-].join(' ');
-
-// Prepend per-turn guidance (image-intent rules) to the latest user input item
-// so `instructions` stays cache-stable (design audit A2).
-export function withTurnGuidance(input, guidance) {
-  if (!guidance || !Array.isArray(input)) return input;
-  for (let index = input.length - 1; index >= 0; index -= 1) {
-    const item = input[index];
-    if (item?.role !== 'user' || !Array.isArray(item.content)) continue;
-    const content = [{ type: 'input_text', text: `[Turn guidance]\n${guidance}` }, ...item.content];
-    return input.map((entry, i) => (i === index ? { ...entry, content } : entry));
-  }
-  return input;
-}
-
-// Pull the latest user-role message's text for image-intent detection.
-// Walks the messages array in reverse and joins all `text` parts of the
-// most recent user turn. String content is returned verbatim; structured
-// content arrays are flattened with single-space joins. Cheap, no LLM —
-// used to drive the buildCodexResponsesTools image-intent gate.
-//
-// Local to openai.js to avoid pulling chat-service helpers into the
-// openai module's import graph (small symmetric helper, single use site).
-export function extractLatestUserTextForIntent(messages) {
-  if (!Array.isArray(messages)) return '';
-  for (let i = messages.length - 1; i >= 0; i--) {
-    const message = messages[i];
-    if (message?.role !== 'user' || message.isToolResult) continue;
-    const content = message.content;
-    if (typeof content === 'string') return content.trim();
-    if (Array.isArray(content)) {
-      const parts = [];
-      for (const part of content) {
-        if (typeof part?.text === 'string') {
-          parts.push(part.text);
-        } else if (part?.type === 'text' && typeof part.text === 'string') {
-          parts.push(part.text);
-        }
-      }
-      if (parts.length) return parts.join(' ').trim();
-    }
-  }
-  return '';
-}
-
-// Returns true when any user-role message in the array carries an
-// image_url content part (with a non-empty URL). Used to decide whether
-// to flip the inline image_generation tool into edit mode + append the
-// edit-mode instruction block. Exported for tests so the detection rule
-// can be pinned independently of the createCodexResponsesReply pipeline.
+/** Whether a user message carries a picture. Tool pictures (web_screenshot) are not the user's. */
 export function messagesHaveInputImages(messages) {
-  if (!Array.isArray(messages)) return false;
-  for (const message of messages) {
-    // Tool images (web_screenshot, isToolResult) are not user uploads.
-    if (message?.role !== 'user' || message?.isToolResult) continue;
-    const content = message?.content;
-    if (!Array.isArray(content)) continue;
-    for (const item of content) {
-      if (
-        item?.type === 'image_url' &&
-        typeof item?.image_url?.url === 'string' &&
-        item.image_url.url.trim()
-      ) {
-        return true;
-      }
-    }
-  }
-  return false;
+  return Array.isArray(messages) && messages.some(message => message?.role === 'user' && !message.isToolResult &&
+    Array.isArray(message.content) && message.content.some(part => part?.type === 'image_url' && String(part.image_url?.url || '').trim()));
 }
 
-// Stricter variant: returns true ONLY when the LATEST user-role message
-// carries an image_url. Used by the Phase 4 image-intent gate.
-//
-// Cross-system contract (Codex Phase 4 follow-up H plan, 2026-05-04):
-// this gate consults the SAME post-carry-forward state of the latest
-// user turn that messageBuilder.js produces. messageBuilder runs
-// upstream of createCodexResponsesReply and merges an older turn's
-// image into the latest user turn ONLY when the latest text matches
-// IMAGE_FOLLOW_UP_PATTERN (e.g. "这张图改一下" / "换背景"). Bare edit
-// verbs that don't reference an image-noun ("再改一下头发", "换一下
-// 颜色", "change the background") explicitly do NOT trigger
-// carry-forward — the messageBuilder design (review round 6
-// 2026-04-30) tightened that gate to avoid CSS/theming
-// false-positives where a screenshot from earlier in the chat would
-// be mis-pulled into a code-styling discussion.
-//
-// By consulting only the latest turn we automatically inherit the
-// same decision: carry-forward triggered → image is in latest turn →
-// gate enables image_generation; carry-forward didn't trigger →
-// image stays in old turn → gate keeps image_generation off. The two
-// systems cannot drift because they read the same fact. The
-// integration test src/services/chat/imageIntentGate.integration.test.js
-// pins the alignment so a future expansion on either side that
-// breaks parity lights up red.
-//
-// Closes Codex review Phase 4 🔴 (history-wide image leak), Phase 4 C
-// 评级 (carry-forward / gate semantic drift).
-export function latestUserMessageHasImage(messages) {
-  if (!Array.isArray(messages)) return false;
-  for (let i = messages.length - 1; i >= 0; i--) {
-    const message = messages[i];
-    if (message?.role !== 'user' || message.isToolResult) continue;
-    const content = message.content;
-    if (!Array.isArray(content)) return false;
-    for (const item of content) {
-      if (
-        item?.type === 'image_url' &&
-        typeof item?.image_url?.url === 'string' &&
-        item.image_url.url.trim()
-      ) {
-        return true;
-      }
-    }
-    // Found the latest user turn but no image — do NOT keep walking
-    // backward, since older turns are not the "current" image.
-    return false;
-  }
-  return false;
-}
-
-// Exported for tests: lets the unit suite assert payload-tool gating
-// without faking the whole credential / fetch round trip. Returned in
-// the same insertion order createCodexResponsesReply uses (web_search
-// then image_generation) so a snapshot-style test can also assert
-// stable ordering of the `tools` array sent to /codex/responses.
-//
-// `hasInputImage` is accepted for API symmetry with messagesHaveInputImages
-// upstream, but no longer changes the tool config — the chatgpt.com
-// /codex/responses proxy rejects every variant we tried (input_fidelity,
-// background-only, etc.) other than the bare `{ type: 'image_generation' }`.
-// The `hasInputImage` flag is still meaningful for INSTRUCTIONS-level
-// gating (whether to append the edit-mode block) and stays plumbed in
-// case a future Codex-side schema change re-opens edit-tool variants.
-//
-// DESIGN INTENT (user 2026-04-29 → revised 2026-05-04 Phase 4):
-// inline image_generation now requires BOTH (a) a writable workspace
-// path AND (b) explicit image intent on the latest user turn. The
-// original 2026-04-29 design ("workspace alone is enough") leaked
-// across tool-routing boundaries: when fetch_url failed against a
-// link the model had image_generation in its tool list and used it
-// as a fabrication fallback (Xiaohongshu/Douyin share links with
-// thumbnail attachments → user got an image instead of a summary).
-//
-// `hasImageIntent` is computed by `detectImageIntent` in
-// services/chat/messageBuilder.js — it fires for text-to-image asks
-// regardless of input image, and for edit / look-at-image asks only
-// when an input image is present. Gating image_generation on this
-// instead of the always-on workspace flag means the model PHYSICALLY
-// cannot pick image_generation as a fallback when the user's intent
-// is unrelated to images. Intentional asks ("draw a cat", "画一张",
-// "edit this photo") still get the tool.
-//
-// `hasInputImage` continues to flow through for INSTRUCTIONS-level
-// gating (whether to append the edit-mode block) — the chatgpt.com
-// /codex/responses proxy still rejects every variant we tried for
-// the tool config itself, so that part of the helper does not change.
-export function buildCodexResponsesTools({
-  enableWebSearch = false,
-  workspacePath = null,
-  hasInputImage: _hasInputImage = false,
-  hasImageIntent = false,
-  nativeImageGenerationEnabled = true,
-} = {}) {
-  const tools = [];
-  if (enableWebSearch) tools.push(CODEX_NATIVE_WEB_SEARCH_TOOL);
-  if (
-    nativeImageGenerationEnabled && hasImageIntent &&
-    typeof workspacePath === 'string' &&
-    workspacePath.startsWith('/')
-  ) {
-    tools.push(CODEX_NATIVE_IMAGE_GENERATION_TOOL);
-  }
-  return tools;
-}
-
-// Sniff PNG / JPG / WebP / GIF from the bytes themselves. We deliberately
-// do NOT fall back to upstream's `output_format` hint:
-//   • matches imageGen.js / codexImageEngine's "trust the bytes, not the
-//     server's story" rule — Codex has shipped 200-OK error pages with
-//     declared image content-types before;
-//   • Codex review (2026-04-29 round 2) flagged the previous fallback as
-//     a hole — `output_format: 'png'` would let non-PNG bytes (truncated
-//     stream, error page, accidental JSON) be saved with a `.png`
-//     extension and rendered as a broken image;
-//   • PNG/JPEG/WebP/GIF magic always sits in the first 12 bytes, well
-//     under our 1024-byte size floor — so a "valid but un-sniffable"
-//     image is essentially impossible.
-// Returns null when the buffer has no recognisable image magic; the
-// caller treats null as a save failure (image dropped, prose still
-// streams).
-function codexInlineImageMime(buffer) {
-  return detectImageMimeFromBytes(buffer) || null;
-}
-
-// Build the workspace destination for an inline image. Mirrors imageTool's
-// allocateWorkspaceOutputPath so all chat-side image artifacts share the
-// same `generated/` folder on disk and the same signed-URL shape.
-function codexInlineImageExt(mimeType) {
-  if (mimeType === 'image/jpeg') return '.jpg';
-  if (mimeType === 'image/webp') return '.webp';
-  if (mimeType === 'image/gif') return '.gif';
-  return '.png';
-}
-
-// Exported for tests so we can assert the save path / mime sniffing /
-// signed-URL shape without going through the streaming pipeline.
-export async function saveCodexInlineImageItem(item, workspacePath) {
-  // `result` is base64 (per the spec). Be defensive: strip a leading data:
-  // URI prefix in case upstream starts emitting one.
-  const raw = String(item?.result || '').trim();
-  if (!raw) return null;
-  const base64 = raw.startsWith('data:') ? raw.replace(/^data:[^,]*,/, '') : raw;
-
-  let buffer;
-  try {
-    buffer = Buffer.from(base64, 'base64');
-  } catch {
-    return null;
-  }
-  // 1KiB floor — anything smaller is almost certainly a partial / placeholder
-  // and would render as a broken image. Same threshold codexImageEngine uses.
-  if (buffer.length < 1024) return null;
-
-  const mimeType = codexInlineImageMime(buffer);
-  if (!mimeType) return null;
-
-  const dir = join(workspacePath, 'generated');
-  await mkdir(dir, { recursive: true });
-  const ts = Date.now().toString(36);
-  const rand = randomBytes(4).toString('hex');
-  const ext = codexInlineImageExt(mimeType);
-  const path = join(dir, `img-${ts}-${rand}${ext}`);
-  await writeFile(path, buffer);
-
-  let url;
-  try {
-    url = signWorkspaceFileUrl(path);
-  } catch {
-    return null;
-  }
-  return { path, url, mimeType, bytes: buffer.length };
-}
 let keepAliveSetupPromise = null;
 
 function normalizeBaseUrl(baseUrl) {
@@ -417,10 +94,6 @@ function uniqueModels(models = [], currentModel = '') {
         .filter(Boolean),
     ),
   );
-}
-
-function shouldEnableCodexNativeWebSearch(messages = []) {
-  return shouldUseNativeWebSearch(messages, { authMode: 'codex' });
 }
 
 function resolveFastCodexReasoningEffort(model, fallback) {
@@ -896,16 +569,13 @@ export async function createCodexResponsesReply({
   reasoningEffort = null,
   // `{ name, schema }`: the reply is exactly one JSON value of this shape.
   outputSchema,
-  workspacePath = null,
   nativeWebSearchEnabled,
-  nativeImageGenerationEnabled = true,
   cacheScope,
   functionTools,
   _credentialProvider = getCodexCredential,
   _fetchImpl,
 } = {}) {
   const capturedHome = resolveRuntimePaths().home;
-  nativeImageGenerationEnabled = nativeImageGenerationEnabled && modelCapabilities.imageGen !== false;
   const endpoint = resolveCodexResponsesEndpoint(baseUrl);
   const sessionId = createCodexSessionId();
   const timeoutMs = resolveCodexRequestTimeoutMs();
@@ -929,72 +599,19 @@ export async function createCodexResponsesReply({
   const promptCacheKey = buildPromptCacheKey({
     home: capturedHome, accountId: credential.accountId, endpoint, model, scope: cacheScope, profile: providerProfile,
   }) || sessionId;
-  const enableWebSearch = typeof nativeWebSearchEnabled === 'boolean'
-    ? nativeWebSearchEnabled
-    : shouldEnableCodexNativeWebSearch(messages);
-  // Inline image generation only fires when the chat has a workspace
-  // path we can write to. Background jobs that don't bind a workspace
-  // (some Telegram polling code paths) skip the tool, falling back to
-  // the standalone `image` builtin if the model decides to call it.
-  // CLAUDE.md §6: capture `workspacePath` at call time (we already do
-  // via the function param) so the SSE handler's microtasks never reach
-  // back into a different chat's home.
-  //
-  // The decision logic is in `buildCodexResponsesTools` — kept exported
-  // so payload-shape regressions are unit-testable without faking
-  // getCodexCredential + fetch. See the design-intent block on that
-  // helper for why we DON'T also gate on agent/sub-agent allowedTools.
-  //
-  // hasInputImage flips the image_generation tool to edit mode (high
-  // input_fidelity) AND appends the explicit edit-mode instruction
-  // block. Without those, the model defaults to "I need a file path"
-  // when the user asks "edit this screenshot" — chronic failure mode
-  // observed 2026-04-30 in both desktop and Telegram bot scenarios.
-  const hasInputImage = messagesHaveInputImages(messages);
-  // Phase 4 image-intent gate (2026-05-04): image_generation only enters
-  // the tool list when the latest user turn actually reads as an image
-  // task. Closes the Xiaohongshu/Douyin share-link mis-routing where the
-  // tool was being used as a fallback for failed fetch_url calls. See
-  // buildCodexResponsesTools and detectImageIntent for the full rationale.
-  //
-  // Codex review follow-up (Phase 4 🔴 2026-05-04): the image-intent
-  // gate must use the STRICTER `latestUserMessageHasImage` — not the
-  // broad `messagesHaveInputImages` — because IMAGE_EDIT_INTENT_PATTERN
-  // matches generic "change/改一下/换成" copy. With history-wide image
-  // detection, an old uploaded image would re-enable image_generation
-  // for an unrelated CSS/theming follow-up turn. The latest-turn-only
-  // check matches imageEditFastPath's `findLatestUserImageUrl`.
-  const latestUserText = extractLatestUserTextForIntent(messages);
-  const latestUserHasImage = latestUserMessageHasImage(messages);
-  const hasImageIntent = detectImageIntent(latestUserText, { hasInputImage: latestUserHasImage, generationOnly: true });
-  // Design audit A2: function definitions first (stable per chat), native
-  // provider tools after them, so an image/search-specific turn appends to
-  // the cached prefix instead of shifting every function definition.
-  const nativeTools = buildCodexResponsesTools({
-    enableWebSearch,
-    workspacePath,
-    hasInputImage,
-    hasImageIntent,
-    nativeImageGenerationEnabled,
-  });
-  const tools = [...(Array.isArray(functionTools) ? functionTools : []), ...nativeTools];
-  const enableInlineImage = tools.some(t => t?.type === 'image_generation');
-  // Image-intent rules are per-turn guidance: they ride in the latest user
-  // input (see below) rather than in `instructions`, which must stay
-  // byte-identical across turns for the prompt cache.
-  const effectiveInstructions = systemPrompt;
-  const turnGuidance = enableInlineImage
-    ? [IMAGE_INTENT_RULES, ...(hasInputImage ? [CODEX_INLINE_IMAGE_EDIT_INSTRUCTION] : [])].join('\n\n')
-    : '';
+  // Whoever sends the request says whether it may search. A helper request that says nothing does not.
+  const enableWebSearch = nativeWebSearchEnabled === true;
+  // Design audit A2: function definitions first (stable per chat), the native
+  // search after them, so a turn that searches appends to the cached prefix
+  // instead of shifting every function definition.
+  const tools = [...(Array.isArray(functionTools) ? functionTools : []), ...(enableWebSearch ? [CODEX_NATIVE_WEB_SEARCH_TOOL] : [])];
 
-  const originalInput = await buildCodexResponsesInput(messages, {signal});
-  // Preserve the selected model for both text and image-tool requests.
   const payload = {
     model,
     store: false,
     stream: true,
-    instructions: effectiveInstructions,
-    input: withTurnGuidance(originalInput, turnGuidance),
+    instructions: systemPrompt,
+    input: await buildCodexResponsesInput(messages, {signal}),
     text: { verbosity: isFastProfile ? 'low' : DEFAULT_CODEX_TEXT_VERBOSITY, ...(outputSchema ? { format: { type: 'json_schema', strict: true, ...outputSchema } } : {}) },
     include: ['reasoning.encrypted_content', ...(nativeWebSearchEnabled ? ['web_search_call.action.sources'] : [])],
     prompt_cache_key: promptCacheKey,
@@ -1019,45 +636,16 @@ export async function createCodexResponsesReply({
       sessionId,
     }),
     signal: withTimeoutSignal(timeoutMs, signal),
-  }, payload, originalInput);
+  }, payload);
 
   if (!response.ok) {
     throw new Error(await readCodexErrorResponse(response));
   }
 
-  // Closure binds the workspacePath captured at call time. The SSE handler
-  // invokes this for every image_generation_call.done event; on save it
-  // returns a markdown URL snippet which gets appended to the streamed
-  // reply, so the URL flows through extractUrlAttachmentsFromText and
-  // becomes a regular image attachment on the assistantMessage.
-  const onInlineImage = enableInlineImage
-    ? async item => {
-        const saved = await saveCodexInlineImageItem(item, workspacePath);
-        if (!saved) {
-          onExecutionEvent?.({ kind: 'operation', id: item.id, name: 'native_image_generation', module: 'create', status: 'failed', errorCode: 'IMAGE_SAVE_FAILED' });
-          return null;
-        }
-        onExecutionEvent?.({ kind: 'operation', id: item.id, name: 'native_image_generation', module: 'create', status: 'completed',
-          artifacts: [{ id: `image-${item.id}`, kind: 'image', url: saved.url, path: saved.path, title: '生成图片' }] });
-        // Bracket the URL with blank lines so it never glues to surrounding
-        // prose ("Here's a cat:![cat](http…)" would render but reads worse).
-        return `\n\n![generated image](${saved.url})\n\n`;
-      }
-    : undefined;
-
   return readCodexSseResponse(response, {
     onModelMetadata,
     onDelta,
     onReasoningDelta,
-    onInlineImage,
-    onInlineImagePreview: enableInlineImage ? async event => {
-      if (!event.item_id || !event.partial_image_b64) return;
-      try {
-        const {saveImageArtifact}=await import('./images/imageArtifacts.js');
-        const saved=await saveImageArtifact(workspacePath,Buffer.from(event.partial_image_b64,'base64'),{prefix:'preview',signal});
-        onExecutionEvent?.({kind:'preview',id:event.item_id,url:saved.url,path:saved.path,index:event.partial_image_index});
-      } catch(error) { if(signal?.aborted) throw error; }
-    } : undefined,
     onExecutionEvent,
     onNativeSearch: () => record('search', { ok: true, level: 'results', provider: 'codex-native', reason: 'native-search-completed' }),
     returnToolResponse: Array.isArray(functionTools),
@@ -1241,9 +829,7 @@ async function requestOpenAICompatibleReply({
   fastReasoningEffort,
   reasoningEffort = null,
   outputSchema,
-  workspacePath = null,
   nativeWebSearchEnabled,
-  nativeImageGenerationEnabled = true,
   cacheScope,
   maxTokens,
   functionTools,
@@ -1285,9 +871,7 @@ async function requestOpenAICompatibleReply({
         fastReasoningEffort,
         reasoningEffort,
         outputSchema,
-        workspacePath,
         nativeWebSearchEnabled,
-        nativeImageGenerationEnabled,
         cacheScope,
         functionTools,
       });

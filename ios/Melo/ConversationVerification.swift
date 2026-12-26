@@ -52,8 +52,8 @@ import Foundation
             let otherChat = actual.newChat(agentID: custom.id)!
             actual.updatePreferences { p in p.memoryFacts = p.memoryFacts?.map { var f = $0; f.status = "active"; return f } }
             actual.send("你好", chatID: customChat); try await finish()
-            guard turns.last?.contains("User dislikes 咖啡") == false,
-                  actual.preferences.memoryUsage?[actual.chats.first(where: { $0.id == customChat })!.messages.last!.id]?.isEmpty == true else { throw MeloError.message("greeting retrieved memory or recorded an unused fact") }
+            // A greeting is a message like any other: whatever memory went with it is on its receipt, and nothing else.
+            guard turns.last?.contains("User dislikes 咖啡") == (actual.preferences.memoryUsage?[actual.chats.first(where: { $0.id == customChat })!.messages.last!.id]?.isEmpty == false) else { throw MeloError.message("the memory receipt of a greeting differs from what was sent") }
             actual.send("好", chatID: customChat); try await finish()
             guard turns.last?.contains("User dislikes 咖啡") == true else { throw MeloError.message("task continuation lost memory") }
             actual.updatePreferences { p in p.memoryFacts = p.memoryFacts?.map { var f = $0; f.mergedInto = "promoted:winner"; return f } }
@@ -72,7 +72,7 @@ import Foundation
                   actual.preferences.knowledge?.first?.content == note.content else { throw MeloError.message("long knowledge was not excerpted or its original changed") }
             result["knowledgeBudget"] = "long knowledge is excerpted at transport; full original remains stored"
             result["requestContext"] = "actual send transport observes selected role, advanced fields, scoped memory; forgotten extraction stays forgotten; restart preserves selections"
-            result["recallAlignment"] = "greeting has no injected memory or usage receipt; task continuation keeps memory; merged facts are excluded"
+            result["recallAlignment"] = "the memory receipt of a greeting matches what was sent; task continuation keeps memory; merged facts are excluded"
             let journalRoot = root.appendingPathComponent("recovery")
             try FileManager.default.createDirectory(at: journalRoot, withIntermediateDirectories: true)
             let preferences = MobilePreferences(), snapshot = SyncSnapshot(chats: store.chats)

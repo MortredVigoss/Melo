@@ -3,8 +3,8 @@
 // The lead used to send every tool definition with every request: 82 tools and
 // about 46 000 input tokens on the measured desktop setup, two thirds of them
 // the schemas of MCP servers (27 chart tools, 22 browser tools) that most
-// turns never touch. Here the lead keeps the built-in tools, skills and the
-// router in full; MCP tools are listed by name with one line each inside a
+// turns never touch. Here the lead keeps the built-in tools, the first skills and
+// the router in full; MCP tools and further skills (`deferrable`) are listed by name with one line each inside a
 // single `load_tools` tool, and the lead asks for a definition before it uses
 // one. Loading runs nothing: the host adds the definitions to the following
 // requests of the same turn. Capability scope, approvals and the visible-tool
@@ -27,7 +27,7 @@ function oneLine(text) {
 
 /**
  * Split a lead tool list into the tools whose definitions go out with every
- * request and the MCP tools that are loaded on demand. Returns null when
+ * request and the ones that are loaded on demand. Returns null when
  * deferring does not apply (text tool protocol, switched off, or too little
  * to save), in which case the caller keeps its list unchanged.
  */
@@ -35,7 +35,7 @@ export function createToolDeferral(tools = [], { enabled = true, native = true }
   if (!enabled || !native) return null;
   const entries = [];
   for (const tool of tools) {
-    if (typeof tool?.id !== 'string' || !tool.id.startsWith('mcp:')) continue;
+    if (typeof tool?.id !== 'string' || !tool.id.startsWith('mcp:') && tool.deferrable !== true) continue;
     let compiled;
     try { compiled = compileFunctionTool(tool); } catch { continue; }
     if (compiled.schemaError) continue;

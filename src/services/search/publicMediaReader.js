@@ -89,6 +89,9 @@ async function youtube(html,link,ctx) {
   const result=source(link,video.shortDescription,'video-description') || source(link,video.title,'title','snippet');
   return result && {...result,title:video.title,subtitles:'not-read'};
 }
+// The page carries its record of the video, and the record is not of this one: it was deleted, is private or never
+// existed. Its title and description are then the site's own, up to a template nobody filled in.
+const GONE=Symbol('gone');
 function embeddedDetail(html,link) {
   if(link.platform.id==='facebook'){
     for(const script of JSDOM.fragment(html).querySelectorAll('script[type="application/json"]')){
@@ -153,14 +156,16 @@ function embeddedDetail(html,link) {
     const match=html.match(/window\.__INITIAL_STATE__\s*=\s*(\{[^\n]+?\});/);
     try{
       const data=JSON.parse(match?.[1]).videoData;
-      if(data?.bvid===link.id || 'av'+data?.aid===link.id)return source(link,data.desc,'video-description');
+      if(data?.bvid!==link.id && 'av'+data?.aid!==link.id)return GONE;
+      return source(link,data.desc,'video-description') || source(link,data.title,'title','snippet');
     }catch{}
   }
   if(link.platform.id==='tiktok'){
     const node=JSDOM.fragment(html).querySelector('script#__UNIVERSAL_DATA_FOR_REHYDRATION__');
     try{
-      const item=JSON.parse(node?.textContent).__DEFAULT_SCOPE__['webapp.video-detail'].itemInfo.itemStruct;
-      if(String(item.id)===link.id)return source(link,item.desc,'author-caption');
+      const item=JSON.parse(node?.textContent).__DEFAULT_SCOPE__['webapp.video-detail'].itemInfo?.itemStruct;
+      if(String(item?.id)!==link.id)return GONE;
+      return source(link,item.desc,'author-caption');
     }catch{}
   }
   return null;
@@ -249,6 +254,7 @@ export async function readMediaPost(href,{signal,request=fetch,transcript=true,b
       const result=await youtube(page.html,page.link,ctx);
       if(result)return result;
     }
-    return embeddedDetail(page.html,page.link) || pageMetadata(page.html,page.link);
+    const detail=embeddedDetail(page.html,page.link);
+    return detail===GONE?null:detail || pageMetadata(page.html,page.link);
   }catch{signal?.throwIfAborted();return null;}
 }

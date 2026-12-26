@@ -15,6 +15,7 @@ import {withWorkspaceWriter} from './workspaceScheduling.js';
 import { createMemberHandoff } from './handoff.js';
 import {narrowBudget,remainingMs} from '../runtime/runBudget.js';
 import {setRunTimeout} from '../runtime/userWait.js';
+import { endedBy } from '../runtime/limitDelivery.js';
 
 // Keep configured equipment available. Only tools actually offered to this
 // member can require a writer lease. A remote read-only hint is not authority.
@@ -26,6 +27,7 @@ function needsWriter(id) {
 
 const parallelReader=capabilities=>normalizeCapabilities({...normalizeCapabilities(capabilities),writeFiles:false,runCommands:false,generateMedia:false});
 
+const HANDOVER_MS=3000;
 export async function runConfiguredMember({concurrentReader=false,profile,parentCapabilities,allowedToolIds,config,task,instructions='',background='',workspacePath,signal,sseEmitter,chatId,depth=1,agentProfiles,ancestry=[],maxDepth=1,extraTools=[],run=runSubAgent,chatSource,projectId}) {
  if(!normalizeCapabilities(profile.capabilities))return {ok:false,error:'AGENT_MIGRATION_REQUIRED',output:serverText('agentMigration', {name:profile.name||profile.id})};
  const parent=await resolveCapabilityContext(currentRequestContext());
@@ -59,7 +61,7 @@ export async function runConfiguredMember({concurrentReader=false,profile,parent
  // whatever it spends is charged to the parent as well.
  const budget=narrowBudget(parent.budget||null,{deadlineMs:settings.timeoutMs});
  const timeoutMs=Math.max(1,Math.min(settings.timeoutMs,remainingMs(budget)));
- const endTimer=setRunTimeout(budget,()=>controller.abort(Object.assign(new Error('Member time budget exhausted'),{code:'MEMBER_TIMEOUT'})),timeoutMs);
+ const endTimer=setRunTimeout(budget,()=>controller.abort(Object.assign(new Error('Member time budget exhausted'),{name:'TimeoutError',code:'MEMBER_TIMEOUT'})),timeoutMs);
  const receipts=[], started=Date.now(), memberId=randomUUID();
  const emit=(type,event)=>sseEmitter?.(type,type==='execution_event'?{...event,id:`member:${memberId}:${event.id}`,actorName:profile.name}:{...event,agentId:profile.id});
  const invoke=()=>run({extraTools,task,instructions,background,agentProfile:profile,config:{...config,replyLanguage:language,model:profile.model || config.model,modelResolvedForTurn:true},workspacePath,signal:controller.signal,sseEmitter:emit,chatId,depth,allowedToolIds:toolIds,capabilities,roleId:profile.id,agentProfiles,collaboration:settings,ancestry:[...ancestry,profile.id],maxDepth,maxIterations:settings.maxIterations,maxTokens:settings.maxTokens,chatSource,projectId,onProviderResponse:r=>{if(!controller.signal.aborted)receipts.push(r);}});
@@ -71,21 +73,25 @@ export async function runConfiguredMember({concurrentReader=false,profile,parent
    : requestable.writeFiles||requestable.runCommands||requestable.generateMedia||requestable.mcpServers.length>0||requestable.connectors.length>0;
  emit('execution_event',{kind:'pipeline',id:'handoff',messageId: 'stage.member',module:'compute',status:'running',input:task});
  let outcome, stopWaiting;
- const cancelled=new Promise((_,reject)=>{stopWaiting=()=>reject(controller.signal.reason || Object.assign(new Error('Member cancelled'),{code:'ABORTED'}));controller.signal.addEventListener('abort',stopWaiting,{once:true});});
+ // Out of time is not cancelled: the member hands over what it has written or read. Only one that does not
+ // react is given up. Whatever it had was lost here until 2026-12-26.
+ const outOfTime=()=>endedBy(controller.signal)==='DEADLINE_EXCEEDED';
+ let giveUp;
+ const cancelled=new Promise((_,reject)=>{stopWaiting=()=>{const stop=()=>reject(controller.signal.reason || Object.assign(new Error('Member cancelled'),{code:'ABORTED'}));if(outOfTime())giveUp=setTimeout(stop,HANDOVER_MS);else stop();};controller.signal.addEventListener('abort',stopWaiting,{once:true});});
  try {
   if(controller.signal.aborted)throw controller.signal.reason || new Error('Member cancelled');
   // Keep a writer lease until its underlying work settles, even if the caller stops waiting.
   outcome=await Promise.race([writer?withWorkspaceWriter(workspacePath,controller.signal,scoped):scoped(),cancelled]);
  }
  catch(error){outcome={ok:false,output:error.message,meta:{aborted:controller.signal.aborted}};}
- finally {endTimer();signal?.removeEventListener('abort',abort);controller.signal.removeEventListener('abort',stopWaiting);}
+ finally {endTimer();signal?.removeEventListener('abort',abort);controller.signal.removeEventListener('abort',stopWaiting);clearTimeout(giveUp);}
  // Reaching the member's own time limit is not a cancellation: nobody stopped it. It was reported as
  // cancelled ("已取消") although "超出预算" exists for exactly this (2026-11-10 audit).
- const timedOut=controller.signal.aborted&&controller.signal.reason?.code==='MEMBER_TIMEOUT'&&!signal?.aborted;
- if(controller.signal.aborted) outcome={...outcome,ok:false,meta:{...outcome.meta,aborted:!timedOut,...(timedOut?{budgetExceeded:true}:{})}};
+ const timedOut=controller.signal.aborted&&outOfTime();
+ if(controller.signal.aborted&&!(timedOut&&outcome.ok)) outcome={...outcome,ok:false,meta:{...outcome.meta,aborted:!timedOut,...(timedOut?{budgetExceeded:true}:{})}};
  const usage=summarizePricedUsage(receipts,config.modelPricing || {}),handoff=createMemberHandoff(task,outcome,usage);
- const result={...outcome,ok:outcome.ok&&handoff.status==='completed',role:profile.id,agentId:profile.id,name:profile.name,memberId,receipts,usage,handoff,cancelled:controller.signal.aborted&&!timedOut,durationMs:Date.now()-started};
- emit('execution_event',{kind:'pipeline',id:'handoff',messageId: 'stage.handoff',module:'compute',status:result.cancelled?'cancelled':timedOut?'interrupted':result.ok?'completed':'failed',output:JSON.stringify(handoff),handoff,agentId:profile.id,memberId,
+ const result={...outcome,reported:outcome.ok===true,ok:outcome.ok&&handoff.status==='completed',role:profile.id,agentId:profile.id,name:profile.name,memberId,receipts,usage,handoff,cancelled:controller.signal.aborted&&!timedOut,durationMs:Date.now()-started};
+ emit('execution_event',{kind:'pipeline',id:'handoff',messageId: 'stage.handoff',module:'compute',status:result.cancelled?'cancelled':result.ok?'completed':timedOut?'interrupted':'failed',output:JSON.stringify(handoff),handoff,agentId:profile.id,memberId,
   // Counted in the task space's token total like the member's tool calls (see internalMembers.js).
   ...(usage.requests-usage.unknown>0?{api:{usage:{input:usage.input,output:usage.output}}}:{})});
  return result;

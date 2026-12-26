@@ -39,7 +39,10 @@
 
 import { fetchPlatformMetadataViaYtdlp } from '../../media/extractors/youtubeExtractor.js';
 import { readUrlWithExternalReaders } from '../../web/externalReaders.js';
-import { overlayCloserSource } from '../../web/overlayCloser.js';
+import mediaEndpoints from '../../shared/publicMediaEndpoints.json' with { type: 'json' };
+import { postIdOf, postPageScript, stillAsked, xiaohongshuPost } from './socialPost.js';
+
+export { postIdOf as extractSocialItemId };
 
 // ─── Phase G-1b (2026-05-10): evidenceTrail collection for social-link ────
 //
@@ -105,6 +108,8 @@ const MOBILE_SAFARI_UA =
 const UNFURL_FETCH_TIMEOUT_MS = 4500;
 const UNFURL_FETCH_MAX_BYTES = 300_000;
 const BROWSER_FETCH_TIMEOUT_MS = 12_000;
+// The script in the page waits for the post itself (postPageScript); this is above its longest wait.
+const POST_PAGE_TIMEOUT_MS = 20_000;
 const BROWSER_FETCH_MAX_TEXT = 12_000;
 const DEEP_SOCIAL_PREVIEW_SCORE = 38;
 
@@ -144,7 +149,8 @@ const UNFURL_PROFILES = Object.freeze([
 ]);
 
 /**
- * Cheap HTTP GET that returns response body (truncated). Returns null
+ * Cheap HTTP GET that returns the body (truncated) and the address it came
+ * from in the end. Returns null
  * on any failure. Used by the share-preview fallback path — a plain text
  * fetch is enough because we only parse meta tags out of the head.
  */
@@ -174,7 +180,7 @@ async function fetchHtmlBody(
     });
     if (!res.ok) return null;
     const text = await res.text();
-    return typeof text === 'string' ? text.slice(0, maxBytes) : null;
+    return typeof text === 'string' ? { html: text.slice(0, maxBytes), url: res.url || url } : null;
   } catch {
     return null;
   } finally {
@@ -198,6 +204,10 @@ export const SOCIAL_HOST_SUFFIXES = Object.freeze([
   'douyin.com', 'v.douyin.com', 'iesdouyin.com',
   'xiaohongshu.com', 'xhslink.com', 'xhslink.cn', 'rednote.com',
 ]);
+
+function pathnameOf(url) {
+  try { return new URL(url).pathname; } catch { return ''; }
+}
 
 function hostnameOf(url) {
   try {
@@ -426,16 +436,6 @@ function extractJsonLdPreview(html) {
   return preview;
 }
 
-function decodeJsonStringLiteral(value = '') {
-  try {
-    return JSON.parse(`"${value.replace(/"/g, '\\"')}"`);
-  } catch {
-    return value
-      .replace(/\\n/g, '\n')
-      .replace(/\\u([0-9a-f]{4})/gi, (_, hex) => String.fromCharCode(Number.parseInt(hex, 16)));
-  }
-}
-
 function looksLikeBoilerplate(text = '') {
   const normalized = String(text || '').trim();
   if (normalized.length < 2) return true;
@@ -443,42 +443,6 @@ function looksLikeBoilerplate(text = '') {
   if (/^(小红书|抖音|TikTok|RedNote|Xiaohongshu|Douyin)\s*[-_|]?\s*$/i.test(normalized)) return true;
   if (/^(打开看看|复制链接|阅读全文|立即打开|登录后查看更多|请升级|安全验证)$/i.test(normalized)) return true;
   return false;
-}
-
-function extractSsrPreview(html) {
-  const preview = { comments: [] };
-  const scripts = [...html.matchAll(/<script\b[^>]*>([\s\S]*?)<\/script>/gi)]
-    .map(match => match[1])
-    .filter(text => /(?:title|desc|description|content|nickname|comment|note)/i.test(text))
-    .join('\n')
-    .slice(0, 900_000);
-
-  const seen = new Set();
-  const pairRe =
-    /["']([a-zA-Z0-9_:-]*(?:title|desc|description|content|note|nickname|author|user|comment|text)[a-zA-Z0-9_:-]*)["']\s*:\s*["']((?:\\.|[^"'\\]){2,5000})["']/gi;
-
-  for (const match of scripts.matchAll(pairRe)) {
-    const key = String(match[1] || '').toLowerCase();
-    const raw = decodeJsonStringLiteral(match[2] || '');
-    const value = stripTags(raw);
-    if (looksLikeBoilerplate(value) || seen.has(value)) continue;
-    seen.add(value);
-
-    if (/nickname|author|user/.test(key)) {
-      assignIfUseful(preview, 'author', value, 300);
-    } else if (/comment/.test(key) || (/content|text/.test(key) && preview.body && value.length < 140)) {
-      if (value.length >= 3 && preview.comments.length < 3) preview.comments.push(value.slice(0, 500));
-    } else if (/title/.test(key)) {
-      assignIfUseful(preview, 'title', value, 300);
-    } else if (/desc|description|content|note|text/.test(key)) {
-      if (!preview.body && value.length > 30) {
-        assignIfUseful(preview, 'body', value, 8000);
-      } else {
-        assignIfUseful(preview, 'description', value, 5000);
-      }
-    }
-  }
-  return preview;
 }
 
 function extractBalancedJsonObject(text = '', startIndex = -1) {
@@ -557,34 +521,12 @@ function durationSeconds(value) {
   return n > 1000 ? Math.round(n / 1000) : Math.round(n);
 }
 
-export function extractSocialItemId(url = '') {
-  const text = String(url || '');
-  const patterns = [
-    /\/share\/video\/([\w-]{3,})/i,
-    /\/video\/([\w-]{3,})/i,
-    /[?&](?:modal_id|aweme_id)=([\w-]{3,})/i,
-    /\/(?:explore|discovery\/item)\/([\w-]{6,})/i,
-  ];
-  for (const pattern of patterns) {
-    const match = text.match(pattern);
-    if (match?.[1]) return match[1];
-  }
-  return '';
-}
-
-function findDouyinItem(data) {
-  let best = null;
+function findDouyinItem(data, id) {
+  let found = null;
   walkJson(data, node => {
-    if (best) return;
-    if (Array.isArray(node.item_list)) {
-      best = node.item_list.find(item => item && typeof item === 'object' && (item.aweme_id || item.desc));
-      if (best) return;
-    }
-    if ((node.aweme_id || node.awemeId) && (node.desc || node.video || node.author)) {
-      best = node;
-    }
+    if (!found && String(node.aweme_id || node.awemeId || '') === id && (node.desc || node.video || node.author)) found = node;
   });
-  return best;
+  return found;
 }
 
 function buildDouyinItemPreview(item = {}) {
@@ -647,52 +589,44 @@ function buildDouyinItemPreview(item = {}) {
     itemId: String(item.aweme_id || item.awemeId || '').trim(),
     media,
     profile: 'douyin-ssr',
+    // The author's words about the video; what is said in it is not part of this.
+    reading: 'partial',
+    shown: true,
     comments: notice ? [notice] : [],
     stats,
   };
 }
 
-function extractDouyinRouterDataPreview(html) {
-  if (typeof html !== 'string' || !/douyin|aweme|_ROUTER_DATA|videoInfoRes/i.test(html)) {
-    return {};
-  }
+function douyinPost(html, id) {
+  if (typeof html !== 'string' || !id) return null;
   const scripts = [...html.matchAll(/<script\b[^>]*>([\s\S]*?)<\/script>/gi)].map(match => match[1]);
   for (const script of scripts) {
-    const parsed =
-      parseAssignedJsonObject(script, 'window._ROUTER_DATA') ||
-      parseAssignedJsonObject(script, 'window._SSR_DATA') ||
-      parseAssignedJsonObject(script, 'window.__INITIAL_STATE__');
-    if (!parsed) continue;
-    const item = findDouyinItem(parsed);
-    const preview = buildDouyinItemPreview(item);
-    if (preview.title || preview.body || preview.media?.length) return preview;
+    for (const name of ['window._ROUTER_DATA', 'window._SSR_DATA', 'window.__INITIAL_STATE__']) {
+      const item = findDouyinItem(parseAssignedJsonObject(script, name), id);
+      if (item) return buildDouyinItemPreview(item);
+    }
   }
-  return {};
+  return null;
 }
 
-export function parseSocialPreview(html) {
+/**
+ * What a fetched page says. For the address of a post (`id`) that is the post in the page's own data and nothing
+ * else: titles and descriptions are filled in for a post that is gone as well. Any other page has its share card.
+ */
+export function parseSocialPreview(html, id = '') {
+  if (id) return douyinPost(html, id) || xiaohongshuPost(html, id) || {};
   const og = parseOpenGraph(html);
   const jsonLd = extractJsonLdPreview(html);
-  const ssr = extractSsrPreview(html);
-  const platform = extractDouyinRouterDataPreview(html);
   return {
     ...og,
     ...jsonLd,
-    ...ssr,
-    ...platform,
-    title: platform.title || ssr.title || jsonLd.title || og.title || '',
-    description: platform.description || ssr.description || jsonLd.description || og.description || '',
-    body: platform.body || ssr.body || jsonLd.body || '',
-    author: platform.author || ssr.author || jsonLd.author || '',
-    image: platform.image || ssr.image || jsonLd.image || og.image || '',
-    siteName: platform.siteName || og.siteName || '',
-    comments: [
-      ...(Array.isArray(platform.comments) ? platform.comments : []),
-      ...(Array.isArray(ssr.comments) ? ssr.comments : []),
-    ].filter((value, index, list) => value && list.indexOf(value) === index).slice(0, 4),
-    media: Array.isArray(platform.media) ? platform.media : [],
-    itemId: platform.itemId || '',
-    profile: platform.profile || '',
+    title: jsonLd.title || og.title || '',
+    description: jsonLd.description || og.description || '',
+    body: jsonLd.body || '',
+    author: jsonLd.author || '',
+    image: jsonLd.image || og.image || '',
+    siteName: og.siteName || '',
+    comments: [], media: [], itemId: '', profile: '',
   };
 }
 
@@ -709,39 +643,36 @@ function scorePreview(preview = {}) {
   return score;
 }
 
-async function fetchSocialPreview(url, { signal } = {}) {
+async function fetchSocialPreview(url, { signal, askedUrl = url, short = false } = {}) {
   if (signal?.aborted) return null;
   const attempts = await Promise.all(
     UNFURL_PROFILES.map(async profile => {
-      const html = await fetchHtmlBody(url, {
+      const page = await fetchHtmlBody(url, {
         signal,
         headers: profile.headers,
         timeoutMs: UNFURL_FETCH_TIMEOUT_MS,
       });
-      if (!html) return null;
-      const preview = parseSocialPreview(html);
+      if (!page || !stillAsked(page.url, askedUrl, { short })) return null;
+      const preview = parseSocialPreview(page.html, postIdOf(page.url));
       const score = scorePreview(preview);
-      if (score < 10) return null;
+      if (!preview.shown && score < 10) return null;
       return {
         ...preview,
+        url: page.url,
         profile: preview.profile ? `${profile.name}+${preview.profile}` : profile.name,
         score,
       };
     }),
   ).catch(() => []);
-  const best = attempts.filter(Boolean).sort((a, b) => b.score - a.score)[0];
+  const best = attempts.filter(Boolean).sort((a, b) => Number(Boolean(b.shown)) - Number(Boolean(a.shown)) || b.score - a.score)[0];
   return best || null;
 }
 
-function socialPreviewMatchesExpected(preview = {}, expectedUrl = '') {
-  const expectedId = extractSocialItemId(expectedUrl);
-  if (!expectedId) return true;
-  const previewIds = [
-    preview.itemId,
-    extractSocialItemId(preview.url || ''),
-  ].filter(Boolean);
-  if (!previewIds.length) return true;
-  return previewIds.some(id => id === expectedId);
+/** A preview that says where it came from, or which post it is, has to be about what was asked for. */
+function previewIsAsked(preview, askedUrl, short) {
+  const id = postIdOf(askedUrl);
+  if (preview.url && !stillAsked(preview.url, askedUrl, { short })) return false;
+  return !id || !preview.itemId || preview.itemId === id;
 }
 
 function cleanBrowserExtractedText(text = '') {
@@ -773,29 +704,35 @@ function scoreBrowserPreview(preview = {}) {
   return score;
 }
 
-function browserPreviewFromPayload(payload = {}) {
-  const body = cleanBrowserExtractedText(payload.body || '').slice(0, BROWSER_FETCH_MAX_TEXT);
-  const media = Array.isArray(payload.media)
-    ? payload.media
-        .filter(item => item && typeof item === 'object')
-        .slice(0, 4)
-    : [];
+/**
+ * What a browser saw (postPageScript). `missing` marks a page that was opened for a post and never showed it: its
+ * text is the site's own frame, navigation and recommendations, and is not passed on as the post.
+ */
+export function browserPreviewFromPayload(payload) {
+  if (!payload || typeof payload !== 'object') return null;
+  const url = String(payload.url || '').trim().slice(0, 1000);
+  if (payload.postId && !payload.post) return { missing: true, url };
+  const page = cleanBrowserExtractedText(payload.body || '');
+  const own = String(payload.post?.text || '').trim();
+  const rest = own ? page.split('\n').filter(line => !own.includes(line)).join('\n').slice(0, BROWSER_FETCH_MAX_TEXT / 2) : '';
   const preview = {
-    title: cleanBrowserExtractedText(payload.title || payload.metaTitle || '').slice(0, 300),
-    description: cleanBrowserExtractedText(payload.description || '').slice(0, 1000),
-    body,
-    author: cleanBrowserExtractedText(payload.author || '').slice(0, 300),
+    title: (String(payload.post?.title || '').trim() || own.split('\n')[0].slice(0, 120) || cleanBrowserExtractedText(payload.title || '')).slice(0, 300),
+    // It repeats the post; without a named author it is also the one place that names them.
+    description: own && payload.post.author ? '' : cleanBrowserExtractedText(payload.description || '').slice(0, 1000),
+    body: (own ? [own, rest && `[Rest of the page: comments, other people's posts, navigation]\n${rest}`].filter(Boolean).join('\n\n') : page).slice(0, BROWSER_FETCH_MAX_TEXT),
+    author: (String(payload.post?.author || '').trim() || cleanBrowserExtractedText(payload.author || '')).slice(0, 300),
     siteName: cleanBrowserExtractedText(payload.siteName || '').slice(0, 300),
     image: String(payload.image || '').trim().slice(0, 1000),
-    comments: Array.isArray(payload.comments) ? payload.comments.slice(0, 3) : [],
-    media,
+    comments: [],
+    media: Array.isArray(payload.media) ? payload.media.filter(item => item && typeof item === 'object').slice(0, 4) : [],
     closedOverlays: Number(payload.closedOverlays || 0),
-    url: String(payload.url || '').trim().slice(0, 1000),
-    itemId: extractSocialItemId(payload.url || ''),
+    url,
+    itemId: String(payload.postId || ''),
+    shown: Boolean(payload.post),
     profile: 'browser',
   };
   preview.score = scoreBrowserPreview(preview);
-  return preview.score >= 18 ? preview : null;
+  return preview.shown || preview.score >= 18 ? preview : null;
 }
 
 function uniqueStrategyUrls(...urls) {
@@ -830,10 +767,10 @@ async function parsePlaywrightRawJson(raw) {
 /**
  * Real-browser social fallback. Some Douyin / Xiaohongshu pages serve
  * a login/app-prompt modal above otherwise readable content. This helper
- * opens the page, clicks only close/later-style controls, waits for the
- * page to settle, then extracts visible text and video metadata.
+ * opens the page, clicks only close/later-style controls, waits until the
+ * page shows the post, then extracts its text and video metadata.
  */
-async function fetchSocialBrowserPreview(url, { signal } = {}) {
+async function fetchSocialBrowserPreview(url, { signal, askedUrl = url } = {}) {
   if (signal?.aborted) return null;
   let playwright;
   try {
@@ -848,51 +785,8 @@ async function fetchSocialBrowserPreview(url, { signal } = {}) {
       if (signal?.aborted) return null;
       await playwright.pwNavigate(url, BROWSER_FETCH_TIMEOUT_MS);
       if (signal?.aborted) return null;
-
-      const script = `(async () => {
-        const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
-        // The rule for what may be pressed lives in web/overlayCloser.js (shared with the
-        // Camoufox reader): only controls whose own label is a close / later phrase.
-        const closeOverlays = ${overlayCloserSource()};
-        await sleep(800);
-        const closedOverlays = await closeOverlays();
-
-        for (const video of Array.from(document.querySelectorAll('video')).slice(0, 3)) {
-          try {
-            video.muted = true;
-            video.play?.().catch?.(() => {});
-          } catch {}
-        }
-        await sleep(1600);
-
-        const meta = name => document.querySelector(\`meta[property="\${name}"],meta[name="\${name}"]\`)?.content || '';
-        const text = (document.body?.innerText || '').trim();
-        const media = Array.from(document.querySelectorAll('video')).slice(0, 4).map(video => ({
-          src: video.currentSrc || video.src || '',
-          poster: video.poster || '',
-          duration: Number.isFinite(video.duration) ? Math.round(video.duration) : null,
-          paused: Boolean(video.paused),
-          width: video.videoWidth || video.clientWidth || 0,
-          height: video.videoHeight || video.clientHeight || 0,
-        })).filter(item => item.src || item.poster || item.duration);
-
-        return JSON.stringify({
-          title: document.title || meta('og:title') || meta('twitter:title') || '',
-          metaTitle: meta('og:title') || meta('twitter:title') || '',
-          description: meta('og:description') || meta('twitter:description') || meta('description') || '',
-          author: meta('author') || '',
-          siteName: meta('og:site_name') || location.hostname,
-          image: meta('og:image') || meta('twitter:image') || '',
-          body: text,
-          media,
-          closedOverlays,
-          url: location.href,
-        });
-      })()`;
-
-      const raw = await playwright.runPlaywrightCli(['eval', script], BROWSER_FETCH_TIMEOUT_MS);
-      const payload = await parsePlaywrightRawJson(raw);
-      return browserPreviewFromPayload(payload);
+      const raw = await playwright.runPlaywrightCli(['eval', postPageScript(postIdOf(askedUrl))], POST_PAGE_TIMEOUT_MS);
+      return browserPreviewFromPayload(await parsePlaywrightRawJson(raw));
     });
   } catch {
     return null;
@@ -975,8 +869,9 @@ function renderSocialPreviewBody(preview, url) {
   if (mediaLines.length) parts.push(`Detected media:\n${mediaLines.join('\n')}`);
   if (preview.image) parts.push(`Preview image: ${preview.image}`);
   parts.push(`\nSource: ${url}`);
-  parts.push(
-    '\n[Note: this is the public share preview/unfurl content, similar to what ' +
+  parts.push(preview.shown
+    ? '\n[Note: this is the post as its public page carries it. What is said or shown in a video, and most comments, are not part of it.]'
+    : '\n[Note: this is the public share preview/unfurl content, similar to what ' +
     'Telegram/WeChat can preview without logging in. Full comments or gated ' +
     'sections may still be omitted.]',
   );
@@ -985,7 +880,7 @@ function renderSocialPreviewBody(preview, url) {
 
 function renderBrowserPreviewBody(preview, url) {
   const parts = [];
-  if (preview.title) parts.push(preview.title);
+  if (preview.title && !String(preview.body || '').startsWith(preview.title)) parts.push(preview.title);
   const byline = [
     preview.author ? `by ${preview.author}` : '',
     preview.siteName ? `from ${preview.siteName}` : '',
@@ -1052,16 +947,39 @@ function configWithExplicitCookie(config, canonicalUrl, explicitCookies) {
  *
  * Return shape:
  *   { body: string, via: 'yt-dlp' | 'share-preview:*', canonicalUrl: string }
- *   on success; null when every strategy missed. The structured shape
+ *   on success. When every strategy missed, body is '' and `miss` says
+ *   what happened: { reason: 'sent-elsewhere' | 'post-not-shown' |
+ *   'no-post-in-address' | 'not-read' | 'out-of-time', landedUrl }.
+ *   The structured shape
  *   replaces the prior bare-string return so callers can record which
  *   sub-strategy succeeded (Phase 6 follow-up — fetch_url uses this in
  *   meta.via to distinguish a yt-dlp-rich body from an OG-only stub).
+ *
+ * `budgetMs` is how long the caller will wait: the reader ends by then.
  *
  * Honours an optional `explicitCookies` string — bound to the
  * canonical host post-resolveShortLink. Any cookie set under
  * config.domainCookies for the same host is overridden for this call.
  */
-export async function readSocialLink(url, {
+export async function readSocialLink(url, options = {}) {
+  if (!isSocialLinkUrl(url)) return null;
+  const { budgetMs = 0, signal } = options;
+  const held = { trail: [], card: null, landedUrl: '' };
+  if (!(budgetMs > 0)) return readTiers(url, options, held);
+  // The caller stops waiting at a time of its own and would get nothing at all, not even a card that was already
+  // read. So the reader ends before that, with what it has.
+  const clock = new AbortController();
+  let timer;
+  const timeUp = new Promise(resolve => { timer = setTimeout(() => { clock.abort(); resolve(null); }, budgetMs); });
+  try {
+    const result = await Promise.race([readTiers(url, { ...options, signal: signal ? AbortSignal.any([signal, clock.signal]) : clock.signal }, held), timeUp]);
+    if (result?.body || !clock.signal.aborted || signal?.aborted) return result;
+    return held.card ? { ...held.card, evidenceTrail: held.trail }
+      : { body: '', via: 'none', canonicalUrl: url, evidenceTrail: held.trail, missed: true, miss: { reason: 'out-of-time', landedUrl: held.landedUrl } };
+  } finally { clearTimeout(timer); }
+}
+
+async function readTiers(url, {
   config = {},
   explicitCookies = '',
   signal,
@@ -1069,9 +987,8 @@ export async function readSocialLink(url, {
   browserPreviewFn = fetchSocialBrowserPreview,
   externalReaderFn = readUrlWithExternalReaders,
   ytdlpFn = fetchPlatformMetadataViaYtdlp,
-} = {}) {
-  const trail = [];
-  if (!isSocialLinkUrl(url)) return null;
+} = {}, held) {
+  const { trail } = held;
   // Codex Phase 6 follow-up (🟡 P1 2026-05-05): abort gate at entry +
   // before each strategy. abort is "host gave up, stop now"; we must
   // not waste more budget on yt-dlp / OG fetch.
@@ -1092,6 +1009,15 @@ export async function readSocialLink(url, {
   if (signal?.aborted) {
     recordSocialTrail(trail, 'yt-dlp', 'skip', { reason: 'aborted-after-short-link' });
     return { body: '', via: 'aborted', canonicalUrl: canonical, evidenceTrail: trail, aborted: true };
+  }
+
+  // A short link that leads nowhere in particular (an expired one opens the home page) names no post of its own:
+  // only a page of some post answers it.
+  const short = SHORT_LINK_HOSTS.has(hostnameOf(canonical)) || (canonical !== url && pathnameOf(canonical) === '/');
+  const postId = postIdOf(canonical);
+  // The place of a post with no number behind it: every such address opens the site's empty frame.
+  if (!postId && /\/(?:video|note|discovery\/item)\/?$/i.test(pathnameOf(canonical))) {
+    return { body: '', via: 'none', canonicalUrl: canonical, evidenceTrail: trail, missed: true, miss: { reason: 'no-post-in-address', landedUrl: '' } };
   }
 
   // Build the effective config now that we know the canonical host —
@@ -1146,15 +1072,16 @@ export async function readSocialLink(url, {
   // extracts item ids + media URLs, a high-score preview is often more
   // reliable and much faster than a real browser (which may land on a
   // recommended video after redirect).
-  let shallowPreviewResult = null;
   const tShare = Date.now();
   let sharePreviewBestScore = 0;
   let sharePreviewMissReason = null;
   try {
     if (typeof previewFn === 'function') {
-      for (const candidateUrl of uniqueStrategyUrls(url, canonical)) {
+      // www.douyin.com sends an empty frame to anything but a browser; its share page carries the video's data.
+      const sharePage = postId && hostMatchesAnySuffix(hostnameOf(canonical), ['douyin.com', 'iesdouyin.com']) ? mediaEndpoints.douyinSharePage + postId : '';
+      for (const candidateUrl of uniqueStrategyUrls(url, canonical, sharePage)) {
         if (signal?.aborted) return bailAbortedSocial(trail, 'share-preview', ['browser', 'external-reader'], canonical);
-        const preview = await previewFn(candidateUrl, { signal, canonicalUrl: canonical });
+        const preview = await previewFn(candidateUrl, { signal, askedUrl: canonical, short });
         // G-1b follow-up #2 (Codex C 闭环 2026-05-10): also check abort
         // AFTER each await — single-candidate loops (url === canonical)
         // would otherwise complete normally and the signal abort that
@@ -1165,8 +1092,8 @@ export async function readSocialLink(url, {
         sharePreviewBestScore = Math.max(sharePreviewBestScore, score);
         if (
           preview &&
-          score >= 10 &&
-          socialPreviewMatchesExpected(preview, canonical)
+          (preview.shown || score >= 10) &&
+          previewIsAsked(preview, canonical, short)
         ) {
           const result = {
             body: renderSocialPreviewBody(preview, candidateUrl),
@@ -1174,8 +1101,9 @@ export async function readSocialLink(url, {
             canonicalUrl: candidateUrl,
             originalUrl: url,
             preview,
+            ...(preview.reading ? { reading: preview.reading } : {}),
           };
-          if (score >= DEEP_SOCIAL_PREVIEW_SCORE) {
+          if (preview.shown || score >= DEEP_SOCIAL_PREVIEW_SCORE) {
             recordSocialTrail(trail, 'share-preview', 'ok', {
               latencyMs: Date.now() - tShare,
               method: preview.profile || 'generic',
@@ -1183,11 +1111,11 @@ export async function readSocialLink(url, {
             });
             return { ...result, evidenceTrail: trail };
           }
-          shallowPreviewResult = shallowPreviewResult || result;
+          held.card ||= result;
         }
       }
       // Loop completed without returning a deep preview.
-      if (!shallowPreviewResult) {
+      if (!held.card) {
         sharePreviewMissReason = sharePreviewBestScore === 0 ? 'no-preview' : 'low-score';
       }
     } else {
@@ -1210,10 +1138,10 @@ export async function readSocialLink(url, {
   }
   // Record a single share-preview entry for this strategy block (deep
   // success path returns above; this path covers shallow + complete miss).
-  if (shallowPreviewResult) {
+  if (held.card) {
     recordSocialTrail(trail, 'share-preview', 'ok', {
       latencyMs: Date.now() - tShare,
-      method: shallowPreviewResult.via.replace(/^share-preview:/, ''),
+      method: held.card.via.replace(/^share-preview:/, ''),
       extra: { score: sharePreviewBestScore, deep: false, kept: 'shallow-pending-deeper' },
     });
   } else {
@@ -1241,19 +1169,22 @@ export async function readSocialLink(url, {
   const tBrowser = Date.now();
   let browserBestScore = 0;
   let browserMissReason = null;
+  let notShown = false;
   try {
     if (typeof browserPreviewFn === 'function') {
       for (const candidateUrl of uniqueStrategyUrls(url, canonical)) {
         if (signal?.aborted) return bailAbortedSocial(trail, 'browser', ['external-reader'], canonical);
-        const browserPreview = await browserPreviewFn(candidateUrl, { signal, canonicalUrl: canonical });
+        const browserPreview = await browserPreviewFn(candidateUrl, { signal, askedUrl: canonical });
         // G-1b follow-up #2: post-await abort check (see share-preview block).
         if (signal?.aborted) return bailAbortedSocial(trail, 'browser', ['external-reader'], canonical);
+        if (browserPreview?.url) held.landedUrl = browserPreview.url;
+        if (browserPreview?.missing) { notShown = true; continue; }
         const bScore = browserPreview ? scoreBrowserPreview(browserPreview) : 0;
         browserBestScore = Math.max(browserBestScore, bScore);
         if (
           browserPreview &&
-          bScore >= 18 &&
-          socialPreviewMatchesExpected(browserPreview, canonical)
+          (browserPreview.shown || bScore >= 18) &&
+          previewIsAsked(browserPreview, canonical, short)
         ) {
           const sourceUrl = browserPreview.url || candidateUrl;
           recordSocialTrail(trail, 'browser', 'ok', {
@@ -1272,7 +1203,7 @@ export async function readSocialLink(url, {
         }
       }
       // Loop done without returning — record fail with best-score context.
-      browserMissReason = browserBestScore === 0 ? 'no-preview' : 'low-score';
+      browserMissReason = notShown ? 'post-not-shown' : browserBestScore === 0 ? 'no-preview' : 'low-score';
     } else {
       browserMissReason = 'no-browser-fn';
     }
@@ -1306,15 +1237,25 @@ export async function readSocialLink(url, {
       for (const candidateUrl of uniqueStrategyUrls(url, canonical)) {
         if (signal?.aborted) return bailAbortedSocial(trail, 'external-reader', [], canonical);
         const external = await externalReaderFn(candidateUrl, {
-          preferred: ['camoufox', 'crawl4ai', 'scrapling'],
+          // The other two return the text of whatever page came up, and nothing tells it from the post.
+          preferred: postId || short ? ['camoufox'] : ['camoufox', 'crawl4ai', 'scrapling'],
+          ...(postId || short ? { pageScript: postPageScript(postId) } : {}),
           signal,
           config: effectiveConfig,
           maxChars: BROWSER_FETCH_MAX_TEXT,
-          timeoutMs: BROWSER_FETCH_TIMEOUT_MS,
+          timeoutMs: postId || short ? POST_PAGE_TIMEOUT_MS : BROWSER_FETCH_TIMEOUT_MS,
         });
         // G-1b follow-up #2: post-await abort check (see share-preview block).
         if (signal?.aborted) return bailAbortedSocial(trail, 'external-reader', [], canonical);
-        if (external?.content && cleanBrowserExtractedText(external.content).length > 120) {
+        const seen = external?.page ? browserPreviewFromPayload(external.page) : null;
+        if (seen?.url) held.landedUrl = seen.url;
+        if (seen?.missing) { notShown = true; continue; }
+        if (seen && previewIsAsked(seen, canonical, short)) {
+          recordSocialTrail(trail, 'external-reader', 'ok', { latencyMs: Date.now() - tExternal, method: external.method, extra: { score: seen.score } });
+          return { body: renderBrowserPreviewBody(seen, seen.url || candidateUrl), via: `external:${external.method}`, canonicalUrl: seen.url || candidateUrl, originalUrl: url, preview: seen, evidenceTrail: trail };
+        }
+        if (external?.content && !external.page && cleanBrowserExtractedText(external.content).length > 120
+          && (!external.finalUrl || stillAsked(external.finalUrl, canonical, { short }))) {
           const body = renderExternalReaderBody(external, external.finalUrl || candidateUrl);
           recordSocialTrail(trail, 'external-reader', 'ok', {
             latencyMs: Date.now() - tExternal,
@@ -1335,7 +1276,7 @@ export async function readSocialLink(url, {
           };
         }
       }
-      externalMissReason = 'no-content-or-too-short';
+      externalMissReason = notShown ? 'post-not-shown' : 'no-content-or-too-short';
     } else {
       externalMissReason = 'no-reader-fn';
     }
@@ -1357,13 +1298,15 @@ export async function readSocialLink(url, {
     return { body: '', via: 'aborted', canonicalUrl: canonical, evidenceTrail: trail, aborted: true };
   }
 
-  if (shallowPreviewResult) {
-    // Shallow preview was already recorded as ok above; return it as the
+  if (held.card) {
+    // The card was already recorded as ok above; return it as the
     // final result with the full trail attached.
-    return { ...shallowPreviewResult, evidenceTrail: trail };
+    return { ...held.card, evidenceTrail: trail };
   }
 
-  return { body: '', via: 'none', canonicalUrl: canonical, evidenceTrail: trail, missed: true };
+  const elsewhere = held.landedUrl && !stillAsked(held.landedUrl, canonical, { short });
+  return { body: '', via: 'none', canonicalUrl: canonical, evidenceTrail: trail, missed: true,
+    miss: { reason: elsewhere ? 'sent-elsewhere' : notShown ? 'post-not-shown' : postId || short ? 'not-read' : 'no-post-in-address', landedUrl: held.landedUrl } };
 }
 
 // ─── Phase G-1b error classifier (mirrors fetchUrlTool's) ─────────────────

@@ -26,28 +26,13 @@ const model = createServer(async (req, res) => {
   try { body = JSON.parse(raw); }
   catch { res.writeHead(400).end('Invalid model request JSON'); return; }
   if (!Array.isArray(body?.messages)) { res.writeHead(422).end('Model request is missing messages'); return; }
-  const checking = body.messages.some(message => message?.role === 'system' && typeof message.content === 'string' && message.content.includes("You are Melo's task completion checker"));
-  let content = narrowReply;
   const userInput = body.messages.findLast(message => message?.role === 'user')?.content;
-  if (!checking && !JSON.stringify(userInput ?? '').includes(narrowPrompt)) {
+  if (!JSON.stringify(userInput ?? '').includes(narrowPrompt)) {
     res.writeHead(422).end('Unexpected input to the narrow-screen model');
     return;
   }
-  if (checking) {
-    let review;
-    try { review = JSON.parse(userInput); }
-    catch { res.writeHead(422).end('Invalid completion-check JSON'); return; }
-    if (review?.goal !== narrowPrompt || review.candidate !== narrowReply) {
-      res.writeHead(422).end('Unexpected goal or candidate in the completion check');
-      return;
-    }
-    content = JSON.stringify({
-      decision: 'complete', turnKind: 'answer', reasonType: 'self_contained',
-      reason: 'The reply acknowledges the received test message.', nextStep: '', evaluationValid: true, needsEvaluation: false,
-      requirements: [{ text: 'Acknowledge receipt of the narrow-screen test message', kind: 'response', status: 'met', evidenceIds: [] }],
-    });
-  }
-  modelCalls.push(checking ? 'check' : 'answer');
+  const content = narrowReply;
+  modelCalls.push('answer');
   if (body.stream) {
     res.writeHead(200, { 'content-type': 'text/event-stream' });
     res.end('data: ' + JSON.stringify({ choices: [{ index: 0, delta: { content } }] }) + '\n\ndata: [DONE]\n\n');
@@ -165,7 +150,7 @@ try {
  assert.equal(reply.role, 'assistant');
  assert.equal(reply.content, narrowReply);
  assert.equal(reply.metadata.completion.outcome, 'completed');
- assert.deepEqual(modelCalls, ['answer', 'check']);
+ assert.deepEqual(modelCalls, ['answer']);
  await page.locator('.message.assistant[data-message-id="' + reply.id + '"]').getByText(narrowReply, { exact: true }).waitFor({ timeout: timeLeft() });
  out.narrowSend = { reply: reply.content, outcome: reply.metadata.completion.outcome, modelCalls };
  await page.setViewportSize({width:1440,height:1000});await go({activeView:'settings'});await page.locator('[data-tab=voice]').click();

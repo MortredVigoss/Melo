@@ -55,12 +55,13 @@ test('team plan validation matches the shared contract', async () => {
 
 test('team execution order, inputs and acceptance match the shared contract', async () => {
   const { runAgentTeam } = await import('../src/testSupport/directAgentFixture.js');
-  const marker = '前序交接记录（需要独立核对）：\n';
+  // A member is told what came before; a reviewer's second round is told to look at its own points only.
+  const marker = /^(?:前序交接记录|下面是你上一轮的复核意见)[^\n]*\n/;
   for (const row of contract.teamSchedule) {
     const calls = [], rounds = {};
     const team = await runAgentTeam({ plan: row.plan, task: 't', config: {}, run: async ({ roleId, instructions }) => {
       const round = rounds[roleId] = (rounds[roleId] || 0) + 1;
-      calls.push({ member: roleId, round, prior: instructions.startsWith(marker) ? JSON.parse(instructions.slice(marker.length)).map(h => h.conclusion) : [] });
+      calls.push({ member: roleId, round, prior: marker.test(instructions) ? JSON.parse(instructions.replace(marker, '')).map(h => h.conclusion) : [], recheck: instructions.startsWith('下面是你上一轮') });
       const reviewer = row.plan.templateId === 'review-loop' && roleId === row.plan.members[1];
       return { ok: true, output: JSON.stringify({ conclusion: `${roleId} r${round}`, evidence: [], changedFiles: [], unfinished: [], ...(reviewer ? { review: row.approveRound && round >= row.approveRound ? 'approve' : 'revise' } : {}) }) };
     } });
@@ -68,6 +69,7 @@ test('team execution order, inputs and acceptance match the shared contract', as
     const prefix = row.parallelPrefix;
     assert.deepEqual(calls.slice(0, prefix).map(key).sort(), row.calls.slice(0, prefix).map(key).sort(), JSON.stringify(row.plan));
     assert.deepEqual(calls.slice(prefix).map(key), row.calls.slice(prefix).map(key), JSON.stringify(row.plan));
+    assert.deepEqual(calls.filter(call => call.recheck).map(key), calls.filter(call => call.round > 1 && row.plan.templateId === 'review-loop' && call.member === row.plan.members[1]).map(key), 'only a second review is told to look at its own points');
     assert.deepEqual([team.accepted, team.ok], [row.accepted, row.ok]);
   }
 });

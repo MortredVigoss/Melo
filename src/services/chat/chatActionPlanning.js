@@ -1,41 +1,10 @@
-// An approval plan ends the turn before the model sees it. Only take this
-// shortcut for an unambiguous target the template can actually represent.
-// Everything else continues through the regular permission-checked tool loop.
+// An approval plan ends the turn before the model sees it. Only text in a fixed
+// form takes this shortcut: a slash command, or a connector tool addressed by
+// its exact name. A sentence about a command is for the model, which runs it
+// through the regular permission-checked tool loop.
 import { agentUsesTool } from '../../domain/agent/agentTools.js';
 import { COMMAND_TEMPLATES } from '../command/commandTemplates.js';
-import { readingDecides } from '../../../shared/agent/interpretation/reading.js';
-import { getRequestNetworkPolicy, isExplicitActionRequest, isExplicitLocalSearch, maskQuotedText, requestAllowsTool } from '../../retrieval/requestPolicy.js';
-
-const QUOTE_PAIRS = new Map(['""', "''", '\x60\x60', '“”', '‘’', '「」', '『』'].map(pair => [...pair]));
-function quotedArgument(text) {
-  const end = QUOTE_PAIRS.get(text[0]);
-  return end && text.indexOf(end, 1) === text.length - 1 ? text.slice(1, -1) : null;
-}
-
-function extractSearchQueryFromMessage(raw) {
-  const action = maskQuotedText(raw).match(/\b(?:search|find|grep|ripgrep|rg)\b|搜索|查找|检索/iu);
-  if (!action) return '';
-  const cli = /^(?:rg|grep|ripgrep)$/iu.test(action[0]);
-  let tail = raw.slice(action.index + action[0].length).trim().replace(/[。.!！?？]+$/u, '').trim();
-  if (!cli) {
-    tail = tail.replace(/^(?:(?:the |this )?(?:workspace|repo(?:sitory)?|codebase|local files)\s+|(?:当前|这个|本地)?(?:工作区|仓库|代码库)\s*)/iu, '')
-      .replace(/^for\s+/iu, '').replace(/\s+(?:in|within)\s+(?:the |this )?(?:workspace|repo(?:sitory)?|codebase)$/iu, '');
-  }
-  // A path, command flags or an extra step cannot be represented by the
-  // single-query approval template. Keep quoted data (including negations).
-  const quoted = quotedArgument(tail);
-  if (quoted === null && (cli && /\s/u.test(tail)
-    || /["“”'‘’\x60;\n|&]|然后|并且|再帮我|并(?:检查|修改|修复|替换)|\b(?:then|and (?:replace|edit|fix|change|run))\b/iu.test(tail))) return '';
-  const query = (quoted ?? tail).trim();
-  return !query.startsWith('-') && /[\p{L}\p{N}]/u.test(query) ? query : '';
-}
-
-const COMMAND_SPECS = [
-  ['git-status', 'Run Git status', /^(?:git status|仓库状态|git 状态|当前分支)$/iu],
-  ['npm-build', 'Run project build', /^(?:npm run build|run build|build the project|构建)$/iu],
-  ['pwd', 'Show working directory', /^(?:pwd|working directory|workspace root|工作目录|根目录)$/iu],
-  ['list-files', 'List workspace files', /^(?:ls|list files|show files|列出文件|文件列表)$/iu],
-];
+import { requestAllowsTool } from '../../../shared/agent/retrieval/requestPolicy.js';
 
 const commandAction = ({ templateId, title, query, chat }) => ({
   kind: 'command',
@@ -53,27 +22,6 @@ function planSlashCommand({ latestUserMessage: raw, activeAgentProfile, chat }) 
   // Text the template has no place for, or a missing term, is for the model to sort out.
   if (Boolean(rest) !== Boolean(template.requiresInput) || rest.startsWith('-')) return null;
   return commandAction({ templateId: template.id, title: template.label, query: rest.trim(), chat });
-}
-
-function planCommandAction({ latestUserMessage: raw, activeAgentProfile, chat }) {
-  if (!agentUsesTool(activeAgentProfile, 'local-command')) return null;
-  const commandText = raw.replace(/^(?:(?:please|can you|could you|would you)\s+)+|^(?:(?:请|麻烦|帮我)\s*)+/iu, '')
-    .replace(/[。.!！]+$/u, '').trim();
-  const target = commandText.replace(/^(?:run|execute|show|use)\s+|^(?:运行|执行|查看|显示|使用)\s*/iu, '');
-  const quoted = /^(?:run\s+|execute\s+|运行|执行)/iu.test(commandText) ? quotedArgument(target) : null;
-  // Only the current workspace is implicit in the approval. Keep all other
-  // paths, flags, quoted operands and trailing instructions intact.
-  const workspaceStatus = /^(?:run|execute)[ \t]+(git status)[ \t]+(?:for|in)[ \t]+this workspace$/iu.exec(commandText);
-  const command = (workspaceStatus?.[1] ?? quoted ?? target).trim();
-  let spec = COMMAND_SPECS.find(([, , pattern]) => pattern.test(commandText) || pattern.test(command));
-  let query = '';
-  if (!spec && isExplicitLocalSearch(raw)) {
-    query = extractSearchQueryFromMessage(raw);
-    if (query) spec = ['search-text', 'Search workspace text'];
-  }
-  if (!spec) return null;
-  const [templateId, title] = spec;
-  return commandAction({ templateId, title, query, chat });
 }
 
 // Compare literal names at the requested position. Punctuation in ids is
@@ -132,17 +80,12 @@ export function planChatGraphAction({
   activeAgentProfile,
   agentConnectors = [],
   chat,
-  requestToolPolicy,
-  interpretation = null,
+  requestToolPolicy = {},
 }) {
   const raw = String(latestUserMessage || '').trim();
-  const policy = requestToolPolicy || getRequestNetworkPolicy(raw);
-  if (policy.toolsForbidden || policy.localToolsForbidden || !requestAllowsTool('bash', policy)) return null;
+  if (requestToolPolicy.toolsForbidden || requestToolPolicy.localToolsForbidden || !requestAllowsTool('bash', requestToolPolicy)) return null;
   const request = { latestUserMessage: raw, activeAgentProfile, agentConnectors, chat };
-  const named = planSlashCommand(request);
-  if (named || !isExplicitActionRequest(raw)) return named;
-  // A sentence about a command is left to the model, which can run it with its usual confirmation.
-  return (readingDecides(interpretation, 'authorization') ? null : planCommandAction(request)) || planExternalConnectorAction(request);
+  return planSlashCommand(request) || planExternalConnectorAction(request);
 }
 
 export function buildApprovalResponse(plannedAction, approval) {

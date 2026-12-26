@@ -108,6 +108,27 @@ test('a page read returns one window sized by tokens and reads on from the offse
     assert.throws(() => validateCommonTool('fetch_url', args), { code: 'INVALID_TOOL_ARGUMENTS' }, JSON.stringify(args));
 });
 
+test('words asked for are returned from anywhere in a long page, in one read', async () => {
+  const { PAGE_WINDOW_CHARS } = await import('./pageWindow.js');
+  const page = `Contents: statfs. ${'filler text. '.repeat(12_000)}fsPromises.statfs(path)  Added in: v19.6.0. ${'more filler. '.repeat(9_000)}statfs.bavail Free blocks available to unprivileged users. ${'tail. '.repeat(500)}`;
+  const read = (find, content = page, offset) => normalizeFetchedPage({ url: 'https://fixture.invalid/fs', contentType: 'text/plain', content, find, ...(offset ? { offset } : {}) });
+  const found = read('STATFS');
+  assert.equal(found.found, 3);
+  for (const text of ['v19.6.0', 'unprivileged users', `[from character ${page.replace(/\s+/gu, ' ').indexOf('statfs(path)') - 300}]`]) assert.equal(found.text.includes(text), true, text);
+  assert.deepEqual([found.truncated, 'nextOffset' in found, found.text.length < PAGE_WINDOW_CHARS], [true, false, true]);
+  // A phrase matches across line breaks, and punctuation is only punctuation.
+  assert.equal(read('added in', 'a '.repeat(30_000) + 'Added\n in: v1 ').found, 1);
+  assert.equal(read('a.b(', 'axb( a.b( ').found, 1);
+  // Words the page does not have leave the read as it was and say so.
+  const absent = read('no such words', page, 40_000), plain = normalizeFetchedPage({ url: 'https://fixture.invalid/fs', contentType: 'text/plain', content: page, offset: 40_000 });
+  assert.equal(absent.text, plain.text); assert.equal(absent.nextOffset, plain.nextOffset); assert.match(absent.hint, /"no such words" does not appear/);
+  // A word that is everywhere stays inside one window and names where else it is.
+  const many = read('needle', `needle ${'x'.repeat(3000)} `.repeat(60));
+  assert.equal(many.found, 60); assert.equal(many.text.length < PAGE_WINDOW_CHARS + 1500, true, String(many.text.length)); assert.match(many.text, /It also appears from characters \d+, \d+/);
+  assert.equal(read('字', '一个字'.repeat(30_000)).text.isWellFormed(), true);
+  assert.equal(read('旗', '🚩旗'.repeat(20_000)).text.isWellFormed(), true);
+});
+
 test('the execution record says which part of a page was read', async () => {
   const { executionScene } = await import('./execution.js');
   let scene = executionScene({ action: 'create', runId: 'r', chatId: 'c', query: 'q', at: '2026-11-10T00:00:00Z' });
@@ -118,6 +139,7 @@ test('the execution record says which part of a page was read', async () => {
   assert.equal(record('a', head), `已读取网页文本第 1–${head.text.length} 字符，全文 ${chinese.length} 字符，其余可续读。内容时效仍需核对。`);
   assert.equal(record('b', tail), `已读取网页文本第 ${head.nextOffset + 1}–${chinese.length} 字符，全文 ${chinese.length} 字符。内容时效仍需核对。`);
   assert.equal(record('c', normalizeFetchedPage({ url: 'https://fixture.invalid/s', contentType: 'text/plain', content: 'short page' })), '已读取网页文本 10 字符。内容时效仍需核对。');
+  assert.equal(record('e', normalizeFetchedPage({ url: 'https://fixture.invalid/p', contentType: 'text/plain', content: chinese, find: '墨尔本' })), `已在网页里找到 600 处，全文 ${chinese.length} 字符。内容时效仍需核对。`);
   // A result from a host that does not report the page length keeps the earlier wording.
   assert.equal(record('d', { ok: true, text: 'x'.repeat(40), truncated: true }), '已读取网页文本 40 字符（已截断）。内容时效仍需核对。');
 });

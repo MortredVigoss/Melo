@@ -1,7 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mediaAppLink, mediaHandoffAction, MEDIA_HANDOFF_SKILL } from './appLinks.js';
-import { getRequestNetworkPolicy } from '../retrieval/requestPolicy.js';
+import { mediaAppLink } from './appLinks.js';
 import { evaluate } from '../index.js';
 import { startTurn, advanceTurn } from '../turn.js';
 const bili = 'https://www.bilibili.com/video/BV13U4y1s7zE/';
@@ -38,7 +37,7 @@ test('the shared Core exports media policy and open_link without a second loop',
   assert.equal(evaluate({ version: 1, op: 'validateTool', name: 'phone_action', arguments: { action: 'open_link', url: bili } }).ok, true);
   const policy = evaluate({ version: 1, op: 'phonePolicy' }).value;
   // 2026-11-14: the lookup comes first either way; a lead that routes holds no web tool and assigns it with route_task.
-  assert.ok(policy.includes(MEDIA_HANDOFF_SKILL.id)); assert.ok(policy.includes('first resolve the real video URL')); assert.ok(policy.includes('web_search/fetch_url')); assert.ok(policy.includes('route_task'));
+  assert.match(policy, /find its real link on the web first/);
 });
 test('a successful content handoff resolves prior device errors in the common loop', () => {
   let state = startTurn({ runId: 'media', turnId: 'chat', allowedTools: ['phone_action'], now: 0 });
@@ -49,27 +48,4 @@ test('a successful content handoff resolves prior device errors in the common lo
   assert.equal(state.deviceProgress.unresolvedErrors, 1);
   observe('open_link', true, 'verified-content-screen', 2);
   assert.equal(state.deviceProgress.unresolvedErrors, 0); assert.equal(state.status, 'running');
-});
-test('App-scoped search restrictions keep Web Search while global restrictions stay authoritative', () => {
-  for (const text of ['先在网页搜索 B站视频，不要在 App 内搜索', '不要在应用里搜索，先网上找好链接', '不要直接打开 App 进行搜索', '不要用手机屏幕搜索', "Find a YouTube video on the web. Do not search inside the app.", "Find a video. Don't use YouTube app to search."]) {
-    const policy = getRequestNetworkPolicy(text);
-    assert.equal(policy.appSearchForbidden, true, text); assert.equal(policy.searchForbidden, false, text);
-  }
-  for (const text of ['不要搜索，直接回答', '不要做网页搜索，只在App里找', '不要在App内搜索，也不要联网搜索', "Do not search the web; do not search inside the app."]) assert.equal(getRequestNetworkPolicy(text).searchForbidden, true, text);
-});
-test('a scoped media request cannot use App search or screen fallback before or after handoff', () => {
-  const goal = '在网页搜索 B站视频，之后打开，不要在 App 内搜索';
-  for (const action of ['open_app', 'list_apps', 'type_text', 'submit_input', 'observe', 'workflow', 'tap']) assert.equal(mediaHandoffAction({ goal, arguments: { action } }).code, 'MEDIA_LINK_REQUIRED', action);
-  for (const action of ['observe', 'tap', 'wait', 'finish']) assert.equal(mediaHandoffAction({ goal, arguments: { action }, opened: true }).ok, true);
-  for (const action of ['open_app', 'type_text', 'submit_input', 'workflow', 'home', 'back']) assert.equal(mediaHandoffAction({ goal, arguments: { action }, opened: true }).ok, false);
-  assert.equal(mediaHandoffAction({ goal, arguments: { action: 'open_link', url: bili }, sources: [bili] }).ok, true);
-  assert.equal(mediaHandoffAction({ goal: '打开设置，不要在App里搜索', arguments: { action: 'open_app' } }).ok, true);
-});
-test('the actual Android planning catalog retains web_search under an App search ban', () => {
-  const names = ['web_search', 'fetch_url', 'phone_action'];
-  const request = { text: '先在网页上搜索 B站视频，再打开；不要在 App 内搜索', config: { search: { backend: 'http', endpoint: 'https://search.example/api' } }, capabilities: { executors: names, grants: names } };
-  const plan = evaluate({ version: 1, op: 'plan', request });
-  assert.equal(plan.ok, true); assert.ok(plan.value.availableTools.includes('web_search')); assert.ok(plan.value.availableTools.includes('phone_action'));
-  const forbidden = evaluate({ version: 1, op: 'plan', request: { ...request, text: '不要联网搜索，只回答已有信息' } });
-  assert.equal(forbidden.value.availableTools.includes('web_search'), false);
 });

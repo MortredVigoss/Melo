@@ -38,28 +38,18 @@ test('the shared bridge provides the same tool schema, call validator and capabi
 // prerequisites and satisfy the phone-effect requirement after a real success.
 import { startTurn, advanceTurn } from './turn.js';
 function turnFixture(options = {}) {
-  let state = startTurn({ runId: 'workflow-run', turnId: 'turn', now: 0, allowedTools: ['phone_use', 'phone_workflow', 'web_search'], requiredTools: ['phone_use'], ...options });
+  let state = startTurn({ runId: 'workflow-run', turnId: 'turn', now: 0, allowedTools: ['phone_use', 'phone_workflow', 'web_search'], ...options });
   let clock = 0;
   return { get state() { return state; }, event(event) { state = advanceTurn(state, { runId: 'workflow-run', turnId: 'turn', ...event }, ++clock); return state; } };
 }
-test('a successful native Workflow satisfies required phone evidence; a failed Workflow never does', () => {
+test('a native Workflow counts as a success only when it succeeded', () => {
   for (const ok of [true, false]) {
     const turn = turnFixture(); turn.event({ type: 'request' });
     const issued = turn.event({ type: 'calls', calls: [{ id: 'native', name: 'phone_workflow', arguments: args }] });
     assert.deepEqual(issued.permitted, ['native']);
     turn.event({ type: 'result', callId: 'native', ok }); turn.event({ type: 'request' });
-    assert.equal(turn.event({ type: 'complete' }).status, ok ? 'completed' : 'blocked');
+    assert.deepEqual(turn.state.successfulTools, ok ? ['phone_workflow'] : []);
   }
-});
-test('Workflow reuse cannot bypass an existing research-before-phone dependency', () => {
-  const turn = turnFixture({ toolDependencies: { phone_use: ['web_search'] } });
-  turn.event({ type: 'request' });
-  const denied = turn.event({ type: 'calls', calls: [{ id: 'too-early', name: 'phone_workflow', arguments: args }] });
-  assert.deepEqual(denied.permitted, []); assert.equal(denied.rejections['too-early'], 'PREREQUISITE_MISSING');
-  turn.event({ type: 'result', callId: 'too-early', ok: false }); turn.event({ type: 'request' });
-  turn.event({ type: 'calls', calls: [{ id: 'search', name: 'web_search', arguments: { query: 'requested facts' } }] });
-  turn.event({ type: 'result', callId: 'search', ok: true }); turn.event({ type: 'request' });
-  assert.deepEqual(turn.event({ type: 'calls', calls: [{ id: 'native', name: 'phone_workflow', arguments: args }] }).permitted, ['native']);
 });
 test('run_workflow resolves by name + params, formats compact catalog lines, and rejects ambiguous names', () => {
   const named = { ...script, id: 'settings-search', name: 'settings_search', description: 'Search a keyword in Android Settings', parameters: ['keyword'], goalTemplate: 'Search {{keyword}} in Settings' };
@@ -76,7 +66,7 @@ test('run_workflow resolves by name + params, formats compact catalog lines, and
   assert.equal(evaluate({ version: 1, op: 'toolEffect', name: 'run_workflow' }).value, 'write');
 });
 
-test('named replays keep version binding, grant boundaries and required dependencies', () => {
+test('named replays keep version binding and grant boundaries', () => {
   const changed = { ...environment, appVersions: { 'fixture.app': 2 } };
   assert.deepEqual(workflowCatalog({scripts:[script],scope:'owner',environment:changed}),[]);
   const call = { id:'run', name:'run_workflow', arguments:{name:script.name,params:{}} };
@@ -86,14 +76,11 @@ test('named replays keep version binding, grant boundaries and required dependen
   const denied=turnFixture();
   denied.event({type:'request'});
   assert.deepEqual(denied.event({type:'calls',calls:[call]}).permitted,[]);
-  const gated=turnFixture({allowedTools:['run_workflow','web_search'],toolDependencies:{phone_use:['web_search']}});
-  gated.event({type:'request'});
-  assert.equal(gated.event({type:'calls',calls:[call]}).rejections.run,'PREREQUISITE_MISSING');
   for(const ok of [true,false]) {
     const turn=turnFixture({allowedTools:['run_workflow']});
     turn.event({type:'request'});
     assert.deepEqual(turn.event({type:'calls',calls:[call]}).permitted,['run']);
     turn.event({type:'result',callId:'run',ok});turn.event({type:'request'});
-    assert.equal(turn.event({type:'complete'}).status,ok?'completed':'blocked');
+    assert.deepEqual(turn.state.successfulTools,ok?['run_workflow']:[]);
   }
 });

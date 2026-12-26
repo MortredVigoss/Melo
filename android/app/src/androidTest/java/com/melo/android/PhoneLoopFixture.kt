@@ -57,18 +57,4 @@ internal object PhoneLoopFixture {
         put("content", text)
     })
 
-    fun isReview(body: JsonObject) = body.toString().contains("You are Melo's task completion checker")
-
-    fun review(complete: Boolean, evidenceID: String = "finish") = answer(buildJsonObject {
-        put("decision", if (complete) "complete" else "partial")
-        put("reasonType", if (complete) "fulfilled" else "unavailable")
-        put("turnKind", "task")
-        put("reason", "Offline device completion review")
-        put("requirements", buildJsonArray { add(buildJsonObject {
-            put("text", "Carry out the requested phone action")
-            put("kind", "external_effect")
-            put("status", if (complete) "met" else "missing")
-            put("evidenceIds", buildJsonArray { if (complete) add(evidenceID) })
-        }) })
-    }.toString())
 }

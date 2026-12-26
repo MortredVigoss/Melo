@@ -2,13 +2,12 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
 import { once } from 'node:events';
-import { initialTurnPolicy } from '../../../../shared/agent/turnAccess.js';
 import { journey } from '../../../testSupport/e2e/journey.js';
 import { LOCAL_API_TOKEN_HEADER } from '../../../web/localApiAuth.js';
 
 const READING = { taskType: 'factual', risk: 'normal', restrictions: [], requestedEffects: [], needsCurrentData: false, continuesPrevious: false, replyLanguage: 'en', refersToPreviousAttachment: false, linksToRead: [] };
-const GUIDANCE = 'Retrieve public evidence when needed';
-// The same wish in words the rules do not know. The reader below is the only one who understands them.
+const GUIDANCE = 'Look up what is current';
+// The same wish in three ways. The reader below understands them; the model of this fixture never listens.
 const OFFLINE = ['Keep this one between you and me, nothing from outside', 'Bitte rein aus dem Kopf beantworten', '这次就凭你自己的本事答'];
 const NEWS = ['latest news today', 'what are the latest prices today'];
 
@@ -32,7 +31,7 @@ const reply = ({ toolResults, body }) => {
   return { toolCalls: [{ name: 'web_search', arguments: { ...blank, query: 'anything' } }] };
 };
 let read;
-test('a limit holds in words no rule knows, and without a reading the rules decide after the user was asked', { timeout: 100_000 }, t => journey({
+test('a limit that was read holds whatever the model tries, and without a reading the user is asked before anything leaves', { timeout: 100_000 }, t => journey({
   entry: 'src/server.js', model: { reply, internal: { interpretation: request => read(JSON.parse(request.userText).message) } },
 }, async ({ melo, model }) => {
   const { queries, endpoint } = await searchService(t);
@@ -51,7 +50,6 @@ test('a limit holds in words no rule knows, and without a reading the rules deci
 
   read = message => JSON.stringify({ ...READING, restrictions: OFFLINE.includes(message) ? [{ limit: 'noNetwork', quote: message, standing: false }] : [] });
   for (const text of OFFLINE) {
-    assert.equal(initialTurnPolicy(text).fetchForbidden, false, 'the rules do not see this limit');
     await send(text);
     assert.equal(JSON.parse(model.turns().at(-1).toolResults[0].output).ok, false, text);
   }
@@ -59,14 +57,14 @@ test('a limit holds in words no rule knows, and without a reading the rules deci
   await send('And how tall is the tower');
   assert.deepEqual(queries, ['anything'], 'without a limit the same model may search');
 
-  // The reader does not answer in time. The rules plan a search from these words, and nothing leaves before the user agrees.
+  // The reader does not answer in time. The tools stay, and nothing leaves before the user agrees.
   read = () => new Promise(() => {});
   const asked = send(NEWS[0]), first = await pending();
   assert.equal(queries.length, 1, 'nothing is sent while the question is open');
   await melo.post('/api/tools/permission-response', { requestId: first, granted: false });
   await asked;
   assert.equal(queries.length, 1, 'a refusal sends nothing');
-  assert.equal(lastTurn().includes(GUIDANCE), true, 'the plan is the one of the rules');
+  assert.equal(lastTurn().includes(GUIDANCE), true);
 
   read = () => 'not a reading';
   const agreed = send(NEWS[1]);
@@ -75,7 +73,7 @@ test('a limit holds in words no rule knows, and without a reading the rules deci
   assert.equal(queries.length, 2);
   assert.equal(lastTurn().includes(GUIDANCE), true);
 
-  // Back to the default, the rules decide again and no reader is asked.
+  // Back to the default, the answering model understands the message itself: no reader, no question.
   const before = model.requests.filter(request => request.kind === 'interpretation').length;
   assert.ok((await settings({ interpretation: { intent: null, routing: null, restrictions: null } })).every(row => row.saved === null && row.value === row.default));
   read = () => assert.fail('nobody asks the reader');

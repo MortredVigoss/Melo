@@ -17,7 +17,7 @@
  * ({ sampleMessages, occurrences, ... }).
  */
 
-import { tokenizeForMatch } from './skillMatcher.js';
+import { tokenizeForMatch } from './skillTokenize.js';
 
 // If a candidate's similarity to an existing skill is at least this,
 // we prefer emitting an upgrade proposal rather than a create proposal.

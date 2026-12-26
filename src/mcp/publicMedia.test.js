@@ -5,7 +5,6 @@ import {openPublicMediaTransport} from './publicMediaServer.js';
 import {readMediaPost} from '../services/search/publicMediaReader.js';
 import {mediaLink} from '../services/search/mediaPermalink.js';
 import {platformSite} from '../services/search/publicPlatformIndex.js';
-import {planRequest} from '../../shared/agent/search.js';
 import {requestAllowsTool} from '../../shared/agent/retrieval/requestPolicy.js';
 import {toolCapabilityAllowed} from '../domain/agent/capabilities.js';
 import {addSocialReads} from './socialPresets.js';
@@ -68,12 +67,26 @@ test('real MCP protocol roundtrip returns graded public sources and respects SDK
   for(let i=0;i<20&&!cancelled;i++)await new Promise(r=>setTimeout(r,5));
   assert.ok(cancelled);
 });
+test('a video whose own page says it is not there has no text, whatever its description repeats',async()=>{
+  const url='https://www.bilibili.com/video/BV1GJ411x7h7';
+  const page=data=>'<meta property="og:url" content="'+url+'/"><meta property="og:description" content="{$0}, 视频播放量 undefined、弹幕量 {$1}"><script>window.__INITIAL_STATE__={"error":{},"videoData":'+JSON.stringify(data)+'};(function(){})</script>';
+  const read=data=>readMediaPost(url,{request:async u=>String(u).startsWith('https://api.')?new Response('',{status:412}):new Response(page(data),{headers:{'content-type':'text/html'}})});
+  assert.equal(await read({stat:{},owner:{}}),null);
+  assert.equal((await read({bvid:'BV1GJ411x7h7',title:'标题',desc:'简介'})).text,'简介');
+  assert.equal((await read({bvid:'BV1GJ411x7h7',title:'标题',desc:''})).text,'标题');
+});
+test('a search nobody could make is not reported as posts that do not exist',async t=>{
+  let failure;const transport=await openPublicMediaTransport({search:async()=>{throw failure;}});
+  const client=new Client({name:'gate',version:'1'});t.after(()=>client.close());await client.connect(transport);
+  for(const code of ['SEARCH_REFUSED','SEARCH_UNREACHABLE']){
+    failure=Object.assign(new Error('index said no'),{code});
+    const answer=await client.callTool({name:'search_posts',arguments:{query:'museum',platform:'bilibili'}});
+    assert.equal(answer.isError,true);assert.equal(answer.structuredContent.error,code);assert.match(answer.structuredContent.next,/Nothing was searched/);
+  }
+});
 test('public readers inherit network and search limits; upgrades do not restore revoked v1 readers',()=>{
-  const read='mcp:melo-public-media:read_post',find='mcp:melo-public-media:search_posts',ids=[read,find];
-  const plan=text=>planRequest({text,capabilities:{executors:ids,grants:ids}});
-  assert.deepEqual(plan('不用登录，在 IG 搜两篇 NASA 的帖子').tools,[find,read]);
+  const read='mcp:melo-public-media:read_post',find='mcp:melo-public-media:search_posts';
   assert.equal(requestAllowsTool(read,{fetchForbidden:true}),false);assert.equal(requestAllowsTool(find,{searchForbidden:true}),false);
-  assert.equal(requestAllowsTool(read,{publicSocialOnly:true}),true);
   assert.equal(toolCapabilityAllowed(read,{network:false,mcpServers:['melo-public-media']}),false);
   const p={enabledMcpServerIds:[],capabilities:{network:false,mcpServers:[]}};
   assert.deepEqual(addSocialReads(p,1).capabilities,{network:false,mcpServers:['melo-public-media']});
@@ -105,15 +118,6 @@ test('YouTube discovery only signs native result cards and Instagram only opens 
  assert.deepEqual(youtubeCards('var ytInitialData = '+JSON.stringify(data)+';',6).map(r=>r.title),['Actual result']);
  let args; const rows=await discoverPlatformPosts({id:'instagram',site:'instagram.com'},'@nasa orbit',undefined,{profile:async(...s)=>{args=s;return [];},index:()=>assert.fail('explicit profile must remain scoped')});
  assert.deepEqual(rows,[]);assert.deepEqual(args.slice(0,2),['nasa','orbit']);
-});
-test('foreign URLs mentioning a platform stay articles; a media permalink selects its actual platform',()=>{
- const ids=['fetch_url','web_search','mcp:melo-public-media:read_post','mcp:melo-public-media:search_posts'];
- const route=text=>planRequest({text,capabilities:{executors:ids,grants:ids}});
- assert.equal(route('读取关于 YouTube 的文章 https://example.com/article').route,'fetch-url');
- assert.equal(route('Read the YouTube support page https://www.youtube.com/howyoutubeworks/').route,'fetch-url');
- assert.equal(route('Compare IG https://www.instagram.com/p/abc123/ with https://example.com/article').route,'fetch-url');
- const actual=route('Instagram 对比里的原链接 https://youtu.be/jNQXAC9IVRw');
- assert.equal(actual.reason,'public-media');assert.match(actual.instructions,/public youtube/);
 });
 test('the same long subtitle tail is reachable through the real reader, fetch_url and MCP pagination',async t=>{
  const {fetchUrlTool}=await import('../tools/builtins/fetchUrlTool.js');

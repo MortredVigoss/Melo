@@ -12,13 +12,11 @@ import { finalizeToolResult, TOOL_ERROR_CODES, TOOL_RESULT_CONTRACT_NOTE, toolCo
 import { createFunctionCallingSession, MAX_FUNCTION_CALLS_PER_RESPONSE } from '../tools/functionCalling.js';
 import { supplementMessage } from '../services/chat/supplements.js';
 import { buildToolTraceText, TOOL_TRACE_PREFIX, TOOL_TRACE_MAX_CHARS } from '../services/chat/toolTraceReplay.js';
-import { parseUncertaintyMarker, applyVerificationToReply, buildUncertaintySignalingRules } from '../retrieval/selfVerification.js';
-import { classifyByRules, classifyRequest, classifyRisk, intentRequiresVerification } from '../retrieval/intentRouter.js';
+import { settleOpenClaim } from '../../shared/agent/openClaim.js';
 import { redactSecretsInText } from '../tools/secretRedaction.js';
 import { hashToolArgs, redactToolArgs, toolArgsDigest, MAX_MODEL_FACING_OUTPUT_CHARS } from '../tools/toolInvocationRecord.js';
 import { sliceHistory, READ_HISTORY_MAX_TOKENS } from '../tools/builtins/readHistoryTool.js';
 import { estimateTextTokens, NON_LATIN_TOKENS_PER_CHAR } from '../memory/tokenEstimate.js';
-import { collectVerificationEvidence, buildVerificationEvidence, isSupportedVerification } from '../retrieval/verificationEvidence.js';
 
 const C = AGENT_LOOP_CONTRACT;
 const F = C.fixtures;
@@ -34,7 +32,6 @@ test('the module reads the checked-in JSON and desktop constants come from it', 
   for (const [code, hint] of Object.entries(C.toolResult.hints)) assert.equal(toolCodeHint(code), hint);
   assert.equal(toolCodeHint('constructor'), '');
   assert.equal([TOOL_TRACE_PREFIX, TOOL_TRACE_MAX_CHARS].join(), [C.toolTrace.prefix, C.toolTrace.maxChars].join());
-  assert.equal(buildUncertaintySignalingRules(), C.uncertainty.rules.join('\n'));
   assert.equal(MAX_MODEL_FACING_OUTPUT_CHARS, C.toolResult.maxModelFacingOutputChars);
   assert.equal(READ_HISTORY_MAX_TOKENS, C.readHistory.maxTokens);
   assert.equal(NON_LATIN_TOKENS_PER_CHAR, C.readHistory.nonLatinTokensPerChar);
@@ -85,23 +82,8 @@ test('supplement wrapper and tool-limit reply match the fixtures', () => {
   for (const row of F.toolLimitReply) assert.equal(contractRegExp(C.cjkPattern).test(row.question) ? C.loop.toolLimitReply.zh : C.loop.toolLimitReply.en, row.expected);
 });
 
-test('uncertainty marker, verification application and evidence match the fixtures', () => {
-  for (const row of F.uncertainty) assert.deepEqual(parseUncertaintyMarker(row.text), row.expected, row.text);
-  for (const row of F.applyVerification) assert.equal(applyVerificationToReply(row.reply, row.verification), row.expected);
-  for (const row of F.verificationSupport) assert.equal(isSupportedVerification(row.payload, row.evidence), row.expected);
-  const ev = F.verificationEvidence;
-  assert.deepEqual(buildVerificationEvidence(ev.contextBlocks, collectVerificationEvidence(ev.pairs, { query: ev.query })), ev.expected);
-});
-
-test('intent rules, contextual replies and risk match the fixtures', async () => {
-  for (const row of F.intentRules) assert.equal(classifyByRules(row.text), row.expected, row.text);
-  for (const row of F.intentContext) {
-    const contextMessages = row.previous ? [{ role: 'user', content: row.previous }, { role: 'assistant', content: 'x' }, { role: 'user', content: row.text }] : [{ role: 'user', content: row.text }];
-    const result = await classifyRequest(row.text, { config: {}, contextMessages });
-    assert.deepEqual({ taskType: result.taskType, riskLevel: result.riskLevel, requiresVerification: result.requiresVerification }, row.expected, row.text);
-  }
-  for (const row of F.riskLevel) assert.equal(classifyRisk(row.text), row.expected);
-  for (const row of F.requiresVerification) assert.equal(intentRequiresVerification(row.intent), row.expected);
+test('the marker of an open point matches the fixtures', () => {
+  for (const row of F.uncertainty) assert.deepEqual(settleOpenClaim(row.text), row.expected, row.text);
 });
 
 test('secret redaction, args hash and digest match the fixtures', () => {

@@ -7,48 +7,32 @@ import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
 import { evaluate } from './index.js';
 import { startGoal, goalCandidate, reviewGoal, goalOperation, GOAL_LIMITS } from './goal.js';
-import { completionObservation } from './completion.js';
 import { executionScene } from './execution.js';
 import { GOAL_REVIEW_LIMITS, normalizeGoalReview, goalReviewOf, goalReviewTally } from './goalReview.js';
 
-const goal = '悉尼明天天气怎么样';
-const weather = completionObservation({ id: 'job-1:forecast', name: 'open_url', ok: true, executed: true, output: JSON.stringify({ url: 'https://fixture.invalid/sydney', text: 'Sydney tomorrow: 24 C, light showers in the afternoon.' }) });
-const candidate = (state = startGoal(goal)) => goalCandidate(state, { reply: '明天悉尼 24 度，午后有小阵雨。', observations: weather, tools: ['route_task'], research: true, roundsLeft: 6 });
-const report = (decision, requirements) => JSON.stringify({ decision, reasonType: decision === 'complete' ? 'fulfilled' : 'lookup_missing', reason: decision === 'complete' ? '预报已读到' : '缺少降雨时段', nextStep: '再读一次逐小时预报', requirements });
+const goal = '这个药一天要吃几次';
+const candidate = (state = startGoal(goal, '', [], { modes: { intent: 'model' }, ok: true, value: { risk: 'high' } }), reply = '一天两次。') => goalCandidate(state, { reply, tools: ['route_task'] });
+const verdict = (...problems) => JSON.stringify({ decision: problems.length ? 'revise' : 'pass', problems });
+const PROBLEM = { statement: '一天两次', problem: '说明书写的是一天三次', basis: '说明书' };
 
-test('a passed check is shown with each requirement, its kind, status and cited evidence', () => {
-  const checked = reviewGoal(candidate(), report('complete', [
-    { text: '明天的气温', kind: 'external_fact', status: 'met', evidenceIds: ['job-1:forecast'] },
-    { text: '明天是否下雨', kind: 'external_fact', status: 'met', evidenceIds: ['job-1:forecast'] },
-    { text: '用中文简短回答', kind: 'response', status: 'met', evidenceIds: [] },
-  ]), weather);
-  assert.equal(checked.decision, 'complete');
-  const review = goalReviewOf(checked, GOAL_LIMITS.corrections);
-  assert.deepEqual(review, { v: 1, decision: 'complete', reason: 'GOAL_DELIVERY_SUPPORTED', corrections: 0, correctionLimit: GOAL_LIMITS.corrections, explanation: '预报已读到',
-    requirements: [
-      { text: '明天的气温', kind: 'external_fact', status: 'met', evidenceIds: ['job-1:forecast'] },
-      { text: '明天是否下雨', kind: 'external_fact', status: 'met', evidenceIds: ['job-1:forecast'] },
-      { text: '用中文简短回答', kind: 'response', status: 'met', evidenceIds: [] },
-    ], omitted: 0 });
-  assert.deepEqual(goalReviewTally(review), { total: 3, met: 3, missing: 0, unavailable: 0, evidence: 1, passed: true });
-  assert.deepEqual(normalizeGoalReview(JSON.parse(JSON.stringify(review))), review, 'a valid review survives JSON and normalization unchanged');
+test('what the reviewer objects to is shown as the open points of its card, and a passed review as passed', () => {
+  const back = goalReviewOf(reviewGoal(candidate(), verdict(PROBLEM)), GOAL_LIMITS.corrections);
+  assert.deepEqual(back, { v: 1, decision: 'continue', reason: 'INDEPENDENT_REVIEW_RETURNED', corrections: 1, correctionLimit: GOAL_LIMITS.corrections, explanation: PROBLEM.problem, independent: true,
+    requirements: [{ text: '一天两次 → 说明书写的是一天三次', kind: 'response', status: 'missing', evidenceIds: [] }], omitted: 0 });
+  assert.deepEqual(goalReviewTally(back), { total: 1, met: 0, missing: 1, unavailable: 0, evidence: 0, passed: false });
+  assert.deepEqual(normalizeGoalReview(JSON.parse(JSON.stringify(back))), back, 'a valid review survives JSON and normalization unchanged');
+  const passed = goalReviewOf(reviewGoal(candidate(), verdict()));
+  assert.deepEqual([passed.decision, passed.independent, goalReviewTally(passed).passed], ['deliver', true, true]);
 });
 
-test('a failed check keeps the missing requirement, so the gate shows why the answer was not approved', () => {
-  const checked = reviewGoal(candidate(), report('continue', [
-    { text: '明天的气温', kind: 'external_fact', status: 'met', evidenceIds: ['job-1:forecast'] },
-    { text: '下雨的具体时段', kind: 'external_fact', status: 'missing', evidenceIds: [] },
-  ]), weather);
-  assert.equal(checked.decision, 'continue');
-  const review = goalOperation({ action: 'reviewSnapshot', state: checked });
-  assert.equal(review.decision, 'continue'); assert.equal(review.reason, 'GOAL_INCOMPLETE'); assert.equal(review.corrections, 1);
-  assert.deepEqual(review.requirements.map(row => row.status), ['met', 'missing']);
-  assert.deepEqual(goalReviewTally(review), { total: 2, met: 1, missing: 1, unavailable: 0, evidence: 1, passed: false });
+test('an Agent that goes on by itself is shown without a reviewer', () => {
+  const review = goalOperation({ action: 'reviewSnapshot', state: candidate(startGoal('周日天气？'), '晴。\n[UNCERTAIN: 降雨概率]') });
+  assert.deepEqual([review.decision, review.reason, review.explanation, 'independent' in review], ['continue', 'GOAL_INCOMPLETE', '降雨概率', false]);
 });
 
 test('reviewSnapshot is read-only, empty before any check, and matches the packaged phone core', () => {
   assert.equal(goalOperation({ action: 'reviewSnapshot', state: startGoal(goal) }), null, 'no check yet: nothing to show');
-  const checked = reviewGoal(candidate(), report('complete', [{ text: '明天的气温', kind: 'external_fact', status: 'met', evidenceIds: ['job-1:forecast'] }]), weather);
+  const checked = reviewGoal(candidate(), verdict(PROBLEM));
   const before = JSON.stringify(checked);
   const review = goalOperation({ action: 'reviewSnapshot', state: checked });
   assert.equal(JSON.stringify(checked), before, 'the goal state is unchanged');

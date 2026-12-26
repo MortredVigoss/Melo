@@ -74,7 +74,8 @@ export function shouldBypassCachedExtraction(attachment = {}, cached = {}) {
   return !(
     source === 'social-link:yt-dlp' ||
     source.startsWith('social-link:browser:') ||
-    source.includes('+douyin-ssr')
+    source.includes('+douyin-ssr') ||
+    source.includes('+xhs-record')
   );
 }
 
@@ -85,8 +86,9 @@ export function shouldBypassCachedExtraction(attachment = {}, cached = {}) {
  * in the background. With AbortController the timer also aborts the work,
  * so backend resources are released immediately.
  *
- * Always resolves to either the work's result or null (never rejects,
- * never hangs past `ms`).
+ * Always resolves to the work's result, to the last thing the work asked to
+ * `hold` when the time ran out, or to null (never rejects, never hangs past
+ * `ms`). A revoked permission keeps nothing.
  */
 function withTimeoutAndAbort(workFn, ms, revoked) {
   const ac = new AbortController();
@@ -100,23 +102,25 @@ function withTimeoutAndAbort(workFn, ms, revoked) {
       ac.abort();
       resolve(val);
     };
+    let held = null;
     const stop = () => finish(null);
-    const timer = setTimeout(stop, Math.max(0, ms));
+    const timer = setTimeout(() => finish(held), Math.max(0, ms));
     if (revoked?.aborted) { stop(); return; }
     revoked?.addEventListener('abort', stop, { once:true });
     Promise.resolve()
-      .then(() => workFn(ac.signal))
+      .then(() => workFn(ac.signal, value => { held = value; }))
       .then(
         val => { clearTimeout(timer); finish(val); },
-        () => { clearTimeout(timer); finish(null); },
+        () => { clearTimeout(timer); finish(held); },
       );
   });
 }
 
-async function extractSocialPreviewContent(attachment, context, signal) {
+async function extractSocialPreviewContent(attachment, context, signal, { hold = () => {}, budgetMs } = {}) {
   const result = await readSocialLink(attachment.url, {
     config: context?.config || {},
     signal,
+    budgetMs,
   });
   // Phase 2 trail-log instrumentation (Codex Phase 2 B follow-up 2026-05-11):
   // capture the direct readSocialLink call path that bypasses fetchUrlTool's
@@ -146,6 +150,8 @@ async function extractSocialPreviewContent(attachment, context, signal) {
     },
   };
 
+  // Listening to the video can outlast the time there is; what the post says is kept then.
+  hold(previewEntry);
   return enrichSocialPreviewWithDirectMedia(previewEntry, context, signal);
 }
 
@@ -257,7 +263,7 @@ async function enrichSocialPreviewWithDirectMedia(previewEntry, context, signal)
   });
 }
 
-async function routeExtraction(attachment, context, signal) {
+async function routeExtraction(attachment, context, signal, time) {
   if (!attachment?.url) {
     return null;
   }
@@ -265,7 +271,7 @@ async function routeExtraction(attachment, context, signal) {
 
   const isSocialPage = isSocialLinkUrl(attachment.url);
   if ((attachment.kind === 'link' || attachment.kind === 'video') && isSocialPage) {
-    return extractSocialPreviewContent(attachment, context, signal);
+    return extractSocialPreviewContent(attachment, context, signal, time);
   }
 
   if (attachment.kind === 'image') {
@@ -373,7 +379,8 @@ export async function enrichMessageWithMediaContext(message, context = {}) {
 
     try {
       const result = await withTimeoutAndAbort(
-        signal => denied() ? null : routeExtraction(attachment, context, signal).catch(() => null),
+        // The reader of social links ends a little earlier than the wait for it does.
+        (signal, hold) => denied() ? null : routeExtraction(attachment, context, signal, { hold, budgetMs: Math.max(1, remaining - 1500) }),
         remaining, revoked,
       );
       if (denied()) return null;

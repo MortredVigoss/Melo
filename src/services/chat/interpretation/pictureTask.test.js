@@ -47,9 +47,8 @@ test('choices on screen keep their options', () => {
   assert.equal(infer(0, [], {}, { action: 'generate', count: 3 }).count, 3);
 });
 
-test('without a reading the rules name the picture task; the turn still asks before it runs', () => {
+test('without a reading no words start a picture; the model decides with the image tool, and that asks first', () => {
   const missing = { modes: { authorization: 'model' }, ok: false, reason: 'TIMEOUT' };
-  for (const words of ['生成一张海报', 'draw a picture of a lighthouse', '不要生成图片，解释一下就好', '你好']) assert.deepEqual(inferImageTask(words, [message(0, words)], null, missing), inferImageTask(words, [message(0, words)], null), words);
-  assert.equal(inferImageTask('生成一张海报', [message(0, '生成一张海报')], null, missing).action, 'generate');
-  assert.equal(initialTurnPolicy('生成一张海报', [], missing).mediaUnconfirmed, true);
+  for (const words of ['生成一张海报', 'draw a picture of a lighthouse', '你好']) assert.equal(inferImageTask(words, [message(0, words)], null, missing), null, words);
+  assert.equal(initialTurnPolicy(missing).mediaUnconfirmed, true);
 });

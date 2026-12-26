@@ -235,9 +235,8 @@ test('vision crop and role are actual input transforms, remote inaccessible URLs
     /无法读取/,
   );
 });
-test('image intent does not hijack website work; counts and credentials stay explicit', () => {
-  assert.equal(inferImageTask('帮我做一个网站', [], null), null);
-  assert.equal(inferImageTask('请帮我生成三张图片', [], null).count, 3);
+test('no words alone start picture work; counts and credentials stay explicit', () => {
+  for (const text of ['帮我做一个网站', '请帮我生成三张图片', '生成图片要怎么写接口？', '你为什么把图片的背景换成红的了？']) assert.equal(inferImageTask(text, [], null), null, text);
   assert.equal(inferImageTask('画三张图片', [], { action: 'generate' }).count, 3);
   assert.throws(() => validateImageTask({ action: 'edit', count: 0 }), /1–20/);
   assert.throws(
@@ -265,47 +264,6 @@ test('image intent does not hijack website work; counts and credentials stay exp
     chatRequestFingerprint({ ...base, imageTask: { ...base.imageTask, count: 2 } }),
   );
   assert.throws(() => validateChatRequest({ ...base, imageTask: { action: 'bad' } }), /类型/);
-});
-
-test('image workflow discussion and cancelled execution never trigger the generation shortcut', () => {
-  const analysis = {
-    action: 'analyze',
-    detail: 'high',
-    ocr: true,
-    references: [
-      { attachmentId: 'a', role: 'subject', crop: { x: 0, y: 0, width: 50, height: 50 } },
-    ],
-  };
-  assert.deepEqual(
-    inferImageTask('看看这张图是怎么生成的', [], analysis),
-    validateImageTask(analysis),
-  );
-  for (const text of [
-    '生成三张图片的代码，不要真的生成',
-    '生成图片要怎么写接口？',
-    'create an image prompt for a cat',
-    '生成一张猫的图片，但不要实际生成',
-  ]) {
-    assert.equal(inferImageTask(text, [], null).action, 'analyze');
-  }
-  assert.equal(
-    inferImageTask('生成一张猫的图片，但不要实际生成', [], { action: 'generate' }).action,
-    'analyze',
-  );
-  assert.equal(inferImageTask('“生成三张图片”是什么意思？', [], null), null);
-});
-
-test('local image constraints and subject keywords do not cancel requested generation', () => {
-  for (const text of [
-    '生成一张海报，不要修改人物的脸。',
-    '生成一张提示词海报',
-    'Generate an image of a classroom; do not draw any text.',
-    '生成一张 API 架构图。',
-    '生成一张海报，上面写 prompt 和 code',
-    '生成一张猫的图片，不要生成文字',
-  ]) assert.equal(inferImageTask(text, [], {action:'generate'}).action, 'generate', text);
-  for (const text of ['不要生成图片，只说方案', 'Do not generate an image.', '生成一张海报，但不要实际生成'])
-    assert.equal(inferImageTask(text, [], {action:'generate'}).action, 'analyze', text);
 });
 
 test('output quantity excludes reference and constraint quantities', () => {
@@ -358,26 +316,13 @@ test('several photos with an edit request edit each photo once, each result pair
   const photos = await Promise.all(widths.map(w => sharp(randomBytes(w * 64 * 3), { raw: { width: w, height: 64, channels: 3 } }).png().toBuffer()));
   const urls = photos.map(p => `data:image/png;base64,${p.toString('base64')}`);
   const messages = [{ role: 'user', content: [{ type: 'text', text: '都调亮一点' }, ...urls.map(u => ({ type: 'image_url', image_url: { url: u } }))] }];
-  const task = inferImageTask('都调亮一点', messages, null);
-  assert.equal(task.separately, true);
+  const task = { action: 'edit', count: 1, separately: true };
   const sources = [];
   const text = await runImageTask({ task, config: { model: 'chosen' }, messages, attachments: urls.map((u, i) => ({ id: `p${i}`, kind: 'image', url: u })), workspace: { rootPath: root },
     dependencies: { edit: async o => { sources.push((await sharp(o.sourceImageBytes).metadata()).width); assert.equal(o.referenceImages.length, 0); return { buffer: png }; } } });
   // Exactly one edit per photo, in order, each with only that photo as its source.
   assert.deepEqual(sources, widths);
   assert.match(text, /已逐张修改 3\/3 张/);
-  const combine = inferImageTask('把这三张合成一张海报', messages, null);
-  assert.notEqual(combine.separately, true);
-});
-
-test('discussion of an attached picture is not implicit consent to edit it', () => {
-  const photo=[{role:'user',content:[{type:'image_url'}]}];
-  for (const text of ['你为什么把图片的背景换成红的了？','不要换背景，只说怎么处理','翻译下面这句：“把这张图换背景。”','修图教程，如何替换背景','这张图换背景的 prompt 怎么写','Why did you crop this photo?', 'How do I crop the bottom of this image?']) {
-    assert.ok(!['edit','generate'].includes(inferImageTask(text,photo,null)?.action),text);
-  }
-  for (const text of ['你为什么换了背景？请把这张图的背景改回白色。','请分别把这两张图的背景换成白色。','可以帮我把这张图换背景吗？','请帮我把背景换成蓝色，别改脸','不要修改人物的脸，把图片换背景','把这张图里的字改成“如何修图”','Can you crop this photo?']) {
-    assert.equal(inferImageTask(text,photo,null)?.action,'edit',text);
-  }
 });
 
 test('image delivery reports actual saved outputs for none, some and all jobs',async t=>{

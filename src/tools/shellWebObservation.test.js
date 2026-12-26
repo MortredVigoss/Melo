@@ -103,7 +103,7 @@ test('legacy recovery is deterministic, preserves terminal history and never com
 
 test('follow-up relevance uses actual prior user context without treating citations as proof of visits', () => {
   assert.equal(executionSearchContext([{ role: 'user', content: 'find neurons' }], '再去看看'), 'find neurons');
-  assert.equal(executionSearchContext([{ role: 'user', content: 'find neurons' }], '北京明天天气'), '');
+  assert.equal(executionSearchContext([{ role: 'user', content: 'find neurons' }], 'a question that names what it is about, so nothing is missing'), '');
   const scene = createExecutionScene({ runId: 'citation', query: '再去看看' }); finishExecutionScene(scene);
   const restored = recoverSceneObservations(scene, { message: { content: '[Neurons](https://example.test)' } });
   assert.equal(restored.operations.length, 0); assert.equal(restored.sources[0].cited, true); assert.equal(restored.sources[0].accessed, false);

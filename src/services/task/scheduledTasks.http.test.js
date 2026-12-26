@@ -41,19 +41,11 @@ async function send(melo, chatId, content, granted) {
   return cards;
 }
 
-// The completion check goes by the writes that really happened.
-function check({ userText }) {
-  const { goal, observations } = JSON.parse(userText);
-  const written = observations.filter(row => row.ok && row.executed).map(row => row.id);
-  return JSON.stringify({ evaluationValid: true, needsEvaluation: false, turnKind: written.length ? 'task' : 'answer', decision: 'complete', nextStep: '', reason: 'Checked.',
-    reasonType: written.length ? 'fulfilled' : 'self_contained', requirements: [{ text: goal, kind: written.length ? 'external_effect' : 'response', status: 'met', evidenceIds: written }] });
-}
-
 let scheduled = 0, release;
 test('a scheduled task is agreed to, runs at its time, leaves a record and is not run twice by a restart', { timeout: 120_000 }, journey({
   entry: 'src/server.js',
   env: { JOURNEY_CLOCK_FILE: clock, NODE_OPTIONS: `--import=${new URL('../../testSupport/e2e/movedClock.js', import.meta.url).href}` },
-  model: { internal: { check }, reply: request => {
+  model: { reply: request => {
     if (request.userText !== INSTRUCTIONS) return request.toolResults.length ? 'Settled.' : { toolCalls: [{ name: 'scheduled_task', arguments: CREATE }] };
     if (request.toolResults.length) return 'The digest is in digest.md.';
     assert.equal(request.tools.includes('scheduled_task'), false, 'a run cannot plan further runs');
@@ -122,7 +114,7 @@ const ROUTINE = 'Say what the time is.', ASIDE = 'Write the note.';
 test('an open card holds only the run of its own task, which is made up once after the answer', { timeout: 120_000 }, journey({
   entry: 'src/server.js',
   env: { JOURNEY_CLOCK_FILE: clock, NODE_OPTIONS: `--import=${new URL('../../testSupport/e2e/movedClock.js', import.meta.url).href}` },
-  model: { internal: { check }, reply: request => {
+  model: { reply: request => {
     if (request.userText === ROUTINE) return 'It is noon.';
     if (request.toolResults.length) return 'Settled.';
     return request.userText === ASIDE ? { toolCalls: [{ name: 'bash', arguments: { command: 'echo note > note.txt', timeout: null, cwd: null, outside_sandbox: null } }] }

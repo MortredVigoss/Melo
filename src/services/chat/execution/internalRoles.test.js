@@ -32,7 +32,7 @@ test('every registered desktop tool lands where its declaration says, or stays w
   for (const id of ['delegate', 'agent', 'development_job', 'clipboard', 'reminder', 'media_api']) assert.ok(!(id in suggestions), id + ' must stay with the lead');
   // The static whitelists already own the retrieval and file tools; the catalog adds the suggested ones after them.
   const ids = getAllTools().map(tool => tool.id);
-  const catalog = internalRouteCatalog('Find the venue forecast, then convert the temperature and save a note', ids, suggestions);
+  const catalog = internalRouteCatalog(ids, suggestions);
   assert.ok(catalog.roles.execute.includes('bash') && catalog.roles.execute.indexOf('file_write') < catalog.roles.execute.indexOf('bash'));
   assert.ok(catalog.roles.lookup.includes('media_info') && catalog.roles.calculate.includes('translate'));
   assert.ok(!Object.values(catalog.roles).flat().some(id => ['delegate', 'development_job', 'route_task'].includes(id)));

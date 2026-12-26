@@ -152,7 +152,6 @@ test('runSkill: skill.toolWhitelist narrows the tool set', async () => {
       ].join('\n'),
     );
     reply.queue.push('done');
-    reply.queue.push(JSON.stringify({ decision: 'complete', reasonType: 'fulfilled', requirements: [{ text: 'Fixture task', kind: 'external_fact', status: 'met', evidenceIds: ['1'] }] }));
 
     const res = await runSkill({
       skill: executableSkill({ toolWhitelist: ['tool_a'] }),
@@ -187,7 +186,6 @@ test('runSkill: caller allowedToolIds further narrows skill whitelist', async ()
       ].join('\n'),
     );
     reply.queue.push('done');
-    reply.queue.push(JSON.stringify({ decision: 'complete', reasonType: 'fulfilled', requirements: [{ text: 'Fixture task', kind: 'external_fact', status: 'met', evidenceIds: ['1'] }] }));
 
     // Skill whitelist has both; caller only permits tool_a. Intersection = [tool_a].
     const res = await runSkill({
@@ -249,7 +247,6 @@ test('runSkill: reaching maxIterations reports incomplete work without raw tool 
     assert.deepEqual(reply.callLog[2].tools, []);
     assert.equal(reply.callLog[2].functionTools, undefined);
     assert.equal(reply.callLog[2].nativeWebSearchEnabled, false);
-    assert.equal(reply.callLog[2].nativeImageGenerationEnabled, false);
     // The final output is scrubbed (no raw <tool_call>).
     assert.ok(!res.output.includes('<tool_call>'));
   } finally {
@@ -318,7 +315,7 @@ test('skill captures the request connection once across tool-loop awaits',async(
   await runWithRequestContext(createRequestContext({env:{MELO_MODEL:'bound-model',MELO_API_KEY:'bound-key'}}),()=>runSkill({skill:executableSkill(),config:validConfig(),allowedToolIds:['env_probe'],replyFn:async options=>{
    assert.equal(options.model,'bound-model');assert.equal(options.apiKey,'bound-key');process.env.MELO_MODEL='mutated';
    return count++===0?'<tool_call>{"id":"probe","name":"env_probe","arguments":{}}</tool_call>':'done';
-  }}));assert.equal(count,3, 'two execution requests and one tool-free goal check share the captured connection');
+  }}));assert.equal(count,2,'both requests share the captured connection');
  }finally{unregisterTool(tool.id);if(before===undefined)delete process.env.MELO_MODEL;else process.env.MELO_MODEL=before;}
 });
 
@@ -379,4 +376,18 @@ test('a skill keeps every request inside the window of the model that runs it', 
     } });
   const { inputLimit } = resolveContextBudget({}, { config });
   assert.ok(sizes.length > 8 && Math.max(...sizes) <= inputLimit, `${Math.max(...sizes)} > ${inputLimit}`);
+});
+
+test('a result too large for a small model is condensed and the skill goes on, as in a member', async () => {
+  const reply = makeFakeReply();
+  let reads = 0;
+  const tool = { id: 'big_read', name: 'big_read', description: 'Reads', category: 'compute', effect: 'read', capability: null, requiresPermission: false, isConcurrencySafe: true,
+    parametersSchema: { type: 'object', properties: {} }, run: async () => ({ ok: true, output: `read ${++reads} ` + 'word '.repeat(1500) }) };
+  registerTool(tool);
+  try {
+    reply.queue.push('<tool_call>{"id":"r1","name":"big_read","arguments":{}}</tool_call>', 'done');
+    const result = await runSkill({ skill: executableSkill({ toolWhitelist: ['big_read'] }), task: 'read it', config: { ...validConfig(), routingContextWindow: 4096 }, replyFn: reply });
+    assert.deepEqual([reads, result.output], [1, 'done']);
+    assert.match(JSON.stringify(reply.callLog[1].messages), /condensed to fit the context budget/);
+  } finally { unregisterTool('big_read'); }
 });

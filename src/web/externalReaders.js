@@ -258,6 +258,7 @@ async function readWithCamoufox(url, {
   cookies = '',
   config,
   proxy,
+  pageScript = '',
   _runCommand,
 } = {}) {
   const pythonBin = await resolveExecutable({
@@ -281,6 +282,8 @@ async function readWithCamoufox(url, {
     // of its own: one rule (web/overlayCloser.js) decides what may be pressed.
     overlayCloserSource(),
     proxy,
+    // A caller that looks for one thing in the page brings its own script; what that returns is the answer.
+    ...(pageScript ? [pageScript] : []),
   ], {
     timeoutMs: timeoutMs + 5000,
     signal,
@@ -292,6 +295,11 @@ async function readWithCamoufox(url, {
     payload = JSON.parse(raw);
   } catch {
     payload = { content: raw };
+  }
+  if (pageScript) {
+    let page = payload?.page;
+    try { if (typeof page === 'string') page = JSON.parse(page); } catch { page = null; }
+    return page && typeof page === 'object' ? { content: String(page.body || ''), method: 'camoufox', finalUrl: page.url || url, page } : null;
   }
 
   const content = cleanExternalReaderText(payload?.content || '').slice(0, maxChars);
@@ -323,6 +331,7 @@ export async function readUrlWithExternalReaders(url, {
   cookies = '',
   config,
   guard,
+  pageScript = '',
   _runCommand,
   behavior = captureBehavior(config),
 } = {}) {
@@ -343,9 +352,10 @@ export async function readUrlWithExternalReaders(url, {
         cookies,
         config,
         guard,
+        pageScript,
         _runCommand,
       });
-      if (result?.content) return result;
+      if (result?.content || result?.page) return result;
     } catch (error) {
       debugWarn('external-reader', `${kind} failed for ${url}:`, error?.message || error);
     }

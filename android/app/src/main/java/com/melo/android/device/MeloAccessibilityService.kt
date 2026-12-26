@@ -354,10 +354,10 @@ class MeloAccessibilityService : AccessibilityService(), DeviceExecutor {
         return confirmStep(actionDescription)
     }
     /** Background steps use the same user-only card as foreground steps; permission never lives in screen text. */
-    internal suspend fun confirmStep(actionDescription: String): Boolean {
+    internal suspend fun confirmStep(actionDescription: String, kind: String = "confirm"): Boolean {
         val agent = (application as MeloApplication).deviceAgent
         return coroutineScope {
-            val reply = async(start = CoroutineStart.UNDISPATCHED) { agent.requestApproval(actionDescription) }
+            val reply = async(start = CoroutineStart.UNDISPATCHED) { agent.requestApproval(actionDescription, kind) }
             val pending = agent.runtime.value.approval ?: error("确认请求无法创建。")
             // Answered on the card over the app in front, or in Melo; 30 s without an answer is a no.
             val card = launch {

@@ -88,21 +88,17 @@ class ContextFlowTest {
         var saved = buildJsonObject {}
         for (protocol in listOf("chat-completions", "responses", "anthropic")) MockWebServer().use { server ->
             server.start(); server.enqueue(tool(protocol)); server.enqueue(final(protocol))
-            server.enqueue(final(protocol, """{"decision":"complete","reasonType":"fulfilled","reason":"Original history read","nextStep":"","requirements":[{"text":"Original account decision","kind":"external_fact","status":"met","evidenceIds":["history1"]}]}"""))
             val result = SharedChatAgent(app, ModelClient(true), true).reply(
                 connections.register(Connection(endpoint = server.url("/model").toString(), model = "fixture", protocol = protocol, stream = false, contextTokens = 16000)),
                 "fixture-key", messages, "", buildJsonObject {}, { "" }, false, "context-$protocol", "context-chat", { error("No image loading") },
                 invokePhone = { error("Reading history cannot invoke a device") }, onPhase = {}, onContextLedger = { saved = it })
             assertEquals("Retain account 427.", result.text)
-            assertEquals(3, server.requestCount)
+            assertEquals(2, server.requestCount)
             val first = server.takeRequest(2, TimeUnit.SECONDS)!!.body.readUtf8()
             val second = server.takeRequest(2, TimeUnit.SECONDS)!!.body.readUtf8()
             assertTrue(first.contains("read_history")); assertTrue(first.contains("current") || first.contains("Repeat the original"))
             assertTrue(second.contains("Original decision: retain account 427; never replace it."))
             assertFalse(first.contains("Earlier quoted details. ".repeat(160).repeat(100)))
-            val review = server.takeRequest(2, TimeUnit.SECONDS)!!.body.readUtf8()
-            assertTrue(review.contains("task completion checker"))
-            assertFalse(review.contains("\"name\":\"read_history\""))
             assertTrue(saved.getValue("cards").jsonArray.isNotEmpty())
         }
         val name = "context-fixture-${newId()}.db"

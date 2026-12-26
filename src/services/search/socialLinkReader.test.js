@@ -99,20 +99,20 @@ test('parseOpenGraph: meta with empty content is skipped', () => {
   assert.equal(og.title, undefined);
 });
 
-test('parseSocialPreview: combines OG, JSON-LD, and SSR fields', () => {
+test('parseSocialPreview: a page that is no post has its share card (OG and JSON-LD)', () => {
   const html = `
     <meta property="og:title" content="OG title" />
     <meta property="og:description" content="OG description" />
     <script type="application/ld+json">
       {"headline":"LD title","articleBody":"Full note body from json ld","author":{"name":"作者A"}}
     </script>
-    <script>window.__INITIAL_STATE__={"desc":"正文内容比 og 更像用户分享页里的全文内容，足够长，所以应该进入 body 字段。","comments":[{"content":"第一条评论"}]}</script>
+    <script>window.__INITIAL_STATE__={"title":"zh_cn","desc":"某个推荐位的文字，不是这一页的内容。"}</script>
   `;
   const preview = parseSocialPreview(html);
   assert.equal(preview.title, 'LD title');
   assert.equal(preview.author, '作者A');
-  assert.match(preview.body, /正文内容/);
-  assert.deepEqual(preview.comments, ['第一条评论']);
+  assert.equal(preview.body, 'Full note body from json ld');
+  assert.equal(preview.description, 'OG description');
 });
 
 test('parseSocialPreview: extracts Douyin _ROUTER_DATA video metadata and media URL', () => {
@@ -156,7 +156,8 @@ test('parseSocialPreview: extracts Douyin _ROUTER_DATA video metadata and media 
       </script>
     </body></html>
   `;
-  const preview = parseSocialPreview(html);
+  assert.deepEqual(parseSocialPreview(html, '7611243785283964170'), {});
+  const preview = parseSocialPreview(html, '7636179780475374884');
   assert.equal(preview.itemId, '7636179780475374884');
   assert.equal(preview.author, '犟驴科普');
   assert.match(preview.title, /协和式飞机/);

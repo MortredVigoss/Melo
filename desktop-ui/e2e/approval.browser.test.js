@@ -17,24 +17,12 @@ function reply({ userText, toolResults }) {
   return { toolCalls: [{ name: 'file_write', arguments: { path: FILE, content: wanted[written] } }] };
 }
 
-// The completion check goes by what the tools really did.
-function check({ userText }) {
-  const { goal, observations } = JSON.parse(userText);
-  const written = observations.filter(row => row.ok && row.executed).map(row => row.id);
-  return JSON.stringify({
-    evaluationValid: true, needsEvaluation: false, turnKind: 'task', nextStep: '',
-    ...(written.length ? { decision: 'complete', reasonType: 'fulfilled', reason: '文件已写入。' }
-      : { decision: 'needs_user', reasonType: 'permission', reason: '修改文件没有得到允许。' }),
-    requirements: [{ text: goal, kind: 'external_effect', status: written.length ? 'met' : 'unavailable', evidenceIds: written }],
-  });
-}
-
 // One chat, one file: create it, refuse a change, allow one change only, allow
 // always, change without a question, revoke in the settings, and be asked
 // again. The file on disk is read at every step, because a card that closes
 // proves nothing by itself.
 test('a refused change never reaches the file, an allowed one does, and a revoked permission asks again', { timeout: 120_000 }, journey({
-  entry: 'src/server.js', locale: 'zh-CN', model: { reply, internal: { check } },
+  entry: 'src/server.js', locale: 'zh-CN', model: { reply },
 }, async ({ melo, model, openPage }) => {
   const chatId = await melo.openChat();
   const path = join(melo.home, 'workspaces', 'chats', chatId, FILE);
@@ -79,8 +67,8 @@ test('a refused change never reaches the file, an allowed one does, and a revoke
   const refused = await answer();
   assert.equal(await onDisk(), 'first', 'a refused change leaves the file alone');
   assert.deepEqual(model.turns().at(-1).toolResults.map(result => JSON.parse(result.output).code), ['PERMISSION_DENIED', 'PERMISSION_DENIED']);
-  assert.match(refused, /需要你的授权/);
-  assert.ok(!refused.includes(DONE), 'the reply does not claim a change that was refused');
+  // The model claims a change that was refused. What the host has on record is told with it.
+  assert.match(refused, /这次试过的改动或操作都没有执行成功/);
 
   // Two changes in one turn. Allowing the first does not allow the second.
   await ask('third', 'fourth');
@@ -129,7 +117,7 @@ const LAST = 'last-step.txt';
 const LONG = `cat > report.txt <<'EOF'\n${'一行普通的报告内容。\n'.repeat(500)}${'很长的一行'.repeat(200)}\nEOF\necho done > ${LAST}`;
 test('a long command can be read to its last line before it is allowed', { timeout: 60_000 }, journey({
   entry: 'src/server.js', locale: 'zh-CN',
-  model: { reply: ({ toolResults }) => toolResults.length ? DONE : { toolCalls: [{ name: 'bash', arguments: { command: LONG, timeout: null, cwd: null, outside_sandbox: null } }] }, internal: { check } },
+  model: { reply: ({ toolResults }) => toolResults.length ? DONE : { toolCalls: [{ name: 'bash', arguments: { command: LONG, timeout: null, cwd: null, outside_sandbox: null } }] } },
 }, async ({ melo, openPage }) => {
   const chatId = await melo.openChat();
   const lastStep = () => readFile(join(melo.home, 'workspaces', 'chats', chatId, LAST), 'utf8').catch(error => error.code);

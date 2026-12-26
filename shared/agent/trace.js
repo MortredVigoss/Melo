@@ -117,7 +117,7 @@ export function traceOperation(input) {
 const summary = state => ({ status: state.status, reason: state.reason, round: state.rounds, errors: state.errors, pending: state.pending, permitted: state.permitted, awaitingModel: state.awaitingModel, stagnant: state.stagnant, deviceProgress: state.deviceProgress || null, limits: state.limits });
 export function tracedStart(turn) {
   const state = startTurn(turn);
-  return { state, events: [{ type: 'loop.transition', data: { from: null, to: summary(state) } }, { type: 'capabilities.snapshot', payload: { allowedTools: state.allowedTools, requiredTools: state.requiredTools, toolDependencies: state.toolDependencies }, data: { source: 'loop-admission', toolSchemaCaptured: false } }] };
+  return { state, events: [{ type: 'loop.transition', data: { from: null, to: summary(state) } }, { type: 'capabilities.snapshot', payload: { allowedTools: state.allowedTools }, data: { source: 'loop-admission', toolSchemaCaptured: false } }] };
 }
 export function tracedAdvance(previous, event, now) {
   const state = advanceTurn(previous, event, now);

@@ -15,7 +15,9 @@ import { toolCapabilityAllowed, normalizeCapabilities, filterToolsByCapabilities
 import { scopeAllowsTool, normalizeCapabilityScope } from '../domain/agent/capabilityScope.js';
 import { toolNeedsWorkspace } from '../services/workspace/toolWorkspace.js';
 import { reserveTaskOperation, listTaskOperations } from '../services/task/operationLedger.js';
-import { getRequestNetworkPolicy, requestAllowsTool } from '../retrieval/requestPolicy.js';
+import { requestAllowsTool } from '../../shared/agent/retrieval/requestPolicy.js';
+import { interpretedLimits } from '../../shared/agent/interpretation/limits.js';
+import { limitsFound } from '../testSupport/messageReading.js';
 import { inheritableReadToolIds } from '../agents/team.js';
 import { executeToolCalls, executeTool, withLegacyAgentFixture } from '../testSupport/directAgentFixture.js';
 import { createRequestContext } from '../runtime/requestContext.js';
@@ -223,13 +225,13 @@ test('search routing and team read inheritance read the declaration before their
   // product no longer ran, 2026-11-14.)
   const shot = { id: 'web_screenshot', capability: 'network', uiModule: 'search' };
   const catalog = [webTool, otherTool, shot, { id: 'web_search' }, { id: 'calculator' }];
-  const allowed = text => catalog.filter(entry => requestAllowsTool(entry, getRequestNetworkPolicy(text))).map(entry => entry.id);
-  assert.deepEqual(allowed('今天有什么新闻'), ['custom_web', 'custom_api', 'web_screenshot', 'web_search', 'calculator']);
+  const allowed = (...limits) => catalog.filter(entry => requestAllowsTool(entry, interpretedLimits(limitsFound(...limits)))).map(entry => entry.id);
+  assert.deepEqual(allowed(), ['custom_web', 'custom_api', 'web_screenshot', 'web_search', 'calculator']);
   // Networking turned off: every declared network tool drops out, undeclared ids by their name.
-  assert.deepEqual(allowed('不要联网，2+2 等于几'), ['calculator']);
+  assert.deepEqual(allowed('noNetwork'), ['calculator']);
   // Only searching ruled out: the search tool goes, readers and other network tools stay.
-  assert.deepEqual(allowed('不要搜索，打开我给的页面'), ['custom_web', 'custom_api', 'web_screenshot', 'calculator']);
-  assert.deepEqual(allowed('不要调用任何工具，直接回答'), []);
+  assert.deepEqual(allowed('noSearch'), ['custom_web', 'custom_api', 'web_screenshot', 'calculator']);
+  assert.deepEqual(allowed('noTools'), []);
   const readIds = inheritableReadToolIds([
     { id: 'notes_lookup', capability: 'knowledgeMemory' },
     { id: 'poster_maker', capability: 'generateMedia' },

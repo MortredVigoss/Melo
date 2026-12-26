@@ -1,120 +1,52 @@
-import { taskProgressResult, taskProgressPresentation } from './taskEvaluation.js';
+import { taskProgressResult, taskProgressPresentation, countMissed } from './taskEvaluation.js';
 import { resolveReplyLocale } from './locale.js';
-import { runtimeMessage } from './runtimeMessages.js';
-import { planRequest } from './search.js';
+import { runtimeMessage, stopReasonText } from './runtimeMessages.js';
+import { STUCK_REASONS } from './limitDelivery.js';
 import { toolEffect } from './toolEffects.js';
-import { startGoal, goalSnapshot, goalText, goalEvidence, goalDelivery, CHECK_WITHOUT_VERDICT } from './goal.js';
+import { startGoal, goalSnapshot, goalText, goalRecord } from './goal.js';
 import { PAGE_WINDOW_CHARS } from './pageWindow.js';
 import { effectBinding } from './evidence.js';
 
 // Observable completion, separate from transport success and tool ok. Hosts
 // supply actual receipts; model-authored claims are never verification inputs.
-const words = value => String(value || '').toLowerCase().replace(/https?:\/\/\S+/gu, ' ');
-const stopWords = new Set('the and for from with that this please find search research read about tell give show compare current latest into then sources source what which where how summarize me my a an in of to is are on can you could would should recommendations recommend'.split(' '));
-const stopHan = new Set(['帮我', '请帮', '推荐', '搜索', '查找', '查询', '一下', '来源', '资料', '网页', '详细', '整理', '对比', '然后', '导航', '现在']);
-function terms(value) {
-  const text = words(value);
-  const latin = (text.match(/[a-z0-9]{2,}/gu) || []).filter(word => !stopWords.has(word));
-  const han = (text.match(/[\u3400-\u9fff]+/gu) || []).flatMap(word => [...word].slice(0, -1).map((_, i) => word.slice(i, i + 2))).filter(word => !stopHan.has(word));
-  return [...new Set([...latin, ...han])].slice(0, 40);
-}
 function url(value) {
   const text = String(value || '').trim();
   return /^https?:\/\/[^\s/@]+(?:[/?#][^\s]*)?$/iu.test(text) && text.length <= 4000 ? text : '';
 }
-function relevant(source, goal) {
-  const keys = terms(goal), content = words(source.text);
-  // This is a conservative provenance gate, not a factual or semantic judge.
-  // The query echoed by a tool and its URL/title are deliberately excluded.
-  const matched = keys.filter(key => content.includes(key));
-  return keys.length > 0 && matched.length / keys.length >= 0.5;
-}
 
-export function completionReceipt({ goal = '', kind = 'answer', reply = '', citations = [], observations = [], terminalReason = '', verifiedActions = [], task } = {}) {
-  // The checked speech act outranks a lexical route hint in persisted records.
-  if (['answer', 'feedback', 'clarification'].includes(task?.turnKind)) kind = 'answer';
-  // So does a check that judged the answer self-contained: without this, a question that merely
-  // contains a device or file verb ("操作系统是什么？", "How do I open a file in Python?") was planned
-  // as a phone or file action, and its checked answer was recorded and shown as blocked (2026-11-10).
-  if (task?.decision === 'deliver' && ['SELF_CONTAINED_ANSWER', 'INDEPENDENT_REVIEW_PASSED'].includes(task.reason)) kind = 'answer';
-  // Mobile Hosts may still supply the first message alongside the amended
-  // goal snapshot. Do not drop later instructions when rechecking a receipt.
-  if (task?.original && (!goal || goal === task.original)) goal = goalText(task);
-  const ledger = goalEvidence(goal, observations, undefined, goalDelivery(task));
-  const { rows, performed } = ledger;
-  const { supported, selfContained, evidenceIds, reason } = ledger.assess(task || {});
-  const unchecked = reason === 'GOAL_CHECK_TRUNCATED' || reason === 'GOAL_CHECK_UNAVAILABLE';
-  const base = { version: 1, kind, outcome: 'blocked', goalState: 'unverified', reason: '', evidenceIds: [], completedSteps: new Set(performed.map(row => String(row.id).split(':source:')[0])).size, ...(task ? { task } : {}) };
-  if (terminalReason === 'LIMIT_DELIVERED' && String(reply).trim()) {
-    return { ...base, outcome: unchecked ? 'unverified' : supported || selfContained ? 'completed' : 'partial',
-      goalState: supported ? 'supported' : 'unverified', reason: 'LIMIT_DELIVERED', limitReason: task?.limitReason || 'ROUND_LIMIT', evidenceIds };
-  }
+/**
+ * How a turn ended, for its record. `outcome` says whether the user got what the turn could give; `goalState`
+ * says what stands behind it, from the receipts of the tools. Neither is a judgement of the answer's words:
+ * the Agent that did the work says that it is finished (goal.js).
+ */
+export function completionReceipt({ goal = '', kind = 'answer', reply = '', observations = [], terminalReason = '', verifiedActions = [], task } = {}) {
+  const record = goalRecord(task, observations), ids = rows => [...new Set(rows.map(row => row.id).filter(id => typeof id === 'string' && id.length <= 256))].slice(0, 64);
+  const base = { version: 1, kind, outcome: 'blocked', goalState: 'unverified', reason: '', evidenceIds: [], completedSteps: new Set(record.succeeded.map(row => String(row.id).split(':source:')[0])).size, ...(task ? { task } : {}) };
+  const written = !!String(reply).trim(), some = record.succeeded.length || record.partly ? 'partial' : 'blocked';
+  const undone = record.unperformed || record.tried && !record.succeeded.length;
+  // The user named a number, and fewer were found.
+  const short = !task?.evaluation?.stale && countMissed(task?.evaluation?.summary);
+  if (terminalReason === 'LIMIT_DELIVERED' && written) return { ...base, outcome: task?.answerWritten && !undone && !short ? 'completed' : 'partial', reason: 'LIMIT_DELIVERED', limitReason: task?.limitReason || 'ROUND_LIMIT', evidenceIds: ids(record.reads) };
   if (terminalReason === 'CANCELLED') return { ...base, outcome: 'cancelled', reason: terminalReason };
   if (/BUDGET|DEADLINE|ROUND_LIMIT|TOKEN_LIMIT/u.test(terminalReason)) return { ...base, outcome: 'budget_exhausted', reason: terminalReason };
-  if (terminalReason) return { ...base, outcome: performed.length ? 'partial' : 'blocked', reason: terminalReason };
-  if (!String(reply).trim()) return { ...base, outcome: performed.length ? 'partial' : 'blocked', reason: 'NO_FINAL_ANSWER' };
-  if (unchecked) return { ...base, outcome: 'unverified', reason };
-  if (task?.decision && !selfContained) {
-    // The answer was delivered and its check gave no verdict (the request failed, the verdict could not be
-    // read, the content was too long to check). That is "unverified", the outcome a limit delivery already
-    // uses for the same situation. It used to be recorded as blocked, or partial once any tool had run.
-    const noVerdict = !supported && task.decision === 'partial' && CHECK_WITHOUT_VERDICT.test(task.reason || '');
-    return { ...base, outcome: supported ? 'completed' : task.decision === 'needs_user' ? 'needs_user' : noVerdict ? 'unverified' : performed.length ? 'partial' : 'blocked', goalState: supported ? 'supported' : 'unverified', reason: supported ? 'GOAL_DELIVERY_SUPPORTED' : task.decision === 'complete' ? 'GOAL_COVERAGE_MISSING' : task.reason || 'GOAL_COVERAGE_MISSING', evidenceIds };
-  }
-  if (!ledger.filesSatisfied() || kind === 'answer' && ledger.actions.length) {
-    return { ...base, outcome: performed.length ? 'partial' : 'blocked', reason: 'GOAL_TERMINAL_EVIDENCE_MISSING' };
-  }
-  if (task?.decision === 'deliver' && kind === 'research' && !performed.length) return { ...base, outcome: 'completed', goalState: 'unverified', reason: 'ANSWERED_WITHOUT_SOURCES' };
-  if (kind === 'answer') return { ...base, outcome: 'completed', goalState: 'not_applicable', reason: 'ANSWER_DELIVERED' };
-  const needsResearch = kind === 'research' || kind === 'research-action';
-  const needsAction = kind === 'action' || kind === 'research-action' || ledger.actions.some(row => row.executed !== false);
-  if (!needsResearch && !needsAction) return { ...base, outcome: performed.length ? 'partial' : 'blocked', reason: 'COMPLETION_CONTRACT_UNKNOWN' };
-  let sources = [];
-  if (needsResearch) {
-    // Which pages the goal asks for by address. An address written into running text has no reliable
-    // end: Chinese text follows it without a space ("看看https://a.b/c讲了什么"), a sentence ends right
-    // after it ("Read https://a.b/report!"), and an address may itself end in such a character or contain
-    // Chinese ("https://zh.wikipedia.org/wiki/墨尔本"). Cutting the text into addresses got one of these
-    // wrong whichever way it cut: up to the next space lost the first, stopping at Chinese text and
-    // stripping final punctuation lost the last two (2026-11-10 pre-push review). So the question is
-    // asked the other way round: is the address of a page that was read written in the text? It is when
-    // one of its spellings stands there and what follows it, up to the next space or non-ASCII character,
-    // is at most a fragment or closing punctuation. A longer address therefore never matches its prefix.
-    const spellings = address => {
-      const forms = new Set([address, address.split('#')[0]]);
-      for (const form of [...forms]) try { const plain = decodeURI(form); forms.add(plain); forms.add(encodeURI(plain)); } catch { /* not percent-encoded text */ }
-      for (const form of [...forms]) if (form.endsWith('/')) forms.add(form.slice(0, -1));
-      return [...forms].map(form => form.toLowerCase());
-    };
-    const written = (text, address) => {
-      const hay = String(text || '').toLowerCase();
-      return spellings(address).some(form => {
-        for (let at = hay.indexOf(form); at >= 0; at = hay.indexOf(form, at + 1)) {
-          if (/^(?:#[!-~]*|\/?[.,;:!?'")\]}>]*)$/u.test(/^[!-~]*/u.exec(hay.slice(at + form.length))[0])) return true;
-        }
-        return false;
-      });
-    };
-    const asksForPages = /https?:\/\/[^\s<>"]/iu.test(String(goal));
-    const listed = (Array.isArray(citations) ? citations : []).map(row => url(typeof row === 'string' ? row : row?.url || row?.sourceUrl || row?.src)).filter(Boolean).flatMap(spellings);
-    const cited = row => written(reply, row.url) || spellings(row.url).some(form => listed.includes(form));
-    sources = rows.filter(row => ledger.facts.has(row.id) && row.type === 'source' && url(row.url) &&
-      ['extracted', 'partial'].includes(row.reading) && String(row.text || '').trim().length >= 40).filter(row => {
-      const requested = asksForPages && written(goal, row.url);
-      return (!asksForPages || requested) && (requested || relevant(row, goal) || cited(row));
-    });
-    if (!sources.length) return { ...base, outcome: performed.length ? 'partial' : 'blocked', reason: 'RELEVANT_READ_SOURCE_MISSING' };
-  }
-  let actions = [];
-  if (needsAction) {
-    // Only the device adapter's independently checked visible-facts receipt is
-    // supported initially. Arbitrary MCP/tool metadata cannot certify a goal.
-    actions = (Array.isArray(verifiedActions) ? verifiedActions : []).filter(row => row?.type === 'device-visible-facts' &&
-      row.checked === true && row.goal === goal && typeof row.evidenceId === 'string' && row.evidenceId.length > 0);
-    if (!actions.length) return { ...base, outcome: performed.length || sources.length ? 'partial' : 'blocked', reason: 'GOAL_TERMINAL_EVIDENCE_MISSING', evidenceIds: sources.map(row => row.id).filter(Boolean) };
-  }
-  return { ...base, outcome: 'completed', goalState: needsAction ? 'verified' : 'supported', reason: needsAction ? 'VERIFIED_TERMINAL_STATE' : 'RELEVANT_SOURCES_READ',
-    evidenceIds: [...new Set([...sources.map(row => row.id), ...actions.map(row => row.evidenceId)].filter(id => typeof id === 'string' && id.length <= 256))] };
+  if (terminalReason) return { ...base, outcome: some, reason: terminalReason };
+  if (!written) return { ...base, outcome: some, reason: 'NO_FINAL_ANSWER' };
+  // The host checked the finish on the device itself.
+  if (task?.decision === 'complete' && task.nativeProof) return { ...base, outcome: 'completed', goalState: 'supported', reason: 'GOAL_DELIVERY_SUPPORTED', evidenceIds: ids((task.requirements || []).flatMap(row => row.evidenceIds || []).map(id => ({ id }))) };
+  const seen = (Array.isArray(verifiedActions) ? verifiedActions : []).filter(row => row?.type === 'device-visible-facts' && row.checked === true && row.goal === (task ? goalText(task) : goal) && row.evidenceId);
+  if (seen.length) return { ...base, outcome: 'completed', goalState: 'verified', reason: 'VERIFIED_TERMINAL_STATE', evidenceIds: ids(seen.map(row => ({ id: row.evidenceId }))) };
+  if (undone) return { ...base, outcome: 'partial', reason: record.unperformed ? 'REQUESTED_ACTION_NOT_PERFORMED' : record.partly ? 'ACTIONS_PARTLY_RECORDED' : 'NO_TOOL_SUCCEEDED' };
+  const delivered = { ...base, outcome: 'completed', evidenceIds: ids([...record.reads, ...record.changes]) };
+  if (short) return { ...delivered, outcome: 'partial', reason: 'COUNT_NOT_REACHED' };
+  if (task?.independentReview?.doubts?.length) return { ...delivered, reason: 'INDEPENDENT_REVIEW_DOUBTS' };
+  if (task?.openClaim) return { ...delivered, reason: 'OPEN_CLAIM' };
+  if (task?.independentReview?.status === 'unavailable') return { ...delivered, reason: 'INDEPENDENT_REVIEW_UNAVAILABLE' };
+  if (task?.independentReview?.status === 'done') return { ...delivered, goalState: 'supported', reason: 'INDEPENDENT_REVIEW_PASSED' };
+  if (record.changes.length) return { ...delivered, goalState: 'supported', reason: 'ACTIONS_RECORDED' };
+  if (record.reads.length) return { ...delivered, goalState: 'supported', reason: 'SOURCES_READ' };
+  // Written from what a search showed, without opening a page: nothing was needed only when nothing was looked
+  // up. The row of a tool that looks something up says how much was read of it.
+  return { ...delivered, goalState: observations.some(row => row?.ok === true && (row.type === 'source' || row.reading)) ? 'unverified' : 'not_applicable', reason: 'ANSWER_DELIVERED' };
 }
 
 // Tool-specific adapters pass actual bodies, never a formatted search answer
@@ -165,11 +97,14 @@ export function completionObservation({ id, name, ok, executed, output = '', dat
     else if (!['extracted','partial','snippet','unread','metadata','blocked','unavailable'].includes(kind) &&
         (pageRead || kind !== 'provider')) kind = 'unknown';
     rows.push({ id: `${rows[0].id}:source:${index}`, type: 'source', ok: true, executed: true,
-      url: source.url, text: text.slice(0, SOURCE_TEXT_CHARS), reading: kind, ...(truncated ? { truncated: true } : {}) });
+      url: source.url, text: text.slice(0, SOURCE_TEXT_CHARS), reading: kind, ...(truncated ? { truncated: true } : {}), ...(source.opened === true ? { opened: true } : {}) });
   }
-  // A page tool ID is an alias for its own source, never a second proof
-  // with a stronger reading status. No valid URL/body means no reading.
-  if (pageRead) rows[0].reading = rows[1]?.reading || 'unread';
+  // A page is recorded once. The row of the tool that read it names its source row instead of carrying the
+  // first part of the same text again: whoever read the record got every page twice (2026-12-26).
+  if (pageRead) {
+    rows[0].reading = rows[1]?.reading || 'unread';
+    if (rows[1]?.text) Object.assign(rows[0], { source: rows[1].id, output: '' });
+  }
   // Ordinary search results mix query echoes and previews. Cite the
   // individual page. A verified hosted answer can retain its provider
   // receipt only when every supplied source has that same attribution.
@@ -181,15 +116,10 @@ export function completionObservation({ id, name, ok, executed, output = '', dat
   return rows;
 }
 
-export function completionKind({ goal = '', plan, observations = [], task } = {}) {
-  const delivery = goalDelivery(task);
-  const names = ['web_search', 'fetch_url', 'phone_use'];
-  const intent = plan || planRequest({ text: goal, capabilities: { executors: names, grants: names }, config: {} });
-  const research = !!intent.research || /search|fetch-url|social-link/u.test(intent.route || '') || /SEARCH|FETCH/u.test(intent.reason || '') ||
-    observations.some(row => row.type === 'source' || ['web_search', 'fetch_url', 'open_url'].includes(row.name));
-  const action = intent.route === 'phone' || intent.research?.navigate === true || intent.reason === 'PHONE_UNAVAILABLE' ||
-    observations.some(row => row.type === 'tool' && row.executed !== false && !['read', 'compute'].includes(row.effect || toolEffect(row.name))) ||
-    (delivery ? delivery.requested.length > 0 : /(?:创建|修改|删除|保存|写入|移动).{0,20}(?:文件|目录)|(?:发送|发出).{0,16}(?:邮件|消息)|\b(?:create|edit|delete|save|move|write)\b.{0,30}\b(?:file|directory|folder)\b|\bsend\b.{0,20}\b(?:email|message)\b/iu.test(goal));
+/** What the turn turned out to be, from what its tools did. */
+export function completionKind({ observations = [], task } = {}) {
+  const record = goalRecord(task, observations);
+  const research = record.reads.length > 0, action = record.changes.length > 0 || record.unperformed;
   return research ? (action ? 'research-action' : 'research') : action ? 'action' : 'answer';
 }
 
@@ -213,19 +143,14 @@ export function teamCompletion({ locale, goal = '', reply = '', members = [], ac
 export function completionSummary(receipt, text = '', locale) {
   const language = locale || resolveReplyLocale({ text });
   if (receipt?.task?.evaluation?.contract) {
-    const summary = taskProgressPresentation(taskProgressResult(receipt.task.evaluation),language).output.split('\n')[0];
-    return completionSummary({ ...receipt, task: { ...receipt.task, evaluation: undefined } },text,language) + ' · ' + summary;
+    const ledger = taskProgressResult(receipt.task.evaluation), label = completionSummary({ ...receipt, task: { ...receipt.task, evaluation: undefined } },text,language);
+    return ledger.summary?.discovered ? label + ' · ' + taskProgressPresentation(ledger,language).output.split('\n')[0] : label;
   }
   const message = key => runtimeMessage(key, language);
   const label = receipt?.outcome === 'unverified' ? message('deliveryUnverified') : message(['completed','partial','blocked','needs_user','cancelled','budget_exhausted','unverified'].includes(receipt?.outcome) ? receipt.outcome : 'unknown');
-  if (receipt?.reason === 'LIMIT_DELIVERED') return label + ' · ' + message(receipt.limitReason === 'ROUND_LIMIT' ? 'deliveryRounds' : 'deliveryBudget');
-  if (receipt?.goalState === 'not_applicable') return message('delivered');
-  if (receipt?.reason === 'ANSWERED_WITHOUT_SOURCES') return message('unsourced');
-  if (receipt?.reason === 'GOAL_CHECK_BUDGET') return message('checkBudget');
-  if (['GOAL_CHECK_TRUNCATED','GOAL_CHECK_CONTEXT'].includes(receipt?.reason)) return message('checkScope');
-  if (['GOAL_CHECK_UNAVAILABLE','GOAL_CHECK_INVALID','GOAL_EVIDENCE_INVALID'].includes(receipt?.reason)) return message('checkUnavailable');
-  if (receipt?.reason === 'GOAL_DELIVERY_SUPPORTED') return message('supported');
-  if (receipt?.task?.explanation) return label + ' · ' + receipt.task.explanation.slice(0,240);
-  if (receipt?.goalState === 'supported') return message('sourcesRead');
-  return label + ' · ' + message(receipt?.goalState === 'verified' ? 'verified' : 'unverified');
+  if (receipt?.reason === 'LIMIT_DELIVERED') return label + ' · ' + (STUCK_REASONS.includes(receipt.limitReason) ? stopReasonText(receipt.limitReason, language) : message(receipt.limitReason === 'ROUND_LIMIT' ? 'deliveryRounds' : 'deliveryBudget'));
+  const summaries = { ANSWER_DELIVERED: 'delivered', SOURCES_READ: 'sourcesRead', ACTIONS_RECORDED: 'actionsRecorded', GOAL_DELIVERY_SUPPORTED: 'supported', INDEPENDENT_REVIEW_PASSED: 'reviewPassed', VERIFIED_TERMINAL_STATE: 'verified' };
+  if (receipt?.outcome === 'completed' && summaries[receipt.reason]) return message(summaries[receipt.reason]);
+  const why = { REQUESTED_ACTION_NOT_PERFORMED: 'actionNotPerformed', NO_TOOL_SUCCEEDED: 'noToolSucceeded', OPEN_CLAIM: 'openPoint', INDEPENDENT_REVIEW_DOUBTS: 'doubtsNoted', INDEPENDENT_REVIEW_UNAVAILABLE: 'reviewMissing' }[receipt?.reason];
+  return why ? label + ' · ' + message(why) : label;
 }

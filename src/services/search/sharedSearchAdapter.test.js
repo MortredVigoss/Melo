@@ -95,23 +95,20 @@ test('a backend returning too many sources cannot exceed the configured result c
  assert.equal(JSON.parse(server.requests[0].body).maxResults,2);assert.equal(JSON.parse(result.output).results.length,2);assert.equal(JSON.parse(result.output).truncated,true);
 });
 
-test('backend availability is independent of classifier hints and does not impose a required search', () => {
- const result=buildSharedSearchPlan({latestUserMessage:'17*19',capabilities:{hostedSearch:'verified',grants:['web_search'],executors:['web_search']}});
- assert.equal(result.sharedPlan.route,'none');
- assert.deepEqual(result.sharedPlan.requiredTools,[]);
- assert.equal(result.nativeWebSearchEnabled,true);
- const denied=buildSharedSearchPlan({latestUserMessage:'不要联网，17*19',capabilities:{hostedSearch:'verified',grants:['web_search']}});
- assert.equal(denied.nativeWebSearchEnabled,false);
+test('what can search does not depend on the words of a message', () => {
+ const plan=(latestUserMessage,extra={})=>buildSharedSearchPlan({latestUserMessage,capabilities:{hostedSearch:'verified',grants:['web_search'],executors:['web_search'],...extra}});
+ for(const text of ['17*19','为什么澳洲没有核电站','weather tomorrow'])assert.deepEqual([plan(text).backend,plan(text).nativeSearchAvailable],['hosted',true],text);
+ assert.deepEqual([plan('weather tomorrow',{grants:[]}).reason,plan('weather tomorrow',{grants:[]}).nativeSearchAvailable],['SEARCH_NOT_GRANTED',false]);
 });
 
-test('this computer\'s own search keeps the place and the other hints; an HTTP endpoint never sees them',async t=>{
+test('this computer\'s own search gets every argument the model wrote; an HTTP endpoint never sees them',async t=>{
   const calls=[];
   const tool=createCompatibleSearchTool({async run(args){calls.push(args);return {ok:true};}});
   const args={query:'regional bulletin',weatherLocation:'station by the west shore',num_results:4,freshness:'live',noCache:true,allowBlockedDomains:null};
   await tool.run(args,{config:{}});
   // The settings page's own default: the http backend without an address, answered by this computer.
   await tool.run(args,{config:{agentRuntime:{search:{backend:'http',provider:'custom',endpoint:'',browserFallback:true}}}});
-  assert.deepEqual(calls,[args,{query:args.query,num_results:4,weatherLocation:args.weatherLocation,freshness:'live',noCache:true}]);
+  assert.deepEqual(calls,[args,args]);
   const server=await fixture(t,(_,response)=>response.end(JSON.stringify({results:[{title:'Fixture',url:'https://fixture.invalid/a',snippet:'fixture only'}]})));
   await tool.run(args,{fixture:true,config:{agentRuntime:{search:{backend:'http',endpoint:server.endpoint,browserFallback:true}}}});
   assert.deepEqual(JSON.parse(server.requests[0].body),{query:args.query,maxResults:4});

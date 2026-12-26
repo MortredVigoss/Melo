@@ -2,10 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { continuedRequest } from '../retrieval/continuation.js';
 import { planRequest } from '../search.js';
-import { amendGoal, goalCandidate, reviewGoal, startGoal } from '../goal.js';
-import { completionKind, completionReceipt } from '../completion.js';
-import { goalEvidence, goalDelivery } from '../goal.js';
-import { initialTurnPolicy } from '../turnAccess.js';
+import { startGoal } from '../goal.js';
+import { completionKind } from '../completion.js';
 import { parseInterpretation } from './parse.js';
 
 const user = (content, metadata) => ({ role: 'user', content, ...(metadata ? { metadata } : {}) });
@@ -22,113 +20,36 @@ test('a message that resumes a task in any language stands for that task', () =>
   assert.equal(continuedRequest('ja, bitte', history, goesOn('ja, bitte')).task, 'Schreibe einen Bericht über Wale\nja, bitte');
   assert.equal(startGoal('ja, bitte', 'g', [...history, user('ja, bitte')], goesOn('ja, bitte')).original, 'Schreibe einen Bericht über Wale\nja, bitte');
   const plan = planRequest({ text: 'ja, bitte', messages: history, interpretation: goesOn('ja, bitte') });
-  assert.deepEqual([plan.continuation, plan.resolvedGoal], ['explicit-retry', 'Schreibe einen Bericht über Wale\nja, bitte']);
+  assert.equal(plan.resolvedGoal, 'Schreibe einen Bericht über Wale\nja, bitte'); assert.match(plan.instructions, /resumes this earlier task/);
   // Repeated in turn, it still finds the task itself.
   const longer = [...history, user('ja, bitte', { resumesTask: true }), bot('Fehler')];
   assert.equal(continuedRequest('weiter', longer, goesOn('weiter')).task, 'Schreibe einen Bericht über Wale\nja, bitte\nweiter');
   assert.equal(continuedRequest('weiter', [], goesOn('weiter')), null);
 });
 
-test('other words, another switch or a missing reading leave it to the rules', () => {
+test('without a reading of this very message nothing is resumed here; the answering model sees the conversation', () => {
   const history = [user('find brunch places')];
-  for (const interpretation of [null, goesOn('something else'), { ...goesOn('retry'), modes: { continuation: 'shadow' } }]) {
-    assert.deepEqual(continuedRequest('retry', history, interpretation), continuedRequest('retry', history));
-    assert.equal(continuedRequest('ja', history, interpretation), null);
+  for (const interpretation of [null, goesOn('something else'), { ...goesOn('retry'), modes: { continuation: 'rules' } }, reading('retry'), { modes: { continuation: 'model' }, ok: false, text: 'retry', reason: 'TIMEOUT' },
+    { ...goesOn('retry'), value: { ...goesOn('retry').value, continuesPrevious: null } }]) {
+    assert.equal(continuedRequest('retry', history, interpretation), null);
+    assert.equal(startGoal('retry', 'g', history, interpretation).original, 'retry');
   }
-  for (const missing of [{ text: 'retry', reason: 'TIMEOUT' }, { reason: 'OTHER_MESSAGE' }]) assert.deepEqual(continuedRequest('retry', history, { modes: { continuation: 'model' }, ok: false, ...missing }), continuedRequest('retry', history));
-  assert.equal(continuedRequest('retry', history, { ...goesOn('retry'), value: { ...goesOn('retry').value, continuesPrevious: null } }), null, 'an open field resumes nothing');
-  assert.equal(continuedRequest('continue the story about the cat', history, reading('continue the story about the cat')), null);
   assert.equal(continuedRequest('ja', [user('x'.repeat(12_000))], goesOn('ja')), null, 'the length limit stays');
-  assert.equal(continuedRequest('ja', [user('find brunch'), user('cancel')], goesOn('ja')), null, 'a cancelled task stays cancelled');
-  const paint = [user('draw a picture of a lighthouse')];
-  const stop = { ...reading('stop', { continuesPrevious: true, requestedEffects: [{ kind: 'generate_media', medium: 'image', target: 'draw a picture of a lighthouse', confidence: 0.99 }] }, 'continuation', paint) };
-  assert.equal(continuedRequest('stop', paint, stop), null, 'a cancellation resumes nothing');
-  assert.deepEqual(stop.value.effects.map(row => row.verified), [false], 'and carries no authorization over');
-  const limited = [user('do not go online, tidy my notes')], on = reading('stop asking and go ahead', { continuesPrevious: true, restrictions: [{ limit: 'noNetwork', quote: 'do not go online', standing: false }] }, 'restrictions', limited);
-  assert.equal(initialTurnPolicy(on.text, limited, on).fetchForbidden, true, 'the limits of the task stay all the same');
 });
 
-test('limits of a task hold whoever finds that it is resumed', () => {
-  const history = [user('do not go online, summarize my notes')];
-  assert.equal(initialTurnPolicy('ja', history).fetchForbidden, false);
-  assert.equal(initialTurnPolicy('ja', history, goesOn('ja')).fetchForbidden, true);
-  const fresh = reading('retry');
-  assert.equal(initialTurnPolicy('retry', history, fresh).fetchForbidden, true);
-  assert.equal(planRequest({ text: 'retry', messages: history, interpretation: fresh, config: {}, capabilities: { executors: ['fetch_url'], grants: ['fetch_url'] } }).availableTools.includes('fetch_url'), false);
-  assert.deepEqual(initialTurnPolicy('hello', history, reading('hello')), initialTurnPolicy('hello', history));
-});
 
-const wrote = (path, operation = 'write', id = 'a') => ({ id, type: 'tool', name: 'file_' + operation, ok: true, executed: true, effect: 'write', text: 'done', binding: { operation, target: path } });
-const asks = (text, ...effects) => reading(text, { requestedEffects: effects.map(([kind, target = text]) => ({ kind, target, confidence: 0.95, medium: 'none', revises: false })) }, 'delivery');
-const delivered = (goal, interpretation, rows) => { const state = startGoal(goal, 'g', [], interpretation); return goalEvidence(goal, rows, undefined, goalDelivery(state)); };
-
-test('a verb that asks for nothing demands nothing; what is forbidden stays forbidden', () => {
-  const talk = 'why does the script delete old.txt';
-  assert.equal(delivered(talk, null, []).requiresFiles, true); assert.equal(delivered(talk, asks(talk), []).requiresFiles, false);
-  const keep = 'create a.txt but do not delete b.txt';
-  assert.equal(delivered(keep, asks(keep, ['write', 'create a.txt']), [wrote('a.txt'), wrote('b.txt', 'delete', 'b')]).filesSatisfied(), false);
-  const goal = startGoal(talk, 'g', [], asks(talk));
-  assert.equal(goalDelivery(amendGoal(goal, 'and now delete it')), null, 'an amendment is read by the rules');
-});
-
-test('files the user named need their receipts when the reading confirms the work; one that proves nothing demands none', () => {
-  const goal = 'create a.txt and b.txt', both = [wrote('a.txt'), wrote('b.txt', 'write', 'b')];
-  for (const interpretation of [null, asks(goal, ['write']), asks(goal, ['edit']), asks(goal, ['write', 'create a.txt'], ['write', 'and also b.txt'])]) {
-    assert.equal(delivered(goal, interpretation, both.slice(0, 1)).filesSatisfied(), false); assert.equal(delivered(goal, interpretation, both).filesSatisfied(), true);
-  }
-  const open = { kinds: [], requested: [], unread: true }, missing = { modes: { delivery: 'model' }, text: goal, ok: false, reason: 'TIMEOUT' };
-  for (const other of [asks(goal, ['write', 'words nobody wrote']), asks(goal, ['make']), reading(goal, { requestedEffects: [{ kind: 'write', target: goal, confidence: 0.95 }], restrictions: [{ limit: 'writeFiles', quote: 'words nobody wrote', standing: false }] }, 'delivery')])
-    assert.deepEqual(startGoal(goal, 'g', [], other).delivery, open, 'an unreadable or denied request proves nothing');
-  assert.equal(startGoal(goal, 'g', [], missing).delivery, undefined);
-  assert.equal(delivered(goal, missing, both.slice(0, 1)).filesSatisfied(), false, 'without a reading the rules demand the files'); assert.equal(delivered(goal, missing, both).filesSatisfied(), true);
-  const keep = goal + ' but do not delete c.txt';
-  assert.equal(delivered(keep, { ...missing, text: keep }, [wrote('c.txt', 'delete', 'c')]).filesSatisfied(), false, 'what is forbidden stays forbidden');
+test('only what a complete reading of the whole goal says is wanted is demanded', () => {
+  const goal = 'leg mir einen Kalendereintrag an', asks = (text, ...effects) => reading(text, { requestedEffects: effects.map(([kind, target = text]) => ({ kind, target, confidence: 0.95, medium: 'none', revises: false })) }, 'delivery');
+  const wanted = (text, interpretation, history = []) => startGoal(text, 'g', history, interpretation).delivery;
+  assert.deepEqual(wanted(goal, asks(goal, ['write'])), { requested: ['write'] });
+  assert.deepEqual(wanted('why does the script delete old.txt', asks('why does the script delete old.txt')), { requested: [] });
+  assert.deepEqual(wanted(goal, asks(goal, ['write', 'words nobody wrote'])), { requested: [] }, 'an unproven request');
+  assert.deepEqual(wanted(goal, asks(goal, ['generate_media'])), { requested: [] }, 'a picture is shown with the answer and leaves no receipt of its own');
+  const long = goal + ' ' + 'x'.repeat(20_000);
+  assert.deepEqual(wanted(long, asks(long, ['write'])), { requested: [] }, 'a message that was cut');
   // The goal then holds words of an earlier message that were not read.
-  for (const [text, fields] of [['continue', {}], ['retry, and also delete old.txt', { requestedEffects: [{ kind: 'delete', target: 'delete old.txt', confidence: 0.95 }] }]]) for (const continuesPrevious of [true, false]) {
-    const history = [user(goal)], read = reading(text, { ...fields, continuesPrevious }, 'delivery', history);
-    assert.equal(startGoal(text, 'g', [...history, user(text)], read).delivery, undefined);
-  }
-  const long = goal + ' '.repeat(1) + 'x'.repeat(20_000);
-  assert.deepEqual(startGoal(long, 'g', [], asks(long)).delivery, open, 'a message that was cut proves nothing');
-  // A long conversation leaves this message complete.
-  const chat = Array.from({ length: 30 }, (_, i) => user('earlier ' + i));
-  assert.deepEqual(startGoal('why does it delete old.txt', 'g', chat, reading('why does it delete old.txt', {}, 'delivery', chat)).delivery, { kinds: [], requested: [] });
-});
-
-test('a file that is only read is never demanded as a result', () => {
-  const goal = 'Schreib eine Zusammenfassung von notes.txt', interpretation = asks(goal, ['write']);
-  assert.equal(delivered(goal, interpretation, [wrote('zusammenfassung.md')]).filesSatisfied(), true);
-});
-
-test('a report of work that no tool did is sent back once', () => {
-  const goal = 'leg mir einen Kalendereintrag an', wanted = asks(goal, ['write']), seen = { id: 'e', type: 'source', name: 'fetch_url', ok: true, executed: true, reading: 'extracted', effect: 'read', text: 'open 9 to 5' };
-  const check = (state, rows) => goalCandidate(state, { reply: 'Fertig', observations: rows, tools: ['calendar_create_event'], roundsLeft: 4, context: { messages: [user(goal)] } });
-  const verdict = (kind, evidenceIds, extra) => JSON.stringify({ decision: 'complete', turnKind: 'task', reasonType: 'fulfilled', reason: 'ok', requirements: [{ text: 'Eintrag', kind, status: 'met', evidenceIds }], ...extra });
-  const review = (interpretation, rows, raw) => reviewGoal(check(startGoal(goal, 'g', [user(goal)], interpretation), rows), raw, rows);
-  const fact = verdict('external_fact', ['e']), first = review(wanted, [seen], fact);
-  assert.deepEqual([review(null, [seen], fact).decision, first.decision, first.askedToAct], ['complete', 'continue', true]);
-  assert.match(first.feedback, /No tool has carried out/);
-  assert.equal(reviewGoal(check(first, [seen, { ...seen, id: 'f' }]), fact, [seen, { ...seen, id: 'f' }]).decision, 'complete', 'the check decides whether anything was left to do');
-  assert.equal(review(asks(goal, ['operate_device']), [seen], fact).decision, 'complete', 'looking can be all that was asked');
-  for (const done of [{ name: 'calendar_create_event', effect: 'write' }, { name: 'bash', effect: 'unknown' }, { name: 'bash', effect: 'compute' }]) {
-    const rows = [{ id: 'd', type: 'tool', ok: true, executed: true, text: 'created', ...done }, seen];
-    assert.equal(review(wanted, rows, fact).decision, 'complete', 'the check may cite the read that verified it');
-  }
-  const refused = { id: 'x', type: 'tool', name: 'mail_send', effect: 'write', ok: false, executed: false, text: 'denied' };
-  assert.equal(review(wanted, [refused, seen], fact).decision, 'complete', 'a refused or uncertain attempt is not asked for again');
-  assert.deepEqual([first.corrections, first.sentBack, check(first, [seen]).phase], [0, undefined, 'checking'], 'the same answer is checked again and costs no correction');
-  // An answer that is itself the result, or a wish no tool serves, is not withheld.
-  const own = verdict('response', [], { reasonType: 'self_contained' }), again = review(wanted, [], own);
-  assert.equal(again.decision, 'continue'); assert.equal(reviewGoal(check(again, []), own, []).decision, 'deliver');
-  const kind = interpretation => completionKind({ goal, plan: { route: 'none' }, task: startGoal(goal, 'g', [], interpretation) });
-  assert.deepEqual([kind(null), kind(wanted)], ['answer', 'action']);
-  assert.equal(completionReceipt({ goal, reply: 'x', task: { ...startGoal(goal, 'g', [], wanted), decision: 'partial' } }).outcome, 'blocked');
-  // A picture is shown with the answer and leaves no receipt of its own.
-  assert.deepEqual(startGoal(goal, 'g', [], asks(goal, ['generate_media'])).delivery, { kinds: ['generate_media'], requested: [] });
-});
-
-test('the short translation shortcut holds only where nothing is to be carried out', () => {
-  const goal = 'Translate “小船” into English.', candidate = interpretation => goalCandidate(startGoal(goal, 'g', [user(goal)], interpretation), { reply: 'Small boat.', context: { messages: [user(goal)] }, tools: ['file_read'] });
-  for (const interpretation of [null, asks(goal), { modes: { delivery: 'model' }, text: goal, ok: false }]) assert.equal(candidate(interpretation).reason, 'SELF_CONTAINED_ANSWER');
-  assert.equal(candidate(asks(goal, ['send', 'into English'])).phase, 'checking');
+  const history = [user('Schreib einen Bericht'), user('continue')], next = { ...reading('continue', { continuesPrevious: true }, 'delivery', history), modes: { delivery: 'model', continuation: 'model' } };
+  assert.equal(wanted('continue', next, history), undefined);
+  const kind = interpretation => completionKind({ task: startGoal(goal, 'g', [], interpretation) });
+  assert.deepEqual([kind(null), kind(asks(goal, ['write']))], ['answer', 'action']);
 });

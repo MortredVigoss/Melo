@@ -1,13 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, readFile, rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
 import { clearInterpretationCache, interpretationConnection, interpreterModel, interpretTurn, readerOptions } from './turnInterpretation.js';
 import { interpretationSchema } from '../../../../shared/agent/interpretation/schema.js';
-import { interpretationDifferences, interpretationView, rulesView } from './rulesView.js';
-import { runShadowInterpretation } from './shadowRun.js';
-import { flushPerformanceLogs } from '../../../runtime/performanceTrace.js';
 
 const connection = { authMode: 'api-key', apiProtocol: 'chat-completions', apiKey: 'fixture-key', baseUrl: 'https://models.invalid/v1', model: 'chat-model' };
 const reading = (overrides = {}) => JSON.stringify({ taskType: 'factual', risk: 'normal', restrictions: [], requestedEffects: [], needsCurrentData: false,
@@ -20,9 +14,9 @@ test('one tool-free request on the connection of the turn; an identical turn is 
   const createReply = async options => { requests.push(options); options.onProviderResponse({ usage: { input: 100, output: 20 } }); return reading(); };
   const outcome = await read({ createReply });
   assert.equal(outcome.ok, true); assert.equal(outcome.value.taskType, 'factual');
-  const { purpose, model, nativeWebSearchEnabled, nativeImageGenerationEnabled, functionTools, apiKey, baseUrl } = requests[0];
-  assert.deepEqual({ purpose, model, nativeWebSearchEnabled, nativeImageGenerationEnabled, functionTools, apiKey, baseUrl },
-    { purpose: 'interpretation', model: 'chat-model', nativeWebSearchEnabled: false, nativeImageGenerationEnabled: false, functionTools: undefined, apiKey: 'fixture-key', baseUrl: 'https://models.invalid/v1' });
+  const { purpose, model, nativeWebSearchEnabled, functionTools, apiKey, baseUrl } = requests[0];
+  assert.deepEqual({ purpose, model, nativeWebSearchEnabled, functionTools, apiKey, baseUrl },
+    { purpose: 'interpretation', model: 'chat-model', nativeWebSearchEnabled: false, functionTools: undefined, apiKey: 'fixture-key', baseUrl: 'https://models.invalid/v1' });
   assert.deepEqual(outcome.receipts, [{ usage: { input: 100, output: 20 }, purpose: 'interpretation' }]);
   assert.equal((await read({ createReply })).cached, true);
   for (const change of [{ connection: { ...connection, model: 'other' } }, { attachments: { current: ['image'] } }, { messages: [{ role: 'user', content: 'before' }] }]) assert.equal((await read({ createReply, ...change })).cached, undefined);
@@ -88,53 +82,4 @@ test('only the small model known to accept it reads without thinking, and only a
   assert.equal(effort(codex, 'gpt-6-luna'), 'none');
   assert.deepEqual([effort(codex, 'gpt-6.1-sol'), effort(connection, 'gpt-4.1-mini'), effort(connection, 'gpt-6-luna')], [undefined, undefined, undefined]);
   assert.deepEqual(readerOptions({ connection: codex, model: 'x' }).outputSchema.schema, interpretationSchema()); assert.equal(readerOptions({ connection, model: 'x' }).outputSchema, undefined);
-});
-
-const message = { id: 'm2', role: 'user', content: 'Antworte bitte vollständig offline', attachments: [] };
-const chat = { messages: [{ id: 'm0', role: 'user', content: 'earlier', attachments: [{ kind: 'audio' }] }, { id: 'm1', role: 'assistant', content: 'REPLY' }, message, { id: 'm3', role: 'assistant', content: 'LATER' }] };
-const shadow = (options = {}) => runShadowInterpretation({ chat, message, text: message.content, config: { ...connection, interpretation: { restrictions: 'shadow' } }, ...options });
-
-test('no shadow request while every family uses its rules, or when another connection reads the picture', async () => {
-  const createReply = async () => assert.fail('nothing may be requested');
-  assert.equal(await shadow({ config: connection, createReply }), null);
-  assert.equal(await shadow({ env: { MELO_INTERPRETATION: 'rules' }, createReply }), null);
-  assert.equal(await shadow({ otherConnection: true, createReply }), null);
-  assert.equal(await shadow({ text: '', createReply }), null);
-});
-
-test('a shadow run reads the turn as it was and logs which fields differ, never the words', async t => {
-  const home = await mkdtemp(join(tmpdir(), 'melo-shadow-'));
-  t.after(() => rm(home, { recursive: true, force: true }));
-  let sent;
-  const createReply = async options => { sent = options.messages[0].content; options.onProviderResponse({ usage: { input: 9, output: 1 } });
-    return reading({ taskType: 'creative', restrictions: [{ limit: 'noNetwork', quote: 'vollständig offline', standing: false }, { limit: 'send', quote: 'invented', standing: false }] }); };
-  const row = await shadow({ home, identity: { chatId: 'chat-1' }, createReply });
-  assert.deepEqual(JSON.parse(sent), { previous: ['earlier'], message: message.content, attachments: { current: [], previous: ['audio'] } });
-  assert.deepEqual(row.differences, [{ family: 'restrictions', field: 'noNetwork', rules: false, model: true }, { family: 'restrictions', field: 'noSearch', rules: false, model: true }]);
-  assert.deepEqual([row.unverifiedLimits, row.families, row.usage], [1, ['restrictions'], { input: 9, output: 1 }]);
-  await flushPerformanceLogs();
-  const log = await readFile(join(home, 'desktop/logs/interpretation.jsonl'), 'utf8');
-  assert.deepEqual(JSON.parse(log), row);
-  assert.doesNotMatch(log, /Antworte|offline|earlier|invented|fixture-key/);
-  clearInterpretationCache();
-  const failed = await shadow({ createReply: async () => '' });
-  assert.deepEqual([failed.ok, failed.reason, failed.differences], [false, 'INVALID_JSON', []]);
-});
-
-test('a long paste is counted but not compared', async () => {
-  const text = '\n'.repeat(60_000) + 'summarise';
-  const started = Date.now(), row = await shadow({ text, createReply: async () => reading() });
-  assert.deepEqual([row.ok, row.compared, row.reason], [true, false, 'TOO_LONG']);
-  const long = { messages: [{ id: 'm0', role: 'user', content: '\n'.repeat(60_000) }, message] };
-  assert.equal((await shadow({ chat: long, createReply: async () => reading() })).reason, 'TOO_LONG', 'a long history costs the same');
-  assert.ok(Date.now() - started < 2000);
-});
-
-test('a field either side cannot state is not a difference', () => {
-  const rules = rulesView({ text: '42' }, ['intent', 'restrictions']);
-  assert.deepEqual(Object.keys(rules), ['intent', 'restrictions'], 'only the requested families are computed');
-  assert.equal(rules.intent.replyLanguage, null);
-  const limits = { noTools: false, noLocalTools: false, noNetwork: false, noSearch: false, contextOnly: false, deniedCapabilities: ['network'], deniedEffects: [], sources: [] };
-  const model = interpretationView({ taskType: null, risk: 'normal', replyLanguage: 'en', needsCurrentData: null, continuesPrevious: false, effects: [], restrictions: limits });
-  assert.deepEqual(interpretationDifferences(rules, model).map(row => row.field), ['noNetwork', 'noSearch']);
 });
