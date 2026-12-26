@@ -386,10 +386,11 @@ const chatFeature = installChatFeature({
 });
 featureActions.register(chatFeature.actions, 'chat');
 featureForms.register(chatFeature.forms, 'chat');
+const chatInView = () => (!uiState.neuralOverview && uiState.bootstrap?.settings?.activeView === 'chat' && activeChat()?.id) || null;
 const runsFeature = installRunsFeature({
   getBootstrap: () => uiState.bootstrap, api, render, bgRender, notify, escapeHtml,
   refreshBootstrap: () => loadBootstrap(uiState.searchQuery, { quiet: true }),
-  chatInView: () => (!uiState.neuralOverview && uiState.bootstrap?.settings?.activeView === 'chat' && activeChat()?.id) || null,
+  chatInView, replyInView: () => chatInView() && chatFeature.savedReply(),
   followRuns: runs => chatFeature.followRuns(runs),
   settledHere: requestId => chatFeature.settledHere(requestId),
   endedHere: requestId => chatFeature.endedHere(requestId),

@@ -20,6 +20,17 @@
 测试：`phase2a.fileTools.test.js` 新增一项，`executor.approvalClock.test.js` 改成一张卡。两处修改分别撤掉都会失败。快速档通过（run-Qer3m5），其中 `journey.http.test.js` 首轮因负载超时，隔离复测通过。
 未覆盖：真实模型、真机 Mac 应用。
 
+## 2026-12-26 — 看完回复马上切走，不再被标成“新消息” · claude/stop-run-flake-20261226
+
+任务：查清 `backgroundRun.browser.test.js` 偶发停在第 78 行（点了停止，顶栏按钮不消失）。结论是产品问题，与停止无关。
+证据：给原测试加埋点，两路并行 16 次失败 4 次。4 次里 `/api/runs/stop` 都返回 `{"stopped":true}`，服务的 `runs` 随即为空，长轮询也收到新版本。留在顶栏的是第二段对话的“1 段对话有新消息”，它用同一个按钮。
+根因：回复一结束，页面会停约 0.3 秒再去读列表（`runs/controller.js:followAfterRender`）。用户在这之前切到别的对话，页面读到未读时那段对话已不在屏幕上，就一直算没看过。通过的 12 次最晚在切走后 3 毫秒读到，失败的 4 次都在 415 毫秒以后。
+现在：服务在未读和通知里带上 `requestId`，页面记下用户在窗口前时屏幕上出现过的最终回复，读到对应的未读就标为看过。中途离开、人不在窗口前、之后又来的提醒和下一条回复，照样算没看过。
+链路：`liveRuns.js:tell` → `runRoutes.js` → `runs/controller.js:rememberReply`、`markSeen` → `POST /api/runs/seen`；屏幕上的回复由 `chat/controller.js:savedReply` 给出。`RunMonitor.swift` 只按名字取字段，多一个字段不影响它，没有改。手机没有这份列表。[规则](docs/background-runs-20261225.md)
+测试：浏览器旅程把列表扣到切走之后才放行，原有断言和时限都没动。旧产品代码跑它 8 次失败 8 次。修后两路并行，原测试 16 次、新测试 16 次全部通过，原测试里有 5 次真的遇到列表晚到。另补控制器、登记和接口的单测。
+验证：快速档选中 196 个 JS 测试文件，1164 项里 2 项失败、1 项跳过。`localSettings.launchAtLogin` 把产品代码还原成 master 后同样失败。`mcpAgents.browser.test.js` 是原有的偶发失败：同一负载下 master 24 次失败 8 次，修后 24 次失败 6 次，与这次改动无关，已在 `claude/mcp-agents-flake-20261226`（a8ea69ba）查清并修好。门禁因此没有全绿。没轮到的设置浏览器验收单独补跑通过，快查 9 项通过。运行目录 `.tmp/test-runs/run-LXZ1GU`，埋点日志在 `.tmp/stop-run-flake-20261226/`。
+未覆盖：出错且没有保存回复的一轮，在 0.3 秒内切走时仍会留下“没有完成”的标记。没有在安装的 Mac 应用里试，没有推送和安装。
+
 ## 2026-12-26 — 工具调用剩下的 5 个问题 · claude/tool-followups-20261226
 
 用户要求“剩下 5 个也修”，从根上改，不写死具体场景，做完只推送和开 PR。

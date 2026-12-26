@@ -40,7 +40,7 @@
 
 - **对话区** 12-25 起设置里的对话字号决定正文、列表、表格和代码的大小，规则只在 `desktop-ui/localSettings.css`。已完成的回复自己显示用时，输入框上方不再重复。句子里的链接悬停时才显示“复制链接”。回答里的标题和加粗是真的标题和 `<strong>`，屏幕、复制和预览的文字都来自 `src/shared/replyDocument.js:emphasisSpans`。对话标题、对话文件和更多操作在顶部栏。正文和输入框同一列，人物在右边自己的位置，尺寸和列宽在 `desktop-ui/readingShell.css`。真机 Mac 未看。记录见 [PROGRESS.md](PROGRESS.md)。
 
-- **提醒和通知** 12-25 起“提醒我”到点和任务结束走同一份通知（`src/runtime/liveRuns.js`），开着的页面立刻显示，几件事一起发生时逐条提示，没看过的对话留在顶栏。Mac 上的系统通知未在真机验证。[规则](docs/background-runs-20261225.md)，记录见 [PROGRESS.md](PROGRESS.md)。
+- **提醒和通知** 12-25 起“提醒我”到点和任务结束走同一份通知（`src/runtime/liveRuns.js`），开着的页面立刻显示，几件事一起发生时逐条提示，没看过的对话留在顶栏。12-26 起，看完回复马上切走也算看过，未读按 `requestId` 核对。Mac 上的系统通知未在真机验证。[规则](docs/background-runs-20261225.md)，记录见 [PROGRESS.md](PROGRESS.md)。
 
 - **抓网页与内网** 抓网页、PDF 链接、浏览器和截图共用 `src/web/networkGuard.js`：先解析地址，每次跳转再查。元数据地址始终拒绝，本机和局域网要用户授权。未在真实 Mac 上运行。[规则与边界](docs/network-address-guard-20261224.md)。
 
