@@ -17,7 +17,8 @@ const {bootstrapBuiltinTools}=await get('src/tools/registry.js');bootstrapBuilti
 const {registerMcpTools,unregisterMcpServer}=await get('src/tools/mcpRegistry.js');
 let charts=0;
 registerMcpTools(Array.from({length:8},(_,index)=>({id:'mcp:fixturecharts:chart_'+index,name:'chart '+index,description:'Draw fixture chart '+index+' from rows of data. More detail follows here.',requiresPermission:false,readOnly:true,
- ...(index<2?{capability:'network'}:{}),
+ // Chart 0 says that it goes online and chart 1 says nothing, which counts as the same. The others stay on this device.
+ ...(index===0?{capability:'network'}:index===1?{}:{localOnly:true}),
  parametersSchema:{type:'object',properties:{rows:{type:'array',items:{type:'object',properties:{label:{type:'string'},value:{type:'number'}}},description:'Rows of the chart. '+'detail '.repeat(400)}},required:['rows']},
  run:async()=>{charts++;return {ok:true,output:'chart '+index+' drawn as chart-'+index+'.png'};}})));
 t.after(async ()=>{try{unregisterMcpServer('fixturecharts');}catch{}await removeTraceFixtureHome(home);if(oldHome===undefined)delete process.env.MELO_HOME;else process.env.MELO_HOME=oldHome;if(oldCalling===undefined)delete process.env.MELO_FUNCTION_CALLING;else process.env.MELO_FUNCTION_CALLING=oldCalling;});
