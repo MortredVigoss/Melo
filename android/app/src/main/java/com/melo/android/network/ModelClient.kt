@@ -14,7 +14,11 @@ import java.util.concurrent.TimeUnit
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 
-data class ModelReply(val text: String, val model: String?, val simulated: Boolean = false, val outcome: String = "completed", val stopReason: String? = null, val publicSummary: String? = null, val usage: JsonObject? = null)
+data class ModelReply(val text: String, val model: String?, val simulated: Boolean = false, val outcome: String = "completed", val stopReason: String? = null, val publicSummary: String? = null, val usage: JsonObject? = null,
+    /** What the user can tap below it; [spoken] is a question with its answers, for where nothing can be tapped. */
+    val choices: JsonObject? = null, val spoken: String? = null,
+    /** What was done before the question, for the turn that answers it. */
+    val work: JsonObject? = null)
 
 object EndpointPolicy {
     private val fixtureHosts = setOf("127.0.0.1", "localhost", "10.0.2.2")

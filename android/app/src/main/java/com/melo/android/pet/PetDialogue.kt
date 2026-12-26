@@ -5,8 +5,8 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withTimeoutOrNull
 
-data class PetReply(val status: String, val text: String, val error: String?) {
-    val ok get() = status == "completed" && text.isNotBlank()
+data class PetReply(val status: String, val text: String, val error: String?, val asks: Boolean = false) {
+    val ok get() = (status == "completed" || asks) && text.isNotBlank()
 }
 
 /** Text helpers for the floating bubble and the system reader; pure so the gate can check them on the JVM. */
@@ -49,7 +49,9 @@ object PetDialogue {
         if (run.status == "running") return null
         val chat = data.chats.find { it.id == chatId }
         val message = chat?.messages?.lastOrNull { it.role == "assistant" && it.runId == runId }
-        return PetReply(run.status, message?.content ?: run.partial, run.error)
+        // The pet has no buttons: a question is said with its answers, which the run keeps.
+        val asks = message?.question != null
+        return PetReply(run.status, message?.content.takeIf { !asks } ?: run.partial, run.error, asks)
     }
 
     /**

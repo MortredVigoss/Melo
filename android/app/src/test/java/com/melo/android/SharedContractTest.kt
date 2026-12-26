@@ -30,6 +30,15 @@ class SharedContractTest {
         assertTrue(SyncProtocol.merge(deleted, live).chats.isEmpty())
         assertEquals(SyncProtocol.merge(live, deleted), SyncProtocol.merge(deleted, live))
     }
+    @Test fun whatCanBeTappedBelowAMessageIsKeptWhicheverSideHasIt() {
+        val plain = snapshot(); val message = plain.chats.single().messages.single()
+        val asked = plain.copy(chats = listOf(plain.chats.single().copy(messages = listOf(message.copy(choices = MeloJson.parseToJsonElement("""{"kind":"next","options":[{"label":"Go on"}]}"""))))))
+        assertEquals(asked.chats.single().messages.single().choices, SyncProtocol.merge(plain, asked).chats.single().messages.single().choices)
+        assertEquals(SyncProtocol.merge(plain, asked), SyncProtocol.merge(asked, plain))
+        // A later version may give the field another shape; an older one does not write it.
+        assertEquals("x", MeloJson.decodeFromString<Message>("""{"id":"m","role":"assistant","content":"x","createdAt":"2026-12-26T00:00:00Z","choices":["other"]}""").content)
+        assertFalse(MeloJson.encodeToString(plain).contains("choices"))
+    }
     @Test fun changedMessageIdentityRejectsInsteadOfOverwriting() {
         val original = snapshot()
         val changed = original.copy(chats = listOf(original.chats.first().copy(messages = listOf(original.chats.first().messages.first().copy(content = "replacement")))))

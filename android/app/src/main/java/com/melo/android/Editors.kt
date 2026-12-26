@@ -297,6 +297,10 @@ import com.melo.android.network.HostedSearchAdapter
         }
         item {
             SectionLabel("本机偏好"); Field("昵称", userName, { userName = it }); TextButton(onClick = { vm.engine.work { vm.repository.change { it.copy(settings = it.settings.copy(userName = userName.take(100))) } } }) { Text("保存昵称") }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) { Text("回答后给出可点的下一句"); Text("按这段对话写一到三句你可能想接着说的话，点一下就发出。没有合适的就不显示。", color = MeloMuted, style = MaterialTheme.typography.bodySmall) }
+                Switch(data.settings.suggestNext, { selected -> vm.engine.work { vm.repository.change { it.copy(settings = it.settings.copy(suggestNext = selected)) } } }, Modifier.testTag("settings-suggest-next"))
+            }
             Row(verticalAlignment = Alignment.CenterVertically) { Text("减少动效", Modifier.weight(1f)); Switch(data.settings.reduceMotion, { selected -> vm.engine.work { vm.repository.change { it.copy(settings = it.settings.copy(reduceMotion = selected)) } } }) }
             Text("字号 ${"%.0f".format(fontScale * 100)}%")
             Slider(value = fontScale, onValueChange = { fontScale = it }, onValueChangeFinished = { vm.engine.work { vm.repository.change { it.copy(settings = it.settings.copy(fontScale = fontScale)) } } }, valueRange = .85f..1.3f, steps = 8)

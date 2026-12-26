@@ -34,7 +34,7 @@ class ChatEngine(private val context: Context, val repository: Repository) {
         try { block() } catch (error: Exception) { if (error !is CancellationException) mutable.update { it.copy(error = error.message ?: "操作失败，原记录已保留。") } }
     }
     fun dismissError() { mutable.update { it.copy(error = null) } }
-    fun send(chatId: String, text: String, attachments: List<Attachment> = emptyList(), retry: Boolean = false): Boolean {
+    fun send(chatId: String, text: String, attachments: List<Attachment> = emptyList(), retry: Boolean = false, keepDraft: Boolean = false): Boolean {
         if (turns.containsKey(chatId)) { mutable.update { it.copy(error = "这段对话正在生成，请等待或先停止；输入已保留。") }; return false }
         val device = (context.applicationContext as com.melo.android.MeloApplication).deviceAgent.runtime.value
         if (device.running && device.chatId == chatId) { mutable.update { it.copy(error = "这段对话正在操作手机，请先停止或等待结束。") }; return false }
@@ -64,7 +64,7 @@ class ChatEngine(private val context: Context, val repository: Repository) {
                     current.copy(chats = current.chats.map { row -> if (row.id != chatId) row else row.copy(
                         title = if (row.messages.isEmpty()) message.content.take(40).ifBlank { "图片对话" } else row.title,
                         messages = if (retry) row.messages else row.messages + message, updatedAt = now()) },
-                        runs = current.runs + run, drafts = current.drafts - chatId)
+                        runs = current.runs + run, drafts = if (keepDraft) current.drafts else current.drafts - chatId)
                 }
                 updateTurn(chatId) { ChatTurn(run.id) }
                 context.startForegroundService(Intent(context, ReplyService::class.java))
@@ -109,6 +109,7 @@ class ChatEngine(private val context: Context, val repository: Repository) {
                                 (context.applicationContext as com.melo.android.MeloApplication).deviceAgent.action(args,
                                     deviceBinding(), owner)
                             },
+                            asking = ChatAsking(state.settings.suggestNext, state.askedWork[chatId]),
                             confirmPhone = {
                                 (context.applicationContext as com.melo.android.MeloApplication).deviceAgent.confirmUse(
                                     "这次回答读了网上的内容，接下来要操作手机。允许", deviceBinding(), owner)
@@ -129,16 +130,18 @@ class ChatEngine(private val context: Context, val repository: Repository) {
                 checkpoint.cancelAndJoin(); checkpoint = null
                 val observed = repository.data.value.runs.find { it.id == run.id } ?: run
                 val sources = (replySources(result.text) + (observed.sharedScene?.get("sources") as? JsonArray).orEmpty().mapNotNull { (it as? JsonObject)?.text("url")?.takeIf { url -> url.startsWith("https://") || url.startsWith("http://") } }).distinct()
-                val completed = observed.copy(status = result.outcome, finishedAt = now(), partial = result.text, error = result.stopReason, reportedModel = result.model, simulated = result.simulated, sources = sources)
-                val assistant = Message(role = "assistant", content = result.text, runId = run.id)
+                val completed = observed.copy(status = result.outcome, finishedAt = now(), partial = result.spoken ?: result.text, error = result.stopReason, reportedModel = result.model, simulated = result.simulated, sources = sources)
+                val assistant = Message(role = "assistant", content = result.text, runId = run.id, choices = result.choices)
                 repository.change { current ->
                     require(current.chats.any { it.id == chatId }) { "对话已删除，未保存新的回复。" }
                     current.copy(
                     chats = current.chats.map { if (it.id == chatId) it.copy(messages = it.messages + assistant, updatedAt = now()) else it },
+                    // An answer that was delivered ends the question before it; a new question brings its own work.
+                    askedWork = result.work?.let { current.askedWork + (chatId to JsonObject(it + ("messageId" to JsonPrimitive(assistant.id)))) } ?: (current.askedWork - chatId),
                     runs = current.runs.map { if (it.id == run.id) completed else it },
                     workspace = SyncProtocol.put(current.workspace, "message", assistant.id, completed.messageMetadata(), current.deviceId)) }
                 val phoneWork = (observed.sharedScene?.get("operations") as? JsonArray).orEmpty().any { (it as? JsonObject)?.text("name") in setOf("phone_action", "phone_workflow", "run_workflow", "phone_use") }
-                announce(chatId, result.outcome, result.text, phoneWork)
+                announce(chatId, result.outcome, result.spoken ?: result.text, phoneWork)
             } catch (error: Throwable) {
                 checkpoint?.cancel()
                 val stoppedBySystem = chatId in outOfTime

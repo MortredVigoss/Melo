@@ -40,6 +40,10 @@ class PetDialogueTest {
         val completed = running.copy(chats = listOf(chat.copy(messages = chat.messages + Message(role = "assistant", content = "回复 **正文**", runId = run.id))), runs = listOf(run.copy(status = "completed", partial = "回复")))
         val reply = PetDialogue.replyOutcome(completed, chat.id, run.id)!!
         assertTrue(reply.ok); assertEquals("回复 **正文**", reply.text)
+        // A question ends the run as "needs_user". The pet says it with its answers; it is not a reply that failed.
+        val asked = Message(role = "assistant", content = "Which day?", runId = run.id, choices = MeloJson.parseToJsonElement("""{"kind":"question","question":"Which day?","options":[{"label":"Saturday"},{"label":"Sunday"}]}"""))
+        val question = PetDialogue.replyOutcome(running.copy(chats = listOf(chat.copy(messages = chat.messages + asked)), runs = listOf(run.copy(status = "needs_user", partial = "Which day? Saturday or Sunday?"))), chat.id, run.id)!!
+        assertTrue(question.ok); assertEquals("Which day? Saturday or Sunday?", question.text)
         val failed = running.copy(runs = listOf(run.copy(status = "failed", partial = "半截", error = "服务不可用")))
         val failure = PetDialogue.replyOutcome(failed, chat.id, run.id)!!
         assertFalse(failure.ok); assertEquals("半截", failure.text); assertEquals("服务不可用", PetDialogue.failureText(failure))

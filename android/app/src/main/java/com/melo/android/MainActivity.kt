@@ -164,9 +164,9 @@ private data class ChatTimelineItem(val id: String, val at: String, val message:
                     Page.Chats -> {
                         val selected = data.chats.find { it.id == chatId }
                         if (showHistory || selected == null) HistoryScreen(data, onSelect = { chatId = it; showHistory = false }, onNew = { newChat() }, onArchive = { id -> vm.engine.work { vm.repository.editChat(id) { it.copy(archived = !it.archived) } } }, onDelete = { id -> vm.engine.work { vm.repository.deleteChat(id); PhoneResult.seen(context, id) } })
-                        else ChatScreen(selected, data, runtime, vm, onSend = { text, images ->
+                        else ChatScreen(selected, data, runtime, vm, onSend = { text, images, typed ->
                             if (android.os.Build.VERSION.SDK_INT >= 33) notifications.launch(Manifest.permission.POST_NOTIFICATIONS)
-                            vm.engine.send(selected.id, text, images)
+                            vm.engine.send(selected.id, text, images, keepDraft = !typed)
                         }, onExecution = { executionChat = selected.id })
                     }
                     Page.Agents -> AgentsScreen(data, vm, onChat = { newChat(it) })
@@ -218,7 +218,7 @@ private data class ChatTimelineItem(val id: String, val at: String, val message:
     deleting?.let { chat -> AlertDialog(onDismissRequest = { deleting = null }, title = { Text("删除「${chat.title}」？") }, text = { Text("删除标记会参与同步，其他设备的旧副本不会恢复它。") }, confirmButton = { TextButton(onClick = { onDelete(chat.id); deleting = null }) { Text("删除") } }, dismissButton = { TextButton(onClick = { deleting = null }) { Text("保留") } }) }
 }
 
-@Composable private fun ChatScreen(chat: Conversation, data: AppData, runtime: ChatRuntime, vm: MeloViewModel, onSend: (String, List<Attachment>) -> Unit, onExecution: () -> Unit) {
+@Composable private fun ChatScreen(chat: Conversation, data: AppData, runtime: ChatRuntime, vm: MeloViewModel, onSend: (String, List<Attachment>, typed: Boolean) -> Unit, onExecution: () -> Unit) {
     var draft by rememberSaveable(chat.id) { mutableStateOf(data.drafts[chat.id].orEmpty()) }
     var images by rememberSaveable(chat.id, stateSaver = Saver<List<Attachment>, String>(
         save = { MeloJson.encodeToString(it) }, restore = { MeloJson.decodeFromString<List<Attachment>>(it) }
@@ -257,7 +257,8 @@ private data class ChatTimelineItem(val id: String, val at: String, val message:
         if (turn?.runId != null && handledRun != turn.runId) {
             val submitted = chat.messages.lastOrNull { it.role == "user" }
             if (draft.trim() == submitted?.content?.trim()) draft = ""
-            images = emptyList(); focus.clearFocus()
+            // A tapped answer is sent as it is: what the user has prepared below stays.
+            images = images - submitted?.attachments.orEmpty().toSet(); focus.clearFocus()
         }
         handledRun = turn?.runId
     }
@@ -295,6 +296,9 @@ private data class ChatTimelineItem(val id: String, val at: String, val message:
                 }
                 }
             }
+            chat.messages.lastOrNull()?.takeIf { !busy && it.role == "assistant" && it.choices != null && (it.question != null || data.settings.suggestNext) }?.let { last ->
+                item(key = "choices-${last.id}") { MessageChoices(last, onShown = { list.animateScrollToItem(list.layoutInfo.totalItemsCount - 1) }) { onSend(it, emptyList(), false) } }
+            }
             if (turn != null) item { Column { if (turn.visibleDraft.isNotBlank()) ReplyContent(turn.visibleDraft); Text(if (turn.phase.isBlank()) "生成中 · 尚未保存为完整回复" else turn.phase, color = MeloMuted, style = MaterialTheme.typography.labelSmall) } }
             // The question is unanswered when the last message is the user's and the chat's last run has ended,
             // whatever it ended as. A failed model request ends as "blocked" or "partial" (its receipt), which
@@ -319,7 +323,7 @@ private data class ChatTimelineItem(val id: String, val at: String, val message:
                 when {
                     deviceBusy -> { vm.engine.cancel(chat.id); deviceAgent.cancel() }
                     turn != null -> vm.engine.cancel(chat.id)
-                    else -> onSend(draft, images)
+                    else -> onSend(draft, images, true)
                 }
             }, enabled = !importingPhoto && (busy || draft.isNotBlank() || images.isNotEmpty())) { Icon(if (busy) Icons.Outlined.StopCircle else Icons.AutoMirrored.Outlined.Send, if (busy) "停止生成" else "发送", tint = MeloGold) }
         }

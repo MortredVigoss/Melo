@@ -75,7 +75,7 @@ class Repository(private val context: Context) {
         require(current.deviceRuns.none { it.taskContext?.chatId == id && it.status == "running" }) { "请先停止这段对话的手机操作任务。" }
         val deletions = current.deletedChats.filterNot { it.id == id } + Deletion(id)
         current.copy(chats = current.chats.filterNot { it.id == id }, deletedChats = deletions,
-            drafts = current.drafts - id, runs = current.runs.filterNot { it.chatId == id },
+            drafts = current.drafts - id, askedWork = current.askedWork - id, runs = current.runs.filterNot { it.chatId == id },
             memories = current.memories.filterNot { it.chatId == id }, deviceRuns = current.deviceRuns.filterNot { it.taskContext?.chatId == id }, workspace = SyncProtocol.mergeWorkspace(current.workspace, Workspace(), setOf(id)))
     }
     suspend fun draft(chatId: String, text: String) = change { it.copy(drafts = it.drafts + (chatId to text)) }
@@ -130,7 +130,7 @@ class Repository(private val context: Context) {
         change { current -> current.copy(settings = current.settings.copy(connections = current.settings.connections.filterNot { it.id == connection.id } + connection, activeConnection = current.settings.activeConnection ?: connection.id)) }
     }
     fun snapshot(state: AppData = data.value): Snapshot = Snapshot(
-        chats = state.chats.map { chat -> WireChat(chat.id, chat.title, chat.createdAt, chat.updatedAt, chat.messages.map { WireMessage(it.id, it.role, it.content, it.createdAt) }) },
+        chats = state.chats.map { chat -> WireChat(chat.id, chat.title, chat.createdAt, chat.updatedAt, chat.messages.map { WireMessage(it.id, it.role, it.content, it.createdAt, it.choices) }) },
         deletedChats = state.deletedChats, workspace = state.workspace, tasks = state.tasks, handoffs = state.handoffs)
     suspend fun synchronize(client: ModelClient) {
         val before = data.value
@@ -173,11 +173,11 @@ class Repository(private val context: Context) {
             val old = oldChats[wire.id]
             val messages = old?.messages.orEmpty().associateBy { it.id }
             (old ?: Conversation(id = wire.id, createdAt = wire.createdAt)).copy(title = wire.title, updatedAt = wire.updatedAt,
-                messages = wire.messages.map { message -> messages[message.id] ?: Message(message.id, message.role, message.content, message.createdAt) })
+                messages = wire.messages.map { message -> messages[message.id]?.let { it.copy(choices = it.choices ?: message.choices) } ?: Message(message.id, message.role, message.content, message.createdAt, choices = message.choices) })
         }
         val projected = ProjectLifecycle.apply(current, merged.workspace)
         val next = project(projected.copy(chats = chats.map { chat -> if (chat.projectId in ProjectLifecycle.markers(merged.workspace)) chat.copy(projectId = null) else chat }, deletedChats = merged.deletedChats, workspace = projected.workspace, tasks = merged.tasks, handoffs = merged.handoffs,
-            memories = projected.memories.filter { fact -> chats.any { it.id == fact.chatId } }, drafts = current.drafts.filterKeys { id -> chats.any { it.id == id } }))
+            memories = projected.memories.filter { fact -> chats.any { it.id == fact.chatId } }, drafts = current.drafts.filterKeys { id -> chats.any { it.id == id } }, askedWork = current.askedWork.filterKeys { id -> chats.any { it.id == id } }))
         val moved = next.chats.filter { oldChats[it.id]?.projectId != it.projectId }.map { it.id }.toSet()
         require(current.runs.none { it.chatId in moved && it.status == "running" } && current.deviceRuns.none { it.taskContext?.chatId in moved && it.status == "running" }) { "项目归属同步等待当前任务结束。" }
         return next
