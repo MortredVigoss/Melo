@@ -1,0 +1,249 @@
+// The sign-in to one remote MCP server.
+//
+// The protocol itself (finding the authorization server, registering Melo there, PKCE, exchanging and renewing
+// tokens) is the MCP SDK's. This file decides when it runs: a sign-in page opens only when the user asks for it,
+// a token is renewed by itself, and one that cannot be renewed ends in SignInRequired. Tokens leave this file in
+// the Authorization header of requests to the server they were issued for, and nowhere else.
+import { randomBytes } from 'node:crypto';
+import { auth, AuthorizationServerMismatchError, computeScopeUnion, discoverOAuthServerInfo, extractWWWAuthenticateParams, InsufficientScopeError, IssuerMismatchError, OAuthError, OAuthErrorCode,
+  refreshAuthorization, RegistrationRejectedError, SdkHttpError, UnauthorizedError } from '@modelcontextprotocol/client';
+import { createNetworkGuard, isAddressError } from '../../web/networkGuard.js';
+import { awaitCallback, CALLBACK_URL } from './callback.js';
+import { SignInStorageError } from './signInStore.js';
+
+const RENEW_BEFORE_MS = 60_000;
+const REQUEST_MS = 20_000;
+const SIGN_IN_MS = 10 * 60_000;
+
+/** Nothing ran: the user has to sign in first. */
+export class SignInRequired extends Error {
+  constructor(message = 'This service needs the user to sign in.') { super(message); this.name = 'SignInRequired'; this.executionStarted = false; }
+}
+/** A sign-in that did not work out, with the reason the settings page shows. */
+class SignInFailed extends Error { constructor(reason) { super(reason); this.reason = reason; } }
+
+const loopback = url => ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname);
+/**
+ * Requests to the addresses a server names for its sign-in. They come from the server, so they must not lead
+ * into the local network, unless the server itself is there.
+ */
+function signInFetch(serverUrl, signal) {
+  const server = new URL(serverUrl), guard = createNetworkGuard();
+  const isLocal = url => guard.check(url).then(() => false, error => { if (error.code === 'LOCAL_ADDRESS') return true; if (isAddressError(error)) throw error; return false; });
+  let serverIsLocal;
+  return async (input, init) => {
+    const url = new URL(input);
+    if (url.protocol !== 'https:' && !(loopback(server) && loopback(url))) throw new Error('Sign-in addresses have to use HTTPS.');
+    if (await isLocal(url.href) && !await (serverIsLocal ??= isLocal(server.href))) throw new Error('The service names a sign-in address on the local network.');
+    return fetch(url, { ...init, signal: AbortSignal.any([AbortSignal.timeout(REQUEST_MS), ...(init?.signal ? [init.signal] : []), ...(signal ? [signal] : [])]) });
+  };
+}
+
+export class ServerSignIn {
+  #name; #url; #store; #saved = null; #loading = null; #renewing = null; #refusal = {}; #needed = false; #flow = null; #failure = null;
+  #sentWith = new WeakMap(); // response → the token its request carried
+  /** Called after the user signed in or out: the connection has to be opened again. */
+  onChange = async () => {};
+
+  constructor({ name, url, store }) { this.#name = name; this.#url = new URL(url).href; this.#store = store; }
+  get url() { return this.#url; }
+  get store() { return this.#store; }
+
+  /** What the settings page shows. Holds no token and no secret. */
+  async view() {
+    const { tokens, app } = await this.#load();
+    const status = this.#flow ? 'pending' : this.#needed ? 'needed' : tokens ? 'signed-in' : app ? 'needed' : 'none';
+    return { status, ...(this.#failure && !this.#flow ? { problem: this.#failure } : {}), clientId: app?.client_id || '', hasSecret: !!app?.client_secret, scope: app?.scope || '', callbackUrl: CALLBACK_URL };
+  }
+
+  // ── Requests to the server ──────────────────────────────────────────────
+
+  /** Options for the SDK's HTTP transport. */
+  get transport() {
+    return {
+      authProvider: { token: () => this.#token(), onUnauthorized: ({ response }) => this.#refused(response) },
+      fetch: async (url, init) => {
+        const response = await fetch(url, init);
+        this.#sentWith.set(response, new Headers(init?.headers).get('authorization'));
+        return response;
+      },
+    };
+  }
+  async #token() {
+    const { tokens, expiresAt } = await this.#load();
+    // When renewing fails for another reason than the sign-in itself, the server decides about the old token.
+    if (tokens?.refresh_token && expiresAt - Date.now() < RENEW_BEFORE_MS) await this.#renew().catch(error => { if (error instanceof SignInRequired) throw error; });
+    return this.#saved.tokens?.access_token;
+  }
+  async #refused(response) {
+    this.#refusal = extractWWWAuthenticateParams(response);
+    const { tokens } = await this.#load(), sent = this.#sentWith.get(response);
+    if (tokens && sent !== `Bearer ${tokens.access_token}`) return; // renewed while this request was on its way
+    if (!tokens?.refresh_token) { if (tokens) await this.#save({ tokens: undefined }); throw this.#require(); }
+    await this.#renew();
+  }
+  /** `error` as the caller should see it: SignInRequired when the reason is the sign-in. */
+  explain(error) {
+    if (error instanceof SignInRequired) return error;
+    if (error instanceof InsufficientScopeError) {
+      this.#refusal = { ...this.#refusal, scope: error.requiredScope };
+      return this.#require('This service needs further permission. The user has to sign in again and allow it.');
+    }
+    if (error instanceof UnauthorizedError || (error instanceof SdkHttpError && error.status === 401)) return this.#require();
+    return error;
+  }
+  #require(message) { this.#needed = true; return new SignInRequired(message); }
+
+  /** One renewal at a time: many services accept a refresh token only once. */
+  #renew() { return this.#renewing ??= this.#renewNow().finally(() => { this.#renewing = null; }); }
+  async #renewNow() {
+    const { discovery, client, resource, tokens } = this.#saved;
+    let next;
+    try {
+      next = await refreshAuthorization(discovery.authorizationServerUrl, { metadata: discovery.authorizationServerMetadata,
+        clientInformation: client, refreshToken: tokens.refresh_token, resource, fetchFn: signInFetch(this.#url) });
+    } catch (error) {
+      if (!(error instanceof OAuthError) || ![OAuthErrorCode.InvalidGrant, OAuthErrorCode.InvalidClient, OAuthErrorCode.UnauthorizedClient].includes(error.code)) throw error;
+      // Another Melo process with the same data may have used this refresh token first.
+      const other = await this.#store.get(this.#name);
+      if (other?.url === this.#url && other.tokens?.refresh_token && other.tokens.refresh_token !== tokens.refresh_token) { this.#saved = other; return; }
+      await this.#save({ tokens: undefined });
+      throw this.#require('The sign-in to this service has ended.');
+    }
+    // The new token works even when the disk does not take it.
+    await this.#save(received(next, tokens)).catch(error => console.warn(`[mcp] ${this.#name}: the renewed sign-in was not saved (${error.code || error.message})`));
+  }
+
+  // ── The user's sign-in ──────────────────────────────────────────────────
+
+  /** Opens a sign-in. Resolves to the page the user has to visit; the rest happens when the browser comes back. */
+  async start({ language, port } = {}) {
+    this.cancel();
+    const saved = await this.#load(), control = new AbortController(), state = randomBytes(32).toString('base64url');
+    const flow = this.#flow = { control, close: () => {} };
+    this.#failure = null;
+    const timer = setTimeout(() => this.#end(flow, 'expired'), SIGN_IN_MS);
+    timer.unref?.();
+    flow.close = () => clearTimeout(timer);
+    try {
+      const fetchFn = signInFetch(this.#url, control.signal), { resourceMetadataUrl } = this.#refusal;
+      const found = await discoverOAuthServerInfo(this.#url, { resourceMetadataUrl, fetchFn });
+      const metadata = found.authorizationServerMetadata, app = saved.app;
+      if (!metadata) throw new SignInFailed('no-sign-in');
+      if (!app && !metadata.registration_endpoint) throw new SignInFailed('own-app');
+      const callback = await awaitCallback({ state, language, port, fixed: !!app, onReturn: params => this.#returned(flow, params) })
+        .catch(error => { throw error.code === 'EADDRINUSE' ? new SignInFailed('port') : error; });
+      flow.close = () => { clearTimeout(timer); callback.close(); };
+      if (this.#flow !== flow) { callback.close(); throw new SignInFailed('cancelled'); }
+
+      // A registration is reused as long as it names the same return address.
+      const kept = saved.client?.redirect_uris?.includes(callback.url) ? saved.client : undefined;
+      // The user's own application belongs to the service it was first used with; its secret goes nowhere else.
+      let client = app ? { client_id: app.client_id, client_secret: app.client_secret, issuer: app.issuer || metadata.issuer } : kept, verifier, page;
+      const got = {
+        discovery: { authorizationServerUrl: String(found.authorizationServerUrl), authorizationServerMetadata: metadata, resourceMetadata: found.resourceMetadata, resourceMetadataUrl: resourceMetadataUrl?.toString() },
+      };
+      const methods = metadata.token_endpoint_auth_methods_supported;
+      // Melo cannot keep a secret of its own, so it registers as a public application wherever that is offered.
+      const metadataForMelo = { client_name: 'Melo', redirect_uris: [callback.url], grant_types: ['authorization_code', 'refresh_token'], response_types: ['code'],
+        ...(!methods || methods.includes('none') ? { token_endpoint_auth_method: 'none' } : {}) };
+      flow.provider = {
+        redirectUrl: callback.url,
+        clientMetadata: metadataForMelo,
+        state: () => state,
+        discoveryState: () => got.discovery,
+        saveDiscoveryState: value => { got.discovery = value; },
+        saveResourceUrl: value => { got.resource = value; },
+        clientInformation: () => client,
+        ...(app ? {} : { saveClientInformation: value => { client = value; } }),
+        tokens: () => undefined,
+        saveTokens: value => { got.tokens = value; },
+        saveCodeVerifier: value => { verifier = value; },
+        codeVerifier: () => verifier,
+        redirectToAuthorization: value => { page = value; },
+        invalidateCredentials: () => {},
+      };
+      flow.finish = async params => {
+        await auth(flow.provider, { serverUrl: this.#url, authorizationCode: params.get('code'), iss: params.get('iss') ?? undefined, fetchFn });
+        control.signal.throwIfAborted();
+        await this.#save({ ...received(got.tokens), discovery: got.discovery, resource: got.resource, client, ...(app ? { app: { ...app, issuer: client.issuer } } : {}) });
+      };
+      const wanted = app?.scope || computeScopeUnion(saved.tokens?.scope, this.#refusal.scope) || undefined;
+      await auth(flow.provider, { serverUrl: this.#url, scope: wanted, fetchFn });
+      if (this.#flow !== flow) throw new SignInFailed('cancelled');
+      if (!page || !(page.protocol === 'https:' || (page.protocol === 'http:' && loopback(page) && loopback(new URL(this.#url))))) throw new SignInFailed('address');
+      return { url: page.href };
+    } catch (error) {
+      const reason = failureOf(error);
+      this.#end(flow, reason);
+      throw Object.assign(new Error('Sign-in could not be started.'), { reason });
+    }
+  }
+  async #returned(flow, params) {
+    if (this.#flow !== flow) return false;
+    if (params.has('error') || params.getAll('code').length !== 1) { this.#end(flow, params.get('error') === 'access_denied' ? 'denied' : 'refused'); return false; }
+    try { await flow.finish(params); }
+    catch (error) { this.#end(flow, failureOf(error)); return false; }
+    this.#needed = false; this.#refusal = {};
+    this.#end(flow);
+    void Promise.resolve(this.onChange()).catch(() => {});
+    return true;
+  }
+  #end(flow, problem = null) {
+    if (this.#flow !== flow) return;
+    this.#flow = null;
+    this.#failure = problem === 'cancelled' ? null : problem;
+    flow.control.abort();
+    // The page that came back still gets its answer.
+    setImmediate(() => flow.close());
+  }
+  cancel() { if (this.#flow) this.#end(this.#flow, 'cancelled'); }
+
+  /** Forgets the sign-in here and asks the service to end it there. The registration stays for the next time. */
+  async signOut() {
+    this.cancel();
+    const { tokens, client, discovery } = await this.#load();
+    await this.#save({ tokens: undefined, expiresAt: undefined });
+    this.#failure = null;
+    const endpoint = discovery?.authorizationServerMetadata?.revocation_endpoint, token = tokens?.refresh_token || tokens?.access_token;
+    if (endpoint && token) {
+      const body = new URLSearchParams({ token, client_id: client.client_id, ...(client.client_secret ? { client_secret: client.client_secret } : {}) });
+      await signInFetch(this.#url)(endpoint, { method: 'POST', redirect: 'error', body }).then(response => response.body?.cancel(), () => {});
+    }
+    await this.onChange();
+  }
+  /** An application the user registered at the service. An empty id goes back to automatic registration. */
+  async useApp({ clientId = '', clientSecret, scope = '' }) {
+    this.cancel();
+    const { app } = await this.#load(), secret = clientSecret || (app?.client_id === clientId ? app.client_secret : undefined);
+    this.#failure = null;
+    await this.#save({ tokens: undefined, expiresAt: undefined, client: undefined,
+      app: clientId ? { client_id: clientId, ...(secret ? { client_secret: secret } : {}), ...(scope ? { scope } : {}) } : undefined });
+  }
+
+  // ── Storage ─────────────────────────────────────────────────────────────
+
+  async #load() {
+    if (this.#saved) return this.#saved;
+    // What was saved for another address under the same name is not used.
+    this.#loading ??= this.#store.get(this.#name).then(entry => { this.#saved = entry?.url === this.#url ? entry : { url: this.#url }; }).finally(() => { this.#loading = null; });
+    await this.#loading;
+    return this.#saved;
+  }
+  async #save(change) {
+    this.#saved = { ...this.#saved, ...change };
+    await this.#store.set(this.#name, this.#saved);
+  }
+}
+
+const received = (tokens, before = {}) => ({ tokens: { ...tokens, scope: tokens.scope ?? before.scope }, expiresAt: tokens.expires_in ? Date.now() + tokens.expires_in * 1000 : undefined });
+/** A reason the settings page has words for. What a service wrote is not passed on: nobody knows what is in it. */
+function failureOf(error) {
+  if (error instanceof SignInFailed) return error.reason;
+  if (error instanceof SignInStorageError) return 'storage';
+  if (error?.name === 'AbortError') return 'cancelled';
+  if (error instanceof RegistrationRejectedError) return 'own-app';
+  if (error instanceof AuthorizationServerMismatchError || error instanceof IssuerMismatchError) return 'address';
+  if (error instanceof OAuthError) return 'refused';
+  return 'unreachable';
+}

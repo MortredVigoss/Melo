@@ -43,10 +43,12 @@ import { readFile } from 'node:fs/promises';
 import { mkdirSync } from 'node:fs';
 import { isDeepStrictEqual } from 'node:util';
 import { join, resolve } from 'node:path';
-import { McpStdioClient, mcpResultToToolResult, serverEnvironment } from './client.js';
+import { McpStdioClient, httpEndpoint, mcpResultToToolResult, serverEnvironment } from './client.js';
 import { McpConnection, ChatConnections } from './connection.js';
 import { sharedHost } from './sharedHost.js';
 import { readDefinition } from './toolDefinition.js';
+import { ServerSignIn, SignInRequired } from './login/serverSignIn.js';
+import { SignInStore } from './login/signInStore.js';
 import { registerMcpTool, unregisterMcpTool, unregisterMcpServer, getMcpTool, getAllMcpTools, mcpFunctionName } from '../tools/mcpRegistry.js';
 import { getMeloHome } from '../config.js';
 import { formatMcpToolId, isValidMcpServerId } from './toolId.js';
@@ -121,6 +123,47 @@ export function platformLogin(id, action) {
     catch {return false;}
   });
 }
+
+// serverName → the sign-in of a remote server, kept while the server is configured, connected or not. A server
+// with an Authorization header of its own needs none.
+const _signIns = new Map();
+const _signInStores = new Map(); // home → SignInStore
+function signInOf(name, config) {
+  let url;
+  try { url = config.url && !socialSpec(name) && !new Headers(config.headers || {}).has('authorization') ? httpEndpoint(config.url).href : null; } catch { url = null; }
+  const previous = _signIns.get(name);
+  if (!url) { previous?.cancel(); _signIns.delete(name); return null; }
+  const home = getMeloHome();
+  if (!_signInStores.has(home)) _signInStores.set(home, new SignInStore(home));
+  const store = _signInStores.get(home);
+  if (previous?.url === url && previous.store === store) return previous;
+  previous?.cancel();
+  const signIn = new ServerSignIn({ name, url, store });
+  signIn.onChange = () => connectMcpServer(name, config);
+  _signIns.set(name, signIn);
+  return signIn;
+}
+/** One step of a sign-in, asked for in the settings: start, cancel, sign-out, or app (the user's own registration). */
+export async function mcpSignIn(name, { action, clientId, clientSecret, scope } = {}, { language } = {}) {
+  const signIn = _signIns.get(name);
+  if (!signIn) throw new Error('This service has no sign-in.');
+  if (action === 'start') return signIn.start({ language });
+  if (action === 'cancel') signIn.cancel();
+  else if (action === 'sign-out') await signIn.signOut();
+  else if (action === 'app') await signIn.useApp({ clientId, clientSecret, scope });
+  else throw new Error('Unknown sign-in step.');
+  return {};
+}
+/** The connection states together with what the settings page shows about signing in. */
+export async function mcpServerStates() {
+  const states = mcpConnectionStates();
+  await Promise.all(Object.entries(states).map(async ([id, state]) => {
+    try { const signIn = await _signIns.get(id)?.view(); if (signIn) state.signIn = signIn; }
+    catch (error) { state.signIn = { status: 'needed', problem: 'storage' }; console.warn(`[mcp] ${id}: saved sign-in not readable (${error.message})`); }
+  }));
+  return states;
+}
+
 const toolsOf = id => getAllMcpTools().filter(tool => tool.id.startsWith(`mcp:${id}:`));
 export function mcpConnectionStates() {
   return Object.fromEntries([..._states].map(([id,status])=>[id,{status,missingVariables:_missing.get(id) || [],
@@ -213,6 +256,7 @@ async function openMcpServer(serverName,entry,builtinMedia) {
   const {controller:owner, config:serverConfig, cwd} = entry;
   const managed = socialSpec(serverName);
   const current = () => _entries.get(serverName) === entry && !owner.signal.aborted;
+  const signIn = signInOf(serverName,serverConfig);
   const program = serverConfig.sharedHost ? sharedHost({...serverConfig,cwd,name:serverName,env:serverEnvironment(serverConfig)},owner.signal) : null;
 
   // One connected client. Every reconnect and every chat with its own connection comes through here.
@@ -228,7 +272,7 @@ async function openMcpServer(serverName,entry,builtinMedia) {
       localTransport=await openPublicMediaTransport();
       if(signal.aborted){await localTransport.close();throw new Error('Connection superseded');}
     }
-    const client=new McpStdioClient({...serverConfig,...host,localTransport,managed:!!managed,cwd,name:serverName,onClose:onClosed,
+    const client=new McpStdioClient({...serverConfig,...host,localTransport,signIn,managed:!!managed,cwd,name:serverName,onClose:onClosed,
       onToolsChanged:onToolsChanged && (()=>onToolsChanged(client).catch(onClosed))});
     signal.addEventListener('abort',()=>{ void client.disconnect().catch(()=>{}); },{once:true});
     try { await client.connect(); }
@@ -405,6 +449,9 @@ export async function bootstrapMcpServers(mcpServers = {}, flags = {}) {
     effective[name] = cfg;
   }
 
+  // A sign-in in progress ends with its server, so that it cannot bring the connection back.
+  for (const [name, signIn] of _signIns) if (!effective[name] || effective[name].disabled) { signIn.cancel(); _signIns.delete(name); }
+
   // Phase 1 — reap stale connections.  reconcileMcpLifecycle is the
   // pure half: it inspects effective vs the snapshot of active names
   // and asks the caller to disconnect each stale entry.  We pass
@@ -496,6 +543,8 @@ export function buildMcpTool(serverName, mcpTool, client, managed = false, built
       let raw;
       try { raw=await client.callTool(mcpTool.name,args,context.signal,{readOnly,chatId:context.chatId}); }
       catch(error){context.signal?.throwIfAborted();
+        if(!managed && error instanceof SignInRequired) return {ok:false,error:'MCP_SIGN_IN_REQUIRED',meta:{executionStarted:false},
+          output:`Nothing was done. ${error.message} Tell the user to sign in to "${serverName}" in Melo: 自定义 → 高级 → MCP 服务 → 登录. Do not ask for a password or a token in the chat.`};
         if(!managed && error.executionStarted===false) return {ok:false,error:'MCP_NOT_REACHED',meta:{executionStarted:false},
           output:`The MCP server "${serverName}" did not take this call, so nothing was done. ${error.message}`};
         if(!managed && error.uncertain) return {ok:false,error:'OPERATION_UNCERTAIN',

@@ -44,6 +44,7 @@
 | MELO_OFFLINE_DISABLE_LLM | 1 禁止离线压缩器调用本机 LLM；排障用途，保留原后备压缩逻辑 |
 | MELO_TEST_MODE | 1 启用隔离测试行为，不用于真实用户启动 |
 | MELO_ALLOW_USER_HOME_IN_TESTS | 测试进程默认不会落到用户数据目录（没有 MELO_HOME 或它指向 `.tmp/melo-home-user` 时改用本进程的临时目录）；设为 1 才放行。仓库里没有任何地方设置它，日常不要用 |
+| MELO_KEYCHAIN | 外部工具服务的登录信息默认用 macOS 钥匙串里的密钥加密；设为 0 时不碰钥匙串，只靠文件权限保护，给测试用 |
 | MELO_DEFERRED_TOOLS | 0 关闭主 Agent 的 MCP 工具定义按需加载，恢复每次请求携带全部定义；其他值为默认开启。配置键 `deferredTools: false` 等效 |
 | MELO_INTERPRETATION | 本进程内覆盖 `config.interpretation`：`rules` 或 `model` 对全部回合家族生效（不含 skills 和 memory），或逐个写 `intent=model,restrictions=rules`。`rules` 表示不单独读，由回答的模型自己理解。空值和无效值使用已保存设置，没有保存的家族用各自的默认值。被覆盖的家族在设置页里锁定。见[回合解读](interpretation-20261222.md) |
 | MELO_INTERPRETER_MODEL | 指定回合解读使用的模型 ID，优先于 `config.interpretation.model` |

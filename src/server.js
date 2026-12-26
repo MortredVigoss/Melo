@@ -60,7 +60,7 @@ import { resolvePermission, getPendingPermissions, getSessionPermissions, clearS
 import { resolveFileSafety } from './safety/fileSafetyGate.js';
 import { httpEndpoint } from './mcp/client.js';
 import { isValidMcpServerId } from './mcp/toolId.js';
-import { platformLogin, mcpConnectionStates, checkMcpConnections, getBuiltinMcpPresets, buildEffectiveMcpServers, connectMcpServer, disconnectMcpServer, getActiveMcpServers, shutdownMcpServers } from './mcp/manager.js';
+import { platformLogin, mcpServerStates, mcpSignIn, checkMcpConnections, getBuiltinMcpPresets, buildEffectiveMcpServers, connectMcpServer, disconnectMcpServer, getActiveMcpServers, shutdownMcpServers } from './mcp/manager.js';
 import { getReminderScheduler } from './reminders/scheduler.js';
 import { createReminderDelivery } from './reminders/delivery.js';
 import { createUnattendedRunner } from './services/task/unattendedRun.js';
@@ -730,8 +730,14 @@ await finishChatDeletions(runtimePaths.home);
     } },
   { method: 'GET', paths: ["/api/mcp/servers"], auth: 'local-read', handler: async ({request,response,url,requireLocalOrigin}) => {
       await checkMcpConnections();
-      sendJson(response, 200, { servers: getActiveMcpServers(), states:mcpConnectionStates() });
+      sendJson(response, 200, { servers: getActiveMcpServers(), states: await mcpServerStates() });
       return;
+    } },
+  { method: 'POST', paths: ["/api/mcp/sign-in"], auth: 'local-write', handler: async ({request,response}) => {
+      const body=await readJsonBody(request), text=(value,limit)=>value===undefined || (typeof value==='string' && value.length<=limit && !/[\0-\x1f]/.test(value));
+      if(!isValidMcpServerId(body.name) || !text(body.clientId,512) || !text(body.clientSecret,1024) || !text(body.scope,4096)) {sendJson(response,400,{error:'Invalid sign-in request.'});return;}
+      try { sendJson(response,200,{ok:true,...await mcpSignIn(body.name,body,{language:currentRequestContext()?.interfaceLanguage})}); }
+      catch(error) { sendJson(response,409,{error:'The sign-in did not start.',reason:error.reason || 'unreachable'}); }
     } },
   { method: 'POST', paths: ["/api/mcp/platform-login"], auth: 'local-write', handler: async ({request,response}) => {
       const {name,action}=await readJsonBody(request);
@@ -748,7 +754,7 @@ await finishChatDeletions(runtimePaths.home);
       const saved=await withConfigLock(async()=>{const c=await loadConfig();if(Object.hasOwn(c.mcpServers||{},name)) return false;await saveConfig({...c,mcpServers:{...c.mcpServers,[name]:entry}});return true;});
       if(!saved){sendJson(response,409,{error:'This MCP server ID is already in use.'});return;}
       const result=await connectMcpServer(name,entry);
-      sendJson(response,200,{saved:true,connected:result.connected,toolCount:result.toolCount});
+      sendJson(response,200,{saved:true,connected:result.connected,toolCount:result.toolCount,signInNeeded:(await mcpServerStates())[name]?.signIn?.status==='needed'});
     } },
   { method: 'POST', paths: ["/api/mcp/connect"], auth: 'local-write', handler: async ({request,response,url,requireLocalOrigin}) => {
       const body = await readJsonBody(request);
@@ -778,7 +784,7 @@ await finishChatDeletions(runtimePaths.home);
     } },
   { method: 'POST', paths: ["/api/mcp/reload"], auth: 'local-write', handler: async ({request,response,url,requireLocalOrigin}) => {
       await initMcpServers();
-      sendJson(response, 200, { ok: true, servers: getActiveMcpServers(), states:mcpConnectionStates() });
+      sendJson(response, 200, { ok: true, servers: getActiveMcpServers(), states: await mcpServerStates() });
       return;
     } },
   { method: 'POST', paths: ["/api/mcp/preset-toggle"], auth: 'local-write', handler: async ({request,response,url,requireLocalOrigin}) => {

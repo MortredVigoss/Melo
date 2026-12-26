@@ -11,12 +11,12 @@
 import { checkFeatureContext } from '../featureContext.js';
 
 const CUSTOMIZE_CONTEXT = Object.freeze([
-  'agentsFeature', 'allChatAgentProfiles', 'api', 'applyBootstrap', 'applyBootstrapPreservingDrafts', 'approvalsFeature', 'bgRender', 'effectiveModelSetupDraft', 'escapeHtml', 'getBootstrap', 'memoryFeature', 'minimaxTtsConfigPatchForVoice', 'modelSetupDraft', 'patchSettings', 'refreshBootstrap', 'render', 'renderApprovalPanel', 'renderProjectArtifactShelf', 'renderTaskPanel', 'resolveActiveMinimaxVoiceId', 'schedulesFeature', 'setError', 'setTtsVoice', 'notify', 'ttsVoice',
+  'agentsFeature', 'allChatAgentProfiles', 'api', 'applyBootstrap', 'applyBootstrapPreservingDrafts', 'approvalsFeature', 'bgRender', 'effectiveModelSetupDraft', 'escapeHtml', 'getBootstrap', 'memoryFeature', 'minimaxTtsConfigPatchForVoice', 'modelSetupDraft', 'openExternalUrl', 'patchSettings', 'refreshBootstrap', 'render', 'renderApprovalPanel', 'renderProjectArtifactShelf', 'renderTaskPanel', 'resolveActiveMinimaxVoiceId', 'schedulesFeature', 'setError', 'setTtsVoice', 'notify', 'ttsVoice',
 ]);
 
-export let agentsFeature, allChatAgentProfiles, api, applyBootstrap, applyBootstrapPreservingDrafts, approvalsFeature, bgRender, effectiveModelSetupDraft, escapeHtml, getBootstrap, memoryFeature, minimaxTtsConfigPatchForVoice, modelSetupDraft, patchSettings, refreshBootstrap, render, renderApprovalPanel, renderProjectArtifactShelf, renderTaskPanel, resolveActiveMinimaxVoiceId, schedulesFeature, setError, setTtsVoice, notify, ttsVoice;
+export let agentsFeature, allChatAgentProfiles, api, applyBootstrap, applyBootstrapPreservingDrafts, approvalsFeature, bgRender, effectiveModelSetupDraft, escapeHtml, getBootstrap, memoryFeature, minimaxTtsConfigPatchForVoice, modelSetupDraft, openExternalUrl, patchSettings, refreshBootstrap, render, renderApprovalPanel, renderProjectArtifactShelf, renderTaskPanel, resolveActiveMinimaxVoiceId, schedulesFeature, setError, setTtsVoice, notify, ttsVoice;
 
 export function bindCustomizeContext(context) {
   checkFeatureContext('customize', context, CUSTOMIZE_CONTEXT);
-  ({ agentsFeature, allChatAgentProfiles, api, applyBootstrap, applyBootstrapPreservingDrafts, approvalsFeature, bgRender, effectiveModelSetupDraft, escapeHtml, getBootstrap, memoryFeature, minimaxTtsConfigPatchForVoice, modelSetupDraft, patchSettings, refreshBootstrap, render, renderApprovalPanel, renderProjectArtifactShelf, renderTaskPanel, resolveActiveMinimaxVoiceId, schedulesFeature, setError, setTtsVoice, notify, ttsVoice } = context);
+  ({ agentsFeature, allChatAgentProfiles, api, applyBootstrap, applyBootstrapPreservingDrafts, approvalsFeature, bgRender, effectiveModelSetupDraft, escapeHtml, getBootstrap, memoryFeature, minimaxTtsConfigPatchForVoice, modelSetupDraft, openExternalUrl, patchSettings, refreshBootstrap, render, renderApprovalPanel, renderProjectArtifactShelf, renderTaskPanel, resolveActiveMinimaxVoiceId, schedulesFeature, setError, setTtsVoice, notify, ttsVoice } = context);
 }

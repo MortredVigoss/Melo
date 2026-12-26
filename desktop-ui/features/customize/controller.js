@@ -7,7 +7,7 @@ import { AGENT_LOOP_CONTRACT } from '../../../shared/agent/loopContract.js';
 // equivalent because nothing followed the switch inside its try block).
 // app.js names they read come from ./context.js (transitional, live bindings).
 import { pickConnectorField } from '../../connectorDraft.js';
-import { allChatAgentProfiles, api, applyBootstrap, applyBootstrapPreservingDrafts, bgRender, getBootstrap, minimaxTtsConfigPatchForVoice, modelSetupDraft, patchSettings, refreshBootstrap, render, resolveActiveMinimaxVoiceId, setError, setTtsVoice, notify, ttsVoice } from './context.js';
+import { allChatAgentProfiles, api, applyBootstrap, applyBootstrapPreservingDrafts, bgRender, getBootstrap, minimaxTtsConfigPatchForVoice, modelSetupDraft, openExternalUrl, patchSettings, refreshBootstrap, render, resolveActiveMinimaxVoiceId, setError, setTtsVoice, notify, ttsVoice } from './context.js';
 import { t } from '../../i18n.js';
 import { customizeState } from './state.js';
 
@@ -126,21 +126,24 @@ function watchMcpStates() {
   const look = async () => {
     const shown = globalThis.document?.querySelector('[data-mcp-status]');
     if (!shown) { clearInterval(mcpWatch); mcpWatch = null; return; }
-    const adv = customizeState.advanced;
-    if (adv.loading || look.busy) return;
+    if (customizeState.advanced.loading || look.busy) return;
     look.busy = true;
-    try {
-      const resp = await api('/api/mcp/servers');
-      const next = { cliServers: Array.isArray(resp?.servers) ? resp.servers : [], mcpStates: resp?.states || {} };
-      const now = customizeState.advanced;
-      if (JSON.stringify(next) === JSON.stringify({ cliServers: now.cliServers, mcpStates: now.mcpStates || {} })) return;
-      Object.assign(now, next);
-      bgRender();
-    } catch { /* the page keeps what it last knew; its own refresh reports errors */ } finally { look.busy = false; }
+    try { await refreshMcpStates(); } finally { look.busy = false; }
   };
   mcpWatch = setInterval(look, 3000);
   mcpWatch.unref?.();
   setTimeout(look, 0); // after this render is in the page
+}
+
+async function refreshMcpStates() {
+  try {
+    const resp = await api('/api/mcp/servers');
+    const next = { cliServers: Array.isArray(resp?.servers) ? resp.servers : [], mcpStates: resp?.states || {} };
+    const now = customizeState.advanced;
+    if (JSON.stringify(next) === JSON.stringify({ cliServers: now.cliServers, mcpStates: now.mcpStates || {} })) return;
+    Object.assign(now, next);
+    bgRender();
+  } catch { /* the page keeps what it last knew; its own refresh reports errors */ }
 }
 
 async function handleReloadMcpServers() {
@@ -593,7 +596,20 @@ export const customizeActions = {
     panel.querySelector('[name="bearer"]').value='';
     await refreshBootstrap();
     customizeState.advanced.loaded=false; render();
-    notify({level:result.connected?'success':'warning',text:t(result.connected?'已连接':'未连接')});
+    notify({level:result.connected?'success':'warning',text:t(result.connected?'已连接':result.signInNeeded?'需要登录':'未连接')});
+  },
+  'manage-mcp-sign-in': async ({trigger}) => {
+    const { serverName: name, signInAction: action } = trigger.dataset, adv = customizeState.advanced, pages = adv.signInPages ||= {};
+    const field = key => trigger.closest('[data-mcp-app]')?.querySelector(`[name="${key}"]`)?.value.trim();
+    trigger.disabled = true;
+    delete pages[name];
+    try {
+      const { url } = await api('/api/mcp/sign-in', { method: 'POST', body: { name, action, ...(action === 'app' ? { clientId: field('clientId'), clientSecret: field('clientSecret'), scope: field('scope') } : {}) } });
+      // The link stays on the page in case the browser did not open.
+      if (url) { pages[name] = url; openExternalUrl(url); }
+      if (action === 'app') notify({ level: 'success', text: t('已保存') });
+    } catch { /* the reason is part of the state read below */ } finally { trigger.disabled = false; }
+    await refreshMcpStates();
   },
   'manage-platform-login': async ({trigger})=>{
     const name=trigger.dataset.serverName;

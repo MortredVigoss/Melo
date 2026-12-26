@@ -14,6 +14,8 @@
 
 ## 2. 当前事实
 
+- **远程外部工具的登录** 12-26 起，要网页登录的远程服务在「自定义 → 高级 → MCP 服务」里点登录，标准 OAuth 流程，不分哪一家。令牌在 Mac 上加密，密钥在系统钥匙串，自动续期。谷歌、GitHub、Slack 要用户自己注册应用，Adobe 现在不能接。入口 `src/mcp/login/serverSignIn.js`。真实账号还没登录过。[规则和各家情况](docs/mcp-connections-20261226.md)。
+
 - **外部工具服务（MCP）** 12-26 起，写坏的工具只跳过它自己，断线自动重连一次，可能已经做过的操作不重做，每个对话用自己的浏览器页面，“不要联网”拦下所有会联网的外部工具。内置浏览器改用 Melo 自带的 playwright-core。入口 `src/mcp/manager.js`、`connection.js`。真机 Mac 未装。[规则和配置](docs/mcp-connections-20261226.md)。
 
 - **搜索和交付** 12-26 起，谁查谁答：普通问题不再找第二个模型核对，写好的回答一定送到用户手里，没查实的一点由 Agent 自己标出，显示成“没能查实：……”。只有三种情况提醒 Agent 接着做，各一次：要的操作没有工具做过、有一点没查过、找到的比用户点名的数量少。规则在 `shared/agent/goal.js`，三端同源。搜索引擎拒绝这台电脑时明确报“被拒绝”，对话、成员和技能都改用连接自带的搜索（`src/services/search/engineRefusals.js`、`requestSearches.js`）。工具连续失败或没有进展时，三端都让模型把已有内容写成回答再结束（`shared/agent/limitDelivery.js`）。抖音、小红书链接只认页面里带这个帖子编号的内容（`src/services/search/socialPost.js`）。技能由模型自己从工具列里选，写了触发词或点了名的直接用（`src/agents/skillMatcher.js`）。时效由模型说明，不再按关键词猜。向量组件自带的上报在 `src/memory/embedProviders/nativeInference.js` 关掉。[原因、规则和实测](docs/answer-delivery-20261226.md)
