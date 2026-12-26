@@ -11,6 +11,8 @@
 
 ## 验证与交付
 
+- **本机同步和旧版清理**。Codex、Claude Code 和其他协作者每批收尾都按[开发规范第 9 节](MELO_DEVELOPMENT_STANDARD.md#9-提交推送与安装)核对本机主目录。合并后同步本机 master，安装单独处理。每个平台只留当前安装版和上一套已核验的回退资料，清理更旧副本与闲置缓存，保护真实数据和未交付工作。
+
 - Mac、Swift 和 iPhone 模拟器以同版本本机验证为准。默认不等 GitHub 的 Mac，不手动触发或重新排队。详见[开发规范第 5 节](MELO_DEVELOPMENT_STANDARD.md#5-按影响范围验证)。
 
 - 只测改动影响到的部分。一处改动完成后运行一次 `npm test -- --files <本任务全部改动文件…>`，它会选出相关测试并说明原因。失败时先用 `node scripts/run-focused-tests.js <失败的测试文件…>` 复测，修好后再跑一次原命令。计划显示已扩大到全部时，本地只跑 `node scripts/check-quick.js` 和直接相关的测试文件，全量留给 CI。
