@@ -3144,6 +3144,7 @@
           "src/tools/builtins/webSearchTool.jinaAbort.test.js",
           "src/tools/builtins/webSearchTool.limits.test.js",
           "src/tools/builtins/webSearchTool.swrAbort.test.js",
+          "src/tools/executor.approvalClock.test.js",
           "src/tools/executor.cancellation.test.js",
           "src/tools/executor.capabilityElevation.test.js",
           "src/tools/executor.capabilityScope.test.js",

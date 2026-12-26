@@ -86,11 +86,17 @@ export function setRunTimeout(budget, expire, ms) {
  * Wait for the answer to one question. A turn whose run is kept for the user
  * (`context.waitsForUser`, runtime/liveRuns.js) waits without a limit and shows
  * there as waiting. Anywhere else the question expires after `ms` as before.
+ * Every card passes here, so in both cases the time limit of the tool that asks
+ * stands still until the question is closed (`context.holdToolClock`, tools/executor.js).
  * Returns the function that ends the wait; calling it again does nothing.
  */
 export function waitForAnswer(context, { requestId, ms, expire }) {
+  const resumeTool = context?.holdToolClock?.();
   const run = context?.waitsForUser;
-  if (!run) return setAwakeTimeout(expire, ms);
+  if (!run) {
+    const cancel = setAwakeTimeout(() => { resumeTool?.(); expire(); }, ms);
+    return () => { cancel(); resumeTool?.(); };
+  }
   const resume = holdRunClock(context.budget);
   run.waiting(requestId);
   let ended = false;
@@ -98,6 +104,7 @@ export function waitForAnswer(context, { requestId, ms, expire }) {
     if (ended) return;
     ended = true;
     resume();
+    resumeTool?.();
     run.answered(requestId);
   };
 }
