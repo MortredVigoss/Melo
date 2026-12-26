@@ -92,13 +92,14 @@ final class RefusedRouteTransport: AgentModelTransport, @unchecked Sendable {
         assert(AgentLoop.draftText("No note here.") == "No note here." && AgentLoop.draftText("") == "")
 
         // A response whose assignments are all refused runs nothing, and the turn ends by the ordinary
-        // failure count instead of going on for as long as the model repeats it.
+        // failure count instead of going on for as long as the model repeats it: three rounds, then one
+        // request to write up what there is.
         var routed = [String]()
         let routeTools = AgentLoopTools(definitions: [openURL], instructions: "Read source", perform: { call in routed.append(call.callID); return PhoneToolResult(output: PhoneToolEnvelope.success("Source")) })
         var routeHooks = AgentLoopHooks(); routeHooks.internalRouting = true
         let refusedTransport = RefusedRouteTransport()
         let refused = try await AgentLoop(transport: refusedTransport, tools: routeTools, budget: PhoneRunBudget(), latestUserMessage: "Read both sources", hooks: routeHooks).run()
-        assert(refusedTransport.requests == 3 && refused.stop == .toolLimit, "requests \(refusedTransport.requests), stop \(refused.stop)")
+        assert(refusedTransport.requests == 4 && refused.stop == .toolLimit, "requests \(refusedTransport.requests), stop \(refused.stop)")
         assert(routed.isEmpty, "Refused assignments must execute zero member tools")
 
         // The pages a reply keeps for their later parts: a whole, successful read only, for 30 seconds,

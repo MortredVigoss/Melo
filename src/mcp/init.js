@@ -18,7 +18,7 @@
 // last MCP off (or removing the last user-configured entry) silently
 // skipped the reconciler.  The contract now is **always sync** — even
 // the empty-map case must run so the reconciler can reap whatever's
-// still active in `_clients`.
+// still active in `_entries` (manager.js).
 
 import { requestEnvironment } from '../runtime/requestScope.js';
 import { getResolvedConfig as defaultGetConfig } from '../config.js';

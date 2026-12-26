@@ -1,4 +1,4 @@
-import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client';
+import { Client, SdkErrorCode, StreamableHTTPClientTransport } from '@modelcontextprotocol/client';
 import { StdioClientTransport } from '@modelcontextprotocol/client/stdio';
 import { delimiter, dirname } from 'node:path';
 import { toolServerEnvironment, withheldVariablesIn } from '../runtime/childEnvironment.js';
@@ -12,6 +12,12 @@ export function httpEndpoint(input) {
   }
   return url;
 }
+
+/** What a local MCP program is given of Melo's own environment, and what its configuration adds. */
+export const serverEnvironment = ({ env = {}, inheritEnv = [] }) => toolServerEnvironment({ inherit: inheritEnv,
+  declared: { PATH: [dirname(process.execPath), process.env.PATH].filter(Boolean).join(delimiter), ...env } });
+const ANY_LIST = { '~standard': { version: 1, vendor: 'melo',
+  validate: value => Array.isArray(value?.tools) ? { value } : { issues: [{ message: 'Expected a list of tools.' }] } } };
 
 // The official SDK owns framing, negotiation, cancellation, and cursor traversal.
 export class McpStdioClient {
@@ -31,8 +37,7 @@ export class McpStdioClient {
         requestInit: { headers, redirect: 'error' },
       });
     } else {
-      this.environment = toolServerEnvironment({ inherit: inheritEnv,
-        declared: { PATH: [dirname(process.execPath), process.env.PATH].filter(Boolean).join(delimiter), ...env } });
+      this.environment = serverEnvironment({ env, inheritEnv });
       this.transport = new StdioClientTransport({ command, args, cwd: cwd || undefined, env: this.environment, stderr: 'pipe' });
       this.transport.stderr?.on('data', chunk => {
         this.stderrTail = (this.stderrTail + chunk).slice(-8192);
@@ -50,7 +55,20 @@ export class McpStdioClient {
     await this.client.connect(this.transport, { timeout: this.connectTimeout });
     return this.client.getServerCapabilities();
   }
-  async listTools() { return (await this.client.listTools(undefined, { timeout: 15000, cache: 'refresh' })).tools; }
+  /** Every definition the server offers. One it got wrong is included as it came; the manager leaves it out. */
+  async listTools({ timeout = 15000 } = {}) {
+    try { return (await this.client.listTools(undefined, { timeout, cache: 'refresh' })).tools; }
+    catch (error) { if (error?.code !== SdkErrorCode.InvalidResult) throw error; }
+    // The SDK refuses the whole page for one malformed entry.
+    const tools = [], seen = new Set();
+    for (let cursor; !seen.has(cursor);) {
+      seen.add(cursor);
+      const page = await this.client.request({ method: 'tools/list', params: cursor === undefined ? {} : { cursor } }, ANY_LIST, { timeout });
+      tools.push(...page.tools);
+      cursor = page.nextCursor ?? undefined;
+    }
+    return tools;
+  }
   callTool(name, args = {}, signal) {
     signal?.throwIfAborted();
     return this.client.callTool({ name, arguments: args }, { signal, timeout: 60000 });

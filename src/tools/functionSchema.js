@@ -112,6 +112,38 @@ function checkDepth(value, depth = 0) {
   if (value && typeof value === 'object') for (const child of Object.values(value)) checkDepth(child, depth + 1);
 }
 
+const COMBINATIONS = ['anyOf', 'oneOf', 'allOf'];
+const NESTED = [['properties', true], ['$defs', true], ['definitions', true], ['patternProperties', true],
+  ['items', false], ['additionalProperties', false], ['anyOf', true], ['oneOf', true], ['allOf', true], ['prefixItems', true]];
+function describeArrays(schema) {
+  if (!schema || typeof schema !== 'object' || Array.isArray(schema)) return schema;
+  if ([schema.type].flat().includes('array') && schema.items === undefined && !schema.prefixItems) schema.items = {};
+  for (const [key, many] of NESTED) {
+    if (!schema[key] || typeof schema[key] !== 'object') continue;
+    if (many) for (const part of Object.values(schema[key])) describeArrays(part);
+    else describeArrays(schema[key]);
+  }
+  return schema;
+}
+/**
+ * A valid schema the model services still refuse, and the whole request with it: alternatives at the root, a
+ * root without properties, arrays that do not say what they hold. The definition the model gets is widened to
+ * a form they take. The arguments are checked against the schema as the tool supplied it.
+ */
+function acceptedSchema(supplied) {
+  const { $ref, ...rest } = supplied;
+  const schema = describeArrays(structuredClone($ref ? { ...rest, ...resolveRef(supplied, supplied) } : rest));
+  const properties = { ...schema.properties };
+  for (const key of COMBINATIONS) {
+    for (const branch of Array.isArray(schema[key]) ? schema[key] : []) {
+      for (const [name, property] of Object.entries(resolveRef(branch, schema)?.properties || {})) properties[name] ??= property;
+    }
+    delete schema[key];
+  }
+  for (const key of ['not', 'enum', 'const', 'if', 'then', 'else']) delete schema[key];
+  return { ...schema, type: 'object', properties };
+}
+
 export function compileFunctionTool(tool) {
   const schema = tool.parametersSchema;
   const key = JSON.stringify(schema);
@@ -119,7 +151,7 @@ export function compileFunctionTool(tool) {
   if (!compiled) {
     let parameters, strict = true, validate, validateWire, validationError;
     try { parameters = strictSchema(schema, true); }
-    catch { parameters = structuredClone(schema); strict = false; }
+    catch { strict = false; }
     const validator = validators[/2020-12/.test(schema.$schema || '') ? 1 : 0];
     const schemaKey = `urn:melo:function:${createHash('sha256').update(key).digest('hex')}`;
     const wireKey = `${schemaKey}:wire`;
@@ -134,7 +166,9 @@ export function compileFunctionTool(tool) {
       }
     }
     catch { validationError = 'This tool has an unsupported or invalid parameter schema.'; }
-    compiled = { parameters, strict, validate, validateWire, validationError, schema, validator, schemaKey, wireKey };
+    const accepted = validationError ? structuredClone(schema) : acceptedSchema(schema);
+    if (!strict) parameters = accepted;
+    compiled = { parameters, accepted, strict, validate, validateWire, validationError, schema, validator, schemaKey, wireKey };
     if (cache.size >= MAX_SCHEMA_CACHE) {
       const oldestKey = cache.keys().next().value;
       const oldest = cache.get(oldestKey);
@@ -154,7 +188,7 @@ export function compileFunctionTool(tool) {
     // enforce strict mode, so they receive the original schema and their
     // arguments are validated against it only (`parse(raw, { strict: false })`).
     looseDefinition: { type: 'function', name: wireName(tool), description: tool.description,
-      parameters: structuredClone(schema), strict: false },
+      parameters: structuredClone(compiled.accepted), strict: false },
     parse(raw, { strict = true } = {}) {
       let args;
       try {

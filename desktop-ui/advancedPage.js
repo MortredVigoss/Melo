@@ -98,11 +98,11 @@ export function renderAdvancedPage({
     return escapeHtml(t(label||'未连接'))+(src?`<div><img width="200" height="200" alt="${escapeHtml(t('登录二维码'))}" src="${escapeHtml(src)}"></div>`:'');
   };
   const socialName = name=>['melo-xiaohongshu','melo-douyin'].includes(name);
-  // The server reports four states (src/mcp/manager.js). A service that failed
+  // The server reports five states (src/mcp/manager.js). A service that failed
   // to start used to read "未连接", the same as one the user had disconnected.
   const mcpStatusText = name => adv.cliServers.includes(name)
     ? t('已连接')
-    : t(({ connecting: '正在连接', unavailable: '连接失败' })[adv.mcpStates?.[name]?.status] || '未连接');
+    : t(({ connecting: '正在连接', reconnecting: '正在重新连接', unavailable: '连接失败' })[adv.mcpStates?.[name]?.status] || '未连接');
   const configuredNames=[...new Set([...adv.cliServers,...(data.customize?.mcpAuthSurface || []).filter(s=>s.enabled).map(s=>s.id)])];
   const cliServerRows = configuredNames.length === 0
     ? ui`<div class="empty-state compact">没有运行中的 MCP 服务。</div>`
@@ -115,6 +115,7 @@ export function renderAdvancedPage({
             <div aria-live="polite" data-platform-status>${loginBlock(name)}</div></div>` : ''}
           <div class="list-row-meta" data-mcp-status="${escapeHtml(adv.cliServers.includes(name)?'connected':(adv.mcpStates?.[name]?.status||'disconnected'))}">${mcpStatusText(name)}</div>
           ${adv.mcpStates?.[name]?.missingVariables?.length ? ui`<div class="list-row-meta" data-mcp-missing>没有传给它的环境变量：<code>${escapeHtml(adv.mcpStates[name].missingVariables.join(', '))}</code></div><div class="list-row-meta">需要的话，在 config.json 中这个服务的 inheritEnv 里加上名字。</div>` : ''}
+          ${adv.mcpStates?.[name]?.skippedTools?.length ? ui`<details data-mcp-skipped><summary>有 ${adv.mcpStates[name].skippedTools.length} 个工具的定义写错了，没有载入。其他工具照常可用。</summary>${adv.mcpStates[name].skippedTools.map(tool => `<div class="list-row-meta"><code>${escapeHtml(tool.name || t('未命名'))}</code> ${escapeHtml(tool.reason)}</div>`).join('')}</details>` : ''}
           ${adv.mcpStates?.[name]?.tools?.length?`<details><summary>${t('工具')} (${adv.mcpStates[name].tools.length})</summary><code>${adv.mcpStates[name].tools.map(escapeHtml).join(', ')}</code></details>`:''}
           <div class="inline-actions">
             <button class="small-button" type="button" data-action="${adv.cliServers.includes(name)?'disconnect-mcp-server':'manage-reconnect-mcp'}" data-server-name="${escapeHtml(name)}">

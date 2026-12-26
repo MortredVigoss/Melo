@@ -1887,12 +1887,16 @@ const { deniedByLimits } = modules["shared/agent/retrieval/toolNeeds.js"];
 const NETWORK = new Set(['web_search','fetch_url','web_screenshot','media_api','translate','browser_open','browser_snapshot','browser_click','browser_fill','browser_wait_for','browser_close']);
 const networkToolId = id => NETWORK.has(id);
 
+// What a connector's program does is out of sight here. It counts as going online unless its preset or the user's
+// configuration says that it works on this device only (`localOnly`, src/mcp/manager.js). A bare ID says nothing.
+const connectorGoesOnline = (tool, id) => id.startsWith('mcp:') && tool?.localOnly !== true;
+
 /** Whether this tool, or this call of it, goes online. */
 function usesNetwork(tool, args) {
   const id = typeof tool === 'string' ? tool : String(tool?.id || '');
   // The engine is chosen in the settings unless the call names the local one.
   const generated = id === 'image' && producesMedia({ id }, args) && String(args.engine).toLowerCase() !== 'sdcpp';
-  if (networkToolId(id) || ['remote_media', 'native_web_search', 'image_generation'].includes(id) || generated || connectorTraits(id)?.network === true || /^(?:open_url|browser_.*)$/.test(id)) return true;
+  if (networkToolId(id) || ['remote_media', 'native_web_search', 'image_generation'].includes(id) || generated || connectorGoesOnline(tool, id) || /^(?:open_url|browser_.*)$/.test(id)) return true;
   let needed = tool?.capability;
   if (typeof needed === 'function') { if (args === undefined) return false; try { needed = needed(args); } catch { return true; } }
   return [needed?.anyOf ?? needed].flat().includes('network');
@@ -1937,7 +1941,7 @@ function requestAllowsTool(tool, policy = {}, args) {
   }
   const remoteImage = id === 'image' && producesMedia({ id }, args) && args.engine && !['auto','sdcpp'].includes(String(args.engine).toLowerCase());
   const network = networkToolId(id) || id === 'remote_media' || id === 'native_web_search' || id === 'image_generation' || remoteImage || connector?.network === true || /^(?:open_url|browser_.*)$/.test(id);
-  if (policy.fetchForbidden && network) return false;
+  if (policy.fetchForbidden && (network || connectorGoesOnline(tool, id))) return false;
   if (policy.localToolsForbidden && !network) return false;
   const mediaDiscovery = id === 'media_api' && String(args?.operation || '').startsWith('search_');
   if (policy.searchForbidden && (mediaDiscovery || id === 'web_search' || id === 'native_web_search' || tool?.searchDiscovery === true || connector?.discovery)) return false;

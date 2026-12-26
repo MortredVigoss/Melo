@@ -114,6 +114,29 @@ test('refreshAdvancedStatus fans out to the three endpoints, fills the cache and
   assert.deepEqual(h.calls.map(c => c[0]).sort(), ['/api/diagnostics?storage=1', '/api/mcp/servers', '/api/workspace/retained']);
 });
 
+test('while the services are on screen their states follow the server, and the watch ends with the page', async t => {
+  t.mock.timers.enable({ apis: ['setInterval', 'setTimeout'] });
+  const responses = { '/api/mcp/servers': { servers: ['s1'], states: { s1: { status: 'connected' } } } };
+  const h = harness({ responses });
+  const { watchMcpStates } = await import('./controller.js');
+  const adv = h.feature.getState().advanced;
+  const tick = async ms => { t.mock.timers.tick(ms); for (let n = 0; n < 5; n++) await Promise.resolve(); };
+  el('<div data-mcp-status="connected"></div>');
+  watchMcpStates(); watchMcpStates();
+  await tick(1);
+  assert.deepEqual([adv.cliServers, adv.mcpStates.s1.status, h.bgRenders()], [['s1'], 'connected', 1]);
+  await tick(3000);
+  assert.equal(h.bgRenders(), 1, 'nothing changed, nothing is drawn again');
+  responses['/api/mcp/servers'] = { servers: [], states: { s1: { status: 'reconnecting' } } };
+  await tick(3000);
+  assert.deepEqual([adv.cliServers, adv.mcpStates.s1.status, h.bgRenders()], [[], 'reconnecting', 2]);
+  document.body.replaceChildren();
+  await tick(3000);
+  const asked = h.calls.length;
+  await tick(30000);
+  assert.equal(h.calls.length, asked);
+});
+
 test('skill detail tab and the SKILL.md cache are feature state; the markdown tab fetches once per skill', async () => {
   const h = harness({ responses: { '/api/skills/export': { markdown: '# Alpha' } } });
   await click(h, 'skill-detail-tab', '<button data-tab="markdown"></button>');

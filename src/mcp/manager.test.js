@@ -179,8 +179,9 @@ test('every preset args entry is version-pinned (no bare package name, no @lates
     }
     if(preset.transport==='managed-http') { assert.match(preset.version,/^v\d+\.\d+\.\d+$/); continue; }
     if (preset.transport === 'bundled-stdio') {
-      assert.equal(preset.id, 'markdown2pdf');
-      assert.equal(preset.version, '2.3.0');
+      assert.equal(preset.command, process.execPath, preset.id);
+      assert.ok(preset.args.length === 1 && existsSync(preset.args[0]), preset.id);
+      assert.equal(preset.version, { markdown2pdf: '2.3.0', playwright: '1.65.2' }[preset.id]);
       continue;
     }
     const lastArg = preset.args[preset.args.length - 1];

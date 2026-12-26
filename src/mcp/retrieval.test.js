@@ -43,7 +43,9 @@ test('stdio: later catalog pages, change/exit invalidation and cancellation reac
  assert.equal(await readFile(join(dir,'events'),'utf8'),'started\ncancelled\n');
  await old.run({});await eventual(()=>tool('new')&&!tool('first'));
  assert.equal((await old.run({})).ok,false);
- await tool('new').run({});await eventual(()=>!getActiveMcpServers().includes(id)&&!tool('new')&&!tool('second'));
+ // It stops after this call. It is started again, and what it offers now replaces what it offered before.
+ const gone=tool('new');await gone.run({});await eventual(()=>getActiveMcpServers().includes(id)&&!tool('new')&&tool('first')&&tool('second'));
+ assert.equal((await gone.run({})).error,'MCP_TOOL_UNAVAILABLE');
 });
 test('Streamable HTTP negotiates a 2025 session, accepts SSE, authenticates and lists every page',async t=>{
  const id='mcp-http-fixture', dir=await mkdtemp(join(tmpdir(),'melo-http-'));

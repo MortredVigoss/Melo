@@ -118,6 +118,31 @@ async function refreshSkillRunStats() {
   }
 }
 
+// While the list of services is on screen its states follow the server: a connection can drop and come back at
+// any time. The cached page would otherwise go on showing what was true when it was first opened.
+let mcpWatch = null;
+function watchMcpStates() {
+  if (mcpWatch) return;
+  const look = async () => {
+    const shown = globalThis.document?.querySelector('[data-mcp-status]');
+    if (!shown) { clearInterval(mcpWatch); mcpWatch = null; return; }
+    const adv = customizeState.advanced;
+    if (adv.loading || look.busy) return;
+    look.busy = true;
+    try {
+      const resp = await api('/api/mcp/servers');
+      const next = { cliServers: Array.isArray(resp?.servers) ? resp.servers : [], mcpStates: resp?.states || {} };
+      const now = customizeState.advanced;
+      if (JSON.stringify(next) === JSON.stringify({ cliServers: now.cliServers, mcpStates: now.mcpStates || {} })) return;
+      Object.assign(now, next);
+      bgRender();
+    } catch { /* the page keeps what it last knew; its own refresh reports errors */ } finally { look.busy = false; }
+  };
+  mcpWatch = setInterval(look, 3000);
+  mcpWatch.unref?.();
+  setTimeout(look, 0); // after this render is in the page
+}
+
 async function handleReloadMcpServers() {
   try {
     const resp = await api('/api/mcp/reload', { method: 'POST' });
@@ -700,4 +725,4 @@ export const customizeForms = {
   },
 };
 
-export { refreshAdvancedStatus, refreshDomainCookies, refreshSafetyAllowlist, refreshSkillMarkdown };
+export { watchMcpStates, refreshAdvancedStatus, refreshDomainCookies, refreshSafetyAllowlist, refreshSkillMarkdown };
