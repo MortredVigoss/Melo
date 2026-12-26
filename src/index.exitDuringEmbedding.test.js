@@ -128,18 +128,48 @@ test('Ctrl-C while search results are ranked leaves no half-ranked result behind
   const { home, start } = await setup(t, []);
   // The network answers the search with these results. Without a PATH there is no browser to search with.
   const results = Array.from({ length: 5 }, (_, index) => `${index + 1}. [${index} ${words(25)}](https://example.com/${index})\ntext\nexample.com\n`).join('\n');
-  const run = start({
-    preload: `globalThis.fetch=async url=>{process.stderr.write('fetched '+url+'\\n');return new Response(String(url).includes('example.com')?'':${JSON.stringify(results)})};`,
-    command: ['search', 'word'], env: { PATH: '' },
-  });
-  for (const deadline = Date.now() + 20_000; !/fetched .*example\.com/.test(run.result.stderr); await pause(20)) {
-    assert.ok(run.child.exitCode === null && Date.now() < deadline, `the results: ${run.result.stdout}${run.result.stderr}`);
+  const network = `globalThis.fetch=async url=>{process.stderr.write('fetched '+url+'\\n');return new Response(String(url).includes('example.com')?'':${JSON.stringify(results)})};`;
+  // A fetch says nothing about whether ranking has started or already finished.
+  // Hold one real document vector at the boundary back to semanticRerank. The
+  // worker continues with the other documents; the CLI's own SIGINT handler
+  // still owns cancellation, shutdown and the exit code.
+  const provider = new URL('./memory/embedProviders/BuiltinEmbedProvider.js', import.meta.url);
+  const checkpoint = `
+    const { BuiltinEmbedProvider } = await import(${JSON.stringify(provider.href)});
+    const embed = BuiltinEmbedProvider.prototype.embed;
+    let waiting = false;
+    BuiltinEmbedProvider.prototype.embed = async function (text) {
+      const vector = await embed.call(this, text);
+      if (!waiting && vector && text.includes(${JSON.stringify(words(25))})) {
+        waiting = true;
+        await new Promise(done => {
+          const deadline = setTimeout(done, 20000);
+          process.once('SIGINT', () => { clearTimeout(deadline); done(); });
+          process.stderr.write('ranking document ready\\n');
+        });
+      }
+      return vector;
+    };
+  `;
+  const search = { command: ['search', 'word'], env: { PATH: '' } };
+  const run = start({ ...search, preload: network + checkpoint });
+  for (const deadline = Date.now() + 20_000; !/^ranking document ready$/m.test(run.result.stderr); await pause(20)) {
+    assert.ok(run.child.exitCode === null && Date.now() < deadline, `waiting for ranking: ${run.result.stdout}${run.result.stderr}`);
   }
-  await pause(1000);
-  run.child.kill('SIGINT');
+  assert.match(run.result.stderr, /fetched .*example\.com/);
+  assert.ok(run.child.kill('SIGINT'));
   const { code, signal, stdout, stderr } = await run.ended;
   assert.deepEqual({ code, signal }, { code: 130, signal: null }, stderr.slice(-1500));
   assert.equal(stdout, '');
-  const cache = new DatabaseSync(join(home, 'desktop/search.sqlite'), { readOnly: true });
-  try { assert.equal(cache.prepare('SELECT COUNT(*) AS n FROM web_search_cache').get().n, 0); } finally { cache.close(); }
+  const cacheRows = () => {
+    const cache = new DatabaseSync(join(home, 'desktop/search.sqlite'), { readOnly: true });
+    try { return cache.prepare('SELECT COUNT(*) AS n FROM web_search_cache').get().n; } finally { cache.close(); }
+  };
+  assert.equal(cacheRows(), 0);
+
+  // Without the interrupt the same input must actually be ranked and cached.
+  const control = await start({ ...search, command: [...search.command, '--json'], preload: network }).ended;
+  assert.equal(control.code, 0, control.stderr.slice(-1500));
+  assert.equal(JSON.parse(control.stdout).meta.rerank.applied, true);
+  assert.equal(cacheRows(), 1);
 });

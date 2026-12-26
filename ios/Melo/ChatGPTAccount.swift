@@ -440,8 +440,9 @@ final class CodexResponsesTransport: AgentModelTransport, @unchecked Sendable {
         let requestEstimate = RequestSizeEstimate.tokens(try JSONSerialization.data(withJSONObject: body))
         let allowance = PhoneExecutionScope.budget?.outputLimit(inputTokens: requestEstimate, cap: input.outputLimit, phase: PhoneExecutionScope.phase)
         let meter = try PhoneModelMeter(estimate: requestEstimate, outputLimit: allowance); defer { meter.finish() }
-        let (stream, estimate) = try await meter.sending { try await stream(body, timeout: input.timeout, observe: input.goalReview == nil, iteration: input.iteration, continuation: input.continuation,
-                                                                            onDraft: { meter.arrived($0); input.onDraft?($0) }) }
+        // `self.`: up to Swift 6.3 the closure takes a bare `stream` for the constant declared on this line.
+        let (stream, estimate) = try await meter.sending { try await self.stream(body, timeout: input.timeout, observe: input.goalReview == nil, iteration: input.iteration, continuation: input.continuation,
+                                                                                 onDraft: { meter.arrived($0); input.onDraft?($0) }) }
         meter.inputTokens = Self.inputTokens(stream) ?? estimate
         meter.outputTokens = Self.inputTokens(stream, key: "output") ?? PhoneTokenEstimate.text(stream.text + stream.functionCalls.map(\.arguments).joined())
         if input.goalReview != nil && !stream.functionCalls.isEmpty { throw MeloError.message("Tool calls are not permitted in a delivery or goal check.") }

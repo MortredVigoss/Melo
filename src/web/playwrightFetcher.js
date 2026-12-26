@@ -111,9 +111,9 @@ const packageOptions = process.env.MELO_PLAYWRIGHT_CLI_PACKAGE ? [] : ['--prefer
 
 // ─── Daemon socket directory ─────────────────────────────────────────────────
 //
-// The CLI keeps one unix socket per session at
+// The CLI originally kept one unix socket per session at
 //   <tmpdir>/pw-<8 hex>/cli/<16 hex>-<session name>.sock
-// and does not check the length. A unix socket path holds 103 bytes on macOS
+// without checking the length. A unix socket path holds 103 bytes on macOS
 // (107 on Linux). macOS's temp directory alone is 49, so with Melo's session
 // names (`melo-search-p<pid>-<8 hex>`) the kernel cut the path short when the
 // daemon bound it. The daemon then looked for its socket under the full name,
@@ -124,13 +124,14 @@ const packageOptions = process.env.MELO_PLAYWRIGHT_CLI_PACKAGE ? [] : ['--prefer
 // session. Found 2026-11-14 while fixing the PDF tool, by running the CLI.
 //
 // When the default path does not fit, the CLI is pointed at a short directory
-// only this user can enter. PLAYWRIGHT_SOCKETS_DIR is the CLI's own setting;
-// a value the user has set is left alone.
+// only this user can enter. Newer CLI releases hash long names and read
+// PWTEST_SOCKETS_DIR. Retain the short path for long temp roots and older
+// CLI versions, which read PLAYWRIGHT_SOCKETS_DIR.
 const SOCKET_PATH_LIMIT = process.platform === 'darwin' ? 103 : 107;
 
 export function defaultSocketPathLength(ownedSessionName, tempDir = tmpdir()) {
   // pw-<8 hex> / cli / <16 hex>-<name>.sock
-  return join(tempDir, 'pw-00000000', 'cli', `0000000000000000-${ownedSessionName}.sock`).length;
+  return Buffer.byteLength(join(tempDir, 'pw-00000000', 'cli', `0000000000000000-${ownedSessionName}.sock`));
 }
 
 // A directory under /tmp is only safe when it is really ours: a real
@@ -153,15 +154,19 @@ export function ensurePrivateSocketsDir(dir, uid = process.getuid?.()) {
 }
 
 let _socketsEnv;
-function playwrightSocketsEnv(ownedSessionName) {
-  if (process.platform === 'win32' || process.env.PLAYWRIGHT_SOCKETS_DIR) return {};
-  if (defaultSocketPathLength(ownedSessionName) <= SOCKET_PATH_LIMIT) return {};
+function playwrightSocketsEnv(ownedSessionName, env) {
+  if (process.platform === 'win32') return env;
+  // Map either spelling in the sanitized child environment only. Preserve
+  // separately configured values when an operator has already supplied both.
+  const { PWTEST_SOCKETS_DIR: current, PLAYWRIGHT_SOCKETS_DIR: legacy } = env;
+  if (current || legacy) return { ...env, PWTEST_SOCKETS_DIR: current || legacy, PLAYWRIGHT_SOCKETS_DIR: legacy || current };
+  if (defaultSocketPathLength(ownedSessionName) <= SOCKET_PATH_LIMIT) return env;
   if (_socketsEnv === undefined) {
     const dir = ensurePrivateSocketsDir(`/tmp/melo-pw-${process.getuid?.()}`);
     if (!dir) debugWarn('playwright', 'no private socket directory; a closed browser session may not reopen');
-    _socketsEnv = dir ? { PLAYWRIGHT_SOCKETS_DIR: dir } : {};
+    _socketsEnv = dir ? { PLAYWRIGHT_SOCKETS_DIR: dir, PWTEST_SOCKETS_DIR: dir } : {};
   }
-  return _socketsEnv;
+  return { ...env, ..._socketsEnv };
 }
 
 // ─── Pure helper (shared across sessions) ────────────────────────────────────
@@ -255,7 +260,10 @@ export function createPlaywrightSession({
       const child = execFile(
         'npx',
         [...packageOptions, '-y', PLAYWRIGHT_CLI_PACKAGE, `-s=${ownedSessionName}`, '--raw', ...args],
-        { timeout: timeoutMs, maxBuffer: 2 * 1024 * 1024, env: childEnvironment({ NODE_NO_WARNINGS: '1', ...playwrightSocketsEnv(ownedSessionName), ...(_proxy ? { PLAYWRIGHT_MCP_PROXY_SERVER: _proxy.url, PLAYWRIGHT_MCP_PROXY_BYPASS: '' } : {}) }) },
+        { timeout: timeoutMs, maxBuffer: 2 * 1024 * 1024, env: playwrightSocketsEnv(ownedSessionName, childEnvironment({
+          NODE_NO_WARNINGS: '1',
+          ...(_proxy ? { PLAYWRIGHT_MCP_PROXY_SERVER: _proxy.url, PLAYWRIGHT_MCP_PROXY_BYPASS: '' } : {}),
+        })) },
         (err, stdout) => {
           runningCliChildren.delete(child);
           if (command !== 'close' && _browserOpen) closeSoon();

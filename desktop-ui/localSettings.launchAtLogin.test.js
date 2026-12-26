@@ -77,9 +77,16 @@ test('the native launchAtLogin branch reads its value with the parser that accep
 test('compiled: the parser reads a bridged boolean, which is not a String', { skip: process.platform !== 'darwin' ? 'macOS only' : false, timeout: 180_000 }, async () => {
   const directory = await mkdtemp(join(tmpdir(), 'melo-launch-at-login-'));
   try {
+    // Compile the shell's real text helper without entering its app lifecycle.
+    const shell = name => fileURLToPath(new URL(`../desktop-app/${name}`, import.meta.url));
+    const main = await readFile(shell('main.swift'), 'utf8');
+    const helper = main.match(/^func localText\([\s\S]*?^}/m);
+    assert.ok(helper, 'the desktop shell defines localText');
+    const language = fileURLToPath(new URL('../ios/Melo/InterfaceLanguage.swift', import.meta.url));
     const entry = join(directory, 'main.swift');
     await writeFile(entry, `
 import Foundation
+${helper[0]}
 // What WKScriptMessage hands over for a JS \`true\` / \`false\`.
 let bridgedTrue: Any = NSNumber(value: true)
 let bridgedFalse: Any = NSNumber(value: false)
@@ -93,9 +100,7 @@ print("bool(\\"maybe\\")=\\(show(DesktopPetManager.boolValue("maybe")))")
 print("bool(nil)=\\(show(DesktopPetManager.boolValue(nil)))")
 `);
     const binary = join(directory, 'fixture');
-    // DesktopPet.swift holds the parser; it needs ProcessShutdown.swift to compile.
-    const shell = name => fileURLToPath(new URL(`../desktop-app/${name}`, import.meta.url));
-    execFileSync('xcrun', ['swiftc', shell('DesktopPet.swift'), shell('ProcessShutdown.swift'), entry, '-o', binary], { timeout: 150_000, stdio: ['ignore', 'pipe', 'pipe'] });
+    execFileSync('xcrun', ['swiftc', shell('DesktopPet.swift'), shell('ProcessShutdown.swift'), language, entry, '-o', binary], { timeout: 150_000, stdio: ['ignore', 'pipe', 'pipe'] });
     const output = execFileSync(binary, { encoding: 'utf8', timeout: 20_000 }).trim().split('\n');
     assert.deepEqual(output, [
       'old-check-on-bridged-true=false', // why "开启" never registered the login item

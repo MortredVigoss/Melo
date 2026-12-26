@@ -18,14 +18,22 @@ const REPOSITORY = fileURLToPath(new URL('../../', import.meta.url));
 const exists = path => access(path).then(() => true, () => false);
 const KEY = 'fake-key-for-this-test';
 
-// Temporary folders are writable, so what lies outside the working folder has to
-// be somewhere else: inside the repository's own ignored folder.
+// An ordinary outside file must be readable but not writable. A checkout
+// under ~/.codex is hidden, and a checkout under the system temp folder is writable.
 async function places(t) {
-  await mkdir(join(REPOSITORY, '.tmp'), { recursive: true });
-  const outside = await realpath(await mkdtemp(join(REPOSITORY, '.tmp', 'sandbox-outside-')));
-  const meloHome = await realpath(await mkdtemp(join(tmpdir(), 'melo-sandbox-home-')));
-  t.after(() => Promise.all([outside, meloHome].map(path => rm(path, { recursive: true, force: true }))));
+  const temp = tmpdir(), home = homedir(), env = { ...process.env };
+  const meloHome = await realpath(await mkdtemp(join(temp, 'melo-sandbox-home-')));
+  t.after(() => rm(meloHome, { recursive: true, force: true }));
   const workspacePath = join(meloHome, 'workspaces', 'chats', 'one');
+  const policy = commandPolicy({ workspacePath, meloHome, home, env });
+  const base = [join(REPOSITORY, '.tmp'), home].find(path =>
+    policyAllows(policy, path, 'read') && !policyAllows(policy, path, 'write'));
+  assert.ok(base, 'a read-only location is required to exercise the system sandbox');
+  if (base !== home) await mkdir(base, { recursive: true });
+  const outside = await realpath(await mkdtemp(join(base, '.melo-sandbox-outside-')));
+  t.after(() => rm(outside, { recursive: true, force: true }));
+  assert.equal(policyAllows(policy, outside, 'read'), true);
+  assert.equal(policyAllows(policy, outside, 'write'), false);
   await mkdir(workspacePath, { recursive: true });
   await mkdir(join(meloHome, 'desktop', 'skills'), { recursive: true });
   await writeFile(join(meloHome, 'config.json'), JSON.stringify({ apiKey: KEY }));
@@ -45,7 +53,7 @@ test('the working folder, temporary folders and tool caches can be written, keys
     assert.deepEqual(allowed(`${home}/other/file`), [true, false]);
     assert.deepEqual(allowed(`${workspacePath}-next/file`), [true, false], 'a folder whose name only starts the same');
     assert.deepEqual(allowed(`${home}/.zshrc`), [true, false], 'a cache variable that names the home folder opens nothing');
-    for (const path of [`${homedir()}/.ssh/id`, `${home}/.git-credentials`, `${home}/.gradle/gradle.properties`, `${meloHome}/config.json`, `${meloHome}/desktop/state.json`, '/nowhere/codex/auth.json']) assert.deepEqual(allowed(path), [false, false], path);
+    for (const path of [`${homedir()}/.ssh/id`, `${home}/.git-credentials`, `${home}/.codex/worktrees/example/.tmp/kept`, `${home}/.gradle/gradle.properties`, `${meloHome}/config.json`, `${meloHome}/desktop/state.json`, '/nowhere/codex/auth.json']) assert.deepEqual(allowed(path), [false, false], path);
     assert.deepEqual(allowed(`${meloHome}/desktop/skills/one/SKILL.md`), [true, false]);
   }
 });

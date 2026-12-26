@@ -1271,7 +1271,10 @@
         ],
         "desktop-ui/localSettings.launchAtLogin.test.js": [
           "desktop-ui/localSettings.js",
-          "desktop-app/main.swift"
+          "desktop-app/main.swift",
+          "desktop-app/DesktopPet.swift",
+          "desktop-app/ProcessShutdown.swift",
+          "ios/Melo/InterfaceLanguage.swift"
         ],
         "desktop-ui/localSettings.test.js": [
           "desktop-ui/localSettings.js"

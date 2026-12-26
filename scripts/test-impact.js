@@ -45,15 +45,16 @@ async function jsFiles(root, dir) {
 
 // Conservative literal extraction: false positive edges only add checks. Dynamic
 // paths that cannot be resolved keep their readers in every code-change plan.
+// A class may name a private method `#require`: that call loads no module.
 export function moduleReferences(source) {
   source = source.replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '');
   const refs = [];
   for (const regex of [
     /\b(?:import|export)\s+(?:[^;'"`]*?\s+from\s+)?['"]([^'"\n]+)['"]/g,
-    /\b(?:import|require)\s*\(\s*['"`]([^'"`\n]+)['"`]/g,
+    /(?<!#)\b(?:import|require)\s*\(\s*['"`]([^'"`\n]+)['"`]/g,
     /new\s+URL\(\s*['"`]([^'"`\n]+)['"`]/g,
   ]) for (const match of source.matchAll(regex)) refs.push(match[1]);
-  const dynamic = [...source.matchAll(/\b(?:import|require)\s*\(\s*([^\n)]*)/g)];
+  const dynamic = [...source.matchAll(/(?<!#)\b(?:import|require)\s*\(\s*([^\n)]*)/g)];
   const opaque = dynamic.some(match => !/^['"`]/.test(match[1]) || /\$\{/.test(match[1].split(/[?#]/)[0]));
   return {refs:sorted(refs.map(ref => ref.split(/[?#]/)[0]).filter(ref => !ref.includes('${'))), opaque};
 }

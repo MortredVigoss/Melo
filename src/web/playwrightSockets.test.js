@@ -16,7 +16,7 @@
 
 import test, { after } from 'node:test';
 import assert from 'node:assert/strict';
-import { chmodSync, mkdirSync, mkdtempSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { execFile } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -41,6 +41,7 @@ test('the default socket path of a Melo session does not fit under the macOS tem
   assert.equal(defaultSocketPathLength(name, macTemp), `${macTemp}/pw-00000000/cli/0000000000000000-${name}.sock`.length);
   assert.ok(defaultSocketPathLength(name, macTemp) > 103, 'longer than a macOS socket path may be');
   assert.ok(defaultSocketPathLength(name, '/tmp') <= 103);
+  assert.equal(defaultSocketPathLength(name, '/tmp/東京') - defaultSocketPathLength(name, '/tmp/xx'), 4, 'count UTF-8 bytes');
   // The directory Melo uses instead keeps the path whole, also for the longest pid and uid.
   assert.ok('/tmp/melo-pw-4294967295/cli/0000000000000000-melo-search-p4194304-0a1b2c41.sock'.length <= 103);
 });
@@ -86,23 +87,49 @@ async function daemonsOfThisProcess() {
   return stdout.split('\n').filter(line => line.includes('cliDaemon.js') && line.includes(`-p${process.pid}-`));
 }
 
-test('a browser session that was closed can be opened again, and leaves neither a daemon nor a socket', { skip: !posix ? 'unix sockets only' : playwrightCliMissing() }, async () => {
+test('a browser session that was closed can be opened again, and leaves neither a daemon nor a socket', { skip: !posix ? 'unix sockets only' : playwrightCliMissing() }, async t => {
+  // Keep the session registry and sockets private to this test. The CLI may
+  // hash a long name, so matching the owner's pid in a file name is unreliable.
+  const dir = mkdtempSync('/tmp/melo-playwright-session-reopen-isolated-sockets-');
+  const keys = ['PLAYWRIGHT_SOCKETS_DIR', 'PWTEST_SOCKETS_DIR', 'PWTEST_DAEMON_SESSION_DIR'];
+  const previous = keys.map(key => [key, process.env[key]]);
   const session = createPlaywrightSession({ sessionName: 'melo-shared', idleCloseMs: -1 });
-  after(() => cleanupStalePlaywrightDaemons());
-
-  await session.withLock(() => session.navigate('about:blank', 30_000));
-  assert.equal((await daemonsOfThisProcess()).length, 1, 'the first open started one daemon');
-  await session.close();
-  assert.deepEqual(await daemonsOfThisProcess(), [], 'close ends it');
-
-  // Before the fix this second open failed: "listen EADDRINUSE: address already in use …sock".
-  await session.withLock(() => session.navigate('about:blank', 30_000));
-  assert.equal((await daemonsOfThisProcess()).length, 1, 'the same session opens a second time');
-  await session.close();
-  assert.deepEqual(await daemonsOfThisProcess(), []);
-
-  if (!process.env.PLAYWRIGHT_SOCKETS_DIR && defaultSocketPathLength(`melo-shared-p${process.pid}-00000000`) > (process.platform === 'darwin' ? 103 : 107)) {
-    const left = readdirSync(`/tmp/melo-pw-${process.getuid()}/cli`).filter(name => name.includes(`-p${process.pid}-`));
-    assert.deepEqual(left, [], 'the socket file is removed on close');
+  t.after(async () => {
+    try { await session.close(); }
+    finally {
+      cleanupStalePlaywrightDaemons();
+      for (const [key, value] of previous) {
+        if (value === undefined) delete process.env[key];
+        else process.env[key] = value;
+      }
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+  const registry = join(scratch, 'sessions');
+  process.env.PWTEST_DAEMON_SESSION_DIR = registry;
+  const sockets = () => readdirSync(dir, { recursive: true, withFileTypes: true })
+    .filter(entry => entry.isSocket()).map(entry => join(entry.parentPath, entry.name));
+  // Open with the old spelling and reopen the same session with the new
+  // spelling. Both must select this directory, on Linux as well as macOS.
+  let firstPath;
+  for (const key of ['PLAYWRIGHT_SOCKETS_DIR', 'PWTEST_SOCKETS_DIR']) {
+    delete process.env.PLAYWRIGHT_SOCKETS_DIR;
+    delete process.env.PWTEST_SOCKETS_DIR;
+    process.env[key] = dir;
+    await session.withLock(() => session.navigate('about:blank', 30_000));
+    const daemons = await daemonsOfThisProcess();
+    assert.equal(daemons.length, 1, key + ' starts one daemon');
+    // The browser may own a second socket. The daemon's own registration
+    // tells us which live socket proves this session is using the right root.
+    const entries = readdirSync(registry, { recursive: true }).filter(file => file.endsWith('.session'));
+    assert.equal(entries.length, 1);
+    const { name, socketPath } = JSON.parse(readFileSync(join(registry, entries[0]), 'utf8'));
+    assert.ok(daemons[0].includes('cliDaemon.js ' + name));
+    assert.ok(sockets().includes(socketPath), key + ' selects the private directory');
+    firstPath ??= socketPath;
+    assert.equal(socketPath, firstPath, 'the reopened session binds the same socket path');
+    await session.close();
+    assert.deepEqual(await daemonsOfThisProcess(), [], 'close ends the daemon');
+    assert.deepEqual(sockets(), [], 'close removes all session sockets');
   }
 });

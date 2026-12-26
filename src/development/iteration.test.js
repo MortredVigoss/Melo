@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, mkdir, readFile, rm, stat, symlink, writeFile } from 'node:fs/promises';
+import { chmod, mkdtemp, mkdir, readFile, rm, stat, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { candidateFileOperation } from './candidateFiles.js';
@@ -12,6 +12,10 @@ test('development files support nested discovery, stable pagination, guarded blo
   const root = await mkdtemp(join(tmpdir(), 'melo-dev-files-')); t.after(() => rm(root, { recursive: true, force: true }));
   await mkdir(join(root, 'src'));
   await writeFile(join(root, 'src/a'), 'hello\nworld\n', { mode: 0o755 }); await writeFile(join(root, 'src/b'), '');
+  // The create mask can remove group and other execute bits even before editing.
+  // Establish the same input on restrictive hosts and check the complete mode.
+  await chmod(join(root, 'src/a'), 0o755);
+  assert.equal((await stat(join(root, 'src/a'))).mode & 0o777, 0o755);
   await symlink(tmpdir(), join(root, 'external'));
   const read = args => candidateFileOperation(root, 'read', args);
   assert.deepEqual((await read({ path: '.' })).entries, ['src/']);
@@ -22,9 +26,23 @@ test('development files support nested discovery, stable pagination, guarded blo
   const edit = { path: 'src/a', expectedHash: page.hash, before: 'world', after: 'Melo' };
   await candidateFileOperation(root, 'edit', edit);
   assert.equal(await readFile(join(root, 'src/a'), 'utf8'), 'hello\nMelo\n'); assert.equal((await stat(join(root, 'src/a'))).mode & 0o111, 0o111);
+  assert.equal((await stat(join(root, 'src/a'))).mode & 0o777, 0o755);
   await assert.rejects(candidateFileOperation(root, 'edit', edit), /changed/);
   await assert.rejects(read({ path: 'external' }), /Symbolic/);
   await assert.rejects(read({ path: '../outside' }), /candidate/);
+});
+
+test('new files respect the creation mask; a rewrite keeps the original private mode', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'melo-dev-mode-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const path = 'new-file';
+  const file = join(root, path);
+  const created = await candidateFileOperation(root, 'write', {path, content:'created', expectedHash:'missing'});
+  assert.equal((await stat(file)).mode & 0o777, 0o644 & ~process.umask());
+  await chmod(file, 0o600);
+  await candidateFileOperation(root, 'write', {path, content:'updated', expectedHash:created.hash});
+  assert.equal((await stat(file)).mode & 0o777, 0o600);
+  assert.equal(await readFile(file, 'utf8'), 'updated');
 });
 
 test('disabled and review-only simulators never dispatch a native action', () => {

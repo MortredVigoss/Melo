@@ -32,7 +32,9 @@ class NotificationFlowTest {
         chats.forEach { PhoneResult.show(app, it, "completed", "Fixture reply", overApp = false) }
         waitUntil(10_000) { posted(opened) && posted(other) }
         ActivityScenario.launch<MainActivity>(Intent(app, MainActivity::class.java).putExtra("melo_chat_id", opened)).use { scenario ->
-            waitUntil(20_000) { !posted(opened) }
+            // The notification is dismissed by the conversation's composition.
+            // Advance frames while waiting for the app and Android to agree.
+            compose.waitUntil(20_000) { app.chatOnScreen == opened && !posted(opened) }
             assertEquals(opened, app.chatOnScreen); assertTrue(posted(other))
             compose.onAllNodesWithText("总览").onFirst().performClick()
             compose.waitUntil(10_000) { app.chatOnScreen == null }

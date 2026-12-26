@@ -1,5 +1,5 @@
 // This module also runs from an immutable Git blob inside the development container.
-import { lstat, mkdir, open, readdir, realpath, rename, unlink, writeFile } from 'node:fs/promises';
+import { lstat, mkdir, open, readdir, realpath, rename, unlink } from 'node:fs/promises';
 import { constants } from 'node:fs';
 import { isAbsolute, join } from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
@@ -90,8 +90,14 @@ export async function candidateFileOperation(workspace, operation, args) {
   }
   if (typeof next !== 'string' || Buffer.byteLength(next) > 4 * 1024 * 1024) throw new Error('Invalid file content');
   const temporary = file + '.' + randomUUID() + '.tmp';
+  const output = await open(temporary, 'wx', old ? 0o600 : 0o644);
   try {
-    await writeFile(temporary, next, { flag: 'wx', mode: old?.mode ?? 0o644 });
+    try {
+      await output.writeFile(next);
+      // Creation applies the process umask. Restore an existing file's exact
+      // permission bits on our own descriptor, never on a path after rename.
+      if (old) await output.chmod(old.mode);
+    } finally { await output.close(); }
     await rename(temporary, file);
   } finally { await unlink(temporary).catch(error => { if (error.code !== 'ENOENT') throw error; }); }
   return { path, hash: hash(next) };
