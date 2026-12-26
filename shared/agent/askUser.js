@@ -21,6 +21,7 @@ export const ASK_USER_DEFINITION = Object.freeze({ name: ASK_USER_NAME, descript
         detail: { type: 'string', maxLength: LIMITS.detailChars, description: fields.detail },
         recommended: { type: 'boolean', description: fields.recommended },
       }, required: ['label'] } },
+    plans: { type: 'boolean', description: fields.plans },
   }, required: ['question', 'options'] } });
 
 /**
@@ -39,12 +40,19 @@ export function mayAsk(messages = [], { inputTokens } = {}) {
   return replies.length < LIMITS.questionsInARow || replies.some(row => !row) || replies.at(-1).worked === true;
 }
 
-/** The Agent's call, checked. `worked`: whether this turn used a tool before it asked. */
-export function askedQuestion(args, { worked = false } = {}) {
+/**
+ * The Agent's call, checked. `worked`: whether this turn used a tool before it asked; writing out the plans the
+ * user asked for is work as well. `written` is the text of the same response, where such plans have to stand.
+ */
+export function askedQuestion(args, { worked = false, written = '' } = {}) {
   const refuse = problem => ({ ok: false, output: fillTemplate(POLICY.tool.invalidTemplate, { problem }) });
   if (typeof args?.question !== 'string' || !args.question.trim()) return refuse('the question is empty.');
-  const choices = normalizeChoices({ kind: 'question', question: args.question, options: args.options, worked });
-  return choices ? { ok: true, choices } : refuse(`it needs ${LIMITS.minOptions} to ${LIMITS.maxOptions} different answers.`);
+  const plans = args.plans === true;
+  if (plans && !String(written || '').trim()) return refuse('the plans are not written out in the text of this response.');
+  // None is dropped silently: the numbers have to be those of the text.
+  if (args.options?.length > LIMITS.maxOptions) return refuse(`it has more than ${LIMITS.maxOptions} answers.`);
+  const choices = normalizeChoices({ kind: 'question', question: args.question, options: args.options, worked: worked || plans });
+  return choices ? { ok: true, choices, ...(plans ? { plans } : {}) } : refuse(`it needs ${LIMITS.minOptions} to ${LIMITS.maxOptions} different answers.`);
 }
 
 /** The message a question is delivered with: what the Agent wrote before it, then the question. */
@@ -84,7 +92,8 @@ function fit(steps, max) {
 /**
  * What a turn that ends with a question had done, for the turn that answers it. `observations` are the rows of
  * completion.js, `calls` the arguments the host kept of its calls, `effects` the fingerprints of the reducer and
- * `limits` the policy of the turn. Secrets are taken out here; the record stays on the device that made it.
+ * `limits` the policy of the turn, none for plans: a limit that stood until the user had chosen ends with the
+ * choice, and the others are read again from the user's own words. Secrets are taken out here; the record stays on the device that made it.
  */
 export function workRecord({ observations = [], calls = [], effects = {}, limits = {}, messageId = '', at = '' } = {}) {
   const given = new Map((Array.isArray(calls) ? calls : []).filter(call => call?.id).map(call => [String(call.id), call.arguments]));
@@ -126,7 +135,7 @@ export function askUserOperation({ action, ...input } = {}) {
   switch (action) {
     case 'definition': return mayAsk(input.messages, { inputTokens: input.inputTokens }) ? ASK_USER_DEFINITION : null;
     case 'room': return roomForChoices(input.inputTokens);
-    case 'ask': return askedQuestion(input.arguments, { worked: input.worked === true });
+    case 'ask': return askedQuestion(input.arguments, { worked: input.worked === true, written: input.reply });
     case 'alone': return ASK_USER_ALONE;
     case 'reply': return questionReply(input.reply, input.choices);
     case 'suggest': return suggestedNext(input.reply, { state: input.state, outcome: input.outcome });

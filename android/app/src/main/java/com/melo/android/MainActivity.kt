@@ -24,6 +24,7 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.Saver
 import androidx.compose.ui.*
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.*
 import androidx.compose.ui.platform.testTag
@@ -220,6 +221,9 @@ private data class ChatTimelineItem(val id: String, val at: String, val message:
 
 @Composable private fun ChatScreen(chat: Conversation, data: AppData, runtime: ChatRuntime, vm: MeloViewModel, onSend: (String, List<Attachment>, typed: Boolean) -> Unit, onExecution: () -> Unit) {
     var draft by rememberSaveable(chat.id) { mutableStateOf(data.drafts[chat.id].orEmpty()) }
+    val composerFocus = remember { androidx.compose.ui.focus.FocusRequester() }
+    // The draft with its cursor. Text the page itself put there (an answer's number, a dictation) has the cursor at its end.
+    var typed by remember(chat.id) { mutableStateOf(androidx.compose.ui.text.input.TextFieldValue()) }
     var images by rememberSaveable(chat.id, stateSaver = Saver<List<Attachment>, String>(
         save = { MeloJson.encodeToString(it) }, restore = { MeloJson.decodeFromString<List<Attachment>>(it) }
     )) { mutableStateOf<List<Attachment>>(emptyList()) }
@@ -297,7 +301,8 @@ private data class ChatTimelineItem(val id: String, val at: String, val message:
                 }
             }
             chat.messages.lastOrNull()?.takeIf { !busy && it.role == "assistant" && it.choices != null && (it.question != null || data.settings.suggestNext) }?.let { last ->
-                item(key = "choices-${last.id}") { MessageChoices(last, onShown = { list.animateScrollToItem(list.layoutInfo.totalItemsCount - 1) }) { onSend(it, emptyList(), false) } }
+                item(key = "choices-${last.id}") { MessageChoices(last, onShown = { list.animateScrollToItem(list.layoutInfo.totalItemsCount - 1) },
+                    onExtend = { number, count -> draft = draftWithNumber(draft, number, count); composerFocus.requestFocus() }) { onSend(it, emptyList(), false) } }
             }
             if (turn != null) item { Column { if (turn.visibleDraft.isNotBlank()) ReplyContent(turn.visibleDraft); Text(if (turn.phase.isBlank()) "生成中 · 尚未保存为完整回复" else turn.phase, color = MeloMuted, style = MaterialTheme.typography.labelSmall) } }
             // The question is unanswered when the last message is the user's and the chat's last run has ended,
@@ -317,7 +322,8 @@ private data class ChatTimelineItem(val id: String, val at: String, val message:
                     DropdownMenuItem(text = { Text("从相册选择") }, onClick = { photoMenu = false; photos.launch(androidx.activity.result.PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) })
                 }
             }
-            OutlinedTextField(draft, { draft = it }, placeholder = { Text("输入消息…") }, modifier = Modifier.weight(1f).testTag("composer"), maxLines = 6, shape = RoundedCornerShape(20.dp))
+            OutlinedTextField(if (typed.text == draft) typed else androidx.compose.ui.text.input.TextFieldValue(draft, androidx.compose.ui.text.TextRange(draft.length)),
+                { typed = it; draft = it.text }, placeholder = { Text("输入消息…") }, modifier = Modifier.weight(1f).focusRequester(composerFocus).testTag("composer"), maxLines = 6, shape = RoundedCornerShape(20.dp))
             IconButton(onClick = { try { dictation.launch(Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM).putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, false)) } catch (_: Exception) { vm.engine.work { error("此设备没有可用的系统语音输入服务，可使用键盘麦克风。") } } }, enabled = !busy) { Icon(Icons.Outlined.MicNone, "语音输入") }
             IconButton(onClick = {
                 when {

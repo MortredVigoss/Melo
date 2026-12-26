@@ -1,12 +1,13 @@
 ## 2026-12-26 — 需要用户决定时给选项，回答后给下一句 · claude/choice-buttons-20261226
 
-用户选定：提问用“存好再停”，下一句用“末尾隐藏一行”；点了直接发出，下一句默认开、可以关，定时任务停下等用户并提醒一次，三端一起做。
+用户选定：提问用“存好再停”，出方案时一定给可点的编号选项，点了直接执行，也能加条件；下一句用“末尾隐藏一行”；点了直接发出，下一句默认开、可以关，定时任务停下等用户并提醒一次，三端一起做。
 以前：任务做到一半需要用户决定时，Agent 只能用文字问，或者自己猜着做；用户要打字回答，下一轮也不知道前面做过哪些步骤。
-现在：①提问：Agent 用 `ask_user` 给 2 到 4 个答案，可以推荐一个。先存好做过的步骤再结束这一轮，之后点按钮或打字都接着做，重开应用也行，成功过的写操作不再做一次。②下一句：普通回答做完后给一到三句，高风险、没查实、没做完或失败时不给。
-链路：`shared/agent/askUser.js`、`choices.js`、`openClaim.js` → 电脑 `invokeModelNode.js`、`pendingQuestion.js`、`messageChoices.js`；iPhone `AskUser.swift`、`AgentLoop.swift`、`ContentView.swift`；安卓 `AskUser.kt`、`SharedChatAgent.kt`、`MessageChoices.kt`；`telegramPolling.js:answerByNumber`；`taskRecord.js:answeredTask`。[规则和边界](docs/ask-and-suggest-20261226.md)
+现在：①提问：用户要方案、做不下去、或一个决定只有用户能做时，Agent 用 `ask_user` 给 2 到 6 个编号的答案，其余任务先做完。先存好做过的步骤再结束这一轮，点一下直接按它做，点 ＋ 把“3 + ”放进输入框加条件，重开应用也行，成功过的写操作不再做一次。“先别动手”在选定方案后结束。②下一句：普通回答做完后给一到三句，高风险、没查实、没做完或失败时不给。
+链路：`shared/agent/askUser.js`、`choices.js`、`openClaim.js` → 电脑 `invokeModelNode.js`、`pendingQuestion.js`、`messageChoices.js`；iPhone `AskUser.swift`、`AgentLoop.swift`、`ContentView.swift`；安卓 `AskUser.kt`、`SharedChatAgent.kt`、`MessageChoices.kt`；`telegramPolling.js:renderTelegramTransportText`；`taskRecord.js:answeredTask`。[规则和边界](docs/ask-and-suggest-20261226.md)
 边界：不用关键词判断该不该问。选项不代表批准，原来的批准卡照旧。步骤记录只留在做事的那台设备。团队成员不能提问。连续两轮只提问不做事，第三轮不再给提问工具。模型输入上限低于 24000 时两样都不给。
-验证：JS 相关测试约 3600 项，剩 2 项失败（`commandInputs`、`localSettings.launchAtLogin`），都是 master 旧问题；快查 9 项通过。iPhone 14 个测试组、安卓相关单元测试通过。真实流程用假模型走通：电脑浏览器里提问、点选、接着做、开关，定时任务停下和恢复；iPhone 模拟器和安卓模拟器都是做一步、提问、关掉应用再打开、点选、接着做，草稿还在，已做的不重做。
-未覆盖：真实模型问得多不多、建议准不准（会花额度，等用户单独同意）；手机真机；真实的 Telegram、Discord 账号；电脑语音里念选项。没有安装到电脑和手机。
+复查时修好：电脑上读用户意思的那一步原来拿不到问题和选项，打字回答时不知道在答什么（`turnInterpretation.js`）；安卓点 ＋ 后光标停在中间。
+验证：JS 相关测试约 3600 项，补充要求后相关的 1607 项又跑一遍，剩 2 项失败（`commandInputs`、`localSettings.launchAtLogin`），都是 master 旧问题；安卓 `AndroidFlowTest.fixtureChatCancellationRetryAndActivityRecreation` 也是旧问题；快查 9 项通过。iPhone 14 个测试组、安卓相关单元测试通过。真实流程用假模型走通：电脑浏览器里提问、点选、接着做、开关，定时任务停下和恢复；iPhone 模拟器和安卓模拟器都是做一步、提问、关掉应用再打开、点选、接着做，草稿还在，已做的不重做；三端都走通了出方案、点 ＋ 加条件、执行，电脑上另走通了点方案直接写文件。
+未覆盖：真实模型问得多不多、出方案时会不会每次都给选项、建议准不准（会花额度，等用户单独同意）；手机真机；真实的 Telegram、Discord 账号；电脑语音里念选项。没有安装到电脑和手机。
 
 ## 2026-12-26 — 工具调用剩下的 5 个问题 · claude/tool-followups-20261226
 

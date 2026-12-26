@@ -4,6 +4,7 @@ import android.os.Build
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.test.core.app.ApplicationProvider
+import androidx.test.platform.app.InstrumentationRegistry
 import com.melo.android.data.*
 import com.melo.android.organizer.OrganizerData
 import kotlinx.coroutines.*
@@ -50,7 +51,9 @@ class AskUserFlowTest {
                         2 -> message(null, "ask_user" to question, "todo_list" to "{}")
                         3 -> message("The todo is saved.", "ask_user" to question)
                         4 -> message(null, todo)
-                        else -> message("Sunday it is; the todo was already saved.\n[DONE: todo]\n[NEXT: Add a packing list | Make it Saturday]")
+                        5 -> message("Sunday it is; the todo was already saved.\n[DONE: todo]\n[NEXT: Add a packing list | Make it Saturday]")
+                        6 -> message("1. By train\n2. By bus\n3. By bike", "ask_user" to """{"question":"Which plan?","plans":true,"options":[{"label":"By train"},{"label":"By bus","recommended":true},{"label":"By bike"}]}""")
+                        else -> message("By bike, as you noted.")
                     }
                 }
             }
@@ -64,7 +67,7 @@ class AskUserFlowTest {
             finished(1)
             val asked = app.repository.data.value.chats.first { it.id == id }.messages.last()
             assertEquals(app.engine.runtime.value.error, "The todo is saved.\n\nWhich day?", asked.content)
-            assertEquals(listOf("Sunday", "Saturday"), asked.question!!.getValue("options").jsonArray.map { it.jsonObject.text("label") })
+            assertEquals(listOf("Saturday", "Sunday"), asked.question!!.getValue("options").jsonArray.map { it.jsonObject.text("label") })
             assertTrue("called together it is refused", requests[2].contains("ROUTE_DENIED"))
             val run = app.repository.data.value.runs.last { it.chatId == id }
             assertEquals("needs_user", run.status); assertTrue(run.partial, run.partial.contains("Saturday"))
@@ -87,7 +90,7 @@ class AskUserFlowTest {
             ui.onNodeWithText("Sunday").performScrollTo().performClick()
             ui.waitUntil(20_000) { app.repository.data.value.chats.first { it.id == id }.messages.any { it.role == "user" && it.content == "Sunday" } }
             finished(2)
-            assertTrue("the next turn is given the earlier steps", requests[3].contains("todo_create") && requests[3].contains("Sunday | Saturday"))
+            assertTrue("the next turn is given the earlier steps", requests[3].contains("todo_create") && requests[3].contains("1. Saturday | 2. Sunday"))
             assertEquals("the todo is not saved twice", 1, app.organizer.data.value.core.todos.size)
             val answer = app.repository.data.value.chats.first { it.id == id }.messages.last()
             assertEquals("Sunday it is; the todo was already saved.", answer.content.trim())
@@ -96,6 +99,24 @@ class AskUserFlowTest {
             ui.onNodeWithText("接下来可以说").assertExists(); ui.onNodeWithTag("composer").assertTextContains("my own notes")
             app.repository.change { it.copy(settings = it.settings.copy(suggestNext = false)) }
             ui.waitUntil(10_000) { ui.onAllNodesWithTag("chat-choices").fetchSemanticsNodes().isEmpty() }
+
+            // Plans the user asked for: the plus takes the number into the composer, before what is written there.
+            assertTrue(app.engine.send(id, "Give me three plans to get there"))
+            finished(3)
+            ui.waitUntil(20_000) { ui.onAllNodesWithTag("chat-choice-extend").fetchSemanticsNodes().size == 3 }
+            ui.onAllNodesWithTag("chat-choice-extend")[0].performScrollTo().performClick()
+            ui.onAllNodesWithTag("chat-choice-extend")[2].performScrollTo().performClick()
+            ui.onNodeWithTag("composer").assertTextContains("3 + my own notes")
+            ui.onNodeWithTag("composer").performTextInput(", today")
+            ui.onNodeWithTag("composer").assertTextContains("3 + my own notes, today")
+            InstrumentationRegistry.getInstrumentation().uiAutomation.takeScreenshot()?.let { picture ->
+                java.io.File(app.getExternalFilesDir(null), "plans.png").outputStream().use { picture.compress(android.graphics.Bitmap.CompressFormat.PNG, 90, it) }
+            }
+            ui.onNodeWithContentDescription("发送").performClick()
+            finished(4)
+            val chosen = app.repository.data.value.chats.first { it.id == id }.messages.takeLast(2).map { it.content.trim() }
+            assertEquals(listOf("3 + my own notes, today", "By bike, as you noted."), chosen)
+            assertTrue("the model reads the same numbers", requests.last().contains("1. By train | 2. By bus | 3. By bike"))
         }
     }
 }

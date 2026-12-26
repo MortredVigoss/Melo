@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { performance } from 'node:perf_hooks';
 import { measuredReader, normalizeInterpretation } from '../../../../shared/agent/interpretation/modes.js';
+import { choicesField } from '../../../../shared/agent/choices.js';
 import { interpretationRequest } from '../../../../shared/agent/interpretation/request.js';
 import { parseInterpretation } from '../../../../shared/agent/interpretation/parse.js';
 import { estimateTextTokens } from '../../../../shared/agent/tokenEstimate.js';
@@ -118,7 +119,7 @@ async function interpret({ turn, config, env, connection, signal, createReply, r
 
 /** Always resolves to `{ ok, value | reason, model, durationMs, receipts }`. `withinMs` can shorten the time limit of the contract, not extend it. */
 export async function interpretTurn({ text = '', messages = [], attachments = {}, config = {}, env = {}, connection, signal, withinMs = Infinity, createReply = createOpenAICompatibleReply }) {
-  const turn = { text, attachments, messages: messages.map(row => ({ role: row?.role, content: row?.content, ...(row?.isToolResult ? { isToolResult: true } : {}) })) };
+  const turn = { text, attachments, messages: messages.map(row => ({ role: row?.role, content: row?.content, ...(row?.isToolResult ? { isToolResult: true } : {}), ...choicesField(row) })) };
   const started = performance.now(), receipts = [];
   const outcome = await interpret({ turn, config, env, connection, signal, createReply, receipts, withinMs })
     .catch(error => ({ ok: false, reason: signal?.aborted ? 'CANCELLED' : error?.code || error?.name || 'REQUEST_FAILED' }));

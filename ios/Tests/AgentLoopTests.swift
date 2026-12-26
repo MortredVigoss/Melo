@@ -1075,7 +1075,7 @@ func pageFixture(_ call: ResponsesFunctionCall, text: String) -> PhoneToolResult
         // 9. The Agent that did the work says that it is finished, and says itself what it could not settle. Nobody
         // else is asked, and an answer that is written always reaches the user (2026-12-26).
         do {
-            assert(AgentLoop.finishingRules(next: false) == c.uncertaintyRules.joined(separator: "\n") && AgentLoop.finishingRules(next: false).contains("[UNCERTAIN:"))
+            assert(AgentLoop.finishingRules(ask: false, next: false) == c.uncertaintyRules.joined(separator: "\n") && AgentLoop.finishingRules(ask: false, next: false).contains("[UNCERTAIN:"))
             let open = "\n[UNCERTAIN: 东京塔的确切高度]", noted = "东京塔大约高 330 米。\n\n没能查实：东京塔的确切高度"
             func run(tools fixture: ((ResponsesFunctionCall) -> PhoneToolResult)? = nil, _ reply: @escaping (Int) throws -> AgentRound) async throws -> (AgentLoopOutcome, ScriptedTransport, Log) {
                 let log = Log(); var n = 0
@@ -1584,7 +1584,7 @@ func pageFixture(_ call: ResponsesFunctionCall, text: String) -> PhoneToolResult
             first.goalHistory = [question]
             let asked = try await first.run()
             assert(asked.text == "The reminder is set.\n\nWhich day?" && asked.stop == .answered, asked.text)
-            assert(asked.choices?.options.map(\.label) == ["Sunday", "Saturday"] && asked.choices?.worked == true, "\(String(describing: asked.choices))")
+            assert(asked.choices?.options.map(\.label) == ["Saturday", "Sunday"] && asked.choices?.worked == true, "\(String(describing: asked.choices))")
             assert(asked.completion?.outcome == "needs_user" && log.stages.last(where: { $0.id == "completion" })?.status == "completed")
             assert(asking.requests.allSatisfy { $0.questionDefinition != nil } && log.performed.map(\.name) == ["reminders_create", "open_url"])
             let directory = FileManager.default.temporaryDirectory.appendingPathComponent("melo-ask-" + UUID().uuidString)
@@ -1592,7 +1592,7 @@ func pageFixture(_ call: ResponsesFunctionCall, text: String) -> PhoneToolResult
             let message = ChatMessage(role: "assistant", content: asked.text, choices: asked.choices)
             try PhonePendingWork(directory: directory).save(asked.work!, messageID: message.id, chatID: "c")
             let stored = try JSONDecoder().decode([ChatMessage].self, from: JSONEncoder().encode([question, message]))
-            assert(stored[1] == message && PhoneAsking.shown(stored[1]) == asked.choices && PhoneAsking.forModel(stored[1]).contains("Sunday | Saturday"))
+            assert(stored[1] == message && PhoneAsking.shown(stored[1]) == asked.choices && PhoneAsking.forModel(stored[1]).contains("1. Saturday | 2. Sunday"))
             assert(PhoneAsking.spoken(stored[1]).contains("Saturday"))
             let history = stored + [ChatMessage(role: "user", content: "Sunday")]
             let resumed = PhonePendingWork(directory: directory).resumed(history, chatID: "c")
@@ -1612,7 +1612,9 @@ func pageFixture(_ call: ResponsesFunctionCall, text: String) -> PhoneToolResult
             assert(done.completion?.task?.original.contains("Plan the trip") == true, "the answer belongs to the earlier task")
             assert(done.choices?.kind == "next" && done.choices?.options.map(\.label) == ["Add a packing list", "Make it Saturday"])
             assert(AgentLoop.draftText("Done.\n[NEXT: Add a pack") == "Done.\n" && AgentLoop.draftText("Done.\n[NE") == "Done.\n")
-            assert(AgentLoop.finishingRules(next: true).contains("[NEXT:") && !AgentLoop.finishingRules(next: false).contains("[NEXT:"))
+            assert(AgentLoop.finishingRules(ask: true, next: false).contains("ask_user") && !AgentLoop.finishingRules(ask: false, next: true).contains("ask_user"))
+            assert(PhoneAsking.draft("1 + by train", number: 2, of: 3) == "2 + by train" && PhoneAsking.draft("by train", number: 1, of: 3) == "1 + by train")
+            assert(AgentLoop.finishingRules(ask: false, next: true).contains("[NEXT:") && !AgentLoop.finishingRules(ask: false, next: false).contains("[NEXT:"))
             // Another version of Melo may drop the field or give it another shape: the message stays the same.
             var plain = message; plain.choices = nil
             let kept = try merge([Conversation(id: "c", messages: [message])], [Conversation(id: "c", messages: [plain])])

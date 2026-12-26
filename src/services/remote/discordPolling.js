@@ -64,7 +64,7 @@ import { getDiscordVoiceRuntime } from './discordVoiceRuntime.js';
 import { classifyGroupMessageAddressal } from './groupAddressalClassifier.js';
 import { updateGroupRelationshipGraph } from './groupRelationship.js';
 import { isBacklogPollCycle, passesOfflineBacklogFilter } from './offlineBacklogFilter.js';
-import { answerByNumber, renderTelegramTransportText } from './telegramPolling.js';
+import { renderTelegramTransportText } from './telegramPolling.js';
 import {
   replyScoreLimits,
 } from './telegramReplyScore.js';
@@ -523,7 +523,7 @@ export async function processDiscordPollingCycle() {
 
         const result = await sendChatMessage({
           chatId: recentChat.id,
-          content: answerByNumber(incoming.text, recentChat),
+          content: incoming.text,
           mode: recentChat.mode,
           attachments: incoming.attachments || [],
           background: true,

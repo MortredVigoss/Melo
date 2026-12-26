@@ -34,7 +34,6 @@ import {
 
 // Nobody checks an answer after the Agent has written it (docs/answer-delivery-20261226.md), so what a good
 // answer needs is said once, to the one who writes it, on every turn.
-const FINISHING_RULES = finishingRules(), FINISHING_RULES_WITH_NEXT = finishingRules({ next: true });
 
 export const TOOLS_PROHIBITED_PROMPT = 'The user explicitly prohibited tools for this turn. Answer from the available context and state any information gaps without executing tools.';
 
@@ -191,6 +190,7 @@ export function buildReActPromptSections({
   citationInstructions = '',
   kind = 'chat',
   isRemoteChannel = false,
+  canAsk = false,
   suggestNext = false,
   now = new Date(),
   timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone,
@@ -216,7 +216,7 @@ export function buildReActPromptSections({
     instruction('base', config.systemPrompt || DEFAULT_CONFIG.systemPrompt),
     instruction('format', buildConversationFormattingRules()),
     instruction('operating', buildReActOperatingInstructions({ kind })),
-    instruction('finishing', suggestNext ? FINISHING_RULES_WITH_NEXT : FINISHING_RULES),
+    instruction('finishing', finishingRules({ ask: canAsk, next: suggestNext })),
     instruction('agent', summarizeAgentPrompt(profile, { toolsProhibited })),
     instruction('mode', modePrompt),
     // Coding projects (coding plan 2026-11-28): how to work on code, and the guidance the repository

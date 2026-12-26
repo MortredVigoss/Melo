@@ -77,7 +77,7 @@ export function evaluate(input) {
       case 'locale': value = localeOperation({ ...input, readLanguage: familyReading(input.interpretation, 'intent')?.replyLanguage }); break;
       case 'providerDefaults': value = PROVIDER_DEFAULTS; break;
       case 'modelCapabilities': value = modelCapabilityOperation(input); break;
-      case 'loopPolicy': value = { ...AGENT_LOOP_CONTRACT.loop, finishingInstructions: finishingRules({ next: input.next === true }) }; break;
+      case 'loopPolicy': value = { ...AGENT_LOOP_CONTRACT.loop, finishingInstructions: finishingRules({ ask: input.ask === true, next: input.next === true }) }; break;
       case 'delivery': value = deliveryOperation(input); break;
       case 'goal': value = goalOperation(input); break;
       case 'askUser': value = askUserOperation(input); break;

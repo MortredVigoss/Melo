@@ -644,7 +644,7 @@ import Combine
             asking.suggests = !voiceTurn && (UserDefaults.standard.object(forKey: "melo.suggestNext") as? Bool ?? true)
             asking.resumed = pendingWork.resumed(prospectiveMessages.filter { !PhoneToolTrace.isTrace($0) }, chatID: chatID)
         }
-        if runsLoop { turnParts.append(AgentLoop.finishingRules(next: asking.suggests)) }
+        if runsLoop { turnParts.append(AgentLoop.finishingRules(ask: asking.definition != nil, next: asking.suggests)) }
         // Live voice call (2026-11-16): this turn only, the same text as the desktop's "voice-turn" section.
         if voiceTurn { turnParts.append(VoiceTurnRules.instruction(for: clean)) }
         var recalled: (facts: [MobileMemoryFact], semantic: Bool) = selectedAgent.contextSources?["memory"].bool == false ? ([], false) : MobileMemoryRecall.recall(preferences.memoryFacts ?? [], query: clean, chatID: chatID, projectID: project(for: chatID)?.id, agentID: selectedAgent.id, liveChats: Set(chats.map(\.id)), liveProjects: Set((preferences.projects ?? []).map(\.id)), conflicts: Set((preferences.workspaceSync?.conflicts ?? []).filter { $0.kind == "memory" }.map(\.id) + (preferences.projectMemorySync?.conflicts ?? []).map(\.id)))

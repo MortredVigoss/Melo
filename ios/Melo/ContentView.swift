@@ -489,7 +489,9 @@ struct ChatView: View {
                         }
                     }
                     if !store.awaitingReply(chatID), let choices = store.openChoices(chatID, suggestNext: suggestNext) {
-                        MessageChoicesView(choices: choices) { store.send($0, chatID: chatID) }.disabled(needsUser).padding(.horizontal, 12)
+                        MessageChoicesView(choices: choices, extend: { number in
+                            draft = PhoneAsking.draft(draft, number: number, of: choices.options.count); composerFocused = true
+                        }) { store.send($0, chatID: chatID) }.disabled(needsUser).padding(.horizontal, 12)
                     }
                     // The answer while it is being written: the card of a reply, without the rail that marks a
                     // saved message. It is replaced by the saved message when the reply ends.
@@ -816,26 +818,41 @@ struct TaskHandoffView: View {
 /// The answers to a question, or messages the user may want to send next, below the last answer.
 struct MessageChoicesView: View {
     let choices: MessageChoices
+    /// Takes the number of an answer into the composer, where the user adds conditions of their own.
+    let extend: (Int) -> Void
     let send: (String) -> Void
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             if !choices.isQuestion { Text("接下来可以说").font(.caption).foregroundStyle(.secondary) }
-            ForEach(choices.options, id: \.self) { option in
-                Button { send(option.label) } label: {
-                    VStack(alignment: .leading, spacing: 3) {
-                        HStack(alignment: .firstTextBaseline, spacing: 8) {
-                            Text(verbatim: option.label).font(.subheadline).multilineTextAlignment(.leading)
-                            if option.recommended == true { Text("推荐").font(.caption2).foregroundStyle(meloGold) }
+            ForEach(Array(choices.options.enumerated()), id: \.element) { index, option in
+                // An answer is one card: its number and words send it, the plus beside them takes it into the composer.
+                HStack(spacing: 0) {
+                    Button { send(option.label) } label: {
+                        HStack(alignment: .firstTextBaseline, spacing: 12) {
+                            if choices.isQuestion { Text(index + 1, format: .number).font(.subheadline.weight(.medium)).foregroundStyle(meloGold) }
+                            VStack(alignment: .leading, spacing: 3) {
+                                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                                    Text(verbatim: option.label).font(.subheadline).multilineTextAlignment(.leading)
+                                    if option.recommended == true { Text("推荐").font(.caption2).foregroundStyle(meloGold) }
+                                }
+                                if let detail = option.detail { Text(verbatim: detail).font(.caption).foregroundStyle(.secondary).multilineTextAlignment(.leading) }
+                            }
                         }
-                        if let detail = option.detail { Text(verbatim: detail).font(.caption).foregroundStyle(.secondary).multilineTextAlignment(.leading) }
+                        .padding(.horizontal, 14).padding(.vertical, 9)
+                        .frame(maxWidth: choices.isQuestion ? .infinity : nil, minHeight: 44, alignment: .leading).contentShape(Rectangle())
+                    }.buttonStyle(.plain).accessibilityIdentifier("chat.choice")
+                    if choices.isQuestion {
+                        Rectangle().fill(meloGold.opacity(0.28)).frame(width: 1)
+                        Button { extend(index + 1) } label: {
+                            Image(systemName: "plus").font(.footnote).foregroundStyle(.secondary).frame(width: 44).frame(minHeight: 44, maxHeight: .infinity).contentShape(Rectangle())
+                        }.buttonStyle(.plain).accessibilityLabel("加上条件").accessibilityValue(Text(index + 1, format: .number)).accessibilityIdentifier("chat.choice.extend")
                     }
-                    .padding(.horizontal, 14).padding(.vertical, 9)
-                    .frame(maxWidth: choices.isQuestion ? .infinity : nil, minHeight: 44, alignment: .leading)
-                    .background(meloGold.opacity(option.recommended == true ? 0.12 : 0.05), in: RoundedRectangle(cornerRadius: 14))
-                    .overlay(RoundedRectangle(cornerRadius: 14).stroke(meloGold.opacity(option.recommended == true ? 0.55 : 0.28)))
-                }.buttonStyle(.plain).accessibilityIdentifier("chat.choice")
+                }
+                .fixedSize(horizontal: false, vertical: true)
+                .background(meloGold.opacity(option.recommended == true ? 0.12 : 0.05), in: RoundedRectangle(cornerRadius: 14))
+                .overlay(RoundedRectangle(cornerRadius: 14).stroke(meloGold.opacity(option.recommended == true ? 0.55 : 0.28)))
             }
-            if choices.isQuestion { Text("也可以直接打字回答").font(.caption).foregroundStyle(.secondary) }
+            if choices.isQuestion { Text("点一下就按它做；点 ＋ 加上你的条件，也可以直接打字").font(.caption).foregroundStyle(.secondary) }
         }.frame(maxWidth: .infinity, alignment: .leading)
     }
 }

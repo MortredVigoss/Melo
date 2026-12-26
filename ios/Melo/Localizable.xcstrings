@@ -101501,37 +101501,72 @@
         }
       }
     },
-    "也可以直接打字回答": {
+    "点一下就按它做；点 ＋ 加上你的条件，也可以直接打字": {
       "extractionState": "manual",
       "localizations": {
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "也可以直接打字回答"
+            "value": "点一下就按它做；点 ＋ 加上你的条件，也可以直接打字"
           }
         },
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Or type your own answer"
+            "value": "Tap one to go ahead with it. Tap ＋ to add your conditions, or type your own answer"
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "自由に入力して答えることもできます"
+            "value": "タップするとその内容で進めます。＋ で条件を足せます。自由に入力することもできます"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "직접 입력해서 답해도 됩니다"
+            "value": "누르면 그대로 진행합니다. ＋ 를 눌러 조건을 덧붙이거나 직접 입력해도 됩니다"
           }
         },
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "También puedes escribir tu respuesta"
+            "value": "Toca una para seguir con ella. Toca ＋ para añadir condiciones, o escribe tu respuesta"
+          }
+        }
+      }
+    },
+    "加上条件": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "加上条件"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "add conditions"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "条件を足す"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "조건 덧붙이기"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "añadir condiciones"
           }
         }
       }

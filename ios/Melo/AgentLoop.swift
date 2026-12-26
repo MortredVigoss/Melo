@@ -393,7 +393,7 @@ final class AgentLoop: @unchecked Sendable {
 
     /// How a turn ends well, for every request: the Agent that did the work decides that it is finished and
     /// says itself what it could not settle (shared contract, the same text as on the desktop).
-    static func finishingRules(next: Bool) -> String { (AgentLoopContract.shared.uncertaintyRules + (next ? [PhoneAsking.nextRule] : [])).joined(separator: "\n") }
+    static func finishingRules(ask: Bool, next: Bool) -> String { (AgentLoopContract.shared.uncertaintyRules + (ask ? [PhoneAsking.rule("askRule")] : []) + (next ? [PhoneAsking.rule("nextRule")] : [])).joined(separator: "\n") }
 
     // MARK: run
 
@@ -896,7 +896,7 @@ final class AgentLoop: @unchecked Sendable {
             if job == nil, hooks.asking.definition != nil, calls.count == 1, let call = calls.first, call.name == PhoneAsking.toolName {
                 let args = (try? JSONSerialization.jsonObject(with: Data(call.arguments.utf8))) as? [String: Any] ?? [:]
                 let worked = completionObservations.contains { $0["executed"] as? Bool == true && $0["earlier"] as? Bool != true }
-                let asked = PhoneAsking.value("ask", ["arguments": args, "worked": worked]) as? [String: Any] ?? [:]
+                let asked = PhoneAsking.value("ask", ["arguments": args, "worked": worked, "reply": round.text]) as? [String: Any] ?? [:]
                 if let choices = MessageChoices(asked["choices"]), let reply = PhoneAsking.value("reply", ["reply": round.text, "choices": choices.object]) as? String {
                     try goal.update("ask", ["reply": reply, "observations": completionObservations])
                     try core.event("complete")

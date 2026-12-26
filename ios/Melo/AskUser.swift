@@ -18,8 +18,8 @@ struct PhoneAsking {
     static func definition(messages: [ChatMessage], inputTokens: Int) -> PhoneToolDefinition? {
         AgentLoopRequest.definition(value("definition", ["messages": messages.map(\.loopRow), "inputTokens": inputTokens]) as? [String: Any])
     }
-    /// The line about suggestions, when there is room for it (`askUser.js` decides both together).
-    static var nextRule: String { (AgentLoopContract.shared.raw["choices"] as? [String: Any])?["nextRule"] as? String ?? "" }
+    /// The lines of the finishing rules about asking and about suggestions, when there is room for them (`askUser.js`).
+    static func rule(_ name: String) -> String { (AgentLoopContract.shared.raw["choices"] as? [String: Any])?[name] as? String ?? "" }
     static func hasRoom(inputTokens: Int) -> Bool { inputTokens >= ((AgentLoopContract.shared.raw["choices"] as? [String: Any])?["limits"] as? [String: Any])?["minInputTokens"] as? Int ?? .max }
     /// A question where no button can be tapped: the call hears its answers in one sentence.
     static func spoken(_ message: ChatMessage) -> String {
@@ -30,6 +30,11 @@ struct PhoneAsking {
     static func forModel(_ message: ChatMessage) -> String {
         guard let choices = message.choices, choices.isQuestion else { return message.content }
         return value("forModel", ["content": message.content, "choices": choices.object]) as? String ?? message.content
+    }
+    /// The draft with the number of an answer in front, for the user to add their conditions (`draftWithNumber`).
+    static func draft(_ draft: String, number: Int, of count: Int) -> String {
+        let taken = (1...max(1, count)).map { "\($0) + " }.first { draft.hasPrefix($0) } ?? ""
+        return "\(number) + " + draft.dropFirst(taken.count)
     }
     /// What may be shown below a message, whoever wrote the field.
     static func shown(_ message: ChatMessage) -> MessageChoices? {

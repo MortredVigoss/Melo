@@ -24,10 +24,9 @@ function optionsOf(value, question) {
     seen.add(label);
     rows.push({ label, ...(detail && detail !== label ? { detail } : {}), ...(question && row.recommended === true ? { recommended: true } : {}) });
   }
-  // One recommendation at most, and it comes first.
+  // One recommendation at most. The order stays: the answers are numbered, and the text above may use the numbers.
   const best = rows.find(row => row.recommended);
-  const ordered = best ? [best, ...rows.filter(row => row !== best).map(({ recommended, ...row }) => row)] : rows;
-  return ordered.slice(0, question ? LIMITS.maxOptions : LIMITS.suggestions);
+  return rows.slice(0, question ? LIMITS.maxOptions : LIMITS.suggestions).map(row => row === best ? row : (({ recommended, ...rest }) => rest)(row));
 }
 
 /** The field as it may be stored and shown, or null. Everything that comes from a model, a file or another device passes here. */
@@ -54,18 +53,25 @@ export const questionOf = message => message?.role === 'assistant' && message.ch
 /** The question that the message at `index` follows directly. The message need not answer it. */
 export const questionBefore = (messages, index) => questionOf((messages || [])[index - 1]);
 
-/** The option the user's message is, word for word, or null. `numbered`: the options were shown as a numbered list. */
-export function pickedOption(choices, text, { numbered = false } = {}) {
+const numbered = options => options.map((row, index) => `${index + 1}. ${row.label}`);
+
+/** The option the user's message is, word for word or by its number alone, or null. Anything more is read by the model. */
+export function pickedOption(choices, text) {
   const question = choices?.kind === 'question' ? normalizeChoices(choices) : null, said = oneLine(text);
   if (!question || !said) return null;
-  const number = numbered && /^\d$/u.test(said) ? Number(said) : 0;
-  return question.options[number - 1] || question.options.find(row => row.label === said) || null;
+  return question.options[/^\d$/u.test(said) ? Number(said) - 1 : -1] || question.options.find(row => row.label === said) || null;
+}
+
+/** The draft with the number of an answer in front, for the user to add their conditions: "2 + ...". */
+export function draftWithNumber(draft, number, options) {
+  const taken = options.map((_, index) => `${index + 1} + `).find(start => draft.startsWith(start)) || '';
+  return `${number} + ${draft.slice(taken.length)}`;
 }
 
 /** An assistant message as the model reads it: with the answers that were offered under its question. */
 export function messageForModel(content, choices) {
   const question = choices?.kind === 'question' ? normalizeChoices(choices) : null;
-  return question ? [content, fillTemplate(POLICY.offeredTemplate, { options: question.options.map(row => row.label).join(' | ') })].filter(Boolean).join('\n') : content;
+  return question ? [content, fillTemplate(POLICY.offeredTemplate, { options: numbered(question.options).join(' | ') })].filter(Boolean).join('\n') : content;
 }
 
 /** A question where no button can be shown: a numbered list for a chat app, one sentence for a voice. */
@@ -74,8 +80,8 @@ export function choicesAsText(content, choices, { spoken = false } = {}) {
   if (!question) return content;
   const locale = resolveReplyLocale({ text: question.question });
   if (spoken) return [content, runtimeMessage('choicesSpoken', locale, { options: question.options.map(row => row.label).join(runtimeMessage('choicesSeparator', locale)) })].join('\n');
-  return [content, question.options.map((row, index) => `${index + 1}. ${row.label}${row.detail ? ` — ${row.detail}` : ''}`).join('\n'), runtimeMessage('choicesNumbered', locale)].join('\n\n');
+  return [content, numbered(question.options).map((row, index) => question.options[index].detail ? `${row} — ${question.options[index].detail}` : row).join('\n'), runtimeMessage('choicesNumbered', locale)].join('\n\n');
 }
 
 /** What the reader of a message is told about the question it follows (interpretation/request.js). */
-export const questionForReading = choices => choices ? { asked: choices.question, offered: choices.options.map(row => row.label) } : null;
+export const questionForReading = choices => choices ? { asked: choices.question, offered: numbered(choices.options) } : null;

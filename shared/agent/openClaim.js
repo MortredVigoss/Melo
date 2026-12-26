@@ -12,8 +12,8 @@ const URGENT = /^[ \t]*\[URGENT\][ \t]*(?:\n+|$)/imu, URGENT_START = '[URGENT]';
 /** How each marker begins, for a host that shows an answer while it is written. */
 export const MARKER_STARTS = Object.freeze(['[UNCERTAIN:', '[DONE:', '[HIGH RISK:', '[NEXT:', URGENT_START]);
 
-/** How an answer ends, for the prompt. `next`: this host shows messages the user may want to send next (choices.js). */
-export const finishingRules = ({ next = false } = {}) => [...AGENT_LOOP_CONTRACT.uncertainty.rules, ...(next ? [AGENT_LOOP_CONTRACT.choices.nextRule] : [])].join('\n');
+/** How an answer ends, for the prompt. `ask`: the user can be asked (askUser.js). `next`: this host shows messages the user may want to send next (choices.js). */
+export const finishingRules = ({ ask = false, next = false } = {}) => [...AGENT_LOOP_CONTRACT.uncertainty.rules, ...(ask ? [AGENT_LOOP_CONTRACT.choices.askRule] : []), ...(next ? [AGENT_LOOP_CONTRACT.choices.nextRule] : [])].join('\n');
 
 const withoutUrgent = text => text.replace(new RegExp(URGENT.source, URGENT.flags + 'g'), '');
 

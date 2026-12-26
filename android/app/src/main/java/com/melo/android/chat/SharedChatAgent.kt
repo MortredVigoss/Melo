@@ -497,7 +497,7 @@ class SharedChatAgent(private val context: Context, private val client: ModelCli
             // Static-to-dynamic ordering: keep the static system prefix byte-identical across turns
             // for prompt caching. Current time goes in the latest user turn; dynamic context goes in dynamicTail.
             taskInstructions = listOf(
-                runtime.value("loopPolicy", buildJsonObject { put("next", suggests) }).jsonObject.let { listOf(it.text("operationInstructions"), it.text("finishingInstructions")).filter(String::isNotBlank).joinToString("\n\n") },
+                runtime.value("loopPolicy", buildJsonObject { put("ask", questionTool != null); put("next", suggests) }).jsonObject.let { listOf(it.text("operationInstructions"), it.text("finishingInstructions")).filter(String::isNotBlank).joinToString("\n\n") },
                 instructions,
                 if (organizerNames.isNotEmpty()) "Personal organizer tools manage local Melo todos/calendar on this device (system/ICS calendars are read-only). Use explicit-offset ISO datetimes." else "",
                 if (hasPhone) runtime.value("phonePolicy", buildJsonObject { put("background", backgroundEnabled) }).jsonPrimitive.content + "\n" +
@@ -934,7 +934,7 @@ class SharedChatAgent(private val context: Context, private val client: ModelCli
                     if (job == null && questionTool != null && reply.calls.singleOrNull()?.name == ASK_USER) {
                         val call = reply.calls.single()
                         val worked = observations.any { (it as? JsonObject)?.let { row -> row["executed"] == JsonPrimitive(true) && row["earlier"] != JsonPrimitive(true) } == true }
-                        val asked = runtime.askUser("ask", buildJsonObject { put("arguments", call.arguments); put("worked", worked) }).jsonObject
+                        val asked = runtime.askUser("ask", buildJsonObject { put("arguments", call.arguments); put("worked", worked); put("reply", reply.text) }).jsonObject
                         (asked["choices"] as? JsonObject)?.let { return endWithQuestion(turn, reply, it) }
                         history += reply.wire
                         DeviceAgentClient.appendResult(history, connection.protocol, call, DeviceToolResult.error(asked.text("output"), "INVALID_ARGS"))

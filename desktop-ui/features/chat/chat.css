@@ -1202,9 +1202,21 @@
   display:block;height:auto;min-height:0;max-width:100%;padding:8px 14px;border:1px solid var(--reading-edge);border-radius:14px;
   background:transparent;box-shadow:none;color:var(--text);font:inherit;font-size:14px;line-height:1.5;text-align:left;white-space:normal;overflow-wrap:anywhere;cursor:pointer;
 }
-#app .message-choices.is-question .message-choice {padding:10px 14px}
+/* An answer is one card: its number and words send it, the ＋ beside them takes it into the composer. */
+.message-choice-row {display:flex;align-items:stretch;border:1px solid var(--reading-edge);border-radius:14px;overflow:hidden}
+.message-choice-row.is-recommended {border-color:color-mix(in srgb,var(--reading-gold) 55%,transparent);background:color-mix(in srgb,var(--reading-gold) 10%,transparent)}
+.message-choice-row:hover {border-color:var(--reading-gold)}
+#app .message-choices.is-question .message-choice {display:flex;flex:1;gap:12px;min-width:0;padding:10px 14px;border:0;border-radius:0}
+.message-choice b {flex:none;min-width:1ch;font-weight:500;color:var(--reading-gold)}
+.message-choice span {min-width:0}
+#app .message-choice-extend {
+  flex:none;width:44px;height:auto;min-height:0;padding:0;border:0;border-left:1px solid var(--reading-edge);border-radius:0;
+  background:transparent;box-shadow:none;color:var(--reading-muted);font:inherit;font-size:16px;cursor:pointer;
+}
+#app .message-choice-extend:hover {color:var(--reading-gold);background:var(--action-hover)}
 #app .message-choice:hover {border-color:var(--reading-gold);background:var(--action-hover)}
 .message-choice:focus-visible {outline:2px solid var(--reading-gold);outline-offset:2px}
+.message-choice-row :focus-visible {outline-offset:-3px;border-radius:12px}
 .message-choice small {display:block;margin-top:2px;font-size:12px;color:var(--reading-muted)}
 .message-choice em {margin-left:6px;font-size:12px;font-style:normal;color:var(--reading-gold)}
 .message-choices p {margin:0;font-size:12px;color:var(--reading-muted)}

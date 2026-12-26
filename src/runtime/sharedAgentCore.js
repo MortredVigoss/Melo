@@ -86,7 +86,7 @@ export function createCoreTurn({ runId = currentLoopTrace()?.context.runId || ra
     get reporting() { return task?.phase !== 'checking' && (state.awaitingModel ? state.requestMode === 'report' : state.rounds >= state.limits.rounds && !state.reportIssued); },
     /** The Agent asks the user something, and the turn ends with it (askUser.js). `output` says why nothing was asked. */
     ask(args, written = '') {
-      const asked = askedQuestion(args, { worked: observations.some(row => row.executed && !row.earlier) });
+      const asked = askedQuestion(args, { worked: observations.some(row => row.executed && !row.earlier), written });
       if (!asked.ok) return asked;
       const reply = questionReply(written, asked.choices);
       if (task) task = askedGoal(task, reply, observations);

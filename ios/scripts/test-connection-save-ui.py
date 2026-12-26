@@ -28,11 +28,18 @@ def sim(*args):
 
 QUESTION = {'question': 'Which day?', 'options': [{'label': 'Saturday'}, {'label': 'Sunday', 'detail': 'Quieter', 'recommended': True}]}
 
+PLANS = {'question': 'Which plan?', 'plans': True, 'options': [{'label': 'By train'}, {'label': 'By bus', 'recommended': True}, {'label': 'By bike'}]}
+
 def asking(messages):
     """The conversation of testAQuestionOutlivesARestartAndATappedAnswerGoesOn, by what the request already holds: a step, a question, and an answer that goes on."""
     def call(name, arguments):
         return {'content': None, 'tool_calls': [{'index': 0, 'id': f'{name}-{len(messages)}', 'type': 'function', 'function': {'name': name, 'arguments': json.dumps(arguments)}}]}
     sent = [m.get('content') for m in messages if m['role'] == 'user']
+    if any(str(text).startswith('3 + my notes') for text in sent):
+        numbered = any('1. By train | 2. By bus | 3. By bike' in str(m.get('content')) for m in messages)
+        return {'content': 'By bike, as you noted.' if numbered else 'The numbers are missing.'}
+    if any('three plans' in str(text) for text in sent):
+        return {**call('ask_user', PLANS), 'content': '1. By train\n2. By bus\n3. By bike'}
     if any(str(text).startswith('Sunday') for text in sent):
         # The step before the question is given to this turn; its result is only there.
         earlier = any('calculator' in str(text) and '4242' in str(text) for text in sent)

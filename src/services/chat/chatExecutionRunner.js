@@ -191,6 +191,7 @@ export async function runChatAgentExecutionGraph({
    * @property {*} providerProfile provider tuning profile name
    * @property {*} voiceTurn true when the turn was spoken in a live voice call
    * @property {*} suggestNext whether this answer may offer messages to send next (a window with buttons only)
+   * @property {*} canAsk whether the model has room to ask the user something (askUser.js)
    * @property {*} resumedWork what an earlier turn had done before it asked the user (pendingQuestion.js), or null
    * @property {*} _dependencies test injection: createReply, getEmbedding
    * @property {*} budget armed run budget shared by the whole turn
@@ -231,6 +232,7 @@ export async function runChatAgentExecutionGraph({
     providerProfile,
     voiceTurn: voiceTurn === true,
     suggestNext: state.settings?.localPreferences?.suggestNext !== false && !background && voiceTurn !== true && roomForChoices(contextBudget.inputLimit),
+    canAsk: roomForChoices(contextBudget.inputLimit),
     resumedWork,
     _dependencies,
     budget,
