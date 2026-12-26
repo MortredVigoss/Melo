@@ -53,7 +53,8 @@ export function executionScene({ action, scene, runId, chatId, query, at, event 
   if (action === 'finish') {
     next.taskOutcome = ['completed', 'partial', 'blocked', 'needs_user', 'cancelled', 'budget_exhausted', 'unverified', 'failed', 'interrupted'].includes(outcome) ? outcome : 'failed';
     if (completion?.version === 1) next.completion = completion;
-    next.status = ['completed', 'cancelled', 'interrupted'].includes(next.taskOutcome) ? next.taskOutcome : 'failed';
+    // A turn that ended with a question to the user ran as it should.
+    next.status = completion?.reason === 'USER_QUESTION' ? 'completed' : ['completed', 'cancelled', 'interrupted'].includes(next.taskOutcome) ? next.taskOutcome : 'failed';
     next.finishedAt = at; next.stopReason = text(reason, 500);
     for (const row of [...next.operations, ...next.pipeline]) if (row.status === 'running') { row.status = next.status === 'completed' ? 'interrupted' : next.status; row.finishedAt = at; }
     return next;

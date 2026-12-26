@@ -20,10 +20,12 @@ export function turnDelivery(payload = {}) {
   // Legacy frames can omit the flag, an explicit non-boolean is invalid.
   const saved = payload.messageSaved === undefined || payload.messageSaved === true;
   const status = metadata?.executionError || !saved ? 'failed' : outcome(value);
+  // A question to the user is a finished turn, though not a delivered task: nothing goes on by itself after it.
+  const asked = status === 'needs_user' && metadata?.completion?.reason === 'USER_QUESTION';
   return {
     outcome: status,
     delivered: status === 'completed',
-    phase: status === 'completed' ? 'complete' : status === 'cancelled' ? 'stopped' : 'error',
+    phase: status === 'completed' || asked ? 'complete' : status === 'cancelled' ? 'stopped' : 'error',
   };
 }
 

@@ -1,5 +1,6 @@
 import { completionSummary } from '../../../../shared/agent/completion.js';
 import { runtimeMessage } from '../../../../shared/agent/runtimeMessages.js';
+import { choicesAsText } from '../../../../shared/agent/choices.js';
 import { startGoal, goalReply } from '../../../../shared/agent/goal.js';
 // Chat execution graph — `finalize` node (architecture B2, 2026-10-20).
 // Mechanical move out of chatExecutionRunner.js: the body below is the
@@ -88,6 +89,9 @@ export function createFinalizeNode(turn) {
     // empty / absent arrays produce no `toolResults` key on the message.
     normalizedReply.completion = graphState.completionForReply?.(preNormalizeText);
     if (normalizedReply.completion?.outcome) normalizedReply.completion.summary = completionSummary(normalizedReply.completion, latestUserMessage, config.replyLanguage);
+    // What the user can tap: the answers to a question, or what they may want to send next (shared/agent/choices.js).
+    normalizedReply.choices = graphState.choices || (turn.suggestNext ? graphState.suggestionsFor?.(normalizedReply.completion?.outcome) : null) || null;
+    if (graphState.work) normalizedReply.work = graphState.work;
     normalizedReply.memoryUsage = graphState.memoryUsage || [];
     if (graphState.team) normalizedReply.team = graphState.team;
     if (Array.isArray(graphState.toolResults) && graphState.toolResults.length > 0) {
@@ -103,7 +107,8 @@ export function createFinalizeNode(turn) {
       normalizedReply.usage = summarizePricedUsage(modelResponses, config.modelPricing);
     }
     sseEmitter?.('execution_event', { kind: 'pipeline', id: 'reply:format', status: 'completed', outputMessageId: 'output.formatted' });
-    sseEmitter?.('reply_text', { text: normalizedReply.content, final: true });
+    // In a voice call the answers are heard, not tapped.
+    sseEmitter?.('reply_text', { text: turn.voiceTurn ? choicesAsText(normalizedReply.content, normalizedReply.choices, { spoken: true }) : normalizedReply.content, final: true });
 
     return {
       normalizedReply,

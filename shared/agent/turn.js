@@ -169,7 +169,8 @@ export function advanceTurn(previous, event, now) {
     }
     case 'inherit-effects':
       if (state.pending.length || state.awaitingModel) fail('PENDING_EFFECT', 'Inherit member receipts only at an idle boundary.');
-      state.internalRouting = true;
+      // A turn that goes on after a question (`continued`) works alone: a write is not repeated, a command may run again.
+      if (event.continued !== true) state.internalRouting = true;
       if (Array.isArray(event.successfulEffects)) state.successfulEffects = [...new Set([...(state.successfulEffects || []), ...event.successfulEffects.filter(identity)])];
       if (Array.isArray(event.uncertainEffects)) state.uncertainEffects = [...new Set([...(state.uncertainEffects || []), ...event.uncertainEffects.filter(identity)])];
       return state;

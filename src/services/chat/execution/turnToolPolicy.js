@@ -8,6 +8,7 @@ import { summarizeAgentPrompt, TOOLS_PROHIBITED_PROMPT } from '../systemPrompt.j
 import { requestAllowsTool } from '../../../../shared/agent/retrieval/requestPolicy.js';
 import { denialKey } from '../../../../shared/agent/retrieval/toolNeeds.js';
 import { TASK_PROGRESS_DEFINITION, TASK_PROGRESS_NAME } from '../../../../shared/agent/taskEvaluation.js';
+import { ASK_USER_DEFINITION, ASK_USER_NAME, mayAsk } from '../../../../shared/agent/askUser.js';
 import { internalRouteCatalog, amendInternalCatalog, ADAPTIVE_ROUTING_INSTRUCTIONS, MAX_ASSIGNMENTS, ROUTE_NAME } from '../../../../shared/agent/internalRouting.js';
 import { internalRoleSuggestions } from './internalRoles.js';
 import { buildSearchRoutingPrompt } from '../../../retrieval/sharedSearchPlan.js';
@@ -33,7 +34,7 @@ function present(sections, profile, policy, tools, session, guidance, routing) {
 
 // Prepared inputs belong to the graph and may be replayed. Mutable state here
 // belongs to one invocation only. A session rebuild never resets call IDs.
-export function createTurnToolPolicy({ livePolicy = value => value, graphState, latestUserMessage, teamTask, teamPlan, context, task, delegatedModelConfig, vision, env, config, assignments }) {
+export function createTurnToolPolicy({ livePolicy = value => value, graphState, latestUserMessage, teamTask, teamPlan, context, task, delegatedModelConfig, vision, env, config, assignments, messages = [], inputTokens }) {
   const { searchPlan, promptSections, activeAgentProfile } = graphState;
   const ambient = currentRequestContext() || context;
   const prepared = context.requestToolPolicy || {};
@@ -72,6 +73,11 @@ export function createTurnToolPolicy({ livePolicy = value => value, graphState, 
   if (catalog) {
     tools.push({ id: ROUTE_NAME, name: ROUTE_NAME, description: catalog.definition.description, parametersSchema: catalog.definition.parameters });
     tools.push({ id: TASK_PROGRESS_NAME, name: TASK_PROGRESS_NAME, description: TASK_PROGRESS_DEFINITION.description, parametersSchema: TASK_PROGRESS_DEFINITION.parameters });
+  }
+
+  // Asking the user is the lead's own step; a member hands its open point over instead.
+  if (!policy.toolsForbidden && !graphState.allowLiveSpeech && mayAsk(messages, { inputTokens })) {
+    tools.push({ id: ASK_USER_NAME, name: ASK_USER_NAME, description: ASK_USER_DEFINITION.description, parametersSchema: ASK_USER_DEFINITION.parameters });
   }
 
   const sessionConfig = { ...delegatedModelConfig, ...(vision || {}), toolCalling: env.MELO_FUNCTION_CALLING || config.toolCalling };
@@ -137,7 +143,7 @@ export function createTurnToolPolicy({ livePolicy = value => value, graphState, 
     cached = Object.freeze({
       roundSession, sections, catalog, routeGoal, policy: current,
       leadNativeSearch, ownPutAway,
-      ledgerOffered: offered.some(t => t.id === TASK_PROGRESS_NAME),
+      ledgerOffered: offered.some(t => t.id === TASK_PROGRESS_NAME), askOffered: offered.some(t => t.id === ASK_USER_NAME),
       dispatchContext: Object.freeze({ ...ambient, requestToolPolicy: current }),
       extraTools: Object.freeze(extras.filter(t => !excluded.has(t.id) && requestAllowsTool(t, policy))),
       allowedToolIdList: Object.freeze([...visible]), excludedTools: Object.freeze([...excluded]),

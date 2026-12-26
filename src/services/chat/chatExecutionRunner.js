@@ -39,6 +39,7 @@ import {
 import { getEmbedding } from '../../memory/embeddings.js';
 import { createOpenAICompatibleReply } from '../../openai.js';
 import { resolveContextBudget } from './contextBudget.js';
+import { roomForChoices } from '../../../shared/agent/askUser.js';
 import { createFinalizeNode } from './execution/finalizeNode.js';
 import { createInvokeModelNode } from './execution/invokeModelNode.js';
 import { createPrepareNode } from './execution/prepareNode.js';
@@ -71,6 +72,7 @@ export async function runChatAgentExecutionGraph({
   sseEmitter,
   providerProfile = 'default',
   voiceTurn = false,
+  resumedWork = null,
   _dependencies = {},
 }) {
   context ||= createRequestContext({ home, chatId: chat.id, signal, config, workspacePath: workspace?.rootPath });
@@ -188,6 +190,8 @@ export async function runChatAgentExecutionGraph({
    * @property {*} sseEmitter (type, value) => void progress / reply event sink
    * @property {*} providerProfile provider tuning profile name
    * @property {*} voiceTurn true when the turn was spoken in a live voice call
+   * @property {*} suggestNext whether this answer may offer messages to send next (a window with buttons only)
+   * @property {*} resumedWork what an earlier turn had done before it asked the user (pendingQuestion.js), or null
    * @property {*} _dependencies test injection: createReply, getEmbedding
    * @property {*} budget armed run budget shared by the whole turn
    * @property {*} createReply metered model call (budget accounting, first-token timer, receipts into modelResponses)
@@ -226,6 +230,8 @@ export async function runChatAgentExecutionGraph({
     sseEmitter,
     providerProfile,
     voiceTurn: voiceTurn === true,
+    suggestNext: state.settings?.localPreferences?.suggestNext !== false && !background && voiceTurn !== true && roomForChoices(contextBudget.inputLimit),
+    resumedWork,
     _dependencies,
     budget,
     createReply,

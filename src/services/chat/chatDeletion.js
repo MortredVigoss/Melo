@@ -7,6 +7,7 @@ import { liveRunsFor } from '../../runtime/liveRuns.js';
 import { deleteArchivedChatRuns } from '../../persistence/turnArchive.js';
 import { quarantineDeletedChatFacts } from '../../memory/factRecords.js';
 import { unindexChats } from '../../memory/conversationIndex.js';
+import { clearPendingWork } from './pendingQuestion.js';
 
 export function assertChatDeletable(state, chat) {
   if (chat.locked) throw Object.assign(new Error('对话已锁定，请先在桌面解锁，再重试删除或同步。'), {statusCode:409});
@@ -48,6 +49,7 @@ export async function finishChatDeletions(home) {
       await getReminderScheduler(home).cancelChat(id);
       liveRunsFor(home).seen({ chatId: id });
       deleteArchivedChatRuns(home, id);
+      await clearPendingWork(home, id);
       if (unindexed) completed.add(id);
     } catch (error) { console.warn(`Deleted-chat cleanup deferred: ${error.message}`); }
   }

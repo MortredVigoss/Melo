@@ -1,5 +1,5 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
-import { taskError, waitForNextDay } from '../../reminders/taskRecord.js';
+import { answeredTask, taskError, waitForNextDay } from '../../reminders/taskRecord.js';
 import { resolveRuntimePaths } from '../../runtime/paths.js';
 
 // A timer that waits longer can be late by hours after the computer slept.
@@ -101,6 +101,11 @@ export function createScheduledTasks({ store, runner, now = Date.now, setTimer =
     },
     pause: id => runner.pause(id),
     resume: id => changed(runner.resume(id)),
+    /** A question a run had ended with was answered in its conversation. */
+    async answered(chatId) {
+      const task = (await store.tasks()).find(row => row.chatId === chatId && row.status === 'waiting');
+      if (task) await changed(store.changeTask(task.id, answeredTask));
+    },
     /** Answers when the run has started, not when it has ended. */
     async runNow(id) {
       if (running.has(id)) throw taskError('TASK_RUNNING', 'This task is already running.');

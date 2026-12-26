@@ -1194,3 +1194,17 @@
 .home-next__item :is(small,span) {display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .home-next__item small {margin-bottom:2px;font-size:12px;color:var(--reading-muted)}
 .home-next__item.is-waiting small {color:var(--reading-gold)}
+/* What the user can tap below the last answer (messageChoices.js): the answers to a question stand one below the
+   other, messages to send next side by side. */
+.message-choices {display:flex;flex-wrap:wrap;gap:8px;margin:2px 0 6px}
+.message-choices.is-question {flex-direction:column;align-items:stretch;max-width:560px}
+#app .message-choice {
+  display:block;height:auto;min-height:0;max-width:100%;padding:8px 14px;border:1px solid var(--reading-edge);border-radius:14px;
+  background:transparent;box-shadow:none;color:var(--text);font:inherit;font-size:14px;line-height:1.5;text-align:left;white-space:normal;overflow-wrap:anywhere;cursor:pointer;
+}
+#app .message-choices.is-question .message-choice {padding:10px 14px}
+#app .message-choice:hover {border-color:var(--reading-gold);background:var(--action-hover)}
+.message-choice:focus-visible {outline:2px solid var(--reading-gold);outline-offset:2px}
+.message-choice small {display:block;margin-top:2px;font-size:12px;color:var(--reading-muted)}
+.message-choice em {margin-left:6px;font-size:12px;font-style:normal;color:var(--reading-gold)}
+.message-choices p {margin:0;font-size:12px;color:var(--reading-muted)}

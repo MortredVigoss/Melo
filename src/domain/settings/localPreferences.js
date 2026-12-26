@@ -8,6 +8,8 @@ export const LOCAL_PREFERENCE_DEFAULTS = Object.freeze({
   // One switch for the whole app (user decision 2026-12-26; it used to be one per Agent, off by default).
   // macOS still asks for its own permission the first time a location is read.
   location: true,
+  // Messages the user may want to send next, below a finished answer (shared/agent/choices.js).
+  suggestNext: true,
 });
 const choices = {
   interfaceLanguage: ['zh-CN', 'en', 'ko', 'ja', 'es'],

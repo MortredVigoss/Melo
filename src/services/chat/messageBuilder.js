@@ -26,6 +26,7 @@
 // directly.
 
 import { buildRecentWindow } from '../../memory/contextWindow.js';
+import { messageForModel, questionOf } from '../../../shared/agent/choices.js';
 import {
   normalizeMessageAttachments,
 } from '../../shared/helpers.js';
@@ -315,9 +316,10 @@ export function messageToModelContent(message, { includeSenderPrefix = false } =
  *   - historical rich-media stripping for older user turns.
  */
 // Weak metadata never enters provider payloads or JSON serialization.
-const sourceIds = new WeakMap(), resumed = new WeakSet();
-/** The messages for planning, where a confirmation that only resumed a task is marked as one. The mark never reaches a provider. */
-export const planningMessages = messages => messages.map(message => resumed.has(message) ? { ...message, metadata: { resumesTask: true } } : message);
+const sourceIds = new WeakMap(), resumed = new WeakSet(), questions = new WeakMap();
+/** The messages for planning, where a confirmation that only resumed a task and a question to the user are marked as such. The marks never reach a provider. */
+export const planningMessages = messages => messages.map(message => resumed.has(message) ? { ...message, metadata: { resumesTask: true } }
+  : questions.has(message) ? { ...message, choices: questions.get(message) } : message);
 export function modelMessageSourceIds(messages) { return messages.map(message=>sourceIds.get(message)).filter(Boolean); }
 
 /**
@@ -386,11 +388,10 @@ export function buildModelMessagesFromChat(chat, { windowTokens, toolChainProtoc
     } else if (index !== latestIndex && message?.role === 'user' && !(index === source && refersToPrevious === null && seesPictures)) {
       effectiveMessage = stripHistoricalRichMediaFromMessage(message, { pictures: index === source && refersToPrevious === null });
     }
-    const modelMessage = {
-      role: message.role,
-      content: messageToModelContent(effectiveMessage, { includeSenderPrefix: isGroupChat }),
-    };
+    const content = messageToModelContent(effectiveMessage, { includeSenderPrefix: isGroupChat }), question = questionOf(message);
+    const modelMessage = { role: message.role, content: question && typeof content === 'string' ? messageForModel(content, question) : content };
     sourceIds.set(modelMessage,message.id);
+    if (question) questions.set(modelMessage, question);
     if (message.metadata?.resumesTask === true) resumed.add(modelMessage);
     // Chain messages carry no source id of their own: the prose message that
     // follows them already stands for the persisted assistant message.

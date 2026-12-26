@@ -3,6 +3,7 @@ import { maskQuotations } from '../quotedText.js';
 import { UNSPACED_SCRIPT } from '../unspacedScripts.js';
 import { extractTextUrls } from '../media/textUrls.js';
 import { interpretationSchema } from './schema.js';
+import { questionBefore, questionForReading } from '../choices.js';
 
 const POLICY = AGENT_LOOP_CONTRACT.interpretation;
 const SYSTEM_PROMPT = POLICY.instructions.join('\n') + '\nSchema:\n' + JSON.stringify(interpretationSchema());
@@ -66,13 +67,15 @@ const kinds = value => [...new Set((Array.isArray(value) ? value : []).filter(ki
 /**
  * What the interpreter reads: only words the user wrote. `messages` is the
  * conversation so far and may end with the current message. A quotation the
- * model copies back is checked against exactly this text.
+ * model copies back is checked against exactly this text. `question` is the one exception: what the assistant
+ * asked right before, without which a short answer says nothing. It is never evidence for a limit or a request.
  */
 export function interpretationInput({ text = '', messages = [], attachments = {} } = {}) {
   const current = String(text || '');
   const rows = Array.isArray(messages) ? messages.slice() : [];
   if (rows.at(-1)?.role === 'user' && rows.at(-1).content === current) rows.pop();
   const earlier = rows.filter(row => row?.role === 'user' && !row.isToolResult && typeof row.content === 'string' && row.content.trim()).map(row => row.content);
+  const question = questionForReading(questionBefore(rows, rows.length));
   const links = [], recent = earlier.slice(-POLICY.input.previousMessages);
   const message = clip(current, POLICY.input.messageChars, links), currentLinks = links.slice(0, POLICY.input.links);
   const previous = recent.map(value => clip(value, POLICY.input.previousChars, links));
@@ -81,6 +84,7 @@ export function interpretationInput({ text = '', messages = [], attachments = {}
     previous: previous.map(row => row.visible),
     attachments: { current: kinds(attachments.current), previous: kinds(attachments.previous) },
     links: currentLinks,
+    ...(question ? { question } : {}),
     proof: { message: message.proof, previous: previous.map(row => row.proof) },
     // The reader saw less than the user wrote. A missing limit then proves nothing.
     clipped: message.clipped,
@@ -91,7 +95,7 @@ export function interpretationInput({ text = '', messages = [], attachments = {}
 /** Pure: builds the request and does no IO. Null when the user wrote no words. */
 export function interpretationRequest(turn = {}) {
   if (!String(turn.text || '').trim()) return null;
-  const { previous, message, attachments } = interpretationInput(turn);
-  return { systemPrompt: SYSTEM_PROMPT, messages: [{ role: 'user', content: JSON.stringify({ previous, message, attachments }) }],
+  const { previous, message, attachments, question } = interpretationInput(turn);
+  return { systemPrompt: question ? SYSTEM_PROMPT + '\n' + AGENT_LOOP_CONTRACT.choices.readingInstruction : SYSTEM_PROMPT, messages: [{ role: 'user', content: JSON.stringify({ previous, ...(question ? { question } : {}), message, attachments }) }],
     maxTokens: POLICY.maxOutputTokens, timeoutMs: POLICY.timeoutMs };
 }

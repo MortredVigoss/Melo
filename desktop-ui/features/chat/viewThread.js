@@ -30,6 +30,7 @@ import { settleOpenMarks } from './streamingText.js';
 import { conversationPose, portraitReadingUntil } from './conversationPortrait.js';
 import { chatReasoning } from './reasoningLevel.js';
 import { homeNextItems, renderHomeNext } from './homeNext.js';
+import { openChoices, renderChoices } from './messageChoices.js';
 import { topicDividers } from '../../../shared/conversationTopics.js';
 import { renderComposerCard } from './viewComposer.js';
 import { renderRichText, renderMessageBlocks, extractSourceCitations, renderSourceCitationCards, renderMessageAttachments, renderAssistantVizMount, renderMessageActions, renderMessageToolResults } from './viewMessage.js';
@@ -261,6 +262,7 @@ function renderMessageList(chat) {
           `,
         )
         .join('')}
+      ${chatState.sending && chatState.streamingChatId === chat?.id ? '' : renderChoices(openChoices(chat, getBootstrap().settings?.localPreferences), escapeHtml)}
       ${renderStreamingAssistantMessage(chat)}
     </div>
   `;

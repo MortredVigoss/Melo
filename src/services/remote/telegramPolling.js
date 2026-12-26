@@ -43,6 +43,7 @@ import { allAgentIdsFromProfiles } from '../../domain/agent/agentLibrary.js';
 import { generateChatTitle } from '../chat/providerErrors.js';
 import { sendChatMessage } from '../chat/sendChatMessage.js';
 import { rewriteForVoice } from '../media/voiceRewrite.js';
+import { choicesAsText, pickedOption, questionOf } from '../../../shared/agent/choices.js';
 import {
   aggressivelyStripMarkdownForPlainText,
   normalizeMessageBlocks,
@@ -148,10 +149,14 @@ export function renderTelegramTransportText(message) {
     normalizeMessageBlocks(message?.blocks, message?.content || ''),
   );
 
-  return stripAllMarkdownForTelegram(
+  // A chat app shows no buttons: the answers to a question follow it as a numbered list.
+  return choicesAsText(stripAllMarkdownForTelegram(
     aggressivelyStripMarkdownForPlainText(serialized || message?.content || ''),
-  );
+  ), message.choices);
 }
+
+/** What the user wrote, with the number of an offered answer replaced by the answer itself. */
+export const answerByNumber = (text, chat) => pickedOption(questionOf(chat?.messages?.at(-1)), text, { numbered: true })?.label || text;
 
 async function shouldReplyToTelegramMessage(incoming, telegramChannel, profile, recentChat, config) {
   if (
@@ -440,7 +445,7 @@ export async function processTelegramPollingCycle() {
 
         const result = await sendChatMessage({
           chatId: recentChat.id,
-          content: incoming.text,
+          content: answerByNumber(incoming.text, recentChat),
           mode: recentChat.mode,
           attachments: incoming.attachments || [],
           background: true,

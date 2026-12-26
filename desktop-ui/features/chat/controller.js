@@ -35,6 +35,7 @@ import { collectTeamPlan } from '../../teamPanel.js';
 import { streamApi, joinRun } from './api.js';
 import { bindChatContext, chatApi, getBootstrap, setBootstrap, render, bgRender, notify, applyBootstrap, applyBootstrapPreservingDrafts, refreshBootstrap, activeChat, isOverview, leaveOverview, newChatSelection, setNewChatReasoning, selectNewChatAgent, activeChatAgentProfile, allChatAgentProfiles, closeModelPicker, toolPermissions, setToolPermissions, commandPaletteOpen, voiceLanguage, handleComposerCommand, handleSpeakMessage, handleDeleteChat, stopCurrentTts, _isTtsActive, _streamTtsStart, _streamTtsPushChunk, setStreamTtsBuffer, _streamTtsOnToolCall, _streamTtsReset, _streamTtsFlush, notifyLocalCompletion, shouldSendOnEnter, promoteTextUrlsToAttachments, receiveExecutionScene, cancelLiveScene, captureThreadAnchor, restoreThreadAnchor, truncate } from './context.js';
 import { slashPaletteMatches, replyRunsElsewhere, runCanBeLeft, VOICE_CALL_ENDPOINT_KEY } from './composerSelectors.js';
+import { openChoices } from './messageChoices.js';
 export { slashPaletteMatches, replyRunsElsewhere, voiceCallEndpoint, isPdfAttachment, attachmentIcon, attachmentLabel } from './composerSelectors.js';
 import { chatState, resetChatState } from './state.js';
 
@@ -1373,6 +1374,19 @@ export const chatActions = {
     if (!entry) { notify({level:'error',text:t('这段视频还没有处理结果。')}); return; }
     try { applyBootstrap(await chatApi.saveArtifact({ ...videoKnowledgeNote(attachment, entry), projectId: activeChat()?.projectId || null })); (chatState.savedVideoKnowledge ||= {})[attachment.id] = true; render(); }
     catch (error) { notify({level:'error',text:error.message}); }
+  },
+  'send-choice': async ({ trigger }) => {
+    const chat = isOverview() ? null : activeChat(), open = openChoices(chat, getBootstrap().settings?.localPreferences);
+    const option = open?.messageId === trigger.dataset.messageId ? open.choices.options[Number(trigger.dataset.choice)] : null;
+    // The page shows an older state of the conversation: draw it as it is now.
+    if (!option) { render(); return; }
+    if (replyRunsElsewhere()) {
+      if (!runCanBeLeft()) { notify({ text: t('另一段对话正在回复，结束后才能在这里发送；可以先写好。') }); return; }
+      await leaveRun();
+      if (activeChat()?.id !== chat.id) return;
+    }
+    // The draft in the composer stays as it is.
+    await handleSendMessage({ chatId: chat.id, content: option.label });
   },
   'thread-load-earlier': () => {
     // Long-thread render window: reveal the next 60 older messages. The

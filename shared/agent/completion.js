@@ -31,6 +31,8 @@ export function completionReceipt({ goal = '', kind = 'answer', reply = '', obse
   if (/BUDGET|DEADLINE|ROUND_LIMIT|TOKEN_LIMIT/u.test(terminalReason)) return { ...base, outcome: 'budget_exhausted', reason: terminalReason };
   if (terminalReason) return { ...base, outcome: some, reason: terminalReason };
   if (!written) return { ...base, outcome: some, reason: 'NO_FINAL_ANSWER' };
+  // The turn asked the user something. What it did before is on record; the task goes on with the answer.
+  if (task?.reason === 'USER_QUESTION') return { ...base, outcome: 'needs_user', reason: 'USER_QUESTION', evidenceIds: ids([...record.reads, ...record.changes]) };
   // The host checked the finish on the device itself.
   if (task?.decision === 'complete' && task.nativeProof) return { ...base, outcome: 'completed', goalState: 'supported', reason: 'GOAL_DELIVERY_SUPPORTED', evidenceIds: ids((task.requirements || []).flatMap(row => row.evidenceIds || []).map(id => ({ id }))) };
   const seen = (Array.isArray(verifiedActions) ? verifiedActions : []).filter(row => row?.type === 'device-visible-facts' && row.checked === true && row.goal === (task ? goalText(task) : goal) && row.evidenceId);

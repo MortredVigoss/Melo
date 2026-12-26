@@ -205,6 +205,17 @@ export function stopGoal(state, observations) {
 }
 
 /**
+ * The turn ends with a question to the user (askUser.js). It is finished without being an answer: nothing is
+ * sent back because the work is not done yet, and nobody reviews it. Only what the Agent says it has carried
+ * out before it asked is held against the record of its tools.
+ */
+export function askedGoal(state, reply = '', observations = []) {
+  const { feedback, reviewReused, openClaim, unperformed, independentReview, highRisk, ...current } = state, said = settleOpenClaim(reply);
+  const next = { ...current, ...(said.urgent ? { urgent: true } : {}), ...(said.done ? { doneClaim: said.done } : {}), requirements: [], explanation: '', candidate: '' };
+  return { ...(said.done ? withRecord(next, observations) : next), phase: 'finished', decision: 'deliver', reason: 'USER_QUESTION' };
+}
+
+/**
  * The text the user gets: the answer as it was written, with what the host knows about it. Help in an
  * emergency comes first; everything else follows the answer. Every answer of every host leaves through here, once.
  */
@@ -234,6 +245,7 @@ export function goalOperation({ action, state, goal, messages, id, interpretatio
   if (action === 'review') return reviewGoal(state, response);
   if (action === 'snapshot') return goalSnapshot(state);
   if (action === 'stop') return stopGoal(state, observations);
+  if (action === 'ask') return askedGoal(state, reply, observations);
   if (action === 'urgent') return { ...state, urgent: true };
   throw new Error('Unknown goal operation');
 }

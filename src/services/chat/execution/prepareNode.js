@@ -79,7 +79,7 @@ import { createFunctionCallingSession, toolProtocolFor } from '../../../tools/fu
 //   3. Inline: plan-actions, optional queue-approval (early exit), then
 //      recall memory only when useful, then compose the final system prompt
 export function createPrepareNode(turn) {
-  const { _dependencies, agentId, channelContext, chat, config, connectors, context, contextBudget, createReply, embedQuery, env, home, isRemoteChannel, latestUserMessage, modelOverrides, promptDebug, signal, skills, sseEmitter, state, turnContextPlacement, voiceTurn, workspace } = turn;
+  const { _dependencies, agentId, channelContext, chat, config, connectors, context, contextBudget, createReply, embedQuery, env, home, isRemoteChannel, latestUserMessage, modelOverrides, promptDebug, signal, skills, sseEmitter, state, suggestNext, turnContextPlacement, voiceTurn, workspace } = turn;
   return async function prepare() {
     // ── 1. Sync setup ──────────────────────────────────────────────────
     const modeDef = MODE_DEFS.find(mode => mode.id === chat.mode) || MODE_DEFS[0];
@@ -468,6 +468,7 @@ export function createPrepareNode(turn) {
       citationInstructions,
       kind: 'chat',
       isRemoteChannel,
+      suggestNext,
     })
       // Live voice call (2026-11-16): this turn only, beside the user's words, in the
       // Agent's speaking style when its card sets one (shared/agent/voiceTurn.js).

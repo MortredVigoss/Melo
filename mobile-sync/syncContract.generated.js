@@ -1087,6 +1087,53 @@ export const syncSchema = {
       },
       "required": []
     },
+    "choices": {
+      "description": "What the user can tap below the message while it is the last one (shared/agent/choices.js). Optional; earlier versions ignore it. The limits here are wide on purpose: the reader normalizes the field.",
+      "type": "object",
+      "properties": {
+        "kind": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "question": {
+          "type": "string",
+          "maxLength": 4000
+        },
+        "options": {
+          "type": "array",
+          "maxItems": 20,
+          "items": {
+            "$ref": "#/$defs/choiceOption"
+          }
+        },
+        "worked": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "kind",
+        "options"
+      ]
+    },
+    "choiceOption": {
+      "type": "object",
+      "properties": {
+        "label": {
+          "type": "string",
+          "maxLength": 2000
+        },
+        "detail": {
+          "type": "string",
+          "maxLength": 2000
+        },
+        "recommended": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "label"
+      ]
+    },
     "textMessage": {
       "type": "object",
       "properties": {
@@ -1104,6 +1151,9 @@ export const syncSchema = {
         },
         "createdAt": {
           "$ref": "#/$defs/date"
+        },
+        "choices": {
+          "$ref": "#/$defs/choices"
         }
       },
       "required": [
