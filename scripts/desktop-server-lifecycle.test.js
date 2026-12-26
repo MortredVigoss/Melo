@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, mkdir, writeFile, readFile, rm } from 'node:fs/promises';
+import { mkdtemp, mkdir, writeFile, readFile, rm, stat, readdir, symlink } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { execFileSync, spawn } from 'node:child_process';
@@ -200,4 +200,78 @@ test('desktop shell stops its server child on signals and only reclaims its own 
     killMatching(root);
     await rm(root, { recursive: true, force: true });
   }
+});
+
+test('the standalone shell validates its first diagnostic and runs child tools outside the bundle', { skip: process.platform !== 'darwin', timeout: 120000 }, async t => {
+  const root = await mkdtemp(join(tmpdir(), 'melo-shell-paths-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const main = await readFile('desktop-app/main.swift', 'utf8');
+  const helper = main.match(/^struct DesktopRuntimePaths \{[\s\S]*?^}/m);
+  const cwd = main.match(/^    process\.currentDirectoryURL = .+$/m);
+  const debug = main.match(/^  private func writeDebug\([\s\S]*?^  }/m);
+  assert.ok(helper && cwd && debug, 'compile the real path policy, diagnostic writer and Process wiring');
+  assert.match(main, /private func startServerIfNeeded[\s\S]*?guard let home = runtimePaths\?\.home/);
+  assert.match(main, /private func spawnServer[\s\S]*?workingDirectory = try\? paths\.prepareWorkingDirectory\(\)/);
+  const binary = join(root, 'paths');
+  const source = join(root, 'main.swift');
+  await writeFile(source, `
+import Foundation
+${helper[0]}
+struct Shell {
+  let runtimePaths: DesktopRuntimePaths?
+  let debugQueue = DispatchQueue(label: "fixture")
+${debug[0]}
+  func start() { writeDebug("launching"); debugQueue.sync {} }
+}
+let a = CommandLine.arguments
+let projectDir = a[2]
+let shell = Shell(runtimePaths: DesktopRuntimePaths(projectDir: projectDir, bundle: a[1].isEmpty ? nil : URL(fileURLWithPath: a[1]),
+                                                   explicitHome: a[3], preservedHome: a[4]))
+shell.start()
+guard let paths = shell.runtimePaths, let workingDirectory = try? paths.prepareWorkingDirectory()
+else { print("blocked"); exit(0) }
+let process = Process()
+process.executableURL = URL(fileURLWithPath: a[5])
+process.arguments = ["-e", "require('fs').writeFileSync('probe.log', 'fixture')"]
+${cwd[0]}
+try process.run()
+process.waitUntilExit()
+precondition(process.terminationStatus == 0)
+print(paths.home, paths.diagnostics.path, workingDirectory.path, separator: "|")
+`);
+  execFileSync('xcrun', ['swiftc', source, '-o', binary], { timeout: 90000 });
+  const bundle = join(root, 'Melo.app');
+  const runtime = join(bundle, 'Contents/Resources/runtime');
+  const home = join(root, 'Melo.app data');
+  const work = join(home, 'runtime-work');
+  await mkdir(runtime, { recursive: true });
+  const run = (explicit = '', preserved = '', app = bundle, project = runtime) =>
+    execFileSync(binary, [app, project, explicit, preserved, process.execPath], { encoding: 'utf8', timeout: 5000 }).trim();
+  assert.equal(run(), 'blocked', 'no fallback to the packaged .tmp');
+  assert.equal(run('  ', home), 'blocked', 'no original state or explicit test override');
+  const normal = [home, join(home, 'diagnostics'), work].join('|');
+  assert.equal(run(home), normal, 'explicit empty data home for isolated verification');
+  assert.equal(await readFile(join(home, 'diagnostics/desktop-app-debug.txt'), 'utf8'), 'launching');
+  assert.equal(await readFile(join(work, 'probe.log'), 'utf8'), 'fixture');
+  assert.equal((await stat(work)).mode & 0o777, 0o700);
+  await mkdir(join(home, 'desktop'));
+  await writeFile(join(home, 'desktop/state.json'), '{}');
+  assert.equal(run('', home), normal, 'existing home and working directory reused');
+  assert.equal(run(bundle, home), 'blocked');
+  assert.equal(run(runtime, home), 'blocked');
+  assert.equal(run('', runtime), 'blocked');
+  await symlink(runtime, join(root, 'alias'));
+  assert.equal(run(join(root, 'alias/nested/not-created')), 'blocked');
+  for (const child of ['desktop', 'diagnostics', 'runtime-work']) {
+    const external = join(root, 'external-' + child);
+    await mkdir(external);
+    await symlink(runtime, join(external, child));
+    assert.equal(run(external), 'blocked');
+  }
+  assert.deepEqual(await readdir(bundle), ['Contents']);
+  assert.deepEqual(await readdir(runtime), [], 'no relative logs or hidden directories in signed resources');
+  const dev = join(root, 'dev');
+  await mkdir(dev);
+  assert.equal(run('', '', '', dev), [join(dev, '.tmp/melo-home-user'), join(dev, '.tmp'), dev].join('|'));
+  assert.equal(await readFile(join(dev, 'probe.log'), 'utf8'), 'fixture');
 });

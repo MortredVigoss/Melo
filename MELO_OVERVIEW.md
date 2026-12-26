@@ -251,6 +251,10 @@
 
 ## 4. 最新交接
 
+### 2026-12-27 — Mac 独立包签名
+
+`desktop-app/main.swift` 将独立版服务工作目录放到原数据目录下的 `runtime-work`。`src/web/playwrightFetcher.js` 将网页快照和浏览器日志隔离到临时目录。`scripts/check-installed-app.js` 在独立包启动前、退出后核验签名。空白页已复现旧问题。本机集成通过 5,943 项 JS、44 组 Swift 和设置页，另 1 项仅适用于 Linux。签名和数据复核另见本机安装回执。[复现和证据](docs/mac-bundle-outputs-20261227.md)。
+
 ### 2026-12-27 — 本机同步与回退保留
 
 [开发规范第 9 节](MELO_DEVELOPMENT_STANDARD.md#9-提交推送与安装)统一两种开发助手的交付流程。主目录同步到已合并的 master，按实际安装记录独立保留各平台当前版和上一套回退资料。本次核对通过后清理旧包、过期安装副本及测试缓存。没有重装应用。完整清单和校验信息仅留本机。

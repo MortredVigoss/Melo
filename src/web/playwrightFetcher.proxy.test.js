@@ -8,7 +8,6 @@ import { once } from 'node:events';
 import { chmod, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { delimiter, join } from 'node:path';
-import { createPlaywrightSession } from './playwrightFetcher.js';
 import { createNetworkGuard } from './networkGuard.js';
 
 const STAND_IN = `#!${process.execPath}
@@ -32,7 +31,14 @@ test('a page the CLI browser opens is filtered: a redirect to a local address is
   const inside = createServer((_, response) => { secret++; response.end('secret '.repeat(40)); });
   const page = createServer((request, response) => request.url === '/away' ? response.writeHead(302, { location: `http://127.0.0.1:${inside.address().port}/admin` }).end() : response.end('readable text '.repeat(20)));
   for (const server of [inside, page]) { server.listen(0, '127.0.0.1'); await once(server, 'listening'); }
+  // Exercise the configured npx fallback without invoking the locally installed binary.
+  const prior = process.env.MELO_PLAYWRIGHT_CLI_PACKAGE;
+  process.env.MELO_PLAYWRIGHT_CLI_PACKAGE = '@playwright/cli@fixture';
+  const { createPlaywrightSession } = await import('./playwrightFetcher.js');
+  if (prior === undefined) delete process.env.MELO_PLAYWRIGHT_CLI_PACKAGE;
+  else process.env.MELO_PLAYWRIGHT_CLI_PACKAGE = prior;
   const session = createPlaywrightSession({ sessionName: 'melo-filter-test', idleCloseMs: null });
+  t.after(() => session.close());
   t.after(async () => { process.env.PATH = path; for (const server of [inside, page]) { server.closeAllConnections(); server.close(); } await rm(bin, { recursive: true, force: true }); });
   const url = `http://127.0.0.1:${page.address().port}`;
   const guard = createNetworkGuard({ config: {}, allow: [url] });

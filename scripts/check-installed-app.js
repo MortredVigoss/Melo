@@ -44,6 +44,14 @@ export async function runSteps(steps, { report = say, failed = async () => {} } 
   return result === 'passed';
 }
 
+// A running standalone app must leave its signed resources exactly as built.
+// Do not expose resource paths (potentially session data) in the UI report.
+export function verifyBundle(app, revision, run = execFileSync) {
+  if (!revision) return;
+  try { run('/usr/bin/codesign', ['--verify', '--deep', '--strict', app], { stdio: 'pipe', timeout: 120_000 }); }
+  catch { throw new CheckError('独立应用的签名或资源封印检查失败，请核对应用包内的文件。'); }
+}
+
 function findApp(argument) {
   const candidates = argument ? [resolve(argument)] : [desktopInstallPaths({ projectDir: REPOSITORY, env: { ...process.env } }).primary, '/Applications/Melo.app'];
   const app = candidates.find(path => existsSync(join(path, 'Contents/MacOS/MeloDesktop')));
@@ -71,6 +79,7 @@ async function main() {
   try {
     say(`检查 ${app}`);
     const revision = quiet('/usr/libexec/PlistBuddy', ['-c', 'Print :MeloReleaseRevision', join(app, 'Contents/Info.plist')]), head = quiet('git', ['rev-parse', 'HEAD']);
+    verifyBundle(app, revision);
     if (revision && head && revision !== head) say(`提醒：装好的是 ${revision.slice(0, 8)}，这份代码是 ${head.slice(0, 8)}。版本差得多时，请先更新 Melo 再查。`);
     say('会弹出一个测试用的 Melo 窗口，请先别点它，结束后它会自己关掉。你的聊天、设置和账号都不会用到，正在运行的 Melo 不受影响。\n');
 
@@ -116,6 +125,8 @@ async function main() {
 
     say('\n三、要你看一眼');
     for (const line of eyes.length ? eyes : ['通知没有测到，因为前面的步骤没有走完。']) say(`· ${line}`);
+    verifyBundle(app, revision);
+    if (revision) say('✓ 独立应用启动前与退出后的签名校验均通过。');
     const passed = windowPassed && sandboxPassed;
     say(passed ? '\n全部通过。' : `\n有步骤没通过。细节在 ${EVIDENCE}，把上面的结果发给 Claude 就能接着查。`);
     process.exitCode = passed ? 0 : 1;

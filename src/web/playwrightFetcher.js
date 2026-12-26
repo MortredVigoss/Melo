@@ -28,9 +28,10 @@
 import { execFile, execFileSync } from '../runtime/childProcess.js';
 import { childEnvironment } from '../runtime/childEnvironment.js';
 import { randomBytes } from 'node:crypto';
-import { lstatSync, mkdirSync } from 'node:fs';
+import { lstatSync, mkdirSync, mkdtempSync, realpathSync, rmSync } from 'node:fs';
+import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join, sep } from 'node:path';
 import { selectOwnedDaemonPids } from '../runtime/processOwnership.js';
 import { debugWarn } from '../debug.js';
 import { startFilterProxy } from './filterProxy.js';
@@ -106,8 +107,42 @@ const DEFAULT_CLOSE_TIMEOUT_MS = 5_000;
 // var is the escape hatch for ops who need to test against a newer
 // version. Bump this constant when the pin needs upgrading.
 export const PLAYWRIGHT_CLI_PACKAGE = process.env.MELO_PLAYWRIGHT_CLI_PACKAGE || '@playwright/cli@0.1.25';
-// A pinned default may use its cached copy. Preserve registry resolution for operator overrides.
-const packageOptions = process.env.MELO_PLAYWRIGHT_CLI_PACKAGE ? [] : ['--prefer-offline'];
+// Never use the signed runtime (or a user's workspace) as the CLI workspace.
+// Resolve the local pin relative to this module, not the isolated child cwd.
+// Operator overrides and installations without the CLI retain the npx path.
+function cliCommand() {
+  if (!process.env.MELO_PLAYWRIGHT_CLI_PACKAGE) {
+    const require = createRequire(import.meta.url);
+    try {
+      const file = require.resolve('@playwright/cli/package.json');
+      const { name, version, bin } = require('@playwright/cli/package.json');
+      if (name + '@' + version === PLAYWRIGHT_CLI_PACKAGE && bin?.['playwright-cli'])
+        return [process.execPath, join(dirname(file), bin['playwright-cli'])];
+    } catch (error) { if (error.code !== 'MODULE_NOT_FOUND') throw error; }
+    return ['npx', '--prefer-offline', '-y', PLAYWRIGHT_CLI_PACKAGE];
+  }
+  return ['npx', '-y', PLAYWRIGHT_CLI_PACKAGE];
+}
+const [executable, ...cliArgs] = cliCommand();
+
+const workDirectories = new Set();
+function releaseDirectory(path) {
+  if (!workDirectories.has(path)) return;
+  try { rmSync(path, { recursive: true, force: true }); workDirectories.delete(path); }
+  catch { /* retry at process exit */ }
+}
+function privateDirectory() {
+  const parent = realpathSync(tmpdir());
+  const app = process.env.MELO_DESKTOP_BUNDLE;
+  if (parent.split(sep).some(segment => segment.toLowerCase().endsWith('.app')) ||
+      (app && (parent === app || parent.startsWith(app + sep)))) {
+    throw new Error('Browser temporary directory must be outside the application.');
+  }
+  const path = mkdtempSync(join(parent, 'melo-pw-run-'));
+  workDirectories.add(path);
+  return path;
+}
+process.once('exit', () => { for (const path of workDirectories) releaseDirectory(path); });
 
 // ─── Daemon socket directory ─────────────────────────────────────────────────
 //
@@ -217,6 +252,7 @@ export function createPlaywrightSession({
   ownedDaemonNames.add(ownedSessionName);
 
   let _cliAvailable = null;
+  let directory = null;
   let _browserOpen = false;
   let _closeRequested = false;
   let _idleTimer = null;
@@ -254,21 +290,28 @@ export function createPlaywrightSession({
 
   function runCli(args, timeoutMs = defaultTimeoutMs) {
     if (closingSessions) return Promise.reject(new Error('Melo browser session is shutting down.'));
+    // A deliberately empty PATH disables external tools. The absolute Node
+    // path must not bypass it: daemon ownership checks also need ps.
+    if (process.env.PATH === '') return Promise.reject(new Error('Browser CLI requires an executable search path.'));
     clearIdleTimer();
     const command = args?.[0];
     return new Promise((resolve, reject) => {
+      const probe = command === '--version';
+      const cwd = probe ? privateDirectory() : (directory ??= privateDirectory());
       const child = execFile(
-        'npx',
-        [...packageOptions, '-y', PLAYWRIGHT_CLI_PACKAGE, `-s=${ownedSessionName}`, '--raw', ...args],
-        { timeout: timeoutMs, maxBuffer: 2 * 1024 * 1024, env: playwrightSocketsEnv(ownedSessionName, childEnvironment({
-          NODE_NO_WARNINGS: '1',
+        executable,
+        [...cliArgs, `-s=${ownedSessionName}`, '--raw', ...args],
+        { cwd, timeout: timeoutMs, maxBuffer: 2 * 1024 * 1024, env: playwrightSocketsEnv(ownedSessionName, childEnvironment({
+          PWD: cwd, INIT_CWD: cwd, PLAYWRIGHT_MCP_OUTPUT_DIR: cwd,
+          NODE_NO_WARNINGS: '1', NO_UPDATE_NOTIFIER: '1',
           ...(_proxy ? { PLAYWRIGHT_MCP_PROXY_SERVER: _proxy.url, PLAYWRIGHT_MCP_PROXY_BYPASS: '' } : {}),
         })) },
         (err, stdout) => {
           runningCliChildren.delete(child);
+          if (probe) releaseDirectory(cwd);
           if (command !== 'close' && _browserOpen) closeSoon();
           if (err) {
-            if (command !== 'close' && (err.killed || err.signal || /timed out|timeout/i.test(String(err.message || '')))) {
+            if (!probe && command !== 'close' && (command === 'open' || err.killed || err.signal || /timed out|timeout/i.test(String(err.message || '')))) {
               _closeRequested = true;
               closeSoon(0);
             }
@@ -307,7 +350,12 @@ export function createPlaywrightSession({
       // First open: runCli's callback fires while _browserOpen is
       // still false, so its auto-closeSoon branch is skipped. Need
       // explicit closeSoon here AFTER flipping _browserOpen.
-      await runCli(['open', url], timeoutMs);
+      try { await runCli(['open', url], timeoutMs); }
+      catch (error) {
+        // No child was started when creating the workspace itself failed.
+        if (!_closeRequested) await releaseSession();
+        throw error;
+      }
       _browserOpen = true;
       _closeRequested = false;
       closeSoon();
@@ -332,10 +380,18 @@ export function createPlaywrightSession({
     }
   }
 
+  async function releaseSession() {
+    const proxy = _proxy;
+    _proxy = _guard = null;
+    releaseDirectory(directory);
+    directory = null;
+    await proxy?.close();
+  }
+
   async function close(timeoutMs = DEFAULT_CLOSE_TIMEOUT_MS) {
     const result = _chain.then(async () => {
       clearIdleTimer();
-      if (!_browserOpen && !_closeRequested) return;
+      if (!_browserOpen && !_closeRequested) return releaseSession();
       try {
         await runCli(['close'], timeoutMs);
         await waitForOwnedSessionExit(ownedSessionName, { timeoutMs });
@@ -348,9 +404,7 @@ export function createPlaywrightSession({
       }
       _browserOpen = false;
       _closeRequested = false;
-      const proxy = _proxy;
-      _proxy = null;
-      await proxy?.close();
+      await releaseSession();
     });
     _chain = result.catch(() => {});
     return result;

@@ -25,3 +25,15 @@ test('after a failed step the rest is named as not checked', async () => {
   assert.deepEqual(causes, ['why']);
   assert.equal(await runSteps([step('one')], { report: () => {} }), true);
 });
+
+test('a standalone release must still have a valid resource seal after it runs', async () => {
+  const { verifyBundle } = await import('../check-installed-app.js');
+  const seen = [];
+  const check = (file, args) => seen.push([file, ...args]);
+  verifyBundle('fixture.app', '', check);
+  assert.equal(seen.length, 0, 'the source-linked development shell has no standalone release');
+  verifyBundle('fixture.app', 'revision', check);
+  assert.deepEqual(seen, [['/usr/bin/codesign', '--verify', '--deep', '--strict', 'fixture.app']]);
+  assert.throws(() => verifyBundle('fixture.app', 'revision', () => { throw Error('private-output'); }),
+    e => e instanceof CheckError && !e.message.includes('private-output'));
+});

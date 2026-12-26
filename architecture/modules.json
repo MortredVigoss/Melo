@@ -3234,6 +3234,7 @@
           "src/web/originCheck.test.js",
           "src/web/overlayCloser.browser.test.js",
           "src/web/overlayCloser.test.js",
+          "src/web/playwrightBundle.test.js",
           "src/web/playwrightFetcher.close.test.js",
           "src/web/playwrightFetcher.proxy.test.js",
           "src/web/playwrightSockets.test.js",
