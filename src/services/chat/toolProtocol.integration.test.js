@@ -21,36 +21,14 @@ import { resolvePermission } from '../../tools/permissions.js';
 import { toRequestMessages } from '../../tools/toolProtocol.js';
 import { createExecutionRecorder } from './executionScenes.js';
 
-function checkedToolReply(body, { id, output }) {
-  const system = body.instructions || (Array.isArray(body.system) ? body.system.map(row => row.text || '').join('\n') : body.system)
-    || body.messages?.find(row => row.role === 'system')?.content || '';
-  if (!system.includes("You are Melo's task completion checker")) return null;
-  assert.equal(body.tools, undefined, 'the checker offers no tools');
-  assert.equal(body.tool_choice, undefined);
-  const content = (body.input || body.messages).find(row => row.role === 'user').content;
-  const input = JSON.parse(Array.isArray(content) ? content.map(row => row.text || '').join('\n') : content);
-  const source = input.observations.find(row => row.id === id && row.ok && row.executed);
-  assert.ok(source, 'only the successful authorized tool call can support completion');
-  assert.match(source.text, output);
-  return JSON.stringify({ decision: 'complete', turnKind: 'task', reasonType: 'fulfilled', evaluationValid: true, needsEvaluation: false,
-    requirements: [{ text: 'Read the requested fixture result', kind: 'external_fact', status: 'met', evidenceIds: [id] }] });
-}
-
-function protocolTextReply(path, model, text) {
-  if (path.endsWith('/messages')) return { id: 'checked', model, stop_reason: 'end_turn', content: [{ type: 'text', text }] };
-  if (path.endsWith('/responses')) return `data: ${JSON.stringify({ type: 'response.completed', response: { id: 'checked', model, status: 'completed', output: [{ type: 'message', role: 'assistant', content: [{ type: 'output_text', text, annotations: [] }] }] } })}\n\n`;
-  return { id: 'checked', model, choices: [{ finish_reason: 'stop', message: { role: 'assistant', content: text } }] };
-}
-
-async function harness(t, { config: configOverrides, respond, env = {}, toolResult = null, checkedTool = null,
+async function harness(t, { config: configOverrides, respond, env = {}, toolResult = null,
   text = '请调用工具读取本地代码并核对其中的内容' }) {
   const home = await mkdtemp(join(tmpdir(), 'melo-tool-protocol-'));
   const requests = [], events = [], executions = [], permissions = [];
   const server = createServer(async (req, res) => {
     let raw = ''; for await (const chunk of req) raw += chunk;
     const body = JSON.parse(raw); requests.push({ path: req.url, headers: req.headers, body });
-    const checked = checkedTool ? checkedToolReply(body, checkedTool) : null;
-    const reply = checked === null ? respond(requests.length, body) : protocolTextReply(req.url, body.model, checked);
+    const reply = respond(requests.length, body);
     res.setHeader('content-type', typeof reply === 'string' ? 'text/event-stream' : 'application/json');
     res.end(typeof reply === 'string' ? reply : JSON.stringify(reply));
   });
@@ -116,7 +94,6 @@ function assertRebuildable(result, chat) {
 test('anthropic: tools with cache_control, tool_use parsed, tool_result sent back, chain persisted', async t => {
   const h = await harness(t, {
     config: { apiProtocol: 'anthropic' },
-    checkedTool: { id: 'toolu_a', output: /found A/ },
     respond: round => round === 1
       ? { id: 'msg-1', model: 'claude-fixture', stop_reason: 'tool_use', usage: { input_tokens: 10, output_tokens: 5 }, content: [
         { type: 'text', text: '我先读取。' },
@@ -131,11 +108,10 @@ test('anthropic: tools with cache_control, tool_use parsed, tool_result sent bac
   assert.equal(result.normalizedReply.content, '核对完成。');
   assert.deepEqual(h.executions, ['A']);
   assert.equal(h.permissions.length, 2, 'invalid/unknown calls never reach the authorization gate');
-  assert.equal(h.requests.length, 3, 'tool, answer, and tool-free goal check');
-  assert.equal(h.requests[2].body.tools, undefined);
+  assert.equal(h.requests.length, 2, 'the tool call and the answer');
   assert.ok(h.requests.every(r => r.path === '/v1/messages' && r.headers['x-api-key'] === 'fixture-key'));
   const first = h.requests[0].body;
-  assert.deepEqual(first.tools.map(t => [t.name, Object.keys(t).sort().join(',')]), [['fixture_lookup', 'description,input_schema,name'], ['raise_risk', 'cache_control,description,input_schema,name']]);
+  assert.deepEqual(first.tools.map(t => [t.name, Object.keys(t).sort().join(',')]), [['fixture_lookup', 'cache_control,description,input_schema,name']]);
   assert.deepEqual(first.tools.at(-1).cache_control, { type: 'ephemeral' });
   assert.deepEqual(first.tools[0].input_schema, { type: 'object', properties: { query: { type: 'string' }, limit: { type: 'integer' } }, required: ['query'] });
   assert.deepEqual(first.tool_choice, { type: 'auto' });
@@ -175,7 +151,6 @@ test('chat-completions (opt-in): tools/tool_choice, tool_calls echoed back, tool
   ];
   const h = await harness(t, {
     config: { apiProtocol: 'chat-completions', toolCalling: 'native' },
-    checkedTool: { id: 'call_a', output: /found A/ },
     respond: round => round === 1
       ? { id: 'cmpl-1', model: 'deepseek-fixture', choices: [{ index: 0, finish_reason: 'tool_calls', message: { role: 'assistant', content: null, tool_calls: toolCalls } }], usage: { prompt_tokens: 10, completion_tokens: 5 } }
       : { id: 'cmpl-2', model: 'deepseek-fixture', choices: [{ index: 0, finish_reason: 'stop', message: { role: 'assistant', content: '核对完成。' } }], usage: { prompt_tokens: 20, completion_tokens: 5 } },
@@ -184,11 +159,10 @@ test('chat-completions (opt-in): tools/tool_choice, tool_calls echoed back, tool
   assert.equal(result.normalizedReply.content, '核对完成。');
   assert.deepEqual(h.executions, ['A']);
   assert.equal(h.permissions.length, 2);
-  assert.equal(h.requests.length, 3, 'tool, answer, and tool-free goal check');
-  assert.equal(h.requests[2].body.tools, undefined);
+  assert.equal(h.requests.length, 2, 'the tool call and the answer');
   assert.ok(h.requests.every(r => r.path === '/v1/chat/completions' && r.headers.authorization === 'Bearer fixture-key'));
   const first = h.requests[0].body;
-  assert.deepEqual(first.tools.map(t => t.function.name), ['fixture_lookup', 'raise_risk']);
+  assert.deepEqual(first.tools.map(t => t.function.name), ['fixture_lookup']);
   assert.deepEqual(first.tools.slice(0, 1), [{ type: 'function', function: { name: 'fixture_lookup', description: 'Read the requested fixture entry.',
     parameters: { type: 'object', properties: { query: { type: 'string' }, limit: { type: 'integer' } }, required: ['query'] } } }]);
   assert.equal(first.tool_choice, 'auto');
@@ -218,11 +192,8 @@ test('chat-completions without opt-in stays on the XML protocol: no tools field,
     respond: () => ({ id: 'cmpl', model: 'local', choices: [{ index: 0, finish_reason: 'stop', message: { role: 'assistant', content: '直接回答。' } }] }),
   });
   const result = await h.run();
-  assert.notEqual(result.normalizedReply.content, '直接回答。', 'without an executed read or a valid check, a bare answer is not a completed file task');
-  assert.match(result.normalizedReply.content, /未能完成结果核对/);
-  assert.equal(result.normalizedReply.completion.outcome, 'unverified');
-  assert.equal(h.requests.length, 2);
-  assert.equal('tools' in h.requests[1].body, false, 'delivery check also has no tools');
+  assert.equal(result.normalizedReply.content, '直接回答。');
+  assert.equal(h.requests.length, 1);
   assert.equal(h.requests[0].path, '/v1/chat/completions');
   assert.equal('tools' in h.requests[0].body, false);
   assert.match(JSON.stringify(h.requests[0].body.messages), /<tool_call>/);
@@ -237,9 +208,8 @@ test('responses: unchanged request shape and the same protocol-neutral chain is 
   const server = createServer(async (req, res) => {
     let raw = ''; for await (const chunk of req) raw += chunk;
     const body = JSON.parse(raw); requests.push({ path: req.url, body });
-    const checked = checkedToolReply(body, { id: 'a', output: /found A/ });
     res.setHeader('content-type', 'text/event-stream');
-    res.end(done(requests.length === 1 ? [fn('a', 'A')] : [{ type: 'message', role: 'assistant', id: 'answer', status: 'completed', content: [{ type: 'output_text', text: checked ?? '核对完成。', annotations: [] }] }]));
+    res.end(done(requests.length === 1 ? [fn('a', 'A')] : [{ type: 'message', role: 'assistant', id: 'answer', status: 'completed', content: [{ type: 'output_text', text: '核对完成。', annotations: [] }] }]));
   });
   server.listen(0, '127.0.0.1'); await once(server, 'listening');
   registerTool({ id: 'fixture_lookup', name: 'Fixture lookup', description: 'Read the requested fixture entry.',
@@ -258,10 +228,9 @@ test('responses: unchanged request shape and the same protocol-neutral chain is 
     connectors: [], skills: [], latestUserMessage: text, agentId: 'main', _dependencies: { getEmbedding: async () => null }, sseEmitter() {} }));
   assert.equal(result.normalizedReply.content, '核对完成。');
   assert.deepEqual(executions, ['A']);
-  assert.equal(requests.length, 3, 'two work requests and one tool-free check');
-  assert.equal(requests[2].body.tools, undefined);
+  assert.equal(requests.length, 2, 'the tool call and the answer');
   assert.ok(requests.every(r => r.path === '/v1/responses'));
-  assert.deepEqual(requests[0].body.tools.map(t => [t.name, t.strict]), [['fixture_lookup', true], ['raise_risk', true]]);
+  assert.deepEqual(requests[0].body.tools.map(t => [t.name, t.strict]), [['fixture_lookup', true]]);
   assert.deepEqual(requests[0].body.tools.slice(0, 1), [{ type: 'function', name: 'fixture_lookup', description: 'Read the requested fixture entry.', strict: true,
     parameters: { type: 'object', properties: { query: { type: 'string' }, limit: { anyOf: [{ type: 'integer' }, { type: 'null' }] } }, required: ['query', 'limit'], additionalProperties: false } }]);
   assert.equal(requests[0].body.tool_choice, 'auto'); assert.equal(requests[0].body.parallel_tool_calls, true);
@@ -285,7 +254,6 @@ test('anthropic: a result with meta.modelImage is shown to the model as an image
     config: { apiProtocol: 'anthropic' },
     toolResult: screenshotResult,
     text: '请查看网页截图并返回附件。',
-    checkedTool: { id: 'toolu_shot', output: /Screenshot of "Example".*saved\./ },
     respond: round => round === 1
       ? { id: 'msg-1', model: 'claude-fixture', stop_reason: 'tool_use', usage: { input_tokens: 10, output_tokens: 5 }, content: [
         { type: 'tool_use', id: 'toolu_shot', name: 'fixture_lookup', input: { query: 'A' } }] }
@@ -293,8 +261,7 @@ test('anthropic: a result with meta.modelImage is shown to the model as an image
   });
   const result = await h.run();
   assert.equal(result.normalizedReply.content, '截图已提供。');
-  assert.equal(h.requests.length, 3, 'tool, answer, and tool-free goal check');
-  assert.equal(h.requests[2].body.tools, undefined);
+  assert.equal(h.requests.length, 2, 'the tool call and the answer');
   const second = h.requests[1].body.messages;
   const resultIndex = second.findIndex(m => m.role === 'user' && Array.isArray(m.content) && m.content[0]?.type === 'tool_result');
   assert.ok(resultIndex > 0);
@@ -321,9 +288,8 @@ test('responses: a result with meta.modelImage becomes an input_image user item 
   const server = createServer(async (req, res) => {
     let raw = ''; for await (const chunk of req) raw += chunk;
     const body = JSON.parse(raw); requests.push({ path: req.url, body });
-    const checked = checkedToolReply(body, { id: 'shot', output: /Screenshot of "Example".*saved\./ });
     res.setHeader('content-type', 'text/event-stream');
-    res.end(done(requests.length === 1 ? [fn('shot', 'A')] : [{ type: 'message', role: 'assistant', id: 'answer', status: 'completed', content: [{ type: 'output_text', text: checked ?? '截图已提供。', annotations: [] }] }]));
+    res.end(done(requests.length === 1 ? [fn('shot', 'A')] : [{ type: 'message', role: 'assistant', id: 'answer', status: 'completed', content: [{ type: 'output_text', text: '截图已提供。', annotations: [] }] }]));
   });
   server.listen(0, '127.0.0.1'); await once(server, 'listening');
   registerTool({ id: 'fixture_lookup', name: 'Fixture lookup', description: 'Read the requested fixture entry.',
@@ -341,8 +307,7 @@ test('responses: a result with meta.modelImage becomes an input_image user item 
     workspace: { rootPath: home, exists: false, entries: [], filePaths: [], fileCount: 0, commandTemplates: [], commandRuns: [] },
     connectors: [], skills: [], latestUserMessage: text, agentId: 'main', _dependencies: { getEmbedding: async () => null }, sseEmitter() {} }));
   assert.equal(result.normalizedReply.content, '截图已提供。');
-  assert.equal(requests.length, 3, 'two work requests and one tool-free check');
-  assert.equal(requests[2].body.tools, undefined);
+  assert.equal(requests.length, 2, 'the tool call and the answer');
   const input = requests[1].body.input;
   const outputIndex = input.findIndex(i => i.type === 'function_call_output');
   assert.ok(outputIndex > 0);
@@ -367,7 +332,6 @@ test('chat-completions: id-less tool_calls and empty arguments survive; strict e
   const h = await harness(t, {
     config: { apiProtocol: 'chat-completions', toolCalling: 'native' },
     env: { MELO_TOOL_CHAIN_HISTORY: '' },
-    checkedTool: { id: 'call_1', output: /found A/ },
     respond: round => round === 1
       ? { id: 'cmpl-1', model: 'local', choices: [{ index: 0, finish_reason: 'tool_calls', message: { role: 'assistant', content: '', tool_calls: [
         { type: 'function', function: { name: 'fixture_lookup', arguments: '{"query":"A"}' } },

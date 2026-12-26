@@ -1,6 +1,5 @@
 import { turnLifecycle } from '../../../shared/agent/turnLifecycle.js';
 import { currentLanguage } from '../../i18n.js';
-import { possibleImageExecution } from '../../../src/shared/imageRequestIntent.js';
 import { AGENT_LOOP_CONTRACT } from '../../../shared/agent/loopContract.js';
 import { requestText } from '../../feedback.js';
 // Chat feature controller (architecture plan P2c, 2026-10-19): the composer
@@ -850,7 +849,6 @@ async function handleSendMessage(prepared = null, source = 'task', form = null) 
   // Separate the service's inferred task from editable request fields. A
   // replay must preserve the original ID and omit originally absent options.
   let resolvedImage = retry?.resolvedImage;
-  const possibleImage = possibleImageExecution(content.trim(), attachments.some(item => item.kind === 'image'));
   chatState.sending = true;
   if (chatId && source !== 'supplement') supersedeContinuations(chatId);
   const portraitConnection = chatReasoning(targetChat() || null);
@@ -932,7 +930,7 @@ async function handleSendMessage(prepared = null, source = 'task', form = null) 
     if (_isTtsActive() && !callObserver && !voiceCallActive(chatState.voiceCall)) await _streamTtsStart();
 
     const onEvent = createTurnReceiver({ turn, chatId, callObserver, portraitKey: portraitConnection.key,
-      onImageTask: value => { resolvedImage = value; }, renderStreamingFast, patchLiveRunSteps });
+      onImageTask: value => { if (value.action !== 'unknown' || !resolvedImage) resolvedImage = value; }, renderStreamingFast, patchLiveRunSteps });
     const result = await streamApi('/api/chat/send/stream', {
       deferDrain: true,
       method: 'POST',
@@ -1022,7 +1020,9 @@ async function handleSendMessage(prepared = null, source = 'task', form = null) 
     const saved = activeChat()?.id === chatId && activeChat()?.messages?.find(row =>
       row.role === 'assistant' && row.metadata?.turnRequestId === turnRequestId &&
       Array.isArray(row.metadata.usedSupplementIds));
-    const imageRisk = retry?.imageRisk || (resolvedImage ? resolvedImage.action !== 'analyze' : possibleImage);
+    // The service says whether a turn makes a picture. A connection lost before it said so leaves that open;
+    // a turn stopped before that never got as far as a picture.
+    const imageRisk = retry?.imageRisk || !!resolvedImage && !(stopped ? ['none','analyze','unknown'] : ['none','analyze']).includes(resolvedImage.action);
     const recovery = turnLifecycle({
       action:'failure', paid:!!(imageRisk || imageTask || teamPlan || imageReplay), code:error.code,
       saved:!!saved, discarded:turn.discarded === true, cancelled:stopped, interrupted:retry?.interrupted,

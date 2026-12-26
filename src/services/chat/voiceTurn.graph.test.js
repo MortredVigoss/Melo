@@ -60,7 +60,6 @@ await test('voice turns through the request contract and the execution graph', a
         createReply: async options => {
           const system = String(options.systemPrompt || '');
           if (options.purpose === 'routing-judge') return JSON.stringify({ complexity: 1, risk: 'low', needs: { tools: false } });
-          if (system.startsWith("You are Melo's task completion checker")) return JSON.stringify({ decision: 'complete', evaluationValid: true, needsEvaluation: false, reasonType: 'none', reason: 'fixture', requirements: [] });
           requests.push({ system, messages: options.messages || [] });
           // Text protocol (no native tool calling in this config): the reply is the text itself.
           return '明天晴，最高十八度。';

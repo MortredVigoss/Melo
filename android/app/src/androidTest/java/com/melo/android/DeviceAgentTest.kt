@@ -330,7 +330,6 @@ class DeviceAgentTest {
             server.enqueue(fixtureCall("right", buildJsonObject { put("action", "open_app"); put("package_name", "fixture.test.settings") }))
             server.enqueue(fixtureCall("finish", finishArgs("achieved")))
             server.enqueue(fixtureFinal("Verified fixture settings opened."))
-            server.enqueue(PhoneLoopFixture.review(true, "right"))
             server.start()
             val connection = Connection(name = "Discovery recovery fixture", endpoint = server.url("/tools").toString(), model = "device-fixture")
             app.repository.saveConnection(connection, "fixture-key"); app.repository.change { it.copy(settings = it.settings.copy(activeConnection = connection.id)) }
@@ -359,16 +358,12 @@ class DeviceAgentTest {
             val recovery = server.takeRequest(1, TimeUnit.SECONDS)!!.body.readUtf8()
             assertTrue(recovery.contains("Before concluding the app is unavailable"))
             assertTrue(recovery.contains("app_not_found"))
-            // Six original device rounds, the final reply, and an evidence check:
-            // launch verified only the package, not an exact screen assertion.
+            // Six device rounds and the final reply.
             assertNotNull(server.takeRequest(1, TimeUnit.SECONDS))
             assertNotNull(server.takeRequest(1, TimeUnit.SECONDS))
             val answered = server.takeRequest(1, TimeUnit.SECONDS)!!.body.readUtf8()
             assertTrue(answered.contains("phone_finish"))
-            val checked = MeloJson.parseToJsonElement(server.takeRequest(1, TimeUnit.SECONDS)!!.body.readUtf8()).jsonObject
-            assertTrue(PhoneLoopFixture.isReview(checked))
-            assertTrue(checked.toString().contains("right"))
-            assertEquals(8, server.requestCount)
+            assertEquals(7, server.requestCount)
         }
     }
     @Test fun discoveryRecoveryIsBoundedAndAmbiguityDoesNotForceAnotherAttempt() = runBlocking {
@@ -403,7 +398,6 @@ class DeviceAgentTest {
             server.dispatcher = object : Dispatcher() {
                 override fun dispatch(request: RecordedRequest): MockResponse {
                     val body = MeloJson.parseToJsonElement(request.body.clone().readUtf8()).jsonObject
-                    if (PhoneLoopFixture.isReview(body)) return PhoneLoopFixture.review(true, "tap_2")
                     val messages = body.getValue("messages").jsonArray.map { it.jsonObject }
                     if (messages.lastOrNull { it.text("role") == "tool" }?.text("tool_call_id") == "finish")
                         return fixtureFinal("Count 1")
@@ -465,7 +459,6 @@ class DeviceAgentTest {
                     var postTapObservations = 0
                     override fun dispatch(request: RecordedRequest): MockResponse {
                         val body = MeloJson.parseToJsonElement(request.body.clone().readUtf8()).jsonObject
-                        if (PhoneLoopFixture.isReview(body)) return PhoneLoopFixture.review(true, "coordinate")
                         val messages = body.getValue("messages").jsonArray.map { it.jsonObject }
                         if (messages.lastOrNull { it.text("role") == "tool" }?.text("tool_call_id") == "finish")
                             return fixtureFinal("Count 1")

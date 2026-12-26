@@ -89,13 +89,13 @@ test('the page script is built from the tested rule and both readers use it, wit
   assert.match(overlayCloserSource({ rounds: 2, settleMs: 10 }), /round < 2;[\s\S]*sleep\(10\)/);
 
   const [reader, wrapper, external] = await Promise.all([
-    readFile(new URL('../services/search/socialLinkReader.js', import.meta.url), 'utf8'),
+    readFile(new URL('../services/search/socialPost.js', import.meta.url), 'utf8'),
     readFile(new URL('./camoufoxReader.py', import.meta.url), 'utf8'),
     readFile(new URL('./externalReaders.js', import.meta.url), 'utf8'),
   ]);
   assert.match(reader, /const closeOverlays = \$\{overlayCloserSource\(\)\};/);
   assert.match(external, /cookieStr,[\s\S]{0,260}overlayCloserSource\(\),/);
-  for (const [name, text] of [['socialLinkReader.js', reader], ['camoufoxReader.py', wrapper]]) {
+  for (const [name, text] of [['socialPost.js', reader], ['camoufoxReader.py', wrapper]]) {
     assert.doesNotMatch(text, /closePattern|dispatchEvent|MouseEvent/, `${name} presses nothing by itself`);
   }
   assert.match(wrapper, /if overlay_script:\s+try:\s+page\.evaluate\(overlay_script\)/, 'the wrapper runs the script it is given, and only that');

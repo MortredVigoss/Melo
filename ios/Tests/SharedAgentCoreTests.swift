@@ -50,9 +50,8 @@ import CryptoKit
         }
         let sourceURL = "https://fixture.invalid/menu"
         let source: [[String: Any]] = [["id": "read-1", "type": "source", "executed": true, "ok": true, "url": sourceURL, "reading": "extracted", "text": "A local cafe serves a morning meal including eggs and pancakes every day."]]
-        let cited = AgentCompletionReceipt.make(goal: "Research Sydney brunch", reply: "A cafe serves breakfast.", observations: source, citations: [["url": sourceURL]])
-        assert(cited?.outcome == "completed" && cited?.goalState == "supported", "iOS host must forward displayed citations")
-        assert(AgentCompletionReceipt.make(goal: "Research Sydney brunch", reply: "A cafe serves breakfast.", observations: source)?.outcome != "completed")
+        let receipt = AgentCompletionReceipt.make(goal: "Research Sydney brunch", reply: "A cafe serves breakfast.", observations: source)
+        assert(receipt?.outcome == "completed" && receipt?.reason == "SOURCES_READ" && receipt?.evidenceIds == ["read-1"], "\(String(describing: receipt))")
         let taskData = try Data(contentsOf: root.appendingPathComponent("shared/agent/fixtures/tasks.json"))
         let taskDataset = try JSONSerialization.jsonObject(with: taskData) as! [String: Any]
         let taskStart = Date()

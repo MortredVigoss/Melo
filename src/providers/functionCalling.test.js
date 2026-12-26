@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createServer } from 'node:http';
 import { once } from 'node:events';
-import { createCodexResponsesReply, createApiResponsesReply, buildCodexResponsesInput, latestUserMessageHasImage, extractLatestUserTextForIntent } from '../openai.js';
+import { createCodexResponsesReply, createApiResponsesReply, buildCodexResponsesInput } from '../openai.js';
 import { readCodexSseResponse } from './streams.js';
 import { createRequestContext } from '../runtime/requestContext.js';
 import { runWithRequestContext } from '../runtime/requestScope.js';
@@ -21,16 +21,6 @@ const message = text => ({ type: 'message', role: 'assistant', id: 'message-1', 
 const eventText = events => events.map(event => `data: ${JSON.stringify(event)}\r\n\r\n`).join('');
 const response = events => new Response(eventText(events), { headers: { 'content-type': 'text/event-stream' } });
 const complete = output => ({ type: 'response.completed', response: { id: 'r-1', model: 'fixture-model', status: 'completed', output } });
-
-test('tool outputs do not replace the latest actual user image or intent during continuation', () => {
-  const messages = [{ role: 'user', content: [{ type: 'text', text: '编辑这张图' }, { type: 'image_url', image_url: { url: 'https://fixture.invalid/image.png' } }] },
-    { role: 'assistant', content: '', responseItems: [call('a', 'x')] },
-    { role: 'user', content: '', isToolResult: true, functionCallOutputs: [] }];
-  assert.equal(latestUserMessageHasImage(messages), true);
-  assert.equal(extractLatestUserTextForIntent(messages), '编辑这张图');
-  messages.push({ role: 'user', content: '其他事情' });
-  assert.equal(latestUserMessageHasImage(messages), false);
-});
 
 test('Responses supports tool-only replies, interleaved argument deltas and terminal canonical items', async () => {
   const events = [
@@ -68,6 +58,24 @@ test('incomplete or failed function streams never release a callable response', 
     await assert.rejects(async () => { await readCodexSseResponse(response(events), { returnToolResponse: true }); released++; });
     assert.equal(released, 0);
   }
+});
+
+test('what the model says before it searches is no part of its answer, streamed or finished', async () => {
+  const said = (phase, text) => ({ type: 'message', phase, content: [{ type: 'output_text', text }] }), deltas = [];
+  const before = said('commentary', 'Let me check first.'), answer = said('final_answer', 'It opens at nine.');
+  const output = [before, { type: 'web_search_call', id: 's', status: 'completed' }, answer];
+  const events = [{ type: 'response.output_item.added', output_index: 0, item: { ...before, content: [] } }, { type: 'response.output_text.delta', output_index: 0, delta: 'Let me check first.' },
+    { type: 'response.output_item.added', output_index: 2, item: { ...answer, content: [] } }, { type: 'response.output_text.delta', output_index: 2, delta: 'It opens' }, { type: 'response.output_text.delta', output_index: 2, delta: ' at nine.' }];
+  for (const listed of [output, undefined]) {
+    deltas.length = 0;
+    const sent = listed ? events : [...events, ...output.map((item, output_index) => ({ type: 'response.output_item.done', output_index, item }))];
+    const reply = await readCodexSseResponse(response([...sent, { type: 'response.completed', response: { status: 'completed', output: listed, ...(listed ? { output_text: 'Let me check first.It opens at nine.' } : {}) } }]),
+      { returnToolResponse: true, onDelta: chunk => deltas.push(chunk.text) });
+    assert.equal(reply.text, 'It opens at nine.'); assert.equal(reply.responseItems.length, 3, 'the service gets back all it sent');
+    assert.deepEqual(deltas, ['Let me check first.', 'It opens', 'It opens at nine.']);
+  }
+  // Without an answer of its own, what was said is what there is.
+  assert.equal((await readCodexSseResponse(response([{ type: 'response.completed', response: { status: 'completed', output: [before] } }]), { returnToolResponse: true })).text, 'Let me check first.');
 });
 
 test('completed item fallback preserves response order when terminal output is omitted', async () => {
@@ -111,9 +119,7 @@ test('sub-agent and skill execute native same-tool batches through real local HT
     let raw = ''; for await (const chunk of req) raw += chunk;
     const body = JSON.parse(raw); requests.push({ url: req.url, body });
     const round = requests.length;
-    const output = JSON.stringify(body).includes("You are Melo's task completion checker")
-      ? [message(JSON.stringify({ decision: 'complete', reasonType: 'fulfilled', requirements: [{ text: 'Read three fixture entries', kind: 'external_fact', status: 'met', evidenceIds: ['a','b','c'] }] }))]
-      : round === 1 ? [reason, { ...call('a', 'A'), name: toolName }, { ...call('b', 'B'), name: toolName }]
+    const output = round === 1 ? [reason, { ...call('a', 'A'), name: toolName }, { ...call('b', 'B'), name: toolName }]
       : round === 2 ? [{ ...reason, id: 'rs-2' }, { ...call('c', 'C'), name: toolName }] : [message('done')];
     res.setHeader('content-type', 'text/event-stream'); res.end(eventText([complete(output)]));
   });
@@ -132,9 +138,8 @@ test('sub-agent and skill execute native same-tool batches through real local HT
       assert.equal(result.output, 'done'); assert.equal(result.ok, true);
       assert.deepEqual(executions, ['A', 'B', 'C']);
       assert.ok(requests.every(r => r.url === '/v1/responses'));
-      assert.equal(requests.length, 4, 'three work requests plus one bounded goal check');
-      assert.ok(requests.slice(0, 3).every(r => r.body.tools.length === 1 && r.body.tools[0].name === toolName));
-      assert.equal(requests[3].body.tools, undefined);
+      assert.equal(requests.length, 3);
+      assert.ok(requests.every(r => r.body.tools.length === 1 && r.body.tools[0].name === toolName));
       const input = requests[2].body.input;
       assert.deepEqual(input.filter(i => i.type === 'function_call_output').map(i => i.call_id), ['a', 'b', 'c']);
       assert.deepEqual(input.filter(i => i.type === 'reasoning').map(i => i.id), ['rs-1', 'rs-2']);

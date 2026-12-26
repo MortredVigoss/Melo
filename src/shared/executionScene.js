@@ -82,48 +82,10 @@ export function projectPhoneToolStages(scene) {
     operations: [...(scene.operations || []), ...[...promoted.values()].filter(operation => !existing.has(operation.id))] };
 }
 
-export function requestedImageCount(text = '') {
-  const chinese = { 一: 1, 两: 2, 二: 2, 三: 3, 四: 4, 五: 5, 六: 6, 七: 7, 八: 8, 九: 9, 十: 10, 百: 100 };
-  const instruction = String(text).replace(/“[^”]*”|「[^」]*」|"[^"]*"/g, '');
-  const quantity = /(\d{1,3}|[一两二三四五六七八九十百]+)\s*(?:张|幅)(?:图|图片|照片)?|\b(\d{1,3})\s+(?:images?|pictures?|photos?|posters?|illustrations?)\b/i;
-  let match;
-  let hasOutputAction = false;
-  for (const clause of instruction.split(/[，。；！？,;!?\n]/)) {
-    for (const action of clause.matchAll(/生成|绘制|画|制作|输出|出图|\b(?:generate|draw|create|produce|make)\b/gi)) {
-      hasOutputAction = true;
-      if (/(?:不要|不用|不必|无需|禁止|别)\s*(?:实际|真的|真正)?\s*$|\b(?:do not|don't|never)\s*(?:actually\s*)?$/iu.test(clause.slice(0,action.index))) continue;
-      const tail = clause.slice(action.index + action[0].length);
-      const candidate = tail.match(quantity);
-      if (candidate && !/(?:参考|参照|基于|引用|使用|用|reference|using|from|based on)\s*[^，。；!?;]{0,12}$/iu.test(tail.slice(0,candidate.index)) && !/^\s*(?:参考|(?:as\s+)?references?)/iu.test(tail.slice(candidate.index+candidate[0].length))) {
-        match = candidate; break;
-      }
-    }
-    if (match) break;
-  }
-  if (!match) {
-    for (const clause of instruction.split(/[，。；！？,;!?\n]/)) {
-      if (/(?:参考|引用|上传|reference|upload)/iu.test(clause)) continue;
-      const candidate = clause.match(quantity);
-      if (candidate && /^(?:\s*(?:数量|总共|共|给我|要|count|total)(?:\s*(?:为|是|:|：))?)?\s*$/iu.test(clause.slice(0,candidate.index))) {
-        match = candidate; break;
-      }
-    }
-  }
-  // Bare quantities remain useful for an explicitly selected image task.
-  // Descriptions of supplied references must never become output requests.
-  if (!match && !hasOutputAction && !/(?:参考|引用|上传|reference|upload)/iu.test(instruction)) match = instruction.match(quantity);
-  const value = match?.[1] || match?.[2];
-  let count = Number(value) || 0, digit = 0;
-  if (!count && value) for (const char of value) {
-    const n = chinese[char];
-    if (n >= 10) { count += (digit || 1) * n; digit = 0; } else digit = n || 0;
-  }
-  return Math.max(1, count + digit);
-}
 export function createExecutionScene({ runId, requestId, chatId, query = '', startedAt = new Date().toISOString() }) {
   return { version: 1, runId, requestId, chatId, query: sceneText(query, 4000), startedAt,
     status: 'running', sequence: 0, operations: [], pipeline: [], sources: [], artifacts: [], previews: [],
-    selectedImageIds: [], requestedImages: requestedImageCount(query), lastModule: null, events: [] };
+    selectedImageIds: [], requestedImages: 1, lastModule: null, events: [] };
 }
 const readingWeight = { unknown: 0, snippet: 1, partial: 2, 'range-unknown': 2, extracted: 3 };
 export function mergeSceneSources(scene, sources = []) {
@@ -266,7 +228,10 @@ export function finishExecutionScene(scene, { status = 'completed', message, cit
       stage.finishedAt = at;
     }
   }
-  scene.selectedImageIds = scene.artifacts.filter(a => a.kind === 'image').slice(0, scene.requestedImages).map(a => a.id);
+  // A picture task says how many were asked for, and what it made beyond that is a spare. Without one every picture was made for its own reason.
+  const images = scene.artifacts.filter(a => a.kind === 'image');
+  if (!scene.imageTask) scene.requestedImages = Math.max(1, images.length);
+  scene.selectedImageIds = images.slice(0, scene.requestedImages).map(a => a.id);
   // Event-derived resting seed is repeatable across reloads; only atmosphere
   // continues ticking after terminal state, never the crawling animation.
   scene.restSeed = sceneKey(`${scene.runId}:${scene.lastModule}:${scene.sequence}`);

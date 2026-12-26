@@ -9,15 +9,6 @@ import { openWindow } from '../testSupport/e2e/runWindow.js';
 const entry = 'src/server.js';
 const FILE = 'notes.txt', LONG = 'A long task', QUIT = 'A task cut off by a quit', WRITE = 'Write the file';
 
-// The completion check goes by what the tools really did. A plain answer gets the usual one.
-function check({ userText }) {
-  const { goal, observations } = JSON.parse(userText);
-  const evidenceIds = observations.filter(row => row.ok && row.executed).map(row => row.id);
-  if (!evidenceIds.length) return undefined;
-  return JSON.stringify({ evaluationValid: true, needsEvaluation: false, turnKind: 'task', nextStep: '', decision: 'complete', reasonType: 'fulfilled', reason: 'Written.',
-    requirements: [{ text: goal, kind: 'external_effect', status: 'met', evidenceIds }] });
-}
-
 test('a run goes on without its window, waits for the user, and ends only when stopped', { timeout: 90_000 }, async t => {
   const rest = Promise.withResolvers();
   await journey({
@@ -25,7 +16,6 @@ test('a run goes on without its window, waits for the user, and ends only when s
       reply: request => request.userText === LONG ? { stream: ['The first half', rest.promise, ' and the rest.'] }
         : request.userText === QUIT ? { stream: ['Never', new Promise(() => {})] }
           : request.toolResults.length ? 'The file is written.' : { toolCalls: [{ name: 'file_write', arguments: { path: FILE, content: 'saved later' } }] },
-      internal: { check },
     },
     // Four seconds of work beside what the turn keeps for its answer.
     env: { MELO_RUN_DEADLINE_MS: '64000' },

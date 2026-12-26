@@ -22,18 +22,9 @@ import { parseMcpToolId } from '../../mcp/toolId.js';
 //     tool-whitelist and the per-agent connector whitelist.
 //   - filterSkillsForAgent(skills, profile) — same, but on skills; also
 //     enforces the reverse skill-side `allowedAgentIds` scoping.
-//   - fingerprintSkillList(skills) — cheap hash of the skill set for cache
-//     invalidation on the shared inverted index.
-//   - createSharedSkillIndexFactory({ buildSkillIndex }) — factory that
-//     returns `getSharedSkillIndex(skills)` with its own module-scoped
-//     cache. The factory pattern is used so this file doesn't have to
-//     import agents/skillMatcher.js directly — avoids a circular import
-//     risk with the skill service.
 //
 // Extracted from desktopStore.js in the Phase 9k refactor (see
-// _refactor-backup/REFACTOR_PLAN.md). Pure module — the skill-index cache
-// is module-local and the factory re-creates it on import, matching the
-// original behavior.
+// _refactor-backup/REFACTOR_PLAN.md). Pure module.
 
 export const AGENT_TOOL_OPTIONS = [
   {
@@ -225,52 +216,4 @@ export function filterSkillsForAgent(skills, profile) {
     }
     return true;
   });
-}
-
-// ── Phase 4 skill-matcher wiring ────────────────────────────────────────────
-// Helpers used in the `prepare` graph node to feed richer context (multi-
-// turn messages + inverted index) into matchSkillsForMessage without
-// paying the index build cost on every turn.
-
-function fingerprintSkillList(skills) {
-  if (!Array.isArray(skills)) return '';
-  const parts = [];
-  for (const s of skills) {
-    if (!s) continue;
-    parts.push(
-      (s.id || '') + ':'
-      + (Array.isArray(s.triggers) ? s.triggers.length : 0) + ':'
-      + (Array.isArray(s.tags) ? s.tags.length : 0) + ':'
-      + (s.updatedAt || s.version || '')
-    );
-  }
-  return parts.join('|');
-}
-
-/**
- * Factory that binds `getSharedSkillIndex` to a provided
- * `buildSkillIndex` implementation. Keeps the module import graph acyclic
- * (desktopStore already imports buildSkillIndex from agents/skillMatcher,
- * so we thread the reference in here instead of importing it a second
- * time). The cache is factory-local — one cache per factory instance.
- */
-export function createSharedSkillIndexFactory({ buildSkillIndex }) {
-  if (typeof buildSkillIndex !== 'function') {
-    throw new Error('createSharedSkillIndexFactory: buildSkillIndex is required');
-  }
-
-  // Cached inverted index, keyed by a cheap fingerprint of the skill list.
-  // When any skill is added/edited/removed the fingerprint changes and we
-  // rebuild. For a typical 30-skill set this is ~1ms worst case.
-  let cache = { fingerprint: '', index: null };
-
-  return function getSharedSkillIndex(skills) {
-    const fingerprint = fingerprintSkillList(skills);
-    if (fingerprint === cache.fingerprint && cache.index) {
-      return cache.index;
-    }
-    const index = buildSkillIndex(skills);
-    cache = { fingerprint, index };
-    return index;
-  };
 }

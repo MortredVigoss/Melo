@@ -1,8 +1,6 @@
 import { runtimeMessage } from '../../../shared/agent/runtimeMessages.js';
-import { affirmativeImageText, imageDiscussion, multilingualImageAction } from '../../../shared/agent/imageLanguage.js';
 import { validateImagePrompt, IMAGE_REVIEW_INSTRUCTIONS, parseImageReview, formatImageReview } from '../../images/imagePrompts.js';
 import sharp from 'sharp';
-import { requestsPhotoAdjustment, requestsImageGeneration, instructsImageChange, combinesImages } from '../../shared/imageRequestIntent.js';
 import { mkdir, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
@@ -16,32 +14,30 @@ import { generateApiImage } from '../../images/openaiImageEngine.js';
 import { generateImageViaCodex, editImageViaCodex } from '../../images/codexImageEngine.js';
 import { generateImageViaMinimax } from '../../images/imageGen.js';
 import { saveImageArtifact } from '../../images/imageArtifacts.js';
-import { requestedImageCount } from '../../shared/executionScene.js';
-import { resolveImageBytes, findLatestUserText } from './imageEditFastPath.js';
+import { requestedImageCount } from './requestedImageCount.js';
 import { hydrateAttachments } from '../../media/attachments.js';
-import { detectImageEditIntent, IMAGE_FOLLOW_UP_PATTERN } from './messageBuilder.js';
 import { createOpenAICompatibleReply } from '../../openai.js';
-import { maskQuotedText } from '../../retrieval/requestPolicy.js';
-import { familyReading, readingDecides, readingMissing } from '../../../shared/agent/interpretation/reading.js';
+import { detectImageMimeFromBytes } from '../../images/imageGen.js';
+import { familyReading } from '../../../shared/agent/interpretation/reading.js';
 import { possibleEffects, requestsPicture } from '../../../shared/agent/interpretation/parse.js';
 
 const hasPicture = message => message?.role === 'user' && Array.isArray(message.content) && message.content.some(part => part.type === 'image_url');
 
 /**
- * The picture this turn produces without asking the model first. It needs a
- * request the interpretation could prove in the current message, whose words
- * become the prompt; a choice on screen is a request by itself. Work that has
- * more parts goes through the loop, where the image tool is one step.
+ * The picture this turn produces without asking the model first: one chosen on
+ * screen, or one a reading could prove in the current message, whose words then
+ * become the prompt. Everything else goes through the loop, where the model
+ * decides with the image tool: work with more parts, and any message nobody has read.
  */
-function interpretedImageTask(text, instruction, messages, explicit, read) {
+export function inferImageTask(text, messages, explicit, interpretation = null) {
+  if (explicit && explicit.action !== 'auto') return validateImageTask({ ...explicit, count: explicit.count ?? requestedImageCount(text) });
+  const read = interpretation?.text === text ? familyReading(interpretation, 'authorization') : null;
   const taskFor = (action, options) => ({ ...validateImageTask({ ...explicit, action, count: explicit?.count ?? requestedImageCount(text), references: explicit?.references ?? [] }), ...options });
-  const declined = imageExecutionDeclined(instruction);
-  if (explicit && explicit.action !== 'auto') return taskFor(declined ? 'analyze' : explicit.action);
   const effects = possibleEffects(read), pictures = effects.some(row => row.kind === 'generate_media');
   // Options chosen on screen for looking at a picture still apply. Until a reading
   // says that nothing is to be produced, the loop may ask to produce it.
-  const otherwise = explicit ? taskFor('analyze', !declined && (!read || pictures) ? { undecided: true } : {}) : null;
-  if (declined || effects.length !== 1 || !effects[0].current || !requestsPicture(read) || read.urlsToRead.length) return otherwise;
+  const otherwise = explicit ? taskFor('analyze', !read || pictures ? { undecided: true } : {}) : null;
+  if (effects.length !== 1 || !effects[0].current || !requestsPicture(read) || read.urlsToRead.length) return otherwise;
   const [{ revises }] = effects;
   const latest = messages.findLast(message => message.role === 'user');
   const supplied = hasPicture(latest) ? latest.content.filter(part => part.type === 'image_url').length : 0;
@@ -52,66 +48,22 @@ function interpretedImageTask(text, instruction, messages, explicit, read) {
   return read.needsCurrentData === false ? taskFor('generate') : otherwise;
 }
 
-export function inferImageTask(text, messages, explicit, interpretation = null) {
-  if (explicit?.action === 'analyze') return validateImageTask(explicit);
-  const instruction = maskQuotedText(text);
-  if (readingDecides(interpretation, 'authorization')) return interpretedImageTask(text, instruction, messages, explicit,
-    interpretation.text === text ? familyReading(interpretation, 'authorization') : null);
-  const task = imageTaskByRules(text, instruction, messages, explicit);
-  // The rules found nothing to produce, but nobody read the message: the loop may still ask to produce it.
-  return readingMissing(interpretation, 'authorization') && explicit && task?.action === 'analyze' && !imageExecutionDeclined(instruction) ? { ...task, undecided: true } : task;
+/** The words of the latest user message. */
+export function latestUserText(messages) {
+  const content = (Array.isArray(messages) ? messages : []).findLast(message => message?.role === 'user')?.content;
+  return (Array.isArray(content) ? content.map(part => part?.text).filter(Boolean).join(' ') : String(content || '')).trim();
 }
 
-function imageTaskByRules(text, instruction, messages, explicit) {
-  // Discussing a workflow or declining execution must not spend image quota.
-  // An explicit analysis route also bypasses the legacy edit shortcut.
-  if (
-    imageDiscussion(instruction) || imageExecutionDeclined(instruction) ||
-    /^(?:请|帮我)?(?:解释|说明|讲讲)|^(?:如何|怎么|为什么)|(?:对比度|饱和度|曝光|亮度).{0,16}(?:有什么|会怎样|会怎么样|的原理)|(?:画|绘制|生成|做).{0,60}(?:的代码|的提示词)|\b(?:how|why)\b.{0,50}\b(?:contrast|saturation|exposure|brightness)|\b(?:in|as)\s+(?:svg|css|html)(?:\s+code)?\b/iu.test(instruction) ||
-    /(?:生成|绘制|编辑|生图)[^，。；!?;\n]{0,20}(?:的代码|要怎么|要如何|教程)|^(?:请|帮我|给我)?(?:写|生成|提供)[^，。；!?;\n]{0,25}提示词(?:$|[，。；!?;：:\n])|\b(?:create|write|generate)\s+(?:an?\s+)?(?:image\s+)?(?:prompt|tutorial|code)\b|^(?:如何|怎么|how\s+(?:to|do|can))[^\n]{0,40}(?:生成|编辑|生图|generate|edit|draw)/iu.test(instruction)
-  ) {
-    return validateImageTask({ action: 'analyze' });
-  }
-  if (explicit && explicit.action !== 'auto')
-    return validateImageTask({ ...explicit, count: explicit.count ?? requestedImageCount(text) });
-  const hasImage = messages.some(
-    (m) =>
-      m.role === 'user' &&
-      Array.isArray(m.content) &&
-      m.content.some((p) => p.type === 'image_url'),
-  );
-  const affirmative = affirmativeImageText(instruction);
-  const taskFor = action => validateImageTask({ ...explicit, action, count: explicit?.count ?? requestedImageCount(text), references: explicit?.references ?? [] });
-  const multilingualAction = multilingualImageAction(instruction, hasImage);
-  if (multilingualAction) return taskFor(multilingualAction);
-  const generationRequested = requestsImageGeneration(instruction, affirmative);
-  // Courtesy and a reference to a photo are not editing operations.
-  // Keep analysis explicit so neither the legacy edit shortcut nor a hosted
-  // generator can take over if there is no paid image task.
-  const latestUser = [...messages].reverse().find(m => m.role === 'user');
-  const attachedNow = Array.isArray(latestUser?.content) && latestUser.content.some(p => p.type === 'image_url');
-  // The shared classifier has already checked interrogative forms.
-  const uploadedInstruction = attachedNow && instructsImageChange(affirmative) && !generationRequested;
-  if (hasImage && ((detectImageEditIntent(affirmative) && IMAGE_FOLLOW_UP_PATTERN.test(affirmative)) || requestsPhotoAdjustment(affirmative) || uploadedInstruction)) {
-    const photos = Array.isArray(latestUser?.content) ? latestUser.content.filter(p => p.type === 'image_url').length : 0;
-    const edit = taskFor('edit');
-    return photos > 1 && !combinesImages(instruction) ? { ...edit, separately: true } : edit;
-  }
-  if (generationRequested)
-    return taskFor('generate');
-  return explicit?.action === 'auto' ? taskFor('analyze') : null;
-}
-
-function imageExecutionDeclined(instruction) {
-  const clauses = instruction.split(/[，。；！？,;!?\n]/);
-  return clauses.some(clause => {
-    const match = clause.match(/(?:不要|不用|不必|无需|禁止|别)\s*(?:实际|真的|真正|立即|现在)?\s*(?:生成|绘制|画|修改|编辑)(.*)$|\b(?:do not|don't|never)\s+(?:actually\s+)?(?:generate|draw|edit|modify)\b(.*)$/iu);
-    if (!match) return false;
-    const object = (match[1] ?? match[2] ?? '').trim();
-    // A task-level prohibition has no object, or names the whole image.
-    // "不要修改人物的脸" / "do not draw text" are local constraints.
-    return !object || /^(?:了|出来|任何图片|(?:这|那|原)?(?:张)?(?:图片|图像|照片|海报|插画|图))(?:了|出来)?$|^(?:(?:an?|any|the|this|that)\s+)?(?:images?|pictures?|photos?|posters?)(?:\s+at all)?\.?$/iu.test(object);
-  });
+/**
+ * The bytes of a picture that arrived inline. Only data: URLs are read. A bot
+ * passes on links that anyone may have written, so fetching one here would let
+ * them reach this computer's own network. The bytes decide what the file is,
+ * not the declared type; anything under 1 KB is a placeholder.
+ */
+export function inlineImageBytes(url) {
+  const [, encoded] = /^data:image\/[^;,]+;base64,(.*)$/is.exec(String(url || '')) || [];
+  const bytes = encoded ? Buffer.from(encoded, 'base64') : null;
+  return bytes && bytes.length >= 1024 && detectImageMimeFromBytes(bytes) ? bytes : null;
 }
 
 // A failed generation is reported and never silently retried on another paid
@@ -147,10 +99,10 @@ export async function runImageTaskWithReceipt({
 }) {
   if (!task || task.action === 'analyze') return null;
   task = validateImageTask(task);
-  // Reference images may be externalized uploads; resolveImageBytes only
+  // Reference images may be externalized uploads; inlineImageBytes only
   // accepts data: URIs, so read them back inline first (no-op when already so).
   attachments = await hydrateAttachments(attachments, { home });
-  const prompt = validateImagePrompt(findLatestUserText(messages));
+  const prompt = validateImagePrompt(latestUserText(messages));
   const settings = imageSettings(config),
     engine = settings.engine;
   if (!workspace?.rootPath) throw new Error('图像任务需要可写的聊天工作空间。');
@@ -192,10 +144,10 @@ export async function runImageTaskWithReceipt({
     throw new Error('当前引擎未接入参考图，请选择 Codex OAuth 或图像 API。');
   const images = [];
   for (const part of inputs) {
-    const resolved = await resolveImageBytes(part.image_url?.url);
-    if (!resolved) throw new Error('参考图无法安全读取，请重新附加原图。');
+    const bytes = inlineImageBytes(part.image_url?.url);
+    if (!bytes) throw new Error('参考图无法安全读取，请重新附加原图。');
     images.push({
-      buffer: await sharp(resolved.bytes, { limitInputPixels: 80_000_000 })
+      buffer: await sharp(bytes, { limitInputPixels: 80_000_000 })
         .rotate()
         .png()
         .toBuffer(),

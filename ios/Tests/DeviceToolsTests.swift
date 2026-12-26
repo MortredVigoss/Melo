@@ -50,24 +50,13 @@ func call(_ name: String, _ args: String, id: String = "c1") -> ResponsesFunctio
         assert(all.tools.allSatisfy { $0.responsesDefinition["type"] as? String == "function" })
         assert(DeviceToolLoop.instructions(none).isEmpty)
         assert(DeviceToolLoop.instructions(DeviceToolPolicy(enabled: [.calendar])).contains("日历"))
-        // Availability of a private executor is independent of the public
-        // evidence decision. A missing grant must not force a web lookup.
+        // Which tool answers is for the model: no request forces one.
         let privateRequest = [ChatMessage(role: "user", content: "查一下我明天的日程")]
-        let mixedRequest = [ChatMessage(role: "user", content: "查一下我明天的日程和悉尼天气")]
-        assert(!ChatGPTRequest.requiresSearch(privateRequest))
-        assert(!ChatGPTRequest.requiresSearch([ChatMessage(role: "user", content: "search my contacts for Sam")]))
-        assert(ChatGPTRequest.requiresSearch(mixedRequest))
-        assert(ChatGPTRequest.requiresSearch([ChatMessage(role: "user", content: "查一下附近餐厅")]))
         for devicePolicy in [all, none] {
             assert(devicePolicy.tools.contains { $0.name == "calendar_list_events" } == devicePolicy.enabled.contains(.calendar))
             let body = ChatGPTRequest.body(messages: privateRequest, model: "test", instructions: DeviceToolLoop.instructions(devicePolicy), webSearch: true)
             assert(body["tool_choice"] as? String == "auto")
-            assert(!ChatGPTRequest.requiresSearch(privateRequest[0].content))
-            assert(ChatGPTRequest.requiresSearch(mixedRequest[0].content))
         }
-        assert(!ChatGPTRequest.requiresSearch("不要联网，查一下我明天的日程和悉尼天气"))
-        assert(ChatGPTRequest.requiresSearch([mixedRequest[0], ChatMessage(role: "assistant", content: "还需要限定哪个区域？"), ChatMessage(role: "user", content: "海岸北区")]))
-        assert(!ChatGPTRequest.requiresSearch([mixedRequest[0], ChatMessage(role: "assistant", content: "还需要限定哪个区域？"), ChatMessage(role: "user", content: "不是")]))
 
         // Policy persists only device-local kinds and ignores unknown values.
         let defaults = UserDefaults(suiteName: "melo.device-tools.test.\(UUID().uuidString)")!
@@ -152,12 +141,12 @@ func call(_ name: String, _ args: String, id: String = "c1") -> ResponsesFunctio
         var enabled = true
         out = await DeviceToolRunner.run(create, policy: all, source: source, approve: { _ in enabled = false; return true }, isAllowed: { enabled })
         assert(json(out)["code"] as? String == "CAPABILITY_DENIED" && source.writes == 0)
-        // An affirmative tap cannot override a turn restriction received during the prompt.
-        let queue = PhoneSupplements()
-        let liveGate = PhoneDispatchGate().narrowed { queue.allows($0) }
+        // An affirmative tap cannot override a permission switched off during the prompt.
+        var live = true
+        let liveGate = PhoneDispatchGate().narrowed { _ in live }
         let revokedAfterTap = await PhoneExecutionScope.$dispatch.withValue(liveGate) {
             await DeviceToolRunner.run(create, policy: all, source: source, approve: { _ in
-                await MainActor.run { assert(queue.add("不要再使用任何工具")) }
+                await MainActor.run { live = false }
                 return true
             }, isAllowed: { true })
         }

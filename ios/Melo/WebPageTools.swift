@@ -219,9 +219,7 @@ enum WebPageLoadError: Error {
 /// shared tool envelope; nothing loads unless the address passes
 /// WebPageText.validated and the Agent's network permission is still on.
 @MainActor enum WebPageToolRunner {
-    /// `showsScreenshots`: whether this reply attaches its screenshots for the user (ChatStore decides
-    /// that from the user's message); the result tells the model the same.
-    static func run(call: ResponsesFunctionCall, showsScreenshots: Bool = true, allowed: () -> Bool) async -> WebPageToolResult {
+    static func run(call: ResponsesFunctionCall, allowed: () -> Bool) async -> WebPageToolResult {
         guard let spec = WebPageToolSpec.named(call.name) else { return WebPageToolResult(output: WebPageText.failure("UNKNOWN_TOOL", "This phone tool does not exist.")) }
         guard allowed() else { return WebPageToolResult(output: WebPageText.failure("CAPABILITY_DENIED", "The user has not allowed web access for this Agent on this iPhone.")) }
         guard let data = call.arguments.data(using: .utf8), let args = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else {
@@ -235,13 +233,14 @@ enum WebPageLoadError: Error {
         // is always read afresh, and what was kept of the page is dropped before the read starts, so a
         // failed fresh read cannot leave an older text behind as "the page".
         let page = spec.name == WebPageToolSpec.openURL ? WebPageText.pageNumber(args["page"]) : 1
+        let find = (args["find"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         if spec.name == WebPageToolSpec.openURL, let cache = PhoneExecutionScope.pageCache {
-            if page > 1, let kept = cache.get(url.absoluteString) {
+            if page > 1 || !find.isEmpty, let kept = cache.get(url.absoluteString) {
                 do { try PhoneExecutionScope.check() } catch { return WebPageToolResult(output: WebPageText.failure("ABORTED", "The request was cancelled.", url: raw), url: raw) }
                 guard allowed() else { return WebPageToolResult(output: WebPageText.failure("CAPABILITY_DENIED", "The user disabled web access during the request.", url: raw), url: raw) }
-                return WebPageToolResult(output: WebPageText.envelope(WebPageText.openResult(url: url.absoluteString, finalURL: kept.finalURL, title: kept.title, description: kept.description, text: kept.text, page: page, status: kept.status, snapshot: kept, reused: true)), url: url.absoluteString)
+                return WebPageToolResult(output: WebPageText.envelope(WebPageText.openResult(url: url.absoluteString, finalURL: kept.finalURL, title: kept.title, description: kept.description, text: kept.text, page: page, find: find, status: kept.status, snapshot: kept, reused: true)), url: url.absoluteString)
             }
-            if page == 1 { cache.invalidate(url.absoluteString) }
+            if page == 1 && find.isEmpty { cache.invalidate(url.absoluteString) }
         }
         let loader = WebPageLoader()
         defer { loader.detach() }
@@ -255,14 +254,14 @@ enum WebPageLoadError: Error {
                 let extracted = try await loader.extractText()
                 // Kept for the later parts only when the whole page was read: not one cut at the soft deadline.
                 let snapshot = PhoneExecutionScope.pageCache?.store(url.absoluteString, finalURL: loader.finalURL, title: extracted.title, description: extracted.description, text: extracted.text, status: loader.statusCode, complete: !loader.stoppedEarly)
-                return WebPageToolResult(output: WebPageText.envelope(WebPageText.openResult(url: url.absoluteString, finalURL: loader.finalURL, title: extracted.title, description: extracted.description, text: extracted.text, page: page, status: loader.statusCode, stoppedEarly: loader.stoppedEarly, snapshot: snapshot)), url: url.absoluteString)
+                return WebPageToolResult(output: WebPageText.envelope(WebPageText.openResult(url: url.absoluteString, finalURL: loader.finalURL, title: extracted.title, description: extracted.description, text: extracted.text, page: page, find: find, status: loader.statusCode, stoppedEarly: loader.stoppedEarly, snapshot: snapshot)), url: url.absoluteString)
             }
             let fullPage = args["fullPage"] as? Bool ?? false
             let image = try await loader.snapshot(fullPage: fullPage)
             try PhoneExecutionScope.check()
             guard let jpeg = await WebPageLoader.jpeg(image) else { return WebPageToolResult(output: WebPageText.failure("LOAD_FAILED", "The page rendered but the screenshot could not be encoded.", url: raw), url: raw) }
             let title = (try? await loader.extractText().title) ?? ""
-            return WebPageToolResult(output: WebPageText.envelope(WebPageText.screenshotResult(url: url.absoluteString, finalURL: loader.finalURL, title: title, status: loader.statusCode, stoppedEarly: loader.stoppedEarly, shownToUser: showsScreenshots && !ScreenshotQuality.isNearlyBlank(jpeg))), jpeg: jpeg, url: url.absoluteString)
+            return WebPageToolResult(output: WebPageText.envelope(WebPageText.screenshotResult(url: url.absoluteString, finalURL: loader.finalURL, title: title, status: loader.statusCode, stoppedEarly: loader.stoppedEarly, shownToUser: WebPageText.showsUser(call) && !ScreenshotQuality.isNearlyBlank(jpeg) && !ScreenshotQuality.isNearlyBlank(jpeg))), jpeg: jpeg, url: url.absoluteString)
         } catch is CancellationError {
             return WebPageToolResult(output: WebPageText.failure("ABORTED", "The request was cancelled.", url: raw), url: raw)
         } catch WebPageLoadError.timeout {

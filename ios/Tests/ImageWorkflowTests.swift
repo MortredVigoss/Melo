@@ -5,20 +5,9 @@ import UniformTypeIdentifiers
 
 @main struct ImageWorkflowTests {
     static func main() async throws {
-        for prompt in ["生成一张海报，不要修改人物的脸。", "Generate an image of a classroom; do not draw any text.", "生成一张提示词海报"] {
-            let plan = try ImageTaskPlan().resolved(prompt: prompt, previousImages: []); assert(plan.makesImage, prompt)
-        }
-        for prompt in ["不要生成图片", "请写生成图片的代码", "How to generate an image"] {
-            let plan = try ImageTaskPlan().resolved(prompt: prompt, previousImages: []); assert(!plan.makesImage)
-        }
-
         let inspection = ImageReviewRequest(imageID: UUID().uuidString, requirements: "检查准确文字")
-        for prompt in ["不要使用任何工具，生成一张图片", "Do not use tools. Generate an image"] {
-            let plan = try ImageTaskPlan(action: .generate).resolved(prompt: prompt, previousImages: [])
-            assert(!plan.makesImage, "Explicit tool prohibition must also stop the image shortcut")
-        }
-        let inspectionPlan = try inspection.plan.resolved(prompt: inspection.prompt, previousImages: [])
-        assert(inspectionPlan.action == .analyze && !inspectionPlan.makesImage && inspectionPlan.references.count == 1)
+        let reviewed = try inspection.plan.checked()
+        assert(reviewed.action == .analyze && reviewed.references.count == 1)
         assert(inspection.prompt.contains("检查准确文字") && inspection.prompt.contains("不要修改或生成"))
 
         func check(_ value: @autoclosure () throws -> Bool, _ message: String = "Image regression", file: StaticString = #file, line: UInt = #line) throws { let result = try value(); assert(result, message, file: file, line: line) }
@@ -60,44 +49,20 @@ import UniformTypeIdentifiers
         try check(library.index.assets.count == beforeInvalid)
         try check(try library.data(original) == originalStoredBytes, "Existing image bytes must remain untouched")
         let uploaded = ImageTaskPlan(references:[ImageReference(id:original.id)])
-        let fixtures = try JSONSerialization.jsonObject(with: Data(contentsOf: URL(fileURLWithPath: "ios/Tests/Fixtures/image-natural-intent.json"))) as! [[String:Any]]
-        for fixture in fixtures {
-            let prompt = fixture["prompt"] as! String
-            let attached = fixture["hasImage"] as! Bool
-            let automatic = ImageTaskPlan(references: attached ? uploaded.references : [])
-            let route = try automatic.resolved(prompt: prompt, previousImages: [])
-            try check(route.action.rawValue == fixture["action"] as! String, "Natural request misrouted: \(prompt)")
-            let request = ImageRequestBody.responses(messages:[ChatMessage(role:"user",content:prompt)],inputs:attached ? try library.inputs(route.references) : [],task:route,model:"fixture",instructions:"")
-            try check((request["tools"] != nil) == route.makesImage, "First turn must include the required image tool")
-        }
-        // Several photos: edit each on its own unless the wording combines them (shared with the desktop).
-        let batch = try JSONSerialization.jsonObject(with: Data(contentsOf: URL(fileURLWithPath: "ios/Tests/Fixtures/image-batch-intent.json"))) as! [[String:Any]]
-        for fixture in batch {
-            let prompt = fixture["prompt"] as! String, photos = fixture["photos"] as! Int
-            let refs = (0..<photos).map { _ in ImageReference(id: UUID().uuidString) }
-            let route = try ImageTaskPlan(references: refs).resolved(prompt: prompt, previousImages: [])
-            try check(route.action == .edit, "Several photos not edited: \(prompt)")
-            try check((route.separately == true) == (fixture["separately"] as! Bool), "Each-vs-combine misrouted: \(prompt) (\(photos))")
-            if route.separately == true { try check(route.single(refs[1]).references == [refs[1]] && route.single(refs[1]).separately == nil) }
-        }
-        try check((try? ImageTaskPlan(references: (0..<9).map { _ in ImageReference(id: UUID().uuidString) }).resolved(prompt: "都调亮", previousImages: [])) == nil, "more than eight photos accepted")
-        for prompt in ["帮我把转盘掉漆的处理干净，背景墙换成黑色木纹，压低一点曝光", "改一下背景墙，其他保持不变", "换背景", "把后面的墙换一下", "把墙改白", "把背景墙刷成奶油色", "给背景墙加上木饰面", "把背景墙颜色调浅一点", "make the background wall white", "retouch the background"] {
-            let routed = try uploaded.resolved(prompt:prompt,previousImages:[])
-            try check(routed.action == .edit, "Uploaded image edit misrouted to analysis: \(prompt)")
-            let request = ImageRequestBody.responses(messages:[ChatMessage(role:"user",content:prompt)],inputs:try library.inputs(routed.references),task:routed,model:"account-model",instructions:"")
-            try check((request["tools"] as? [[String:String]])?.first?["action"] == "edit")
-            try check((request["tool_choice"] as? [String:String])?["type"] == "image_generation")
+        // What a request sends depends on the plan alone; no word of the prompt is read.
+        for prompt in ["改一下背景墙，其他保持不变", "不要换背景，只分析"] {
+            let edit = try ImageTaskPlan(action:.edit,references:uploaded.references).checked()
+            let request = ImageRequestBody.responses(messages:[ChatMessage(role:"user",content:prompt)],inputs:try library.inputs(edit.references),task:edit,model:"account-model",instructions:"")
+            try check((request["tools"] as? [[String:String]])?.first?["action"] == "edit" && (request["tool_choice"] as? [String:String])?["type"] == "image_generation")
             let blocks=(request["input"] as! [[String:Any]])[0]["content"] as! [[String:Any]]
             try check(blocks.last?["image_url"] as? String == "data:"+original.mimeType+";base64,"+(try library.data(original)).base64EncodedString(), "Edit request must carry the stored input bytes")
+            let question = ImageRequestBody.responses(messages:[ChatMessage(role:"user",content:prompt)],inputs:try library.inputs(uploaded.references),task:uploaded,model:"account-model",instructions:"")
+            try check(question["tools"] == nil && question["tool_choice"] == nil)
         }
-        for prompt in ["不要换背景，只分析", "别改这张图，只讲怎么改", "换背景的教程是什么", "请写一段换背景的提示词", "这张图不用改，只分析一下背景墙", "他说“改一下背景墙”是什么意思", "不要改背景墙的颜色", "Do not change the background", "How can I change the wall color?", "这张图的背景墙有什么问题"] {
-            let routed = try uploaded.resolved(prompt:prompt,previousImages:[])
-            try check(!routed.makesImage, "Discussion or prohibition must not generate: \(prompt)")
-            let request=ImageRequestBody.responses(messages:[ChatMessage(role:"user",content:prompt)],inputs:try library.inputs(routed.references),task:routed,model:"account-model",instructions:"")
-            try check(request["tools"] == nil && request["tool_choice"] == nil)
-        }
-        try check(try uploaded.resolved(prompt:"不要修改人物的脸，只改一下背景墙",previousImages:[]).action == .edit)
-        try check(try ImageTaskPlan(action:.analyze,references:uploaded.references).resolved(prompt:"改一下背景墙",previousImages:[]).action == .analyze)
+        try check((try? ImageTaskPlan(references: (0..<9).map { _ in ImageReference(id: UUID().uuidString) }).checked()) == nil, "more than eight photos accepted")
+        try check((try? ImageTaskPlan(references: uploaded.references + uploaded.references).checked()) == nil)
+        try check((try? ImageTaskPlan(action:.generate,size:"17x3").checked()) == nil && (try? ImageTaskPlan(action:.generate,model:" ").checked()) == nil)
+        _ = try ImageTaskPlan(model: "").checked() // an invalid picture model must not block text chat
         for action in [ImageAction.edit, .generate] {
             try ImageTaskPlan(action:action).validateRoute(useChatGPT:true,apiProtocol:"responses")
             do { try ImageTaskPlan(action:action).validateRoute(useChatGPT:false,apiProtocol:"anthropic"); fatalError("Anthropic image tool admitted") } catch {}
@@ -108,7 +73,7 @@ import UniformTypeIdentifiers
         try check(try JSONDecoder().decode(ImageTaskPlan.self,from:legacy).connectionID == nil)
         let selected = ImageTaskPlan(action:.edit,references:uploaded.references,connectionID:"image-api-fixture")
         try check(try JSONDecoder().decode(ImageTaskPlan.self,from:JSONEncoder().encode(selected)) == selected)
-        let plan=try ImageTaskPlan(action:.edit,references:[ImageReference(id:original.id,role:"subject")]).resolved(prompt:"把橙色改成蓝色，其余不变",previousImages:[])
+        let plan=try ImageTaskPlan(action:.edit,references:[ImageReference(id:original.id,role:"subject")]).checked()
         try library.bind([original],to:"question",request:plan)
         let restored=ImageLibrary(directory:root)
         try check(restored.ready && restored.images(for:"question")==[original])
@@ -138,14 +103,6 @@ import UniformTypeIdentifiers
             let blocks=rows[0]["content"] as! [[String:Any]]
             try check(blocks[1]["type"] as? String==(anthropic ? "image":"image_url"))
         }
-        for text in ["不要生成图片，只分析", "如何生成图片", "他说“生成图片”是什么意思", "write code to generate an image"] {
-            try check(try ImageTaskPlan().resolved(prompt:text,previousImages:[original.id]).action == .analyze)
-        }
-        try check(try ImageTaskPlan().resolved(prompt:"生成一张图片，画一棵树",previousImages:[]).action == .generate)
-        try check(try ImageTaskPlan().resolved(prompt:"把它改成蓝色",previousImages:[original.id]).references.first?.id == original.id)
-        try check(try ImageTaskPlan().resolved(prompt:"这张图中有什么",previousImages:[original.id]).references.first?.id == original.id)
-        do{_=try ImageTaskPlan(action:.edit).resolved(prompt:"改色",previousImages:[]);fatalError("Missing edit input accepted")}catch{}
-        do{_=try ImageTaskPlan(action:.generate).resolved(prompt:String(repeating:"长",count:24001),previousImages:[]);fatalError("Long prompt silently truncated")}catch{}
         let cleanup = ImageLibrary(directory: root.appendingPathComponent("cleanup"))
         let exclusive = try cleanup.store(data, title: "exclusive"), shared = try cleanup.store(data, title: "shared")
         let draftImage = try cleanup.store(data, title: "draft"), ancestor = try cleanup.store(data, title: "ancestor")
@@ -213,8 +170,6 @@ import UniformTypeIdentifiers
         try Data("broken".utf8).write(to:root.appendingPathComponent("index.json"))
         let broken=ImageLibrary(directory:root);try check(!broken.ready && (try broken.inputs([])).isEmpty)
         do{_=try broken.inputs(plan.references);fatalError("Corrupt index accepted for images")}catch{}
-        try check(try ImageTaskPlan(model: "").resolved(prompt: "你好", previousImages: []).action == .analyze, "invalid image model must not block text chat")
-        do { _ = try ImageTaskPlan(action:.edit,references:[ImageReference(id:original.id)]).resolved(prompt:"  ",previousImages:[]);fatalError("Empty edit accepted") } catch {}
         let newFromStyle = ImageTaskPlan(action:.generate,references:[ImageReference(id:original.id,role:"style")]).annotatedPrompt("生成一张写着 MELO 的新海报")
         try check(newFromStyle.contains("不锁定第一张图的构图") && newFromStyle.contains("不复制无关主体或文字") && newFromStyle.contains("MELO"), "generation references must not inherit edit preservation")
         let directoryStyle = ImageLibrary(directory: URL(fileURLWithPath: root.appendingPathComponent("DirectoryStyle").path, isDirectory: true))
@@ -246,26 +201,66 @@ import UniformTypeIdentifiers
         let catalog = ImageContext.catalog([upload, answer]) { owned[$0] ?? [] }
         try check(catalog.map(\.number) == [1, 2, 3] && catalog[2].sourceID == photoA)
         try check(ImageContext.marker(for: upload.id, in: catalog) == "[此消息附带图片：图1、图2]" && ImageContext.marker(for: answer.id, in: catalog) == "[此回复生成图片：图3（由图1修改）]")
-        try check(ImageContext.resolve("第二张也改成晴天", catalog: catalog) == [photoB], "second photo, which has no result yet")
-        try check(ImageContext.resolve("第一张再亮一点", catalog: catalog) == [resultA], "first photo means its newest version")
-        try check(ImageContext.resolve("第一张用原图重新改", catalog: catalog) == [photoA], "原图 means the original")
-        try check(ImageContext.resolve("这两张都调亮", catalog: catalog) == [resultA, photoB], "both, each in its newest version")
-        try check(ImageContext.resolve("图2 换成黑白", catalog: catalog) == [photoB])
-        try check(ImageContext.resolve("再亮一点", catalog: catalog) == [resultA], "unspecified follow-up keeps the latest result")
-        let followUp = try ImageTaskPlan().resolved(prompt: "第二张也处理一下", previousImages: [photoB])
-        try check(followUp.action == .edit && followUp.references.map(\.id) == [photoB], "a follow-up naming photo 2 edits photo 2")
-        let both = try ImageTaskPlan().resolved(prompt: "这两张都调亮", previousImages: [resultA, photoB])
-        try check(both.action == .edit && both.separately == true && both.references.count == 2)
-        let question = try ImageTaskPlan().resolved(prompt: "第二张图里是什么天气？", previousImages: [photoB])
-        try check(question.action == .analyze && question.references.map(\.id) == [photoB], "questions about an earlier image attach it")
-        try check(try ImageTaskPlan().resolved(prompt: "谢谢", previousImages: [photoB]).references.isEmpty, "ordinary chat attaches nothing")
         // A follow-up linked to an earlier result is not a new upload: ordinals still mean the original upload.
         let followUpMessage = ChatMessage(role: "user", content: "第二张再亮一点")
         let ownedLater = owned.merging([followUpMessage.id: [image(resultA, source: photoA)]]) { a, _ in a }
         let later = ImageContext.catalog([upload, answer, followUpMessage]) { ownedLater[$0] ?? [] }
-        try check(later.count == 3 && ImageContext.resolve("第一张的原图是什么天气？", catalog: later) == [photoA], "re-used images do not start a new batch")
+        try check(later.count == 3, "re-used images keep their number")
         try check(ImageContext.attachmentNote([photoB], catalog: catalog) == "[本轮附带：图2（你上传的第 2 张），按顺序对应随后的图片]")
-        print("Image workflow passed: persisted originals/references, safe formats/paths, local transforms, provider payloads, explicit intent, complete image SSE and failure boundaries")
+        try await pictureTool(root: root, data: data)
+        print("Image workflow passed: persisted originals/references, safe formats/paths, local transforms, provider payloads, the picture tool, complete image SSE and failure boundaries")
+    }
+
+    /// The model names pictures by number; the tool makes, stores and numbers them.
+    @MainActor static func pictureTool(root: URL, data: Data) async throws {
+        func check(_ value: Bool, _ message: String = "Picture tool", line: UInt = #line) { assert(value, message, line: line) }
+        let library = ImageLibrary(directory: root.appendingPathComponent("tool"))
+        let photos = try (0..<3).map { try library.store(data, title: "photo \($0)") }
+        let question = ChatMessage(role: "user", content: "都调亮")
+        try library.bind(photos, to: question.id)
+        let catalog = ImageContext.catalog([question]) { library.images(for: $0) }
+        var sent: [(ImageTaskPlan, String, Int)] = [], progress: [Int] = [], refused = -1, stop = false
+        func tool(_ run: String) -> PictureTool {
+            PictureTool(library: library, settings: ImageTaskPlan(references: [ImageReference(id: photos[1].id, role: "style")], size: "1536x1024", quality: "low"), runID: run, catalog: catalog,
+                        interrupted: { stop }, onProgress: { progress += [$0, $1] }) { plan, prompt, inputs in
+                sent.append((plan, prompt, inputs.count))
+                if sent.count - 1 == refused { throw MeloError.message("服务拒绝") }
+                return ModelReply(text: sent.count == 1 ? "按默认尺寸生成" : "", images: [ImagePayload(data: data, mimeType: "image/png")])
+            }
+        }
+        func call(_ tool: PictureTool, _ arguments: String) async -> (PhoneToolOutcome, PhoneToolResult) {
+            let result = await tool.run(ResponsesFunctionCall(callID: "c", name: PictureTool.name, arguments: arguments)); return (PhoneToolEnvelope.parse(result.output), result)
+        }
+        let one = tool("run-1")
+        for wrong in ["{}", #"{"action":"edit","prompt":"x"}"#, #"{"action":"edit","pictures":[1]}"#, #"{"action":"generate"}"#, #"{"action":"view"}"#, #"{"action":"view","pictures":[1,2]}"#, #"{"action":"edit","pictures":[9],"prompt":"x"}"#] {
+            let (outcome, _) = await call(one, wrong); check(outcome.code == "INVALID_ARGS", wrong)
+        }
+        check(sent.isEmpty && progress.isEmpty, "a call that is not complete starts nothing")
+        let (seen, look) = await call(one, #"{"action":"view","pictures":[2]}"#)
+        check(seen.ok && look.imageURL == "图2" && look.imageJPEG?.starts(with: [0xff, 0xd8, 0xff]) == true && sent.isEmpty)
+        // Together: one request with the chosen size, quality and roles; its note reaches the model.
+        let (both, _) = await call(one, #"{"action":"generate","pictures":[1,2],"prompt":"合成海报"}"#)
+        check(both.output.contains("图4 from 图1、图2") && both.output.contains("按默认尺寸生成"), both.output)
+        check(sent.count == 1 && sent[0].0.action == .generate && sent[0].0.size == "1536x1024" && sent[0].0.quality == "low" && sent[0].0.references.map(\.role) == ["reference", "style"] && sent[0].1 == "合成海报" && sent[0].2 == 2)
+        // Each by itself; the one that fails does not drop the others.
+        refused = 2
+        let (each, _) = await call(one, #"{"action":"edit","pictures":[1,2,3],"each":true,"prompt":"调亮"}"#)
+        check(each.ok && each.output.contains("failed") && each.output.contains("服务拒绝") && sent.count == 4 && sent.dropFirst().allSatisfy { $0.0.references.count == 1 && $0.0.action == .edit }, each.output)
+        check(one.made.count == 3 && library.images(for: "run-1") == one.made && Set(one.made.dropFirst().flatMap(\.referenceIDs)).count == 2 && progress == [1, 0, 0, 1, 3, 0, 0, 1, 0, 1] , "\(progress)")
+        // A continued reply finds them again, under the same numbers; a new picture can be changed in turn.
+        let resumed = tool("run-1"); refused = -1
+        let (again, _) = await call(resumed, #"{"action":"edit","pictures":[6],"prompt":"再亮一点"}"#)
+        check(again.output.contains("图7 from 图6") && resumed.made.count == 4, again.output)
+        // Nothing further starts once the user has added something; nothing made is a failure the reply survives.
+        stop = true; let before = sent.count
+        let (held, _) = await call(tool("run-2"), #"{"action":"generate","prompt":"一只猫"}"#)
+        check(!held.ok && held.code == PictureTool.failed && AgentLoop.nothingWritten.contains(PictureTool.failed) && held.output.contains("not started") && sent.count == before, held.output)
+        // What is offered follows what is allowed; looking is no action.
+        func actions(_ view: Bool, _ make: Bool) -> [String]? { ((PictureTool.definition(view: view, make: make)?.parameters["properties"] as? [String: Any])?["action"] as? [String: Any])?["enum"] as? [String] }
+        check(actions(true, true) == ["view", "generate", "edit"] && actions(true, false) == ["view"] && actions(false, true) == ["generate", "edit"] && actions(false, false) == nil)
+        check(PhoneCoreTurn.effect(PictureTool.name, arguments: #"{"action":"view"}"#) == "read" && PhoneCoreTurn.effect(PictureTool.name, arguments: #"{"action":"edit"}"#) == "write")
+        let permission = CapabilityRequirement.phoneTool(PictureTool.name)
+        check(permission.allows(["generateMedia"]) && !permission.allows(["network"]))
     }
 }
 

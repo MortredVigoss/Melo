@@ -2,10 +2,11 @@ import { requestAllowsTool } from '../../../shared/agent/retrieval/requestPolicy
 import { serverText } from '../../shared/serverText.js';
 import { imageSettings, imageConnection } from '../../images/imageSettings.js';
 import { generateApiImage } from '../../images/openaiImageEngine.js';
+import { shownPicture } from '../../images/shownPicture.js';
 /**
  * image tool
  *
- * Image processing: OCR, metadata/EXIF, resize, convert format, generate.
+ * Image processing: OCR, metadata/EXIF, resize, convert format, view, generate, edit.
  * Uses sharp (resize/convert/info), tesseract.js (OCR), MiniMax (generate).
  *
  * Output routing
@@ -135,6 +136,49 @@ function resolveEngineOrder(engineArg, { config } = {}) {
   return [imageSettings(config).engine];
 }
 
+// ─── Pictures of the conversation ────────────────────────────────────────────
+
+const MAX_SHOWN = 4;
+
+/** `name`: a picture of this conversation or a file. Without it, what was supplied or made last. */
+async function findPictures(name, action, context) {
+  const known = await context.pictures?.find(name || '') || [];
+  if (known.length) return { pictures: known };
+  if (!name) return { failure: { ok: false, error: 'NO_PICTURE', output: 'There is no picture in this conversation yet. Give the path of a file.' } };
+  if (!isAbsolute(name) && !context.workspacePath) return { failure: { ok: false, error: 'WORKSPACE_REQUIRED', output: serverText('workspaceRequired'), meta: { executionStarted: false } } };
+  const { workspacePath, sseEmitter, signal, chatId } = context;
+  const read = await gatedReadIntoBuffer(isAbsolute(name) ? name : resolve(workspacePath, name), { workspacePath, sseEmitter, signal, chatId },
+    { maxBytes: MAX_IMAGE_BYTES, toolName: `image:${action}` });
+  if (!read.ok) return { failure: { ok: false, output: read.output, error: read.error, meta: read.meta } };
+  return { pictures: [{ label: basename(name), url: `data:image/${extname(name).slice(1).toLowerCase() || 'png'};base64,${read.buffer.toString('base64')}` }] };
+}
+
+async function viewPictures(args, context) {
+  const { pictures, failure } = await findPictures(args.path, 'view', context);
+  if (failure) return failure;
+  const shown = pictures.slice(0, MAX_SHOWN), names = shown.map(row => row.label || 'unnamed').join(', ');
+  // A connection that takes no pictures gets the words in them.
+  if (context.pictures?.visible === false) {
+    const texts = [];
+    for (const row of shown) texts.push((await ocrImage(Buffer.from(row.url.slice(row.url.indexOf(',') + 1), 'base64'))).text || '(no text)');
+    return { ok: true, output: `This connection cannot look at pictures. Text found in ${names}:\n\n${texts.join('\n\n')}` };
+  }
+  return { ok: true, output: `Shown below: ${names}${pictures.length > shown.length ? ` (the first ${shown.length} of ${pictures.length})` : ''}`,
+    meta: { modelImages: await Promise.all(shown.map(row => shownPicture(row.url))), imageDetail: 'high' } };
+}
+
+async function editPictures(args, context) {
+  const prompt = String(args.prompt || '').trim();
+  if (!prompt) return { ok: false, output: 'Missing "prompt": say what to change and what to keep.', error: 'INVALID_PARAMS' };
+  if (!context.pictures?.edit) return { ok: false, error: 'PICTURE_EDIT_UNAVAILABLE', output: 'Only the lead Agent of a conversation edits pictures.' };
+  const { pictures, failure } = await findPictures(args.path, 'edit', context);
+  if (failure) return failure;
+  const { artifact, reply } = await context.pictures.edit({ prompt, pictures, signal: context.signal });
+  if (!artifact) return { ok: false, output: reply, error: 'EDIT_FAILED' };
+  return { ok: true, output: `Edited image: ${artifact.url}\n(saved to ${artifact.path})\n${reply}`,
+    meta: { path: artifact.path, url: artifact.url, engine: artifact.engine, model: artifact.requestedModel, reportedModel: artifact.reportedModel, prompt } };
+}
+
 // ─── Tool definition ─────────────────────────────────────────────────────────
 
 export const imageTool = {
@@ -144,25 +188,27 @@ export const imageTool = {
     'Image tool. ' +
     'ocr: extract text (zh/en/ja/ko). ' +
     'info: dimensions + format + EXIF. ' +
-    'process: resize / rotate / grayscale / format convert (omit "output" to auto-save into chat workspace and return a displayable URL). ' +
-    'generate: text-to-image. Uses the image engine selected in Melo settings; reports failures without switching services. Returns a URL the UI renders inline.',
+    'process: resize / rotate / grayscale / format convert. ' +
+    'view: look again at a picture of this conversation. ' +
+    'generate: a new picture from text; edit: change a picture. Only when the user wants one; both cost quota. The UI shows the result inline.',
   category: 'filesystem',
-  // Self-description (tools/tool.js). `ocr` / `info` only read the input;
-  // `process` / `generate` write into the workspace, so they run serially.
+  // Self-description (tools/tool.js). `ocr` / `info` / `view` only read the input;
+  // the others write into the workspace, so they run serially.
   isConcurrencySafe: true,
-  concurrency: args => ['ocr', 'info'].includes(args?.action),
+  concurrency: args => ['ocr', 'info', 'view'].includes(args?.action),
   capability: args => {
     if (!args) return { anyOf: ['readFiles', 'generateMedia'] };
-    if (['info', 'ocr'].includes(args.action)) return 'readFiles';
+    if (args.action === 'view' && !args.path) return null;
+    if (['info', 'ocr', 'view'].includes(args.action)) return 'readFiles';
     const keys = ['generateMedia'];
     if (args.output) keys.push('writeFiles');
     if (args.action === 'process') keys.push('readFiles', 'writeFiles');
     return [...new Set(keys)];
   },
   needsWorkspace: true,
-  uiModule: args => args?.action === 'generate' ? 'create' : 'files',
+  uiModule: args => ['generate', 'edit'].includes(args?.action) ? 'create' : 'files',
   inputKeys: ['action', 'path', 'output', 'prompt'],
-  // No permission prompt: all four actions are non-destructive —
+  // No permission prompt: all actions are non-destructive —
   //   • ocr / info      → read-only on the input file
   //   • process         → writes into the chat workspace (generated/… by
   //                       default, explicit `output` path is explicit user intent)
@@ -179,32 +225,31 @@ export const imageTool = {
   //   • Codex OAuth (gpt-image-2): usually 30–60s, sometimes 90–120s
   // The engine layer also enforces its own 120s cap; 180s here is a safety
   // margin around the slower Codex path so the outer tool executor doesn't
-  // preempt a healthy in-progress stream.
-  timeout: 180_000,
+  // preempt a healthy in-progress stream. An edit looks at the picture first,
+  // which is a second request.
+  timeout: 300_000,
   parametersSchema: {
     type: 'object',
     properties: {
       action: {
         type: 'string',
-        enum: ['ocr', 'info', 'process', 'generate'],
-        description: 'ocr | info | process | generate',
+        enum: ['ocr', 'info', 'process', 'view', 'generate', 'edit'],
       },
       path: {
         type: 'string',
-        description: 'Input image file path. Required for ocr/info/process.',
+        description: 'Image file path. Required for ocr/info/process. view/edit: also the name of a picture in this conversation; omit for the latest.',
       },
       output: {
         type: 'string',
         description:
-          'For process/generate: optional output path. Omit to auto-save into the chat workspace and return a displayable URL. ' +
-          'Extension determines format (.jpg / .png / .webp).',
+          'process/generate: output path (.jpg / .png / .webp). Omit to save into the chat workspace.',
       },
       width:   { type: 'number',  description: 'process/generate: target width in px. Default 1024 for generate.' },
       height:  { type: 'number',  description: 'process/generate: target height in px. Default 1024 for generate.' },
       quality: { type: 'number',  description: 'process: output quality 1-100 (jpg/png/webp).' },
       rotate:  { type: 'number',  description: 'process: rotation angle in degrees.' },
       grayscale: { type: 'boolean', description: 'process: convert to grayscale.' },
-      prompt:  { type: 'string',  description: 'generate: text description of the image.' },
+      prompt:  { type: 'string',  description: 'generate: text description of the image. edit: what to change, and to keep the rest.' },
       negativePrompt: {
         type: 'string',
         description: 'generate (sdcpp only): things the image should avoid.',
@@ -213,9 +258,7 @@ export const imageTool = {
         type: 'string',
         enum: ['auto', 'sdcpp', 'minimax', 'codex-oauth', 'openai-api'],
         description:
-          'generate: "auto" uses the image service selected in Melo settings. ' +
-          'Explicit options choose one service only: codex-oauth, openai-api, sdcpp or minimax. ' +
-          'Requests consume the selected account quota; failures never silently switch services.',
+          'generate: "auto" is the image service selected in Melo settings; the others use that one service only.',
       },
       steps: {
         type: 'number',
@@ -257,6 +300,9 @@ export const imageTool = {
     }
 
     if (output && !isAbsolute(output) && !workspacePath) return {ok:false,error:'WORKSPACE_REQUIRED',output:serverText('workspaceRequired'),meta:{executionStarted:false}};
+
+    if (action === 'view') return viewPictures(args, context);
+    if (action === 'edit') return editPictures(args, context);
 
     // ── generate (no input file required) ─────────────────────────────────
     if (action === 'generate') {

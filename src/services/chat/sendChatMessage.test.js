@@ -28,7 +28,7 @@
 import { removeTraceFixtureHome } from '../../testSupport/traceFixtureHome.js';
 import test, { after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, mkdirSync, readFileSync, writeFileSync, existsSync, statSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, writeFileSync, existsSync, statSync } from 'node:fs';
 import { tmpdir, homedir } from 'node:os';
 import { join } from 'node:path';
 
@@ -221,36 +221,7 @@ test('a reply that fails after the user moved on saves the failure and keeps the
   }
 });
 
-test('comparing the rules with an interpretation changes nothing about the turn', async () => {
-  const { updateStateAtomically, loadState } = await import('../../state/stateStore.js');
-  const { drainPostTurnTasks } = await import('../../runtime/postTurnTasks.js');
-  const { flushPerformanceLogs } = await import('../../runtime/performanceTrace.js');
-  const log = join(TEST_HOME, 'desktop/logs/interpretation.jsonl');
-  const saved = { mock: process.env.MELO_MOCK_RESPONSE, modes: process.env.MELO_INTERPRETATION };
-  process.env.MELO_MOCK_RESPONSE = 'fixture response';
-  const turn = async (id, modes) => {
-    await updateStateAtomically(state => { state.chats.push({ id, title: id, mode: 'chat', projectId: null, agentId: 'main', source: 'desktop', messages: [], sessionMemory: [] }); return state; });
-    process.env.MELO_INTERPRETATION = modes || 'rules';
-    const events = [];
-    const result = await sendChatMessage({ chatId: id, content: 'explain how tides work', mode: 'chat', skipBootstrap: true, onDelta: async delta => { events.push(delta); } });
-    await drainPostTurnTasks(TEST_HOME); await flushPerformanceLogs();
-    const { content, metadata } = result.assistantMessage;
-    const stored = (await loadState()).chats.find(chat => chat.id === id).messages.map(row => [row.role, row.content]);
-    return { content, events, stored, keys: Object.keys(metadata || {}).sort(), usage: metadata?.usage, calls: metadata?.modelResponses?.length };
-  };
-  try {
-    const off = await turn('desk-interpret-off');
-    assert.equal(existsSync(log), false, 'nothing is read while every family uses its rules');
-    assert.deepEqual(await turn('desk-interpret-shadow', 'shadow'), off);
-    const rows = readFileSync(log, 'utf8').trim().split('\n').map(row => JSON.parse(row));
-    assert.equal(rows.length, 1); assert.equal(rows[0].ok, false, 'the fixture is not a reading, and the turn did not notice');
-    assert.doesNotMatch(JSON.stringify(rows), /tides/);
-  } finally {
-    for (const [name, value] of [['MELO_MOCK_RESPONSE', saved.mock], ['MELO_INTERPRETATION', saved.modes]]) if (value === undefined) delete process.env[name]; else process.env[name] = value;
-  }
-});
-
-test('a family in model mode reads the message before the turn, and after a failed reading the rules decide', async () => {
+test('a family in model mode has the message read before the turn, and stopping meanwhile keeps the message', async () => {
   const { updateStateAtomically, loadState } = await import('../../state/stateStore.js');
   const saved = { mock: process.env.MELO_MOCK_RESPONSE, modes: process.env.MELO_INTERPRETATION };
   const turn = async (id, content, mock, modes) => {
@@ -265,8 +236,8 @@ test('a family in model mode reads the message before the turn, and after a fail
   try {
     // The fixture answers every request of the turn with the same text, so the reading also becomes the reply.
     assert.deepEqual(await turn('desk-model-off', 'Seid mir gegrüßt', reading), { policies: [false], purposes: [] });
-    const on = await turn('desk-model-on', 'Seid mir gegrüßt', reading, 'intent=model');
-    assert.deepEqual(on.policies, [true]);
+    // Speaking before the reply is complete is for a message that is nothing but a greeting, whoever read it.
+    assert.deepEqual(await turn('desk-model-on', 'Seid mir gegrüßt', reading, 'intent=model'), { policies: [false], purposes: ['interpretation'] });
     // Stopping while the message is read keeps it in the conversation.
     const controller = new AbortController();
     await updateStateAtomically(state => { state.chats.push({ id: 'desk-model-stopped', title: 'x', mode: 'chat', projectId: null, agentId: 'main', source: 'desktop', messages: [], sessionMemory: [] }); return state; });
@@ -282,8 +253,7 @@ test('a family in model mode reads the message before the turn, and after a fail
     finally { for (const [name, value] of Object.entries(before)) if (value === undefined) delete process.env[name]; else process.env[name] = value; silent.closeAllConnections(); silent.close(); }
     assert.equal(controller.signal.aborted, true, 'the reader was asked');
     assert.equal((await loadState()).chats.find(chat => chat.id === 'desk-model-stopped').messages[0]?.content, 'bitte merken');
-    assert.deepEqual((await turn('desk-model-failed', 'Seid mir alle gegrüßt', 'not a reading', 'intent=model')).policies, [false]);
-    assert.deepEqual((await turn('desk-model-failed-2', 'hello', 'not a reading', 'intent=model')).policies, [true], 'the greeting the rules know');
+    assert.deepEqual((await turn('desk-model-failed', 'hello', 'not a reading', 'intent=model')).policies, [true]);
     assert.deepEqual((await turn('desk-model-rules', 'hello', 'not a reading')).policies, [true]);
   } finally {
     for (const [name, value] of [['MELO_MOCK_RESPONSE', saved.mock], ['MELO_INTERPRETATION', saved.modes]]) if (value === undefined) delete process.env[name]; else process.env[name] = value;

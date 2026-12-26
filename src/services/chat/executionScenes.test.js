@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { createExecutionScene, applyExecutionEvent, finishExecutionScene, visibleSceneSources, moduleActivity, sourceReadingLabel, moduleForOperation, requestedImageCount } from '../../shared/executionScene.js';
+import { createExecutionScene, applyExecutionEvent, finishExecutionScene, visibleSceneSources, moduleActivity, sourceReadingLabel, moduleForOperation } from '../../shared/executionScene.js';
 import {executeToolCalls} from '../../testSupport/directAgentFixture.js';
 import { calculatorTool } from '../../tools/builtins/calculatorTool.js';
 import { observeTool, observeNativeItem } from '../../tools/executionObservation.js';
@@ -35,7 +35,7 @@ test('old false research blockage is corrected on read without rewriting the sav
   assert.equal(JSON.stringify({ scene, message }), before);
   assert.equal((await readExecutionScene(home, scene.runId)).completion.reason, completion.reason, 'disk remains unchanged');
   for (const changed of [
-    { query: '搜索今天的新闻' }, { status: 'cancelled' }, { status: 'failed' },
+    { status: 'cancelled' }, { status: 'failed' },
     { query: '' }, { query: query.padEnd(4000, ' ') },
     { completion: { ...completion, reason: 'NO_FINAL_ANSWER' } },
     { completion: { ...completion, kind: 'action' } },
@@ -160,6 +160,7 @@ test('durable cancelled scenes reopen without running tools; image selections pe
   const url = signWorkspaceFileUrl(imagePath);
   const event = observeTool({ id: 'image', name: 'image', args: { action: 'generate' }, result: { ok: true, meta: { path: imagePath, url } } });
   const images = createExecutionRecorder({ home, runId: 'images', chatId: 'chat' }, '生成三张图片');
+  images.event({ kind: 'image-task', task: { action: 'generate', count: 3 } });
   const candidates = [];
   for (let i = 0; i < 5; i++) {
     const path = join(home, `candidate-${i}.png`); await writeFile(path, `test candidate ${i}`);
@@ -175,6 +176,10 @@ test('durable cancelled scenes reopen without running tools; image selections pe
   selectSceneImage(imageScene, 'image-4', 1); await saveExecutionScene(home, imageScene);
   assert.equal((await readExecutionScene(home, 'images')).selectedImageIds[1], 'image-4');
   assert.throws(() => selectSceneImage(imageScene, 'not-real', 0));
+  // Pictures the model made with its own tool, without a picture task, are all shown.
+  const own = createExecutionRecorder({ home, runId: 'own', chatId: 'chat' }, '生成一张图片');
+  own.event({ ...event, artifacts: candidates.slice(0, 2) }); await own.finish('completed');
+  assert.equal((await readExecutionScene(home, 'own')).selectedImageIds.length, 2);
   const untrusted = observeTool({ id: 'mcp', name: 'mcp:remote:file', args: {}, result: { ok: true, meta: { url: 'https://example.test/file', path: '/etc/passwd' } } });
   assert.equal(untrusted.artifacts[0].path, undefined);
   await assert.rejects(readExecutionScene(home, '../secret'), { statusCode: 400 });
@@ -195,14 +200,6 @@ test('actual registry IDs map to their modules and opening a browser does not im
   assert.equal(scene.sources[0].accessed, true);
   assert.equal(scene.sources[0].titleProvided, true);
   assert.match(sourceReadingLabel(scene.sources[0]), /部分正文/);
-});
-
-test('explicit image counts are independent of website display limits', () => {
-  assert.equal(requestedImageCount('生成十二张图'), 12);
-  assert.equal(requestedImageCount('生成三张图片'), 3);
-  assert.equal(requestedImageCount('create 21 images'), 21);
-  assert.equal(requestedImageCount('画一张图'), 1);
-  assert.equal(requestedImageCount('画只猫'), 1);
 });
 
 test('source display is the relevance top five/ten regardless of citation flags', () => {

@@ -1,4 +1,4 @@
-import { runLimitDelivery } from '../runtime/limitDelivery.js';
+import { endedBy, runLimitDelivery } from '../runtime/limitDelivery.js';
 import { budgetedMemberReply } from '../runtime/memberReply.js';
 import { isDeliveryLimit, hostEvidenceReply } from '../../shared/agent/limitDelivery.js';
 import { AGENT_LOOP_CONTRACT } from '../runtime/agentLoopContract.js';
@@ -37,8 +37,11 @@ import { parseModelResponse } from '../tools/parser.js';
 import { buildToolsSystemPrompt } from '../tools/systemPrompt.js';
 import { recordSkillRun } from './skillRuns.js';
 import { createFunctionCallingSession } from '../tools/functionCalling.js';
-import { fitRequestContext, resolveContextBudget } from '../services/chat/contextBudget.js';
+import { resolveContextBudget } from '../services/chat/contextBudget.js';
+import { fitMemberRequest } from './memberRequest.js';
 import { requestEnvironment } from '../runtime/requestScope.js';
+import { announceStandIn, hostedObservation, requestSearches } from '../services/search/requestSearches.js';
+import { resolveHostedSearchCapability } from '../services/search/hostedSearchCapability.js';
 
 // Hard ceiling so a misconfigured skill can't burn the whole budget.
 const ABSOLUTE_ITERATION_CAP = 16;
@@ -244,11 +247,17 @@ async function runSkillLoop({
   let iterations = 0;
   const runBudget = currentRequestContext().budget;
   const createReply = budgetedMemberReply(replyFn, runBudget);
+  const connectionSearch = (await resolveHostedSearchCapability(config)).status;
+  // As the conversation decides it. A skill used to carry the connection's search beside Melo's own always, also on
+  // a connection where nobody had tested it and whose service then refused the whole request.
+  const searchesNow = () => nativeFeaturesForScope(currentRequestContext().capabilityScope,currentRequestContext().requestToolPolicy).nativeWebSearchEnabled
+    ? requestSearches({ hosted: connectionSearch }) : { connection: false, ownPutAway: false };
   let terminalReason = '';
 
-  for (let iteration = 0; ; iteration++) {
+  try { for (let iteration = 0; ; iteration++) {
+    if (signal?.aborted && endedBy(signal) === 'DEADLINE_EXCEEDED') { terminalReason = 'DEADLINE_EXCEEDED'; break; }
     if (signal?.aborted) {
-      const aborted = { ok: false, output: hostEvidenceReply('Skill aborted.', coreTurn.observations, config.replyLanguage), error: 'ABORTED', meta: { aborted: true, iteration, completion: coreTurn.receipt(task, '', 'CANCELLED') } };
+      const aborted = { ok: false, output: hostEvidenceReply('Skill aborted.', config.replyLanguage), error: 'ABORTED', meta: { aborted: true, iteration, completion: coreTurn.receipt(task, '', 'CANCELLED') } };
       recordTelemetry(false, aborted);
       return aborted;
     }
@@ -257,67 +266,42 @@ async function runSkillLoop({
     if (budgetExhausted(runBudget)) { terminalReason = 'BUDGET_EXHAUSTED'; break; }
     if (coreTurn.update('request') !== 'running') break;
     iterations = coreTurn.routingProgress.rounds;
-    const checkingGoal = coreTurn.checking;
-    const toolFree = checkingGoal;
-    const allowedTools = initialTools.filter(tool => requestAllowsTool(tool,currentRequestContext().requestToolPolicy));
+    const searches = searchesNow();
+    const allowedTools = initialTools.filter(tool => requestAllowsTool(tool,currentRequestContext().requestToolPolicy) && !(searches.ownPutAway && tool.id === 'web_search'));
     const functionSession = createFunctionCallingSession(providerConfig, allowedTools, callIdScope);
     const systemPrompt = buildSkillSystemPrompt(skill, allowedTools, { native: functionSession.native, protocol: functionSession.protocol });
-    const review = checkingGoal ? coreTurn.reviewRequest() : null;
-    let request;
-    try { request = fitRequestContext({ sections: [{ id: 'instructions', text: review?.systemPrompt || systemPrompt, required: true }],
-      messages: review?.messages || loopMessages, toolDefinitions: toolFree ? [] : functionSession.definitions, ...contextBudget }); } catch (error) {
-      if (!checkingGoal) throw error;
-      coreTurn.stopReview('GOAL_CHECK_CONTEXT'); coreTurn.update('complete');
-      finalOutput = cleanReplyForParent(coreTurn.candidateReply);
-      completed = coreTurn.status === 'completed';
-      break;
-    }
+    const fitted = fitMemberRequest({ systemPrompt, messages: loopMessages, toolDefinitions: functionSession.definitions, contextBudget, started: iteration > 0 });
+    const { request } = fitted;
+    loopMessages = fitted.messages;
     let rawReply;
     try { rawReply = await createReply({
-      ...(toolFree ? { maxTokens: 2048 } : functionSession.requestOptions()),
-
+      ...functionSession.requestOptions(),
       authMode: config.authMode,
       apiProtocol: config.apiProtocol,
       apiKey: providerConfig.apiKey,
       baseUrl: providerConfig.baseUrl,
       model: providerConfig.model,
-      systemPrompt: review?.systemPrompt || systemPrompt,
+      systemPrompt,
       messages: request.messages,
-      nativeWebSearchEnabled: !toolFree && nativeFeaturesForScope(currentRequestContext().capabilityScope,currentRequestContext().requestToolPolicy).nativeWebSearchEnabled,
-      nativeImageGenerationEnabled: !toolFree && !coreTurn.repairing && nativeFeaturesForScope(currentRequestContext().capabilityScope,currentRequestContext().requestToolPolicy).nativeImageGenerationEnabled,
+      nativeWebSearchEnabled: searches.connection,
       onExecutionEvent: event => { if (coreTurn.observeNative(event)) recordUsage(runBudget, { toolCalls: 1 }); },
       signal,
     }); }
     catch (error) {
       if (signal?.aborted) throw error;
       if (error.code === 'BUDGET_EXHAUSTED' || budgetExhausted(runBudget)) { terminalReason = 'BUDGET_EXHAUSTED'; break; }
-      if (!checkingGoal) throw error;
-      coreTurn.stopReview(); coreTurn.update('complete');
-      finalOutput = cleanReplyForParent(coreTurn.candidateReply);
-      completed = coreTurn.status === 'completed';
-      break;
+      throw error;
     }
 
+    const hostedSearch = searches.connection ? hostedObservation(rawReply, `hosted:${iteration}`) : null;
+    if (hostedSearch && coreTurn.observeNative(hostedSearch)) recordUsage(runBudget, { toolCalls: 1 });
 
     const turn = functionSession.parse(rawReply);
     const { toolCalls } = turn;
 
-    if (checkingGoal) {
-      const decision = coreTurn.review(toolCalls.length ? '' : turn.text);
-      if (decision.decision === 'continue') {
-        coreTurn.update('feedback', { repair: true });
-        loopMessages.push({ role: 'assistant', content: coreTurn.candidateReply }, { role: 'user', content: decision.feedback });
-        continue;
-      }
-      coreTurn.update('complete');
-      finalOutput = cleanReplyForParent(coreTurn.candidateReply);
-      completed = coreTurn.status === 'completed';
-      break;
-    }
-
     if (!toolCalls.length) {
-      if (coreTurn.candidate(turn.text, { research: true, nativeSearch: nativeFeaturesForScope(currentRequestContext().capabilityScope,currentRequestContext().requestToolPolicy).nativeWebSearchEnabled })) { coreTurn.update('feedback'); continue; }
-      // The same answer again after it was sent back: the earlier verdict stands, without another check.
+      // As for a member (subAgent.js): it goes on once when it left something open itself.
+      coreTurn.candidate(turn.text, { nativeSearch: searches.connection });
       if (coreTurn.repairPending) {
         coreTurn.update('feedback', { repair: true });
         loopMessages.push({ role: 'assistant', content: coreTurn.candidateReply }, { role: 'user', content: coreTurn.repairFeedback });
@@ -325,7 +309,7 @@ async function runSkillLoop({
       }
       coreTurn.update('complete');
       if (coreTurn.status !== 'completed') break;
-      finalOutput = cleanReplyForParent(turn.text);
+      finalOutput = turn.text;
       completed = true;
       break;
     }
@@ -425,23 +409,29 @@ async function runSkillLoop({
       });
     }
 
-    loopMessages = functionSession.append(loopMessages, turn, allResults);
+    loopMessages = functionSession.append(loopMessages, turn, announceStandIn(allResults, searchesNow()));
     traceEvent('tool.feedback.appended', { callIds: allResults.map(pair => pair.call.id) }, loopMessages.slice(-Math.min(80, allResults.length * 2 + 1)));
     if (coreTurn.results(allResults) !== 'running') break;
+  } } catch (error) {
+    // As in subAgent.js: a request that was to go on with a written answer failed.
+    finalOutput = signal?.aborted ? '' : coreTurn.deliverWritten();
+    if (!finalOutput) throw error;
   }
 
   iterations = coreTurn.routingProgress.rounds;
+  if (!finalOutput && coreTurn.status === 'blocked') finalOutput = coreTurn.stopReply(task);
   terminalReason ||= coreTurn.reason;
   if (isDeliveryLimit(terminalReason)) {
-    const delivery = await runLimitDelivery({ task: coreTurn.goalState, observations: coreTurn.observations, reason: terminalReason,
+    const delivery = await runLimitDelivery({ task: coreTurn.goalState, observations: coreTurn.observations, reason: terminalReason, candidate: coreTurn.pendingCandidate,
       fallback: finalOutput || coreTurn.reply(task), createReply, options: providerConfig, budget: runBudget, signal, locale: config.replyLanguage });
     coreTurn.acceptDelivery(delivery.task); finalOutput = delivery.reply; terminalReason = delivery.terminalReason;
   }
+  finalOutput = cleanReplyForParent(coreTurn.goalReply(finalOutput, config.replyLanguage));
   const completion = coreTurn.receipt(task, finalOutput, terminalReason);
   completed = completion.outcome === 'completed';
   const finalResult = {
     ok: completed && Boolean(finalOutput) && completion.outcome === 'completed',
-    output: finalOutput || (coreTurn.status === 'blocked' ? coreTurn.reply(task) : completed ? 'Skill returned no answer.' : 'Skill reached its tool iteration limit before producing a final answer; the task is incomplete.'),
+    output: finalOutput || (completed ? 'Skill returned no answer.' : 'Skill reached its tool iteration limit before producing a final answer; the task is incomplete.'),
     ...(terminalReason === 'LIMIT_DELIVERED' && !completed ? { error: 'GOAL_INCOMPLETE' } : !completed ? { error: coreTurn.reason === 'ROUND_LIMIT' ? 'SKILL_ITERATION_LIMIT' : coreTurn.reason || 'SKILL_ITERATION_LIMIT' } : !finalOutput ? { error: 'EMPTY_SKILL_REPLY' } : completion.outcome !== 'completed' ? { error: 'GOAL_INCOMPLETE' } : {}),
     meta: {
       skillId: skill.id,
@@ -455,6 +445,21 @@ async function runSkillLoop({
   return finalResult;
 }
 
+/** A prompt skill the message did not name: the model asks for its instructions when the task is what it is for. */
+function instructionsTool(skill, identity) {
+  const instructions = String(skill.systemPrompt || '').trim();
+  if (!instructions) return null;
+  const about = [skill.description, skill.triggers?.length ? `For: ${skill.triggers.join(', ')}.` : ''].map(text => String(text || '').trim()).filter(Boolean).join(' ');
+  return {
+    ...identity,
+    description: `[Skill] ${about || skill.name} Returns the instructions of this skill; read them before you start on such a task.`,
+    category: 'skill', effect: 'read', allowedAgentIds: skill.allowedAgentIds || [], requiresPermission: false, isConcurrencySafe: true,
+    parametersSchema: { type: 'object', properties: {}, required: [] },
+    // It tells the model how to work. That is no evidence for an answer and no work on the user's behalf.
+    run: async () => ({ ok: true, output: `Skill: ${skill.name}\n${instructions}`, meta: { bookkeeping: true } }),
+  };
+}
+
 /**
  * Build a Tool object that wraps an executable skill, so it can be
  * registered in the tool registry and invoked by the model via
@@ -462,9 +467,11 @@ async function runSkillLoop({
  * with the regular tool namespace.
  */
 export function buildSkillTool(skill) {
-  if (!skill || skill.type !== 'executable') return null;
-  const toolId = `skill:${skill.id}`;
+  if (!skill) return null;
+  const toolId = `skill:${skill.id}`, deferrable = skill.deferrable === true;
+  if (skill.type !== 'executable') return instructionsTool(skill, { id: toolId, name: toolId, deferrable });
   return {
+    deferrable,
     id: toolId,
     name: toolId,
     description:

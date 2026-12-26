@@ -24,8 +24,8 @@
       "tooling"
     ],
     "graph": {
-      "modules": 794,
-      "edges": 2822,
+      "modules": 784,
+      "edges": 2738,
       "roots": [
         "src",
         "desktop-ui",
@@ -34,7 +34,7 @@
       ],
       "note": "静态 import/re-export，含 desktop-ui 对 /shared/*.js 的服务映射；不含动态 import 与外部包"
     },
-    "routes": 207,
+    "routes": 206,
     "unassignedRoutes": [],
     "unownedFiles": [],
     "sourceReadingTests": {
@@ -280,7 +280,7 @@
       ],
       "modules": {
         "desktop-ui": 13,
-        "src": 45
+        "src": 44
       },
       "entryModules": [
         {
@@ -373,7 +373,6 @@
         {
           "module": "src/agents/skillRuns.js",
           "importedBy": [
-            "chat",
             "platform"
           ]
         },
@@ -572,17 +571,17 @@
       "dependsOn": {
         "approvals": 3,
         "channels": 3,
-        "chat": 42,
+        "chat": 43,
         "desktop-shell": 13,
         "memory": 12,
-        "platform": 56,
+        "platform": 57,
         "settings": 3,
-        "tools": 21
+        "tools": 26
       },
       "usedBy": {
         "approvals": 2,
         "channels": 6,
-        "chat": 37,
+        "chat": 35,
         "desktop-shell": 13,
         "development": 4,
         "platform": 32,
@@ -767,8 +766,8 @@
       ],
       "modules": {
         "desktop-ui": 44,
-        "shared": 68,
-        "src": 83
+        "shared": 63,
+        "src": 76
       },
       "entryModules": [
         {
@@ -835,12 +834,6 @@
           ]
         },
         {
-          "module": "shared/agent/goal.js",
-          "importedBy": [
-            "platform"
-          ]
-        },
-        {
           "module": "shared/agent/goalReview.js",
           "importedBy": [
             "platform"
@@ -849,14 +842,13 @@
         {
           "module": "shared/agent/hostedSearch.js",
           "importedBy": [
-            "agents",
             "tools"
           ]
         },
         {
-          "module": "shared/agent/imageLanguage.js",
+          "module": "shared/agent/independentReview.js",
           "importedBy": [
-            "media"
+            "platform"
           ]
         },
         {
@@ -1123,24 +1115,6 @@
           ]
         },
         {
-          "module": "src/retrieval/requestPolicy.js",
-          "importedBy": [
-            "media"
-          ]
-        },
-        {
-          "module": "src/retrieval/searchRouter.js",
-          "importedBy": [
-            "settings"
-          ]
-        },
-        {
-          "module": "src/retrieval/sharedSearchPlan.js",
-          "importedBy": [
-            "platform"
-          ]
-        },
-        {
           "module": "src/runtime/agentLoopContract.js",
           "importedBy": [
             "agents",
@@ -1211,6 +1185,12 @@
           ]
         },
         {
+          "module": "src/services/chat/conversationPictures.js",
+          "importedBy": [
+            "media"
+          ]
+        },
+        {
           "module": "src/services/chat/conversationSelection.js",
           "importedBy": [
             "desktop-shell",
@@ -1220,7 +1200,6 @@
         {
           "module": "src/services/chat/executionScenes.js",
           "importedBy": [
-            "media",
             "sync",
             "voice"
           ]
@@ -1234,7 +1213,6 @@
         {
           "module": "src/services/chat/messageBuilder.js",
           "importedBy": [
-            "media",
             "platform"
           ]
         },
@@ -1249,6 +1227,12 @@
           "module": "src/services/chat/requestContract.js",
           "importedBy": [
             "platform"
+          ]
+        },
+        {
+          "module": "src/services/chat/requestedImageCount.js",
+          "importedBy": [
+            "media"
           ]
         },
         {
@@ -1287,7 +1271,6 @@
           "module": "src/shared/executionScene.js",
           "importedBy": [
             "desktop-shell",
-            "media",
             "platform",
             "sync",
             "tools"
@@ -1295,32 +1278,32 @@
         }
       ],
       "dependsOn": {
-        "agents": 37,
+        "agents": 35,
         "approvals": 7,
         "channels": 2,
         "desktop-shell": 36,
         "knowledge": 5,
-        "media": 31,
+        "media": 27,
         "memory": 28,
-        "platform": 94,
+        "platform": 91,
         "projects": 10,
-        "settings": 13,
+        "settings": 12,
         "sync": 2,
-        "tools": 51,
+        "tools": 52,
         "voice": 8
       },
       "usedBy": {
-        "agents": 42,
+        "agents": 43,
         "approvals": 12,
         "channels": 9,
         "desktop-shell": 18,
         "development": 4,
         "knowledge": 1,
-        "media": 22,
+        "media": 15,
         "memory": 13,
-        "platform": 46,
+        "platform": 44,
         "projects": 1,
-        "settings": 16,
+        "settings": 15,
         "sync": 4,
         "tools": 38,
         "voice": 3
@@ -1473,13 +1456,11 @@
           "shared/agent/completion.test.js",
           "shared/agent/conformance.test.js",
           "shared/agent/context.test.js",
-          "shared/agent/continuation.test.js",
           "shared/agent/coreFixes.test.js",
           "shared/agent/deliveryBudget.test.js",
+          "shared/agent/evidence.test.js",
           "shared/agent/execution.test.js",
           "shared/agent/goal.test.js",
-          "shared/agent/goalDelivery.test.js",
-          "shared/agent/goalEvidence.test.js",
           "shared/agent/goalReview.test.js",
           "shared/agent/internalRouting.test.js",
           "shared/agent/interpretation/authorizationFamily.test.js",
@@ -1490,7 +1471,6 @@
           "shared/agent/interpretation/neutral.test.js",
           "shared/agent/interpretation/restrictionsFamily.test.js",
           "shared/agent/interpretation/routingFamily.test.js",
-          "shared/agent/latencyPolicy.test.js",
           "shared/agent/limitDelivery.test.js",
           "shared/agent/loopLimits.test.js",
           "shared/agent/media/appLinks.test.js",
@@ -1498,9 +1478,6 @@
           "shared/agent/modelCapabilities.test.js",
           "shared/agent/phoneSteps.test.js",
           "shared/agent/portability.test.js",
-          "shared/agent/research.test.js",
-          "shared/agent/retrieval/instructionText.test.js",
-          "shared/agent/riskLevel.test.js",
           "shared/agent/taskContract.test.js",
           "shared/agent/taskEvaluation.test.js",
           "shared/agent/taskReplay.test.js",
@@ -1515,8 +1492,8 @@
           "src/http/backgroundRun.http.test.js",
           "src/http/chatRoutes.test.js",
           "src/http/executionRoutes.test.js",
-          "src/openai.codex-inline-image.test.js",
           "src/openai.codex-input.test.js",
+          "src/openai.codexPayload.test.js",
           "src/openai.prompt-cache.test.js",
           "src/providers/apiCompatibility.test.js",
           "src/providers/auxiliaryTransport.test.js",
@@ -1525,10 +1502,6 @@
           "src/providers/helperRequests.hostedSearch.test.js",
           "src/providers/llmConnections.test.js",
           "src/providers/streams.stall.test.js",
-          "src/retrieval/intentRouter.test.js",
-          "src/retrieval/naturalSearch.test.js",
-          "src/retrieval/searchRouter.test.js",
-          "src/retrieval/selfVerification.test.js",
           "src/runtime/agentLoopContract.test.js",
           "src/runtime/liveRuns.test.js",
           "src/runtime/runBudget.test.js",
@@ -1537,10 +1510,12 @@
           "src/runtime/userWait.test.js",
           "src/services/chat/agentLoopFixes.graph.test.js",
           "src/services/chat/attachmentExternalization.test.js",
+          "src/services/chat/chatActionPlanning.test.js",
           "src/services/chat/chatExecutionRunner.test.js",
           "src/services/chat/compactScheduler.test.js",
           "src/services/chat/contextBudget.test.js",
           "src/services/chat/contextGap.test.js",
+          "src/services/chat/conversationPictures.http.test.js",
           "src/services/chat/conversationSelection.test.js",
           "src/services/chat/dateContext.test.js",
           "src/services/chat/deferredTools.graph.test.js",
@@ -1551,7 +1526,6 @@
           "src/services/chat/execution/independentReview.test.js",
           "src/services/chat/execution/internalMembers.test.js",
           "src/services/chat/execution/internalRoles.test.js",
-          "src/services/chat/execution/turnRisk.test.js",
           "src/services/chat/execution/turnToolPolicy.test.js",
           "src/services/chat/executionDetail.test.js",
           "src/services/chat/executionPipeline.test.js",
@@ -1559,6 +1533,7 @@
           "src/services/chat/executionTelemetry.test.js",
           "src/services/chat/functionCalling.integration.test.js",
           "src/services/chat/headlessApproval.test.js",
+          "src/services/chat/highRiskAnswer.http.test.js",
           "src/services/chat/independentReview.graph.test.js",
           "src/services/chat/interpretation/modelDefault.http.test.js",
           "src/services/chat/interpretation/modelJudgement.http.test.js",
@@ -1573,8 +1548,7 @@
           "src/services/chat/projectMemoryBook.scenario.test.js",
           "src/services/chat/promptPipeline.test.js",
           "src/services/chat/promptPolicy.test.js",
-          "src/services/chat/requestRouting.regression.test.js",
-          "src/services/chat/riskEscalation.http.test.js",
+          "src/services/chat/requestedImageCount.test.js",
           "src/services/chat/sendChatMessage.test.js",
           "src/services/chat/supplementPersistence.test.js",
           "src/services/chat/supplements.test.js",
@@ -1589,6 +1563,7 @@
           "src/services/chat/turnLifecycle.test.js",
           "src/services/chat/turnScheduler.test.js",
           "src/services/chat/voiceTurn.graph.test.js",
+          "src/services/chat/writtenAnswer.graph.test.js",
           "src/shared/conversationTopics.test.js",
           "src/shared/sessionEvents.test.js"
         ],
@@ -2292,7 +2267,7 @@
       "dependsOn": {
         "agents": 3,
         "approvals": 1,
-        "chat": 16,
+        "chat": 15,
         "desktop-shell": 11,
         "media": 1,
         "platform": 30,
@@ -2303,7 +2278,7 @@
         "agents": 3,
         "approvals": 8,
         "channels": 2,
-        "chat": 13,
+        "chat": 12,
         "desktop-shell": 18,
         "development": 1,
         "knowledge": 1,
@@ -2610,7 +2585,7 @@
       "modules": {
         "desktop-ui": 28,
         "shared": 1,
-        "src": 112
+        "src": 115
       },
       "entryModules": [
         {
@@ -2750,8 +2725,16 @@
         {
           "module": "src/services/search/hostedSearchCapability.js",
           "importedBy": [
+            "agents",
             "chat",
             "settings"
+          ]
+        },
+        {
+          "module": "src/services/search/requestSearches.js",
+          "importedBy": [
+            "agents",
+            "chat"
           ]
         },
         {
@@ -2978,16 +2961,16 @@
         "desktop-shell": 24,
         "development": 1,
         "knowledge": 3,
-        "media": 2,
+        "media": 3,
         "memory": 7,
         "platform": 80,
         "projects": 5,
         "settings": 11
       },
       "usedBy": {
-        "agents": 21,
+        "agents": 26,
         "approvals": 4,
-        "chat": 51,
+        "chat": 52,
         "desktop-shell": 13,
         "media": 5,
         "memory": 1,
@@ -3112,6 +3095,7 @@
           "src/services/search/apiDirect.test.js",
           "src/services/search/defaultSearch.test.js",
           "src/services/search/hostedSearchCapability.test.js",
+          "src/services/search/requestSearches.test.js",
           "src/services/search/searchLimits.test.js",
           "src/services/search/searchResultsBuilder.test.js",
           "src/services/search/searchService.test.js",
@@ -3120,6 +3104,7 @@
           "src/services/search/sharedSearchAdapter.test.js",
           "src/services/search/socialLinkReader.evidenceTrail.test.js",
           "src/services/search/socialLinkReader.test.js",
+          "src/services/search/socialPost.test.js",
           "src/services/search/trailLogger.test.js",
           "src/services/viz/citation.test.js",
           "src/services/viz/vizSpec.test.js",
@@ -3133,6 +3118,7 @@
           "src/tools/builtins/fetchUrlTool.hedge.test.js",
           "src/tools/builtins/fetchUrlTool.socialRoute.test.js",
           "src/tools/builtins/fileRestoreTool.test.js",
+          "src/tools/builtins/mediaApiTool.test.js",
           "src/tools/builtins/pdfTool.actions.test.js",
           "src/tools/builtins/pdfTool.fromspec.test.js",
           "src/tools/builtins/pdfTool.output.test.js",
@@ -3142,6 +3128,7 @@
           "src/tools/builtins/phase2c.richMedia.test.js",
           "src/tools/builtins/phase2d.bashTool.test.js",
           "src/tools/builtins/readHistoryTool.test.js",
+          "src/tools/builtins/readOnlyCalls.test.js",
           "src/tools/builtins/readOnlyCommand.test.js",
           "src/tools/builtins/webScreenshotTool.test.js",
           "src/tools/builtins/webSearchTool.apiDirect.test.js",
@@ -3278,18 +3265,6 @@
           ]
         },
         {
-          "module": "src/images/imageGen.js",
-          "importedBy": [
-            "chat"
-          ]
-        },
-        {
-          "module": "src/images/imagePrompts.js",
-          "importedBy": [
-            "chat"
-          ]
-        },
-        {
           "module": "src/images/imageSettings.js",
           "importedBy": [
             "chat",
@@ -3330,6 +3305,12 @@
           ]
         },
         {
+          "module": "src/media/linkedMedia.js",
+          "importedBy": [
+            "tools"
+          ]
+        },
+        {
           "module": "src/media/textUrls.js",
           "importedBy": [
             "chat",
@@ -3356,12 +3337,6 @@
           ]
         },
         {
-          "module": "src/services/chat/imageEditFastPath.js",
-          "importedBy": [
-            "chat"
-          ]
-        },
-        {
           "module": "src/services/chat/imageTask.js",
           "importedBy": [
             "chat"
@@ -3375,12 +3350,6 @@
           ]
         },
         {
-          "module": "src/shared/imageRequestIntent.js",
-          "importedBy": [
-            "chat"
-          ]
-        },
-        {
           "module": "src/tools/builtins/imageTool.js",
           "importedBy": [
             "tools"
@@ -3389,7 +3358,7 @@
       ],
       "dependsOn": {
         "approvals": 1,
-        "chat": 22,
+        "chat": 15,
         "desktop-shell": 6,
         "knowledge": 1,
         "memory": 1,
@@ -3401,12 +3370,12 @@
       "usedBy": {
         "approvals": 1,
         "channels": 3,
-        "chat": 31,
+        "chat": 27,
         "desktop-shell": 5,
         "memory": 1,
         "platform": 2,
         "settings": 1,
-        "tools": 2,
+        "tools": 3,
         "voice": 1
       },
       "httpRoutes": [
@@ -3470,15 +3439,12 @@
           "src/media/extractors/linkExtractor.test.js",
           "src/media/extractors/videoExtractor.test.js",
           "src/media/extractors/youtubeExtractor.resolveCookies.test.js",
+          "src/media/linkedMedia.test.js",
           "src/media/orchestratorAbort.test.js",
           "src/media/placeholderCache.test.js",
           "src/media/uploads.test.js",
           "src/media/urlDetector.test.js",
           "src/media/visionLargeImage.test.js",
-          "src/services/chat/imageEditFastPath.test.js",
-          "src/services/chat/imageIntent.test.js",
-          "src/services/chat/imageIntentGate.integration.test.js",
-          "src/services/chat/imageNaturalIntent.test.js",
           "src/services/chat/imageTurn.regression.test.js",
           "src/tools/builtins/imageTool.output.test.js"
         ],
@@ -4262,10 +4228,10 @@
         "GET /api/health ← src/server.js",
         "GET /api/launch/reset ← src/server.js",
         "GET /shared/agent/goalReview.js ← src/server.js",
-        "GET /shared/agent/imageLanguage.js ← src/server.js",
         "GET /shared/agent/locale.js ← src/server.js",
         "GET /shared/agent/loopContract.js ← src/server.js",
         "GET /shared/agent/modelCapabilities.js ← src/server.js",
+        "GET /shared/agent/openClaim.js ← src/server.js",
         "GET /shared/agent/providerDefaults.js ← src/server.js",
         "GET /shared/agent/quotedText.js ← src/server.js",
         "GET /shared/agent/runtimeBehavior.js ← src/server.js",
@@ -4288,7 +4254,6 @@
         "GET /shared/urlDetector.js ← src/server.js",
         "GET /shared/visualTokens.js ← src/server.js",
         "GET /shared/warRoom.js ← src/server.js",
-        "GET /src/shared/imageRequestIntent.js ← src/server.js",
         "GET /src/shared/localServices.js ← src/server.js",
         "GET /src/shared/modelCatalog.js ← src/server.js",
         "GET /src/shared/reasoningAppearance.js ← src/server.js",
@@ -4394,6 +4359,7 @@
           "desktop-ui/buttonStyles.test.js",
           "desktop-ui/committedSave.browser.test.js",
           "desktop-ui/committedSave.test.js",
+          "desktop-ui/composerCommand.browser.test.js",
           "desktop-ui/desktopReachability.browser.test.js",
           "desktop-ui/developmentPatch.browser.test.js",
           "desktop-ui/e2e/chatPage.browser.test.js",
@@ -5020,7 +4986,7 @@
         "agents": 32,
         "approvals": 18,
         "channels": 6,
-        "chat": 46,
+        "chat": 44,
         "desktop-shell": 2,
         "development": 2,
         "knowledge": 2,
@@ -5033,10 +4999,10 @@
         "voice": 1
       },
       "usedBy": {
-        "agents": 56,
+        "agents": 57,
         "approvals": 41,
         "channels": 22,
-        "chat": 94,
+        "chat": 91,
         "desktop-shell": 21,
         "development": 11,
         "knowledge": 2,
@@ -5946,11 +5912,10 @@
         "src/agents/skillExecutor.js",
         "src/agents/subAgent.js",
         "src/domain/agent/capabilityElevation.js",
-        "src/retrieval/selfVerification.js",
-        "src/retrieval/verificationEvidence.js",
         "src/services/chat/chatExecutionRunner.js",
         "src/services/chat/codingProject.js",
         "src/services/chat/supplements.js",
+        "src/services/chat/systemPrompt.js",
         "src/services/chat/toolTraceReplay.js",
         "src/tools/builtins/readHistoryTool.js",
         "src/tools/executor.js",
@@ -6066,7 +6031,6 @@
       "desktopConsumers": [
         "desktop-ui/features/chat/index.js",
         "shared/agent/index.js",
-        "shared/agent/riskLevel.js",
         "shared/conversationTopics.js"
       ],
       "features": [

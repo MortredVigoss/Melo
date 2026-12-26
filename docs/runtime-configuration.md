@@ -65,7 +65,7 @@ macOS 用系统自带的 `sandbox-exec`，并禁止命令打开或控制其他�
 | --- | --- |
 | MELO_TEST_MODE | 隔离测试，不能用于正常用户启动 |
 | MELO_DEBUG | 逗号分隔 scope 或 * |
-| MELO_PROMPT_DEBUG / MELO_VERIFY_DEBUG | 提示与核验诊断 |
+| MELO_PROMPT_DEBUG | 提示诊断 |
 | MELO_DEBUG_VISION / MELO_GRAPH_DEBUG | 图片输入与执行图 |
 | MELO_SEARCH_TRAIL_LOG / MELO_PERF_LOG | 检索证据轨迹与性能 |
 | MELO_TG_DEBUG / MELO_DC_DEBUG / MELO_DC_VOICE_DEBUG | 渠道诊断；Telegram 仍归档 |

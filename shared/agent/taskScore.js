@@ -3,7 +3,7 @@
 export function scoreTaskReplay(result, expected) {
   const failures = [];
   const check = (name, actual, wanted) => { if (wanted === undefined || JSON.stringify(actual) !== JSON.stringify(wanted)) failures.push(name); };
-  check('route', result.route, expected.route);
+  check('backend', result.backend, expected.backend);
   check('outcome', result.completion.outcome, expected.outcome);
   check('reason', result.completion.reason, expected.reason);
   for (const key of ['executedTools', 'rejected', 'protocolErrors', 'modelCalls', 'attemptedCalls', 'maxRepeat', 'readSources', 'fixtureInputTokens', 'fixtureOutputTokens', 'simulatedElapsedMs']) check(key, result.metrics[key], expected[key]);

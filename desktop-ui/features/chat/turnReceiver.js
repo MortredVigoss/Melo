@@ -35,8 +35,9 @@ export function createTurnReceiver({ turn, chatId, callObserver = null, speak = 
     if (message.event === 'started') {
       chatState.activeToolCalls = [];
       if (toolPermissions().length) setToolPermissions([]);
+      onImageTask({action:'unknown'});
     }
-    if (message.event === 'image_task_resolved' && ['analyze','generate','edit'].includes(message.payload?.action)) {
+    if (message.event === 'image_task_resolved' && ['none','analyze','generate','edit'].includes(message.payload?.action)) {
       onImageTask({action:message.payload.action, count:message.payload.count});
     }
     callObserver?.onEvent(message.event, message.payload);

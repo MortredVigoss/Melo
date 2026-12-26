@@ -166,6 +166,16 @@ final class ImageLibrary {
               let image = CGImageSourceCreateThumbnailAtIndex(source, 0, [kCGImageSourceCreateThumbnailFromImageAlways:true,kCGImageSourceCreateThumbnailWithTransform:true,kCGImageSourceThumbnailMaxPixelSize:maxDimension,kCGImageSourceShouldCacheImmediately:true] as CFDictionary) else { throw MeloError.message("无法读取这张图片；请选择有效图片，单张不超过 24 MB。") }
         return image
     }
+    /// A bounded JPEG copy for the model to look at; transparent parts become white.
+    static func opaque(_ data: Data, maxDimension: Int) throws -> Data {
+        let image = try decoded(data, maxDimension: maxDimension)
+        guard hasAlpha(image) else { return try encoded(image, jpeg: true) }
+        guard let context = CGContext(data: nil, width: image.width, height: image.height, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue) else { throw MeloError.message("无法转换图片。") }
+        let frame = CGRect(x: 0, y: 0, width: image.width, height: image.height)
+        context.setFillColor(CGColor(gray: 1, alpha: 1)); context.fill(frame); context.draw(image, in: frame)
+        guard let copy = context.makeImage() else { throw MeloError.message("无法转换图片。") }
+        return try encoded(copy, jpeg: true)
+    }
     static func encoded(_ image: CGImage, jpeg: Bool = false) throws -> Data {
         let output = NSMutableData()
         guard let dest = CGImageDestinationCreateWithData(output, (jpeg ? UTType.jpeg.identifier : UTType.png.identifier) as CFString, 1, nil) else { throw MeloError.message("无法转换图片。") }

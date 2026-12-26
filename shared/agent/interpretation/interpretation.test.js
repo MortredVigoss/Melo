@@ -17,26 +17,27 @@ const limit = (name, quote, standing = false) => ({ limit: name, quote, standing
 const effect = (target, { kind = 'generate_media', confidence = 0.95, ...rest } = {}) => reading({ requestedEffects: [{ kind, target, confidence }], ...rest });
 const asks = (value, turn, kind = 'generate_media') => requestsEffect(parse(value, turn).value, kind);
 
-test('every family keeps its rules until a valid choice is saved or set for the process', () => {
+test('no family is read separately until a valid choice is saved or set for the process', () => {
   const rules = Object.fromEntries(POLICY.families.map(family => [family, 'rules']));
   for (const saved of [undefined, null, [], 'model', { intent: 'MAYBE', unknown: 'model' }]) assert.deepEqual({ ...interpretationModes(saved) }, rules);
   const [first, second] = POLICY.families;
   assert.deepEqual({ ...interpretationModes({ [first]: 'model' }) }, { ...rules, [first]: 'model' });
-  assert.deepEqual({ ...interpretationModes({ [first]: 'model' }, `shadow,${second}=rules`) }, { ...Object.fromEntries(POLICY.families.map(family => [family, 'shadow'])), [second]: 'rules' });
+  assert.deepEqual({ ...interpretationModes({ [first]: 'model' }, `model,${second}=rules`) }, { ...Object.fromEntries(POLICY.families.map(family => [family, 'model'])), [second]: 'rules' });
   assert.deepEqual(parseInterpretationOverride('nonsense, intent=nonsense, =model'), {});
-  assert.deepEqual(normalizeInterpretation({ [first]: ' Shadow ', model: ' small-model ', extra: 1 }), { [first]: 'shadow', model: 'small-model' });
+  assert.deepEqual(normalizeInterpretation({ [first]: ' Model ', model: ' small-model ', extra: 1 }), { [first]: 'model', model: 'small-model' });
+  assert.deepEqual(normalizeInterpretation({ [first]: 'shadow' }), { [first]: 'rules' }, 'a comparison saved earlier left the decision where it was');
 });
 
 test('what passed the evaluation is the default with an evaluated reader only, and never against a choice of the user', () => {
   const passed = ['routing', 'restrictions', 'authorization', 'continuation', 'delivery'];
   assert.deepEqual(Object.keys(POLICY.defaultModes).filter(name => POLICY.defaultModes[name] === 'model'), passed);
   assert.deepEqual(Object.entries(interpretationModes({}, '', true)).filter(([, mode]) => mode === 'model').map(([name]) => name), passed);
-  const own = interpretationModes({ restrictions: 'rules', delivery: 'shadow', intent: 'model' }, 'routing=rules', true);
-  assert.deepEqual([own.restrictions, own.delivery, own.intent, own.routing, own.continuation], ['rules', 'shadow', 'model', 'rules', 'model']);
+  const own = interpretationModes({ restrictions: 'rules', delivery: 'rules', intent: 'model' }, 'routing=rules', true);
+  assert.deepEqual([own.restrictions, own.delivery, own.intent, own.routing, own.continuation], ['rules', 'rules', 'model', 'rules', 'model']);
   const [[authMode, [model]]] = Object.entries(PROVIDER_DEFAULTS.auxiliary.measuredInterpreters);
   assert.equal(measuredReader({ authMode, model }), true);
   for (const reader of [undefined, null, {}, { authMode }, { authMode, model: 'other' }, { authMode: 'api-key', model }, { authMode: 'constructor', model }]) assert.equal(measuredReader(reader), false);
-  assert.equal(interpretationOperation({ action: 'modes' }).decides, false, 'a host that names no reader keeps the rules');
+  assert.equal(interpretationOperation({ action: 'modes' }).decides, false, 'a host that names no reader sends no request of its own');
   assert.equal(interpretationOperation({ action: 'modes', reader: { authMode, model } }).decides, true);
   assert.equal(interpretationSettings({}, '', true).find(row => row.family === 'routing').default, 'model');
 });
@@ -44,11 +45,11 @@ test('what passed the evaluation is the default with an evaluated reader only, a
 test('a settings page can only save what applies', () => {
   const names = [...POLICY.families, ...POLICY.localFamilies];
   assert.deepEqual(Object.keys(POLICY.defaultModes), names);
-  const rows = interpretationSettings({ intent: 'model', memory: 'nonsense' }, 'routing=shadow');
+  const rows = interpretationSettings({ intent: 'model', memory: 'nonsense' }, 'routing=model');
   assert.deepEqual(rows.map(row => row.family), names);
   const row = name => rows.find(entry => entry.family === name);
   assert.deepEqual([row('intent').saved, row('intent').value, row('intent').overridden], ['model', 'model', false]);
-  assert.deepEqual([row('routing').saved, row('routing').value, row('routing').overridden], [null, 'shadow', true]);
+  assert.deepEqual([row('routing').saved, row('routing').value, row('routing').overridden], [null, 'model', true]);
   assert.deepEqual([row('memory').saved, row('memory').value, row('memory').modes], [null, 'rules', ['rules', 'model']]);
   assert.deepEqual(updateInterpretation({ intent: 'model', model: 'small' }, { intent: null, skills: 'model' }), { model: 'small', skills: 'model' });
   for (const patch of [null, [], 'model', { intent: 'nonsense' }, { skills: 'shadow' }, { model: 'other' }, { constructor: 'model' }]) assert.throws(() => updateInterpretation({}, patch), /Invalid interpretation settings/);
@@ -124,7 +125,6 @@ test('long input stays bounded, keeps both ends and says that something is missi
 test('schema names come from the shared contract, and the contract stays consistent and free of examples', () => {
   const schema = interpretationSchema();
   assert.deepEqual(Object.keys(POLICY.capabilities), [...AGENT_LOOP_CONTRACT.capabilityElevation.booleanCapabilities]);
-  assert.deepEqual(Object.keys(POLICY.taskTypes), [...AGENT_LOOP_CONTRACT.intent.categories]);
   assert.deepEqual(schema.properties.restrictions.items.properties.limit.enum, LIMIT_NAMES);
   assert.equal(new Set(LIMIT_NAMES).size, LIMIT_NAMES.length);
   assert.deepEqual(schema.required, Object.keys(schema.properties));

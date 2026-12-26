@@ -22,8 +22,7 @@ import { DATE_CONTINUITY_RULE } from './dateContext.js';
 //                                       into sections; callers render them
 //                                       with contextBudget.renderPromptSections
 
-import { intentRequiresVerification } from '../../retrieval/intentRouter.js';
-import { buildUncertaintySignalingRules } from '../../retrieval/selfVerification.js';
+import { AGENT_LOOP_CONTRACT } from '../../runtime/agentLoopContract.js';
 import { buildReActOperatingInstructions } from '../../prompts.js';
 import { DEFAULT_CONFIG } from '../../config.js';
 import { LEDGER_MAX_TOKENS } from '../../memory/compactLedger.js';
@@ -32,6 +31,10 @@ import { renderAgentIdentity } from '../../domain/agent/agentIdentity.js';
 import {
   normalizeAgentChannels,
 } from '../../domain/agent/agentChannels.js';
+
+// Nobody checks an answer after the Agent has written it (docs/answer-delivery-20261226.md), so what a good
+// answer needs is said once, to the one who writes it, on every turn.
+const FINISHING_RULES = AGENT_LOOP_CONTRACT.uncertainty.rules.join('\n');
 
 export const TOOLS_PROHIBITED_PROMPT = 'The user explicitly prohibited tools for this turn. Answer from the available context and state any information gaps without executing tools.';
 
@@ -188,14 +191,9 @@ export function buildReActPromptSections({
   citationInstructions = '',
   kind = 'chat',
   isRemoteChannel = false,
-  intent = 'factual',
   now = new Date(),
   timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone,
 }) {
-  const uncertaintyRules = intentRequiresVerification(intent)
-    ? buildUncertaintySignalingRules()
-    : '';
-
   // `placement` tells the request fitter where a section lives:
   //   'system' — stable across turns of the same agent/chat; rendered into
   //              the system prompt so providers can reuse the cached prefix.
@@ -217,6 +215,7 @@ export function buildReActPromptSections({
     instruction('base', config.systemPrompt || DEFAULT_CONFIG.systemPrompt),
     instruction('format', buildConversationFormattingRules()),
     instruction('operating', buildReActOperatingInstructions({ kind })),
+    instruction('finishing', FINISHING_RULES),
     instruction('agent', summarizeAgentPrompt(profile, { toolsProhibited })),
     instruction('mode', modePrompt),
     // Coding projects (coding plan 2026-11-28): how to work on code, and the guidance the repository
@@ -250,7 +249,6 @@ export function buildReActPromptSections({
     // ── Per-turn tail ────────────────────────────────────────────────────
     instruction('skills', skillsPrompts, 'turn'),
     instruction('tools', toolsPrompt, 'turn'),
-    instruction('uncertainty', uncertaintyRules, 'turn'),
     instruction('language', languageConstraint, 'turn'),
     // Only present when the local day changed since the previous message.
     instruction('date-context', dateContext, 'turn'),

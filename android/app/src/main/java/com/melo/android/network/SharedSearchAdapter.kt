@@ -120,6 +120,7 @@ class SharedSearchAdapter(private val debug: Boolean, http: OkHttpClient) {
             put("result", buildJsonObject {
                 put("url", args.text("url")); put("content", loaded.data.text("body")); put("contentType", loaded.data.text("contentType"))
                 args["offset"]?.let { put("offset", it) }
+                args["find"]?.let { put("find", it) }
             })
             put("observation", buildJsonObject { put("fetchedAt", now()) })
         }).jsonObject)

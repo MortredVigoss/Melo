@@ -4,13 +4,9 @@
  * Covers:
  *   - extractToolCallsFromMessages pulls both `role:'tool'` shapes AND
  *     inline <tool_call>…</tool_call> blocks in assistant content
- *   - proposeSkillsFromActivity rejects activities with < minToolCalls
- *   - proposeSkillsFromActivity rejects "pure chat" (no connector / no write)
- *   - proposeSkillsFromActivity accepts external-connector sequences
- *   - proposeSkillsFromActivity accepts file-write sequences
- *   - similar workflows in the same chat collapse into one proposal
- *   - different workflows in the same chat stay as two proposals
- *   - proposals are ordered newest-first
+ *   - the tool record of a real reply is read
+ *   - proposeSkillsFromActivity needs enough calls, an effect outside the chat and a repetition
+ *   - a workflow keeps its name from scan to scan
  *   - store dedupes by seedId
  *   - store.dismiss prevents resuggestion
  *   - store.prune caps maxEntries
@@ -26,7 +22,7 @@ import {
   __internals__,
 } from './skillProposals.js';
 
-const { toolCallSimilarity, toolIdMatchesAny, CONNECTOR_TOOL_HINTS } = __internals__;
+const { toolCallSimilarity } = __internals__;
 
 // ─── extractToolCallsFromMessages ────────────────────────────────────────────
 
@@ -64,13 +60,7 @@ test('extractToolCallsFromMessages: tolerates malformed <tool_call> JSON', () =>
   assert.equal(out.length, 0);
 });
 
-// ─── similarity + hint matchers ──────────────────────────────────────────────
-
-test('toolIdMatchesAny matches substrings case-insensitively', () => {
-  assert.equal(toolIdMatchesAny('Telegram_Send', CONNECTOR_TOOL_HINTS), true);
-  assert.equal(toolIdMatchesAny('mcp:notion:search', CONNECTOR_TOOL_HINTS), true);
-  assert.equal(toolIdMatchesAny('web_search', CONNECTOR_TOOL_HINTS), false);
-});
+// ─── similarity  ──────────────────────────────────────────────
 
 test('toolCallSimilarity: identical sets → 1, disjoint → 0', () => {
   const a = [{ toolId: 'x' }, { toolId: 'y' }];
@@ -90,85 +80,36 @@ test('toolCallSimilarity: partial overlap → Jaccard', () => {
 
 // ─── proposeSkillsFromActivity ───────────────────────────────────────────────
 
-function ttoolCalls(msgs) {
-  return msgs.map(toolName => ({ role: 'tool', toolName }));
-}
+// How a conversation keeps the calls of a reply (toolProtocol.js buildToolChainRecord).
+const reply = (...calls) => ({ role: 'assistant', content: 'Done.', metadata: { toolChain: { version: 1, protocol: 'responses',
+  turns: calls.map(([name, args = {}], index) => ({ text: '', toolCalls: [{ id: `call_${index}`, name, arguments: JSON.stringify(args) }], toolResults: [] })) } } });
+const chat = (chatId, ...calls) => ({ chatId, messages: [{ role: 'user', content: 'the weekly report again' }, reply(...calls)] });
+const REPORT = [['web_search'], ['file_read'], ['file_write', { path: 'report.md' }]];
 
-test('proposeSkillsFromActivity: skips activities with < minToolCalls', () => {
-  const out = proposeSkillsFromActivity([
-    {
-      chatId: 'c1',
-      messages: ttoolCalls(['web_search', 'save_file']), // only 2
-    },
-  ]);
-  assert.equal(out.length, 0);
+test('the tool calls of a reply are read from its record', () => {
+  assert.deepEqual(extractToolCallsFromMessages(chat('c', ...REPORT).messages).map(row => [row.toolId, row.args]), [['web_search', {}], ['file_read', {}], ['file_write', { path: 'report.md' }]]);
 });
 
-test('proposeSkillsFromActivity: skips activities with no connector and no write', () => {
-  const out = proposeSkillsFromActivity([
-    {
-      chatId: 'c1',
-      messages: ttoolCalls(['web_search', 'calculator', 'read_file']),
-    },
-  ]);
-  // 3 tool calls but none are connectors / writes → pure-chat, skip
-  assert.equal(out.length, 0);
+test('a workflow is proposed when it came back and changed something', () => {
+  const proposals = (...activities) => proposeSkillsFromActivity(activities).map(row => [row.occurrences, row.involvesConnectors, row.involvesWrites]);
+  assert.deepEqual(proposals(chat('c2', ...REPORT), chat('c1', ...REPORT)), [[2, false, true]]);
+  assert.deepEqual(proposals(chat('c2', ['web_search'], ['file_read'], ['mcp__notion__create_page']), chat('c1', ['web_search'], ['file_read'], ['mcp__notion__create_page'])), [[2, true, false]]);
+  assert.deepEqual(proposals(chat('c1', ...REPORT)), [], 'once is no repetition');
+  assert.deepEqual(proposals(chat('c2', ...REPORT.slice(1)), chat('c1', ...REPORT.slice(1))), [], 'too little to save');
+  const reading = [['web_search'], ['fetch_url'], ['pdf', { action: 'read' }]];
+  assert.deepEqual(proposals(chat('c2', ...reading), chat('c1', ...reading)), [], 'reading changes nothing, also when the tool can write');
+  const other = [['mcp__mail__send'], ['mcp__mail__send'], ['mcp__mail__send']];
+  assert.equal(proposals(chat('d', ...REPORT), chat('c', ...other), chat('b', ...REPORT), chat('a', ...other)).length, 2, 'two workflows stay apart');
 });
 
-test('proposeSkillsFromActivity: accepts external-connector sequences', () => {
-  const out = proposeSkillsFromActivity([
-    {
-      chatId: 'c1',
-      messages: ttoolCalls(['web_search', 'telegram_send', 'read_file']),
-    },
-  ]);
-  assert.equal(out.length, 1);
-  assert.equal(out[0].chatId, 'c1');
-  assert.equal(out[0].involvesConnectors, true);
-  assert.equal(out[0].involvesWrites, false);
-});
-
-test('proposeSkillsFromActivity: accepts file-write sequences', () => {
-  const out = proposeSkillsFromActivity([
-    {
-      chatId: 'c1',
-      messages: ttoolCalls(['web_search', 'read_file', 'save_workspace_file']),
-    },
-  ]);
-  assert.equal(out.length, 1);
-  assert.equal(out[0].involvesWrites, true);
-});
-
-test('proposeSkillsFromActivity: similar workflows in same chat collapse to one', () => {
-  const seq = ttoolCalls(['web_search', 'telegram_send', 'read_file']);
-  const out = proposeSkillsFromActivity([
-    { chatId: 'c1', messages: seq },
-    { chatId: 'c1', messages: seq }, // duplicate
-  ]);
-  assert.equal(out.length, 1);
-  assert.equal(out[0].occurrences, 2);
-});
-
-test('proposeSkillsFromActivity: different workflows in same chat stay separate', () => {
-  const out = proposeSkillsFromActivity([
-    { chatId: 'c1', messages: ttoolCalls(['telegram_send', 'telegram_send', 'telegram_send']) },
-    { chatId: 'c1', messages: ttoolCalls(['save_workspace_file', 'save_workspace_file', 'save_workspace_file']) },
-  ]);
-  assert.equal(out.length, 2);
-});
-
-test('proposeSkillsFromActivity: proposals are newest-first', () => {
-  let t = 1000;
-  const nowFn = () => ++t;
-  const out = proposeSkillsFromActivity(
-    [
-      { chatId: 'c-old', messages: ttoolCalls(['telegram_send', 'save_file', 'web_search']) },
-      { chatId: 'c-new', messages: ttoolCalls(['web_search', 'save_file', 'telegram_send']) },
-    ],
-    { nowFn },
-  );
-  assert.equal(out.length, 2);
-  assert.ok(out[0].createdAt >= out[1].createdAt);
+test('the next scan finds the same proposal again, and a dismissed one does not come back', () => {
+  const store = createSkillProposalStore();
+  let now = 1;
+  const scan = (...activities) => store.addMany(proposeSkillsFromActivity(activities, { nowFn: () => now++ }));
+  assert.equal(scan(chat('c2', ...REPORT), chat('c1', ...REPORT)), 1);
+  assert.equal(scan(chat('c3', ...REPORT), chat('c2', ...REPORT), chat('c1', ...REPORT)), 0);
+  store.dismiss(store.list()[0].seedId);
+  assert.equal(scan(chat('c3', ...REPORT), chat('c1', ...REPORT)), 0);
 });
 
 // ─── store ───────────────────────────────────────────────────────────────────

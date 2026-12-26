@@ -48,7 +48,7 @@ export async function createTraceFixtures(output, datasetPath = fileURLToPath(ne
     let directory;
     await withLoopTrace({ home: output, runId: fixture.id, kind: 'fixture', goal: fixture.request, metadata: { simulated: true, qualityClaim: dataset.qualityClaim } }, async () => {
       directory = currentLoopTrace().root.directory;
-      const core = createCoreTurn({ runId: fixture.id, allowedTools: fixture.tools, toolDependencies: fixture.dependencies || {}, tools: fixture.tools.map(id => ({ id, effect: 'read' })), limits: { rounds: 40 }, hostToolSchemas: true });
+      const core = createCoreTurn({ runId: fixture.id, allowedTools: fixture.tools, tools: fixture.tools.map(id => ({ id, effect: 'read' })), limits: { rounds: 40 }, hostToolSchemas: true });
       const history = [{ role: 'user', content: fixture.request }];
       const definitions = fixture.tools.map(name => ({ name, parameters: { type: 'object' } }));
       let round = 0;

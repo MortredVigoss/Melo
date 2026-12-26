@@ -14,15 +14,10 @@ test('provider dispatch drops revoked choices across wire formats without mutati
     assert.equal(payload.tools.length,2);
     assert.equal(payload.tool_choice,choice);
   }
-  const original = {tools:[{type:'web_search_preview'},{type:'image_generation'}],
-    input:[...input,{role:'developer',content:'generate'}],include:['web_search_call.action.sources','reasoning.encrypted_content'],
-    parallel_tool_calls:true, tool_choice:{type:'image_generation'}};
-  const textOnly = scopeProviderPayload(original,{fetchForbidden:true},input);
-  assert.deepEqual(textOnly,{input,include:['reasoning.encrypted_content']});
-  assert.equal(scopeProviderPayload(original,{},input),original);
-  const onlyImage = scopeProviderPayload(original,{searchForbidden:true},input);
-  assert.equal(onlyImage.tool_choice.type,'image_generation');
-  assert.deepEqual(onlyImage.tools,[{type:'image_generation'}]);
+  const original = {tools:[{type:'web_search_preview'}],input,
+    include:['web_search_call.action.sources','reasoning.encrypted_content'],parallel_tool_calls:true,tool_choice:{type:'web_search_preview'}};
+  assert.deepEqual(scopeProviderPayload(original,{fetchForbidden:true}),{input,include:['reasoning.encrypted_content']});
+  assert.equal(scopeProviderPayload(original,{}),original);
 });
 
 test('revocation while recording a prepared payload reaches the actual transport exactly once',async()=>{
@@ -30,10 +25,9 @@ test('revocation while recording a prepared payload reaches the actual transport
   const sent = [];
   const input = [{role:'user',content:'keep this'}];
   const transport = async (_url,{body}) => sent.push(JSON.parse(body));
-  const payload = {tools:[{type:'web_search'},{type:'image_generation'},{type:'function',name:'file_read'}],
-    tool_choice:'required', input:[...input,{role:'developer',content:'generate'}]};
+  const payload = {tools:[{type:'web_search'},{type:'function',name:'file_read'}],tool_choice:'required', input};
   const pending = runWithRequestContext({requestToolPolicy:access.bind()},() =>
-    sendModelRequest(transport,'fixture',{},payload,input));
+    sendModelRequest(transport,'fixture',{},payload));
   access.restrict({fetchForbidden:true});
   await pending;
   assert.deepEqual(sent,[{tools:[{type:'function',name:'file_read'}],input}]);

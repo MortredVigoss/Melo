@@ -39,7 +39,7 @@ object DeviceTools {
     private val fields = setOf("action", "include_screenshot", "screen_id", "node_id", "text", "package_name", "app_name", "query", "browse", "offset", "limit", "x", "y", "end_x", "end_y",
         "duration_ms", "window_id", "outcome", "summary", "goal", "expected_package", "visible_text", "url", "detail",
         "long", "submit", "direction", "max_pages", "until", "reason", "kind", "hour", "minute", "seconds", "message", "number", "destination", "mode", "page",
-        "get", "title", "begin", "end", "location", "all_day", "days", "background", "command", "timeout_ms", "delivery")
+        "get", "title", "begin", "end", "location", "all_day", "days", "background", "command", "timeout_ms", "delivery", "playing")
     private fun JsonObject.flag(name: String, only: String) = this[name]?.let { require(text("action") == only && it is JsonPrimitive && !it.isString && it.booleanOrNull != null) { "$name 仅用于 $only，且必须是 boolean。" } }
     private fun JsonObject.whole(name: String, range: IntRange): Int {
         val value = this[name] as? JsonPrimitive
@@ -61,7 +61,7 @@ object DeviceTools {
         arguments["background"]?.let { require(action in setOf("open_app", "observe") && it is JsonPrimitive && !it.isString && it.booleanOrNull != null) { "background 仅用于 open_app/observe，且必须是 boolean。" } }
         arguments["window_id"]?.let { require(action == "observe" && it is JsonPrimitive && !it.isString && it.intOrNull != null && it.int >= 0) { "window_id 仅用于 observe，且必须是非负整数。" } }
         arguments.flag("include_screenshot", "observe"); arguments.flag("detail", "observe"); arguments.flag("browse", "list_apps"); arguments.flag("long", "tap"); arguments.flag("submit", "type_text")
-        arguments.flag("get", "clipboard"); arguments.flag("all_day", "intent")
+        arguments.flag("get", "clipboard"); arguments.flag("playing", "finish"); arguments.flag("all_day", "intent")
         // dsh-Go's limits: a title of 100, a text of 2000 characters.
         if (action == "notify") require(arguments.text("title").isNotBlank() && arguments.text("title").length <= 100 && arguments.text("text").length <= 2000) { "notify 需要不超过 100 字的 title，正文不超过 2000 字。" }
         if (action == "clipboard") require((arguments["get"]?.jsonPrimitive?.booleanOrNull == true) != (arguments["text"] != null)) { "clipboard 要么 text 写入，要么 get=true 读取，二选一。" }

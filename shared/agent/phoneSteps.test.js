@@ -2,7 +2,6 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { evaluate } from './index.js';
 import { startTurn, advanceTurn } from './turn.js';
-import { mediaHandoffAction } from './media/appLinks.js';
 import { toolEffect } from './toolEffects.js';
 import { goalCandidate, startGoal, amendGoal } from './goal.js';
 import { completionObservation, completionResult } from './completion.js';
@@ -65,13 +64,6 @@ test('a new step that moves the screen clears earlier device errors and one that
   }
 });
 
-test('after a content link is opened a scoped media task may look further or hand over, and still not search in the app', () => {
-  const goal = '在网页搜索 B站视频，之后打开，不要在 App 内搜索';
-  for (const action of ['scroll', 'handoff']) assert.equal(mediaHandoffAction({ goal, arguments: { action }, opened: true }).ok, true, action);
-  for (const action of ['scroll', 'handoff', 'collect', 'intent']) assert.equal(mediaHandoffAction({ goal, arguments: { action } }).code, 'MEDIA_LINK_REQUIRED', action);
-  for (const action of ['type_text', 'collect', 'intent', 'open_app']) assert.equal(mediaHandoffAction({ goal, arguments: { action }, opened: true }).code, 'MEDIA_LINK_REQUIRED', action);
-});
-
 test('the catalog still offers one phone_action, which a host presents as its phone tools', () => {
   const tool = evaluate({ version: 1, op: 'catalog', names: ['phone_action'] }).value[0];
   assert.equal(tool.name, 'phone_action'); assert.deepEqual(tool.parameters.required, ['action']);
@@ -97,43 +89,15 @@ test('a phone-only turn that ends with a finish the host checked on the screen i
   assert.equal(evaluate({ version: 1, op: 'goal', action: 'candidate', state: startGoal(shownGoal), observations: rows, candidate: { reply: '已停在蓝牙页。', tools: ['phone_action'], roundsLeft: 5 } }).value.decision, 'complete');
 });
 
-test('the check is kept when the proof is weaker than that', () => {
+test('a proof weaker than that is not called one', () => {
+  const unproven = (...args) => { const state = shownCandidate(...args); assert.deepEqual([state.phase, state.decision, state.nativeProof], ['finished', 'deliver', undefined]); };
   // The proof itself: not checked, another goal, nothing named, another kind of proof, a failed or unexecuted finish.
   for (const rows of [finished({ checked: false }), finished({ goal: '打开设置' }), finished({ text: '' }), finished({ packageName: '' }), finished({ screenId: '' }), finished({ source: 'screenshot' }),
-    finished({ predicate: 'app.opened' }), finished({}, { ok: false }), finished({}, { executed: false }), phoneRow('finish', { verification: 'visible_facts' })]) assert.equal(shownCandidate(rows).phase, 'checking');
+    finished({ predicate: 'app.opened' }), finished({}, { ok: false }), finished({}, { executed: false }), phoneRow('finish', { verification: 'visible_facts' })]) unproven(rows);
   // A step after the finish, or anything in the turn that was not a phone step.
-  assert.equal(shownCandidate([...finished(), ...phoneRow('tap')]).phase, 'checking');
-  assert.equal(shownCandidate([...phoneRow('shell'), ...finished()]).phase, 'checking');
-  assert.equal(shownCandidate([...completionObservation({ id: 'looked-up', name: 'web_search', ok: true, executed: true, output: 'result' }), ...finished()]).phase, 'checking');
-  // The user added to the goal after the phone run began; an answer that flags a doubt; an answer a check already sent back.
-  assert.equal(shownCandidate(finished(), amendGoal(startGoal(shownGoal), '顺便告诉我已配对的设备')).phase, 'checking');
-  assert.equal(shownCandidate(finished(), startGoal(shownGoal), { uncertainClaim: '不确定是否已连接' }).phase, 'checking');
-  assert.equal(shownCandidate(finished(), { ...startGoal(shownGoal), sentBack: { input: 'earlier', verdict: {} } }).phase, 'checking');
-});
-
-test('the reviewer and final receipt reject unbound or stale finish receipts as external effects', async () => {
-  const { reviewGoal } = await import('./goal.js');
-  const verdict = { decision:'complete', turnKind:'task', reasonType:'fulfilled',
-    requirements:[{text:shownGoal, kind:'external_effect', status:'met', evidenceIds:['row-finish']}] };
-  for (const [rows, valid] of [
-    [phoneRow('finish', {native_completion:{checked:true}}), false],
-    [finished({goal:'another request'}), false],
-    [finished({screenId:''}), false],
-    [finished({source:'model'}), false],
-    [finished({predicate:'other'}), false],
-    [[...finished(), ...phoneRow('tap')], false],
-    [finished(), true],
-  ]) {
-    // Include a prior lookup to take the ordinary review path in the valid case.
-    const observations = [...completionObservation({id:'lookup', name:'file_read', output:'instructions', ok:true, executed:true}), ...rows];
-    const candidate = shownCandidate(observations);
-    assert.equal(candidate.phase, 'checking');
-    const check = reviewGoal(candidate, JSON.stringify(verdict), observations);
-    assert.equal(check.decision === 'complete', valid, JSON.stringify(rows));
-    if (!valid) assert.equal(check.reason, 'GOAL_EVIDENCE_INVALID');
-    for (const terminalReason of ['', 'LIMIT_DELIVERED']) {
-      const result = completionResult({goal:shownGoal, observations, reply:candidate.candidate, task:verdict, terminalReason});
-      assert.equal(result.outcome === 'completed', valid, JSON.stringify(rows));
-    }
-  }
+  unproven([...finished(), ...phoneRow('tap')]);
+  unproven([...phoneRow('shell'), ...finished()]);
+  unproven([...completionObservation({ id: 'looked-up', name: 'web_search', ok: true, executed: true, output: 'result' }), ...finished()]);
+  // The user added to the goal after the phone run began.
+  unproven(finished(), amendGoal(startGoal(shownGoal), '顺便告诉我已配对的设备'));
 });

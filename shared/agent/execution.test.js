@@ -27,17 +27,6 @@ test('only public summary_text is displayed; opaque/internal reasoning and sensi
   assert.doesNotMatch(JSON.stringify(scene), /raw-secret|raw-query/);
 });
 
-test('navigation cannot precede its required research even under a new tool call ID', () => {
-  let state = startTurn({ runId: 'r', turnId: 't', now: 0, allowedTools: ['web_search', 'phone_use'], requiredTools: ['web_search', 'phone_use'], toolDependencies: { phone_use: ['web_search'] } });
-  const send = (type, fields = {}) => { state = advanceTurn(state, { type, runId: 'r', turnId: 't', ...fields }, 0); };
-  send('request'); send('calls', { calls: [{ id: 'early', name: 'phone_use', arguments: { goal: 'Navigate', purpose: 'action' } }] });
-  assert.equal(state.rejections.early, 'PREREQUISITE_MISSING'); assert.deepEqual(state.phoneTasks, []);
-  send('result', { callId: 'early', ok: false });
-  send('request'); send('calls', { calls: [{ id: 's', name: 'web_search', arguments: { query: 'brunch' } }] }); send('result', { callId: 's', ok: true });
-  send('request'); send('calls', { calls: [{ id: 'nav', name: 'phone_use', arguments: { goal: 'Navigate', purpose: 'action' } }] });
-  assert.deepEqual(state.permitted, ['nav']);
-});
-
 test('shared Markdown presentation handles emphasis, code literals, safe links and narrow-screen table structure', () => {
   const blocks = replyPresentation('# Heading\n\n- **Single O** and `a_b * c`\n\n[Maps](https://maps.fixture.invalid/place_(a))\n\n| Name | Note |\n|---|---|\n| A | **Good** |\n\n```js\na_b * c\n```');
   assert.deepEqual(blocks.map(row => row.type), ['heading', 'list', 'paragraph', 'table', 'code']);

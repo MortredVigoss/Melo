@@ -180,9 +180,9 @@ async function itunesSearch(term, entity = 'song', limit = 5, signal) {
     const data = await res.json();
     return (data.results || []).slice(0, limit).map(r => ({
       trackId:    r.trackId,
-      title:      r.trackName,
+      title:      r.trackName || r.collectionName || r.artistName,
       artist:     r.artistName,
-      album:      r.collectionName,
+      album:      r.trackName ? r.collectionName : undefined,
       genre:      r.primaryGenreName,
       duration:   r.trackTimeMillis ? `${Math.floor(r.trackTimeMillis / 60000)}m${Math.floor((r.trackTimeMillis % 60000) / 1000)}s` : undefined,
       previewUrl: r.previewUrl,   // 30s preview MP3 — no auth needed
@@ -194,6 +194,27 @@ async function itunesSearch(term, entity = 'song', limit = 5, signal) {
   } finally {
     clearTimeout(timer);
   }
+}
+
+/**
+ * Asks the sources in turn until one has something. A source that cannot be reached says nothing about the
+ * next one, and that it could not be asked is not the same as having nothing: the answer names both.
+ */
+async function askInTurn(sources, signal) {
+  const notes = [];
+  let unreachable = false;
+  for (const [source, ask] of sources) {
+    try {
+      const results = await ask();
+      if (results?.length) return { results, source, notes };
+      notes.push(`${source} has nothing for it`);
+    } catch (error) {
+      if (signal?.aborted) throw error;
+      unreachable = true;
+      notes.push(`${source} could not be asked (${error.name === 'AbortError' ? 'no answer in time' : error.message})`);
+    }
+  }
+  return { results: [], source: '', notes, unreachable };
 }
 
 // ─── Tool definition ──────────────────────────────────────────────────────────
@@ -239,8 +260,8 @@ export const mediaApiTool = {
       },
       backend: {
         type: 'string',
-        enum: ['auto', 'musicbrainz', 'lastfm', 'itunes'],
-        description: 'Force a specific backend. "auto" picks the best available.',
+        enum: ['auto', 'musicbrainz', 'itunes'],
+        description: 'For the searches: ask only this source. "auto" asks MusicBrainz, then iTunes when it has nothing or cannot be reached.',
         default: 'auto',
       },
       limit: {
@@ -259,38 +280,36 @@ export const mediaApiTool = {
     { operation: 'lookup', query: '<artist MBID>', entity: 'artist' },
   ],
 
+  effectFor: () => 'read',
   async run({ operation, query, artist, track, entity = 'recording', backend = 'auto', limit = 5 }, { signal, config } = {}) {
     const lim = Math.max(1, Math.min(10, Math.floor(limit) || 5));
     const lastFmKey = process.env.LASTFM_API_KEY || config?.lastFmApiKey;
 
     let results;
     let source = '';
+    let notes = [];
+    let unreachable = false;
+    // MusicBrainz first (best coverage for non-English), then the Apple Music catalogue.
+    const search = (musicbrainz, entity) => askInTurn([
+      ['musicbrainz', () => musicbrainz(query, lim, signal)],
+      ['itunes', () => itunesSearch(query, entity, lim, signal)],
+    ].filter(([name]) => !['musicbrainz', 'itunes'].includes(backend) || backend === name), signal);
 
     try {
       switch (operation) {
         case 'search_track': {
           if (!query) return { ok: false, output: 'query is required for search_track.', error: 'MISSING_PARAM' };
-          // Always try MusicBrainz first (best coverage for non-English)
-          if (backend !== 'itunes') {
-            results = await mbSearchTrack(query, lim, signal);
-            source = 'musicbrainz';
-          }
-          if ((!results?.length || backend === 'itunes') && backend !== 'musicbrainz') {
-            const itunesResults = await itunesSearch(query, 'song', lim, signal);
-            if (itunesResults.length) { results = itunesResults; source = 'itunes'; }
-          }
+          ({ results, source, notes, unreachable } = await search(mbSearchTrack, 'song'));
           break;
         }
         case 'search_artist': {
           if (!query) return { ok: false, output: 'query is required for search_artist.', error: 'MISSING_PARAM' };
-          results = await mbSearchArtist(query, lim, signal);
-          source = 'musicbrainz';
+          ({ results, source, notes, unreachable } = await search(mbSearchArtist, 'musicArtist'));
           break;
         }
         case 'search_album': {
           if (!query) return { ok: false, output: 'query is required for search_album.', error: 'MISSING_PARAM' };
-          results = await mbSearchAlbum(query, lim, signal);
-          source = 'musicbrainz';
+          ({ results, source, notes, unreachable } = await search(mbSearchAlbum, 'album'));
           break;
         }
         case 'lookup': {
@@ -325,13 +344,14 @@ export const mediaApiTool = {
       }
 
       if (!results || (Array.isArray(results) && !results.length)) {
-        return { ok: false, output: `No results found for "${query || `${artist} - ${track}`}" via ${source}.`, error: 'NO_RESULTS' };
+        const about = query || `${artist} - ${track}`;
+        return { ok: false, output: `No results for "${about}": ${notes.join('; ') || `${source} has nothing for it`}.`, error: unreachable ? 'SOURCE_UNAVAILABLE' : 'NO_RESULTS' };
       }
 
       const output = JSON.stringify(results, null, 2);
       return {
         ok: true,
-        output: `[via: media_api/${source}] ${operation} results:\n\n${output}`,
+        output: `[via: media_api/${source}] ${operation} results${notes.length ? ` (${notes.join('; ')})` : ''}:\n\n${output}`,
         meta: { operation, source, resultCount: Array.isArray(results) ? results.length : 1 },
       };
 

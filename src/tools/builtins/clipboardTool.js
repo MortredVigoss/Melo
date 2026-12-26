@@ -92,6 +92,7 @@ export const clipboardTool = {
     { action: 'write', content: 'Hello, clipboard.' },
   ],
 
+  effectFor: args => args?.action === 'read' ? 'read' : 'unknown',
   async run({ action, content }) {
     if (action === 'read') {
       try {

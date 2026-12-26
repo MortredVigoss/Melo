@@ -139,7 +139,6 @@ class PhoneOverlayFlowTest {
             server.dispatcher = object : Dispatcher() {
                 override fun dispatch(request: RecordedRequest): MockResponse {
                     val body = MeloJson.parseToJsonElement(request.body.clone().readUtf8()).jsonObject
-                    if (PhoneLoopFixture.isReview(body)) return PhoneLoopFixture.review(true, "c2")
                     val results = body.getValue("messages").jsonArray.map { it.jsonObject }.filter { it.text("role") == "tool" }
                     if (results.size >= 3) return PhoneLoopFixture.answer("已发送")
                     val content = results.lastOrNull()?.text("content") ?: return call("c1", "phone_screen", tools())
@@ -174,7 +173,6 @@ class PhoneOverlayFlowTest {
             server.dispatcher = object : Dispatcher() {
                 override fun dispatch(request: RecordedRequest): MockResponse {
                     val wire = request.body.clone().readUtf8()
-                    if (wire.contains("You are Melo's task completion checker")) return MockResponse().setBody("""{"choices":[{"finish_reason":"stop","message":{"role":"assistant","content":"{\"decision\":\"complete\",\"turnKind\":\"task\",\"reasonType\":\"fulfilled\",\"reason\":\"fixture\",\"requirements\":[{\"text\":\"open\",\"kind\":\"external_effect\",\"status\":\"met\",\"evidenceIds\":[\"c2\"]}]}"}}]}""")
                     val body = MeloJson.parseToJsonElement(wire).jsonObject
                     val results = body.getValue("messages").jsonArray.map { it.jsonObject }.filter { it.text("role") == "tool" }
                     return when (results.size) {

@@ -28,7 +28,7 @@ export function createSharedSearchTool(legacyTool) {
     parametersSchema: spec.parameters, requiresPermission: false, isConcurrencySafe: false,
     capability: 'network', needsWorkspace: false, uiModule: 'search', inputKeys: ['query'],
     examples: [{ query: '<search terms from the request>' }],
-    async run(args, options = {}, localHints = {}) {
+    async run(args, options = {}, localArgs = {}) {
       // Bind every config, secret and environment dependency before awaiting IO.
       const context = options.requestContext || currentRequestContext();
       const capturedConfig = options.config || context?.config || {};
@@ -57,7 +57,7 @@ export function createSharedSearchTool(legacyTool) {
           return { ok: result.ok, status: result.status, code: result.code, output: JSON.stringify(result), error: result.error, meta: { results: result.results, provider: result.backend, fetchedAt: result.fetchedAt, freshness: result.freshness,
             progressKey: createHash('sha256').update(JSON.stringify(result.results)).digest('hex') } };
         }
-        if (search.browserFallback && legacyTool) return legacyTool.run({ ...localHints, query: args.query, num_results: Math.min(args.maxResults || search.maxResults || 6, search.maxResults || 8) }, { ...options, signal });
+        if (search.browserFallback && legacyTool) return legacyTool.run({ ...localArgs, query: args.query, num_results: Math.min(args.maxResults || search.maxResults || 6, search.maxResults || 8) }, { ...options, signal });
         return failure('SEARCH_UNAVAILABLE');
       } catch (error) {
         if (options.signal?.aborted) throw options.signal.reason;
@@ -67,22 +67,19 @@ export function createSharedSearchTool(legacyTool) {
   };
 }
 
-const LOCAL_SEARCH_HINTS = Object.freeze(['weatherLocation', 'freshness', 'noCache', 'allowBlockedDomains']);
-
 /** Keep Node's established function schema; configured backends share the HTTP Host adapter. */
 export function createCompatibleSearchTool(legacyTool) {
   const portable = createSharedSearchTool(legacyTool);
   return { ...legacyTool, async run(args, options = {}) {
     const config = options.config || options.requestContext?.config || currentRequestContext()?.config || {};
     if (!config.agentRuntime?.search) return legacyTool.run(args, options);
-    // An HTTP endpoint receives the portable fields and nothing else. The hints this computer's own
-    // search understands (a weather place, freshness, no cache) go beside them, to that route alone:
-    // without the place a weather question never reached the weather service (2026-12-25).
+    // An HTTP endpoint receives the portable fields and nothing else. This computer's own search gets its
+    // arguments as the model wrote them: a list of the ones to pass on lost the next one that was added,
+    // and without its place a weather question never reached the weather service (2026-12-25).
     const {maxResults} = config.agentRuntime.search;
-    const localHints = Object.fromEntries(LOCAL_SEARCH_HINTS.filter(key => args[key] != null).map(key => [key, args[key]]));
     return portable.run({
       query: args.query,
       maxResults: Math.min(maxResults || 8, Math.max(1, args.num_results || maxResults || 6)),
-    }, options, localHints);
+    }, options, args);
   } };
 }

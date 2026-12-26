@@ -71,11 +71,6 @@
         "fetch_url",
         "phone_workflow"
       ],
-      "dependencies": {
-        "phone_workflow": [
-          "web_search"
-        ]
-      },
       "frames": [
         {
           "calls": [

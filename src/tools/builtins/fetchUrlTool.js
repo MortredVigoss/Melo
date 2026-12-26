@@ -1,8 +1,7 @@
-import {pageWindow, windowChars} from '../../services/search/pageWindow.js';
-import {mediaPlatformForHost} from '../../../shared/agent/media/publicPlatforms.js';
+import {readPart} from '../../services/search/pageWindow.js';
 import {mediaLink} from '../../services/search/mediaPermalink.js';
 import {readMediaPost} from '../../services/search/publicMediaReader.js';
-import {readPublicPost,isPublicPostHost} from '../../mcp/publicPost.js';
+import {readPublicPost} from '../../mcp/publicPost.js';
 import { captureBehavior } from '../../runtime/runtimeBehavior.js';
 import { searchLimits, scopedSearchRun, normalizeSearchLimits } from '../../services/search/searchLimits.js';
 /**
@@ -25,10 +24,15 @@ import { guardedFetch } from '../../web/guardedFetch.js';
 import { createNetworkGuard, isAddressError } from '../../web/networkGuard.js';
 import { withNetworkAccess } from '../networkAccess.js';
 import { readUrlWithExternalReaders } from '../../web/externalReaders.js';
+import { readLinkedMedia } from '../../media/linkedMedia.js';
 import { isSocialLinkUrl, readSocialLink } from '../../services/search/socialLinkReader.js';
 import { wrapWithTrailLog } from '../../services/search/trailLogger.js';
 
 const JINA_READER_BASE = 'https://r.jina.ai/';
+// The menus of a site are not its page. On whatson.melbourne.vic.gov.au they filled the first 20 000
+// characters, so every page took a second read before its text began (2026-12-26).
+export const JINA_PAGE_HEADERS = Object.freeze({ 'X-Return-Format': 'markdown', 'X-Remove-Selector': 'nav, footer' });
+export { JINA_READER_BASE };
 
 // Minimum character count at which we trust the extracted content is "real"
 // (not a cookie wall, not an empty SPA shell). Below this we escalate to the
@@ -83,7 +87,7 @@ async function fetchViaJina(url, signal) {
       signal: combined,
       headers: {
         'Accept': 'text/plain, text/markdown, */*',
-        'X-Return-Format': 'markdown',
+        ...JINA_PAGE_HEADERS,
         'X-Timeout': '20',
       },
     });
@@ -236,12 +240,21 @@ export async function hedgedRead({ jina, direct, hedgeMs, graceMs = 0, signal, l
 
 // ─── Tool definition ──────────────────────────────────────────────────────────
 
+const SIGN_IN = 'If the user can see the post when signed in, they can save the site\'s cookie under Customize → Safety → Web-fetch cookies.';
+/** What happened when a post could not be read: only what was seen, so that nobody is told to sign in to a post that is gone. */
+function describeSocialMiss({ reason = '', landedUrl = '' } = {}) {
+  if (reason === 'sent-elsewhere') return `The site opened ${landedUrl} instead of the post. It does this for a post that was deleted, is private or is only shown to someone signed in, and sometimes to an automatic reader; which of them it is, is not known. ${SIGN_IN}`;
+  if (reason === 'post-not-shown') return `The address opened, but the page never showed a post with this number: only the site's own frame. The post was deleted, is private, is only shown to someone signed in, or the site did not show it to an automatic reader; which of them it is, is not known. ${SIGN_IN}`;
+  if (reason === 'no-post-in-address') return 'The address names no post: there is no video or note number in it. A link to one post is needed.';
+  if (reason === 'out-of-time') return 'The page did not load in time. It may load on another try.';
+  return `The page could not be opened. ${SIGN_IN}`;
+}
+
 export const fetchUrlTool = {
   id: 'fetch_url',
   name: 'Fetch URL',
   description:
-    'Fetch and extract readable content from any URL. Supports JavaScript-rendered pages. ' +
-    'Use this to read web pages, documentation, articles, and other online resources.',
+    'Read what a URL holds: web pages (JavaScript-rendered ones too), documentation, articles, and linked picture, audio or video files.',
   category: 'web',
   isConcurrencySafe: true,
   requiresPermission: false,
@@ -254,15 +267,16 @@ export const fetchUrlTool = {
   // Each result is one window of the page ending with the next offset; the
   // loop shows the model that whole window (functionCalling.modelFacingCap).
   windowedOutput: true,
-  inputKeys: ['url', 'extract_mode','offset'],
+  inputKeys: ['url', 'extract_mode','offset','find'],
   parametersSchema: {
     type: 'object',
     properties: {
       url: {
         type: 'string',
-        description: 'The full URL to fetch (must start with http:// or https://).',
+        description: 'The full http:// or https:// URL.',
       },
-      offset: {type:'integer',minimum:0,description:'Character offset for the next portion of a long page. Use the returned next offset.'},
+      offset: {type:'integer',minimum:0,description:'Go on reading a long page here: the returned next offset.'},
+      find: {type:'string',maxLength:200,description:'Words to look for in a long page: returns the text around every place that has them.'},
       extract_mode: {
         type: 'string',
         enum: ['auto', 'jina', 'direct', 'playwright', 'cdp-chrome', 'crawl4ai', 'scrapling', 'camoufox'],
@@ -273,8 +287,7 @@ export const fetchUrlTool = {
       cookies: {
         type: 'string',
         description:
-          'Optional Cookie header for authenticated requests (e.g. "uin=xxx; skey=yyy"). ' +
-          'Domain cookies can also be configured globally in config.domainCookies.',
+          'Optional Cookie header for a signed-in request, e.g. "uin=xxx; skey=yyy".',
       },
     },
     required: ['url'],
@@ -290,9 +303,9 @@ export const fetchUrlTool = {
   // docs/search-task-rfc.md §7 for the rationale (4 Codex C-rounds on
   // adapter fixtures that turned out to be hand-written guesses; we
   // need real production shape snapshots before G-2b round-5 push).
-  run: wrapWithTrailLog('url-fetch', async function run({ url, extract_mode = 'auto', cookies, offset = 0 }, {
+  run: wrapWithTrailLog('url-fetch', async function run({ url, extract_mode = 'auto', cookies, offset = 0, find = '' }, {
     signal,
-    config, requestContext, networkGuard = createNetworkGuard({ config }),
+    config, pictures, networkGuard = createNetworkGuard({ config }),
     _readPublicPost = readPublicPost, _readMediaPost = readMediaPost, _readSocialLink,
     _readExternalUrl,
     // Phase G-1a follow-up #2 (Codex 2026-05-10): test seams for the
@@ -309,7 +322,8 @@ export const fetchUrlTool = {
     const behavior = captureBehavior(config);
     if (!Number.isSafeInteger(offset) || offset < 0 || offset > 1000000) return {ok:false,error:'INVALID_OFFSET',output:'Use a returned offset from 0 to 1000000.'};
     // Ask capped readers for one character beyond this window, or they mistake their own cutoff for EOF.
-    const readerLimit = offset + searchLimits().fetchMaxChars + 1;
+    // Words are looked for in the whole page.
+    const readerLimit = (find ? 1000000 : offset + searchLimits().fetchMaxChars) + 1;
     const trail = [];
     const tStart = Date.now();
     // Local aliases — when an override is supplied, all call sites in
@@ -359,23 +373,35 @@ export const fetchUrlTool = {
     // CDP branch never ran, and the schema contract ("explicit modes
     // force their tier") was silently broken.
     const media=mediaLink(normalized);
-    if(!media && requestContext?.requestToolPolicy?.publicSocialOnly) {
-      let host;
-      try{host=new URL(normalized).hostname;}catch{}
-      if(mediaPlatformForHost(host))return {ok:false,error:'PUBLIC_POST_URL_REQUIRED',output:'Supply a public post or video permalink.'};
-    }
-    if(media && (extract_mode==='auto' || requestContext?.requestToolPolicy?.publicSocialOnly)){
+    if(media && extract_mode==='auto'){
       const item=await _readMediaPost(normalized,{signal});
       if(!item)return {ok:false,error:'PUBLIC_POST_UNAVAILABLE',output:'No verifiable public content was returned for this post.'};
-      const part=pageWindow(item.text,offset,windowChars(item.text,offset,searchLimits().fetchMaxChars));
+      const part=readPart(item.text,{offset,find},searchLimits().fetchMaxChars);
       if(!part.body)return {ok:false,error:'OFFSET_OUT_OF_RANGE',output:'The requested offset exceeds this post.'};
       const reading=item.reading==='snippet'?'snippet':part.truncated?'partial':item.reading;
       const mediaOutput='['+item.kind+'] '+part.body+part.suffix;
       return {ok:true,output:mediaOutput,meta:{url:item.url,reading,kind:item.kind,truncated:part.truncated,nextOffset:part.nextOffset,windowChars:mediaOutput.length},
         evidenceTrail:[{tier:'public-media',outcome:'ok',method:media.platform.id,reason:item.kind}]};
     }
-    const guestOnly=requestContext?.requestToolPolicy?.publicSocialOnly && isPublicPostHost(normalized);
-    if (guestOnly || isSocialLinkUrl(normalized) && extract_mode !== 'playwright' && extract_mode !== 'cdp-chrome') {
+    // A link straight to a picture, a recording or a video. Whatever cannot be read as one is tried as a page.
+    if (extract_mode === 'auto' && !isSocialLinkUrl(normalized)) {
+      const started = Date.now();
+      const file = await readLinkedMedia(normalized, { config, guard: networkGuard, signal, seesPictures: pictures?.visible !== false }).catch(error => {
+        signal?.throwIfAborted();
+        recordTrail(trail, 'media-file', 'fail', { latencyMs: Date.now() - started, reason: String(error?.message || error).slice(0, 200) });
+        return null;
+      });
+      const shown = file ? [file.picture, ...(file.pictures || [])].filter(Boolean) : [];
+      if (file && (file.text || shown.length)) {
+        const part = file.text ? readPart(file.text, { offset, find }, searchLimits().fetchMaxChars) : { body: 'Shown below.', suffix: '' };
+        if (!part.body) return { ok: false, error: 'OFFSET_OUT_OF_RANGE', output: 'The requested offset exceeds this file.' };
+        recordTrail(trail, 'media-file', 'ok', { latencyMs: Date.now() - started, method: file.kind });
+        const output = `[${file.kind}] ${part.body}${part.suffix}`;
+        return { ok: true, output, meta: { url: normalized, method: 'media-file', kind: file.kind, length: file.text.length, reading: part.truncated ? 'partial' : 'extracted', truncated: part.truncated,
+          nextOffset: part.nextOffset, windowChars: output.length, ...(shown.length ? { modelImages: shown, imageDetail: 'high' } : {}) }, evidenceTrail: trail };
+      }
+    }
+    if (isSocialLinkUrl(normalized) && extract_mode !== 'playwright' && extract_mode !== 'cdp-chrome') {
       const tSocial = Date.now();
       try {
         const explicitCookies = (cookies && String(cookies).trim()) || '';
@@ -384,13 +410,14 @@ export const fetchUrlTool = {
         // assertions don't have to wrestle with the live yt-dlp binary
         // or external network. Codex Phase 6 follow-up (⚪ P2 2026-05-05).
         const reader = typeof _readSocialLink === 'function' ? _readSocialLink : readSocialLink;
-        const guest = guestOnly || reader === readSocialLink ? await _readPublicPost(normalized,{signal}) : null;
-        if(guestOnly && !guest)return {ok:false,error:'PUBLIC_POST_UNAVAILABLE',output:'This public page did not return a verifiable post. Try another public permalink; no platform session was used.',evidenceTrail:[{tier:'public-page',outcome:'fail',reason:'unavailable'}]};
+        const guest = reader === readSocialLink ? await _readPublicPost(normalized,{signal}) : null;
         const socialResult = guest ? {body:guest.text,canonicalUrl:guest.url,reading:guest.reading,via:'public-post:'+guest.kind,
           evidenceTrail:[{tier:'public-page',outcome:'ok',reason:guest.kind}]} : await reader(normalized, {
           config,
           explicitCookies,
           signal,
+          // Ends before this call's own time limit (timeoutFor), which would throw away what was read.
+          budgetMs: Math.max(5000, searchLimits().fetchTimeoutMs + searchLimits().browserTimeoutMs - (Date.now() - tSocial)),
         });
         // Phase G-1b (2026-05-10): merge social sub-trail into our flat
         // trail with a `social-link.` tier prefix so downstream analytics
@@ -405,9 +432,9 @@ export const fetchUrlTool = {
         }
         if (socialResult?.body) {
           const body = socialResult.body;
-          const part = pageWindow(body,offset,windowChars(body,offset,searchLimits().fetchMaxChars));
+          const part = readPart(body,{offset,find},searchLimits().fetchMaxChars);
           if(!part.body) return {ok:false,error:'OFFSET_OUT_OF_RANGE',output:'Requested offset exceeds the available page.',evidenceTrail:trail};
-          const preview = socialResult.via?.startsWith('share-preview:');
+          const preview = socialResult.via?.startsWith('share-preview:') && !socialResult.reading;
           const reading = preview ? 'snippet' : socialResult.reading==='partial' || part.truncated || socialResult.via==='yt-dlp' || socialResult.via?.startsWith('browser:') ? 'partial' : 'extracted';
           const truncated = part.body + part.suffix + (preview?'\n[Share preview only. Open the platform detail before citing the body.]':'');
           recordTrail(trail, 'social-link', 'ok', {
@@ -436,18 +463,13 @@ export const fetchUrlTool = {
         // miss and would just burn the budget).
         recordTrail(trail, 'social-link', 'fail', {
           latencyMs: Date.now() - tSocial,
-          reason: 'login-wall',
-          extra: { hasExplicitCookies: !!explicitCookies },
+          reason: socialResult?.miss?.reason || 'not-read',
+          extra: { hasExplicitCookies: !!explicitCookies, ...(socialResult?.miss?.landedUrl ? { landedUrl: socialResult.miss.landedUrl } : {}) },
         });
         return {
           ok: false,
           output:
-            `Could not read this social-link URL: ${normalized}\n\n` +
-            `The dedicated extractor (yt-dlp + browser overlay-close fallback + share preview fallback) returned no usable content. ` +
-            `Common cause: the post requires a login session. Add the host's cookie ` +
-            `string under Customize → Safety → Web-fetch cookies. Hosts to add for ` +
-            `this URL family: xiaohongshu.com, xhslink.com, douyin.com, ` +
-            `iesdouyin.com, v.douyin.com.`,
+            `Could not read this social-link URL: ${normalized}\n\n${describeSocialMiss(socialResult?.miss)}`,
           error: 'SOCIAL_LINK_BLOCKED',
           evidenceTrail: trail,
         };
@@ -847,7 +869,7 @@ export const fetchUrlTool = {
     }
 
     // Truncate
-    const part=pageWindow(content,offset,windowChars(content,offset,searchLimits().fetchMaxChars));
+    const part=readPart(content,{offset,find},searchLimits().fetchMaxChars);
     if(!part.body) return {ok:false,error:'OFFSET_OUT_OF_RANGE',output:'Requested offset exceeds the available page.',evidenceTrail:trail};
     const truncated=part.body+part.suffix;
     const output = `${truncated}\n\n[source: ${normalized}] [via: ${method}]`;

@@ -10,6 +10,7 @@
  * the runSubAgent DI seam and inspect how the sub-agent routes its calls.
  */
 
+import { limitsReader } from '../testSupport/messageReading.js';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
@@ -77,7 +78,7 @@ test('task guard: empty task rejected even with valid config', async () => {
 
 test('M4: instructions land in the user turn, not the system prompt', async () => {
   const reply = makeFakeReply();
-  reply.queue.push('All done.', "{\"decision\": \"complete\", \"reasonType\": \"self_contained\", \"requirements\": [{\"text\": \"requested text\", \"kind\": \"response\", \"status\": \"met\", \"evidenceIds\": []}]}");
+  reply.queue.push('All done.');
 
   const res = await runSubAgent({
     task: 'summarise X',
@@ -87,8 +88,7 @@ test('M4: instructions land in the user turn, not the system prompt', async () =
   });
 
   assert.equal(res.ok, true);
-  assert.equal(reply.callLog.length, 2);
-  assert.equal(reply.callLog[1].functionTools, undefined, "completion check has no tools");
+  assert.equal(reply.callLog.length, 1);
   const call = reply.callLog[0];
 
   // System prompt should NOT contain the parent-supplied instructions text.
@@ -211,8 +211,7 @@ test('tool context receives agentDepth and allowedToolIds for correct propagatio
 test('N3: finalOutput scrubs <tool_call> and <thinking> blocks before returning', async () => {
   const reply = makeFakeReply();
   reply.queue.push(
-    '<thinking>secret chain-of-thought</thinking>Clean user-facing answer.',
-    "{\"decision\": \"complete\", \"reasonType\": \"self_contained\", \"requirements\": [{\"text\": \"requested text\", \"kind\": \"response\", \"status\": \"met\", \"evidenceIds\": []}]}",
+    '<thinking>secret chain-of-thought</thinking>Clean user-facing answer.'
   );
   const res = await runSubAgent({ task: 't', config: validConfig(), replyFn: reply });
   assert.equal(res.ok, true);
@@ -256,7 +255,6 @@ test('G-1d slice 1.5: tool_calls_done SSE event includes evidenceTrail when tool
     const reply = makeFakeReply();
     reply.queue.push('<tool_call>{"id":"c1","name":"trail_tool","arguments":{}}</tool_call>');
     reply.queue.push('done');
-    reply.queue.push(JSON.stringify({ decision: 'complete', reasonType: 'fulfilled', requirements: [{ text: 'Fixture task', kind: 'external_fact', status: 'met', evidenceIds: ['c1'] }] }));
 
     const res = await runSubAgent({
       task: 't',
@@ -336,7 +334,7 @@ test('a member that keeps repeating the same failing call is stopped locally aft
     assert.ok(repeated.length >= 1, 'later identical calls were answered locally');
     assert.equal(res.ok, false);
     assert.equal(res.meta.stopReason, 'REPEATED_TOOL_FAILURE');
-    assert.equal(reply.callLog.length, 3, 'Core stops without spending two more failing rounds and a prose round');
+    assert.equal(reply.callLog.length, 4, 'no more failing rounds; the last request asks for what was found and offers no tool');
   } finally {
     unregisterTool?.('flaky_tool');
   }
@@ -383,20 +381,15 @@ for (const withSources of [true, false]) test(`a member's hosted search ${withSo
       { type: 'web_search_call', status: 'completed', action: { sources: withSources ? [{ url: 'https://cafe.example/hours', title: 'Opening hours' }] : [] } },
       { type: 'message', content: [{ type: 'output_text', text: 'Example Cafe opens at 8am.', annotations: [] }] }] };
   });
-  reply.queue.push(async args => {
-    const ids = (JSON.parse(args.messages[0].content).observations || []).map(row => row.id);
-    const cited = ids.find(id => /^hosted:0/.test(id));
-    return JSON.stringify({ decision: cited ? 'complete' : 'partial', reasonType: cited ? 'fulfilled' : 'unavailable', reason: 'fixture', requirements: [{ text: 'opening hours', kind: 'external_fact', status: cited ? 'met' : 'missing', evidenceIds: cited ? [cited] : [] }] });
-  });
   const { runWithRequestContext } = await import('../runtime/requestScope.js');
   // Native features follow the inherited capability scope, as in a real member.
-  const result = await runWithRequestContext({ capabilityScope: { agentId: 'main', legacy: true } }, () => runSubAgent({ task: 'Find Example Cafe opening hours', allowedToolIds: ['web_search', 'native_web_search'], nativeWebSearch: true, nativeImageGeneration: false,
+  const result = await runWithRequestContext({ capabilityScope: { agentId: 'main', legacy: true } }, () => runSubAgent({ task: 'Find Example Cafe opening hours', allowedToolIds: ['web_search', 'native_web_search'], nativeWebSearch: true,
     config: validConfig(), replyFn: reply, maxIterations: 2, sseEmitter: (type, event) => { if (type === 'execution_event') events.push(event); } }));
   assert.equal(reply.callLog[0].nativeWebSearchEnabled, true);
   assert.ok(events.some(event => event.id === '0:ws_1' && event.name === 'native_web_search'), 'the native event reaches the caller with the round prefix');
   const hosted = result.meta.observations.filter(row => String(row.id).startsWith('hosted:0'));
   if (withSources) {
-    assert.ok(hosted.some(row => /Provider-reported/.test(row.output || row.text || '') && /cafe\.example\/hours/.test(row.output || row.text || '')), JSON.stringify(hosted));
+    assert.ok(hosted.some(row => /Provider-reported/.test(row.output || '')), JSON.stringify(hosted));
     assert.ok(hosted.some(row => row.url === 'https://cafe.example/hours' && row.reading === 'provider'), 'the source keeps its provider marking');
   } else assert.equal(hosted.length, 0, 'a hosted search without any source is no evidence');
 });
@@ -409,9 +402,8 @@ test('a long hosted answer stays provider-reported in the member evidence and it
   reply.queue.push({ protocol: 'responses', text: answer, responseItems: [
     { type: 'web_search_call', status: 'completed', action: { sources: [{ url: 'https://cafe.example/hours', title: 'Opening hours' }] } },
     { type: 'message', content: [{ type: 'output_text', text: answer, annotations: [] }] }] });
-  reply.queue.push(JSON.stringify({ decision: 'partial', reasonType: 'unavailable', reason: 'fixture', requirements: [{ text: 'hours', kind: 'external_fact', status: 'missing', evidenceIds: [] }] }));
   const result = await runWithRequestContext({ capabilityScope: { agentId: 'main', legacy: true } }, () => runSubAgent({ task: 'Find Example Cafe opening hours', allowedToolIds: ['web_search', 'native_web_search'],
-    nativeWebSearch: true, nativeImageGeneration: false, config: validConfig(), replyFn: reply, maxIterations: 2 }));
+    nativeWebSearch: true, config: validConfig(), replyFn: reply, maxIterations: 2 }));
   const source = result.meta.observations.find(row => row.type === 'source' && row.url === 'https://cafe.example/hours');
   assert.ok(answer.length > 16000);
   assert.deepEqual([source.reading, source.truncated], ['provider', true]);
@@ -421,7 +413,7 @@ test('a long hosted answer stays provider-reported in the member evidence and it
 
 test('internal routing: roleSystem is a trusted system section, instructions stay in the user turn, effects are reported', async () => {
   const reply = makeFakeReply();
-  reply.queue.push('20 C is 68 F.', "{\"decision\": \"complete\", \"reasonType\": \"self_contained\", \"requirements\": [{\"text\": \"conversion\", \"kind\": \"response\", \"status\": \"met\", \"evidenceIds\": []}]}");
+  reply.queue.push('20 C is 68 F.');
   const res = await runSubAgent({
     task: 'Convert 20 C to F', roleSystem: 'You are the internal calculate specialist. Use only the offered tools.', instructions: 'caller hint',
     allowedToolIds: ['calculator'], config: validConfig(), replyFn: reply,
@@ -433,10 +425,9 @@ test('internal routing: roleSystem is a trusted system section, instructions sta
   assert.deepEqual(res.meta.effects, { successful: [], uncertain: [] });
   assert.equal(call.nativeWebSearchEnabled !== undefined, true, 'the reply options carry the hosted-search flag');
   const hosted = makeFakeReply();
-  hosted.queue.push('done', "{\"decision\": \"complete\", \"reasonType\": \"self_contained\", \"requirements\": [{\"text\": \"x\", \"kind\": \"response\", \"status\": \"met\", \"evidenceIds\": []}]}");
-  await runSubAgent({ task: 'say done', allowedToolIds: ['calculator'], config: validConfig(), replyFn: hosted, nativeWebSearch: false, nativeImageGeneration: false });
+  hosted.queue.push('done');
+  await runSubAgent({ task: 'say done', allowedToolIds: ['calculator'], config: validConfig(), replyFn: hosted, nativeWebSearch: false });
   assert.equal(hosted.callLog[0].nativeWebSearchEnabled, false);
-  assert.equal(hosted.callLog[0].nativeImageGenerationEnabled, false);
 });
 test('condenseEachRound keeps what fits its size allowance and condenses the rest of a member context', async () => {
   // 2026-11-10 latency audit L2: keeping only the latest result made a member
@@ -449,8 +440,7 @@ test('condenseEachRound keeps what fits its size allowance and condenses the res
     recorder.tool.run = async () => ({ ok: true, output: `read ${++reads} ` + 'word '.repeat(size / 5) });
     registerTool(recorder.tool);
     try {
-      reply.queue.push('<tool_call>{"id":"r1","name":"big_read","arguments":{"q":"one"}}</tool_call>', '<tool_call>{"id":"r2","name":"big_read","arguments":{"q":"two"}}</tool_call>', 'done',
-        "{\"decision\": \"complete\", \"reasonType\": \"self_contained\", \"requirements\": [{\"text\": \"x\", \"kind\": \"response\", \"status\": \"met\", \"evidenceIds\": []}]}");
+      reply.queue.push('<tool_call>{"id":"r1","name":"big_read","arguments":{"q":"one"}}</tool_call>', '<tool_call>{"id":"r2","name":"big_read","arguments":{"q":"two"}}</tool_call>', 'done');
       await runSubAgent({ task: 'read twice', allowedToolIds: ['big_read'], config: validConfig(), replyFn: reply, condenseEachRound: true });
       return JSON.stringify(reply.callLog[2].messages);
     } finally { unregisterTool('big_read'); }
@@ -479,8 +469,7 @@ test('a result too large for a small model context is condensed and the member g
   registerTool(recorder.tool);
   try {
     const call = id => `<tool_call>{"id":"${id}","name":"big_read","arguments":{"q":"${id}"}}</tool_call>`;
-    reply.queue.push(call('r1'), call('r2'), 'done',
-      '{"decision": "complete", "reasonType": "self_contained", "requirements": [{"text": "x", "kind": "response", "status": "met", "evidenceIds": []}]}');
+    reply.queue.push(call('r1'), call('r2'), 'done');
     // A 4 096-token model leaves about 2 700 tokens of input: one 7 500-character result does not fit.
     const result = await runSubAgent({ task: 'read twice', allowedToolIds: ['big_read'], config: { ...validConfig(), routingContextWindow: 4096 }, replyFn: reply });
     assert.equal(reads, 2, 'both reads ran');
@@ -504,7 +493,7 @@ test('a member is offered delegate only when a call from it could be accepted', 
   const { normalizeCapabilities } = await import('../domain/agent/capabilities.js');
   const offered = async collaboration => {
     const reply = makeFakeReply();
-    reply.queue.push('done', '{"decision": "complete", "reasonType": "self_contained", "requirements": [{"text": "x", "kind": "response", "status": "met", "evidenceIds": []}]}');
+    reply.queue.push('done');
     await runSubAgent({ task: 'inner', config: validConfig(), depth: 1, maxDepth: 2, replyFn: reply, allowedToolIds: ['delegate', 'file_read'],
       capabilities: normalizeCapabilities({ readFiles: true, delegate: true }),
       agentProfile: { id: 'member', name: 'Member', instructions: 'member persona' }, agentProfiles:{other:{id:'other'}}, collaboration });
@@ -599,7 +588,7 @@ test('a read-only member can correct a wrong-role tool next round but cannot era
     for (const [steps,expected] of [[[wrong,good],true],[[good,wrong],false],[[wrong],false],[[wrong+'\n'+good],false],[[denied,good],false]]) {
       const reply=makeFakeReply();reply.queue.push(...steps,'Observation');
       const result=await runSubAgent({task:'Read a value',config:validConfig(),allowedToolIds:['member_read','member_blocked'],
-        replyFn:reply,roleSystem:'Read one authorized value.',completionCheck:false,receiptKind:'answer'});
+        replyFn:reply,roleSystem:'Read one authorized value.',readOnly:true});
       assert.equal(result.ok,expected,JSON.stringify(steps));
       assert.equal(result.meta.deniedTools,1);
       assert.equal(result.meta.toolResults.some(row=>!row.ok),true);
@@ -612,9 +601,10 @@ test('a read-only member can correct a wrong-role tool next round but cannot era
 test('a running member drops revoked tools before dispatch and before its next model request',async t=>{
   const {createRequestContext}=await import('../runtime/requestContext.js');
   const {runWithRequestContext}=await import('../runtime/requestScope.js');
-  const {beginSupplements,addSupplement,endSupplements,supplementPolicy}=await import('../services/chat/supplements.js');
+  const {beginSupplements,addSupplement,endSupplements,supplementPolicy,readSupplements}=await import('../services/chat/supplements.js');
   const context=createRequestContext({chatId:'member',requestId:'member-policy'});
   const run=beginSupplements('member',context,'search');
+  readSupplements('member',context,limitsReader({'不要联网':['noNetwork']}));
   const {tool,calls}=makeRecordingTool('fixture_lookup');
   tool.searchDiscovery=true;
   registerTool(tool);
@@ -623,7 +613,7 @@ test('a running member drops revoked tools before dispatch and before its next m
   reply.queue.push(()=>{
     addSupplement('member','不要联网',{requestId:'member-policy',supplementId:'stop'});
     return '<tool_call>{"id":"look","name":"fixture_lookup","arguments":{}}</tool_call>';
-  },'No lookup.', '{"decision":"complete","reasonType":"self_contained","requirements":[{"text":"reply","kind":"response","status":"met","evidenceIds":[]}]}');
+  },'No lookup.');
   await runWithRequestContext({...context,requestToolPolicy:supplementPolicy('member',{},context)},()=>runSubAgent({
     task:'check available sources',allowedToolIds:[tool.id],config:{...validConfig(),toolCalling:'legacy'},replyFn:reply,
   }));
@@ -637,9 +627,10 @@ test('a running member drops revoked tools before dispatch and before its next m
 test('revocation during tool preparation reaches the last dispatch boundary',async t=>{
   const {executeTool}=await import('../testSupport/directAgentFixture.js');
   const {createRequestContext}=await import('../runtime/requestContext.js');
-  const {beginSupplements,addSupplement,endSupplements,supplementPolicy}=await import('../services/chat/supplements.js');
+  const {beginSupplements,addSupplement,endSupplements,supplementPolicy,readSupplements}=await import('../services/chat/supplements.js');
   const context=createRequestContext({chatId:'dispatch',requestId:'dispatch-policy'});
   const run=beginSupplements('dispatch',context,'search');
+  readSupplements('dispatch',context,limitsReader({'不要搜索':['noSearch']}));
   t.after(()=>endSupplements('dispatch',run));
   const {tool,calls}=makeRecordingTool('fixture_discovery');
   tool.searchDiscovery=true;
@@ -660,9 +651,10 @@ test('remote PDF capability is checked with the actual arguments again after pre
   const {executeTool}=await import('../testSupport/directAgentFixture.js');
   const {pdfTool}=await import('../tools/builtins/pdfTool.js');
   const {createRequestContext}=await import('../runtime/requestContext.js');
-  const {beginSupplements,addSupplement,endSupplements,supplementPolicy}=await import('../services/chat/supplements.js');
+  const {beginSupplements,addSupplement,endSupplements,supplementPolicy,readSupplements}=await import('../services/chat/supplements.js');
   const context=createRequestContext({chatId:'pdf',requestId:'pdf-policy'});
   const run=beginSupplements('pdf',context,'read');
+  readSupplements('pdf',context,limitsReader({'不要联网':['noNetwork']}));
   t.after(()=>endSupplements('pdf',run));
   const {tool,calls}=makeRecordingTool('fixture_pdf');
   tool.capability=pdfTool.capability;

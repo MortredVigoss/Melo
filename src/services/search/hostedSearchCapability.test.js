@@ -11,6 +11,7 @@ import { saveLlmProfile, testLlmProfile, activateLlmProfile } from '../settings/
 import { getResolvedConfig } from '../../config.js';
 import { probeHostedSearch, hostedConnectionFingerprint, resolveHostedSearchCapability } from './hostedSearchCapability.js';
 import { hostedSearchProof, hostedCapability, hostedSearchReceipt } from '../../../shared/agent/hostedSearch.js';
+import { completionObservation } from '../../../shared/agent/completion.js';
 
 const source = { url: 'https://developer.android.com/develop/background-work/background-tasks/jsengine', title: 'Android JavaScriptEngine' };
 const items = [
@@ -72,6 +73,14 @@ test('source citations alone and mock responses cannot attest that a hosted sear
   assert.equal(hostedSearchReceipt({ items: [items[1]], text: 'I searched.' }).verified, false);
   assert.equal(hostedSearchReceipt({ items }).sources[0].url, source.url);
   assert.equal(hostedSearchReceipt({ items: [{ ...items[0], status: 'in_progress' }] }).verified, false);
+  // The pages it opened stand before the candidates, so that a long list of these cannot push them out.
+  const open = { id: 'open-1', type: 'web_search_call', status: 'completed', action: { type: 'open_page', url: 'https://fixture.invalid/opened' } };
+  const many = { ...items[0], action: { type: 'search', sources: Array.from({ length: 30 }, (_, index) => ({ url: 'https://fixture.invalid/' + index })) } };
+  const receipt = hostedSearchReceipt({ items: [many, open] });
+  assert.deepEqual(receipt.sources.filter(row => row.opened).map(row => row.url), ['https://fixture.invalid/opened']);
+  assert.equal(receipt.sources.length, 16);
+  const rows = completionObservation({ id: 'hosted:1', name: 'web_search', ok: true, executed: true, output: 'x', sources: receipt.sources.map(row => ({ ...row, reading: 'provider', text: '' })) });
+  assert.deepEqual(rows.filter(row => row.opened).map(row => row.url), ['https://fixture.invalid/opened']);
   await assert.rejects(probeHostedSearch({ authMode: 'api-key', apiProtocol: 'responses' }, { reply: async options => {
     options.onProviderResponse({ simulated: true }); return { responseItems: items };
   } }), /模拟/);

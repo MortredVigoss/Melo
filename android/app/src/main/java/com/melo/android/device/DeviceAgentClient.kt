@@ -300,7 +300,7 @@ class DeviceAgentClient(private val debug: Boolean, private val http: OkHttpClie
                     if (value.text("status") == "incomplete") ModelRequestFailure.incomplete((value["incomplete_details"] as? JsonObject)?.text("reason").orEmpty())?.let { throw it }
                     require(value.text("status") == "completed") { "模型请求尚未完成。" }
                     wire = value["output"]?.jsonArray.orEmpty().map { it.jsonObject }
-                    val parts = wire.filter { it.text("type") == "message" }.flatMap { it["content"]?.jsonArray.orEmpty() }
+                    val parts = answerItems(wire).filter { it.text("type") == "message" }.flatMap { it["content"]?.jsonArray.orEmpty() }
                     // A completed reply whose content is the model declining is a reply: its words are the
                     // answer. It used to fail as "模型没有返回可执行工具或回答" because they are not `output_text`.
                     text = parts.filter { it.jsonObject.text("type") == "output_text" }.joinToString("") { it.jsonObject.text("text") }

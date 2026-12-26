@@ -1,4 +1,6 @@
-// Provider payload decoding. Function bodies ported byte-for-byte.
+import { answerMessages } from '../../shared/agent/hostedSearch.js';
+
+// Provider payload decoding.
 export function normalizeMessageContent(content) {
   if (typeof content === 'string') {
     return content.trim();
@@ -26,15 +28,16 @@ function extractChatCompletionsText(payload) {
 }
 
 export function extractResponsesText(payload) {
-  if (typeof payload?.output_text === 'string' && payload.output_text.trim()) {
+  const messages = answerMessages(payload?.output);
+  // `output_text` joins every message, also what was said before the answer.
+  if (typeof payload?.output_text === 'string' && payload.output_text.trim() && !messages.some(item => item.phase === 'final_answer')) {
     return payload.output_text.trim();
   }
 
-  const output = Array.isArray(payload?.output) ? payload.output : [];
   const parts = [];
 
-  for (const item of output) {
-    if (item?.type !== 'message' || !Array.isArray(item.content)) {
+  for (const item of messages) {
+    if (!Array.isArray(item.content)) {
       continue;
     }
 

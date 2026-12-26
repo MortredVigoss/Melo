@@ -170,16 +170,16 @@ test('proposeSkillsFromActivity: emits upgrade proposal when skill matches', () 
     triggers: ['blast', 'broadcast', 'send'],
     description: 'Broadcast a message via telegram',
     systemPrompt: 'When the user wants to blast a telegram message, send it.',
-    toolWhitelist: ['telegram_send'],
+    toolWhitelist: ['mcp__telegram__send'],
   };
 
-  const activities = [{
-    chatId: 'c1',
+  const activities = ['c2', 'c1'].map(chatId => ({
+    chatId,
     messages: [
       { role: 'user', content: 'blast broadcast send the team a notice' },
-      ...ttoolCalls(['telegram_send', 'telegram_send', 'telegram_send']),
+      ...ttoolCalls(['mcp__telegram__send', 'mcp__telegram__send', 'mcp__telegram__send']),
     ],
-  }];
+  }));
 
   const out = proposeSkillsFromActivity(activities, {
     existingSkills: [existingSkill],
@@ -199,20 +199,20 @@ test('proposeSkillsFromActivity: emits create proposal when no skill matches', (
     systemPrompt: 'Do unrelated stuff.',
     toolWhitelist: ['foo_tool'],
   };
-  const activities = [{
-    chatId: 'c1',
-    messages: ttoolCalls(['telegram_send', 'telegram_send', 'telegram_send']),
-  }];
+  const activities = ['c2', 'c1'].map(chatId => ({
+    chatId,
+    messages: ttoolCalls(['mcp__telegram__send', 'mcp__telegram__send', 'mcp__telegram__send']),
+  }));
   const out = proposeSkillsFromActivity(activities, { existingSkills: [existingSkill] });
   assert.equal(out.length, 1);
   assert.equal(out[0].kind, 'create');
 });
 
 test('proposeSkillsFromActivity: falls back to create when existingSkills empty', () => {
-  const activities = [{
-    chatId: 'c1',
-    messages: ttoolCalls(['telegram_send', 'telegram_send', 'telegram_send']),
-  }];
+  const activities = ['c2', 'c1'].map(chatId => ({
+    chatId,
+    messages: ttoolCalls(['mcp__telegram__send', 'mcp__telegram__send', 'mcp__telegram__send']),
+  }));
   const out = proposeSkillsFromActivity(activities);
   assert.equal(out.length, 1);
   assert.equal(out[0].kind, 'create');
@@ -232,16 +232,16 @@ test('proposeSkillsFromActivity: bundled skill match falls through to create', (
     triggers: ['pdf', 'extract', 'merge'],
     description: 'PDF toolkit',
     systemPrompt: 'Work with PDFs',
-    toolWhitelist: ['pdf_extract', 'pdf_merge'],
+    toolWhitelist: ['mcp__pdf__extract', 'mcp__pdf__merge'],
     source: 'melo-bundle', // ← protected
   };
-  const activities = [{
-    chatId: 'c1',
+  const activities = ['c2', 'c1'].map(chatId => ({
+    chatId,
     messages: [
       { role: 'user', content: 'please extract and merge the pdf files' },
-      ...ttoolCalls(['pdf_extract', 'pdf_extract', 'pdf_merge']),
+      ...ttoolCalls(['mcp__pdf__extract', 'mcp__pdf__extract', 'mcp__pdf__merge']),
     ],
-  }];
+  }));
   const out = proposeSkillsFromActivity(activities, { existingSkills: [bundled] });
   assert.equal(out.length, 1);
   assert.equal(out[0].kind, 'create',
@@ -255,7 +255,7 @@ test('proposeSkillsFromActivity: prefers user-owned skill over bundled one when 
     triggers: ['pdf', 'extract', 'merge'],
     description: 'PDF toolkit',
     systemPrompt: 'Work with PDFs',
-    toolWhitelist: ['pdf_extract', 'pdf_merge'],
+    toolWhitelist: ['mcp__pdf__extract', 'mcp__pdf__merge'],
     source: 'melo-bundle',
   };
   const userOwned = {
@@ -264,16 +264,16 @@ test('proposeSkillsFromActivity: prefers user-owned skill over bundled one when 
     triggers: ['pdf', 'extract', 'merge'],
     description: 'Personal pdf extraction flow',
     systemPrompt: 'Run my PDF extraction',
-    toolWhitelist: ['pdf_extract', 'pdf_merge'],
+    toolWhitelist: ['mcp__pdf__extract', 'mcp__pdf__merge'],
     // no source stamp → upgradable
   };
-  const activities = [{
-    chatId: 'c1',
+  const activities = ['c2', 'c1'].map(chatId => ({
+    chatId,
     messages: [
       { role: 'user', content: 'extract and merge the pdf files' },
-      ...ttoolCalls(['pdf_extract', 'pdf_extract', 'pdf_merge']),
+      ...ttoolCalls(['mcp__pdf__extract', 'mcp__pdf__extract', 'mcp__pdf__merge']),
     ],
-  }];
+  }));
   const out = proposeSkillsFromActivity(activities, {
     existingSkills: [bundled, userOwned],
   });
@@ -290,19 +290,18 @@ test('proposeSkillsFromActivity: built-in origin skills are not upgrade targets'
     triggers: ['skill', 'create', 'meta'],
     description: 'Meta-skill for creating skills',
     systemPrompt: 'Meta',
-    // Use telegram_send here so the candidate clears the "external effect"
-    // gate (CONNECTOR_TOOL_HINTS). We're testing that origin:'built-in'
+    // A connector's tool, so the candidate clears the "external effect" gate. We're testing that origin:'built-in'
     // blocks the upgrade match, not the gate itself.
-    toolWhitelist: ['telegram_send'],
+    toolWhitelist: ['mcp__telegram__send'],
     origin: 'built-in', // ← not upgradable via user activity
   };
-  const activities = [{
-    chatId: 'c1',
+  const activities = ['c2', 'c1'].map(chatId => ({
+    chatId,
     messages: [
       { role: 'user', content: 'create a new skill with meta tools' },
-      ...ttoolCalls(['telegram_send', 'telegram_send', 'telegram_send']),
+      ...ttoolCalls(['mcp__telegram__send', 'mcp__telegram__send', 'mcp__telegram__send']),
     ],
-  }];
+  }));
   const out = proposeSkillsFromActivity(activities, { existingSkills: [builtin] });
   assert.equal(out.length, 1);
   assert.equal(out[0].kind, 'create');

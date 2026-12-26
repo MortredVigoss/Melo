@@ -65,6 +65,20 @@ import CryptoKit
         try stream.accept("{\"type\":\"response.completed\",\"response\":{\"status\":\"completed\"}}")
         let answer = try stream.result(); assert(answer == "你好")
         rejects("late failure") { try stream.accept("{\"type\":\"response.failed\"}") }
+        // What the model says before it searches is no part of its answer.
+        for listed in [true, false] {
+            var spoken = ChatGPTStream()
+            func said(_ phase: String, _ text: String) -> String { "{\"type\":\"message\",\"phase\":\"\(phase)\",\"content\":[{\"type\":\"output_text\",\"text\":\"\(text)\"}]}" }
+            for (index, item) in [("commentary", "先查一下。"), ("final_answer", "九点开门。")].enumerated() {
+                try spoken.accept("{\"type\":\"response.output_item.added\",\"output_index\":\(index),\"item\":{\"type\":\"message\",\"phase\":\"\(item.0)\",\"content\":[]}}")
+                try spoken.accept("{\"type\":\"response.output_text.delta\",\"output_index\":\(index),\"delta\":\"\(item.1)\"}")
+                assert(spoken.text == item.1)
+                if !listed { try spoken.accept("{\"type\":\"response.output_item.done\",\"output_index\":\(index),\"item\":\(said(item.0, item.1))}") }
+            }
+            let output = listed ? "\(said("commentary", "先查一下。")),\(said("final_answer", "九点开门。"))" : ""
+            try spoken.accept("{\"type\":\"response.completed\",\"response\":{\"status\":\"completed\",\"output\":[\(output)]}}")
+            let opening = try spoken.result(); assert(opening == "九点开门。"); assert(spoken.outputItems.count == 2)
+        }
         var incomplete = ChatGPTStream()
         rejects("incomplete") { try incomplete.accept("{\"type\":\"response.incomplete\"}") }
         for ending in ["\n", "\r\n", "\r"] {

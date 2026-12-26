@@ -247,7 +247,7 @@ export async function handleLlmConnection(action, { config, api, render, refresh
       } else state.message = t('连接已保存；设为当前模型后用于新的请求。');
     }
     await refresh();
-  } catch (error) { if(action==='llm-save'&&editSession.status!=='saved'){editSession.failed(error);state.conflict=error.code==='LLM_PROFILE_CONFLICT'||/连接已发生变化/.test(error.message);} state.message = error.message || t('连接操作失败'); }
+  } catch (error) { if(action==='llm-save'&&editSession.status!=='saved'){editSession.failed(error);state.conflict=error.code==='LLM_PROFILE_CONFLICT';} state.message = error.message || t('连接操作失败'); }
   finally { state.busy = false; render(); }
   return true;
 }

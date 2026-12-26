@@ -11,13 +11,6 @@ const HALF_HOUR = 30 * 60_000;
 const directory = await mkdtemp(join(tmpdir(), 'melo-clocks-'));
 test.after(() => rm(directory, { recursive: true, force: true }));
 
-function check({ userText }) {
-  const { goal, observations } = JSON.parse(userText);
-  const evidenceIds = observations.filter(row => row.name === 'file_write' && row.ok && row.executed).map(row => row.id);
-  return JSON.stringify({ evaluationValid: true, needsEvaluation: false, turnKind: 'task', nextStep: '', decision: evidenceIds.length ? 'complete' : 'continue', reasonType: 'fulfilled', reason: 'Checked.',
-    requirements: [{ text: goal, kind: 'external_effect', status: evidenceIds.length ? 'met' : 'missing', evidenceIds }] });
-}
-
 async function turn(melo, on) {
   const chatId = await melo.openChat(), events = [];
   const response = await fetch(`${melo.base}/api/chat/send/stream`, { method: 'POST', headers: { 'content-type': 'application/json', [LOCAL_API_TOKEN_HEADER]: melo.token },
@@ -40,7 +33,7 @@ async function turn(melo, on) {
 
 const moved = (name, reply) => {
   const file = join(directory, name);
-  return { file, options: { entry: 'src/server.js', model: { reply, internal: { check } },
+  return { file, options: { entry: 'src/server.js', model: { reply },
     env: { JOURNEY_CLOCKS_FILE: file, NODE_OPTIONS: `--import=${new URL('../testSupport/e2e/movableClocks.js', import.meta.url).href}` } } };
 };
 const pause = ms => new Promise(done => setTimeout(done, ms));

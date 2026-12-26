@@ -28,13 +28,12 @@ after(() => {
 });
 
 // Dynamic import so MELO_HOME is read after it's set.
-let recordSkillRun, getSkillRunStats, pruneSkillRuns, getSkillLastRunMap;
+let recordSkillRun, getSkillRunStats, pruneSkillRuns;
 before(async () => {
   const mod = await import('./skillRuns.js');
   recordSkillRun = mod.recordSkillRun;
   getSkillRunStats = mod.getSkillRunStats;
   pruneSkillRuns = mod.pruneSkillRuns;
-  getSkillLastRunMap = mod.getSkillLastRunMap;
 });
 
 test('record → stats roundtrip', () => {
@@ -59,16 +58,6 @@ test('missing skillId is ignored', () => {
   recordSkillRun({ skillId: '', ok: true });
   const after = getSkillRunStats().skills.length;
   assert.equal(after, before);
-});
-
-test('getSkillLastRunMap returns { skillId → lastRunAt }', () => {
-  // Uses the alpha rows inserted by the earlier roundtrip test.
-  const map = getSkillLastRunMap({ windowDays: 30 });
-  assert.ok(map instanceof Map);
-  const alphaLast = map.get('alpha');
-  assert.ok(Number.isFinite(alphaLast), 'alpha has a numeric lastRunAt');
-  // Should be recent — within the last minute.
-  assert.ok(Date.now() - alphaLast < 60 * 1000);
 });
 
 test('prune drops rows older than keepDays', () => {

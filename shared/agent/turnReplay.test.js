@@ -77,16 +77,14 @@ test('a read is never recorded as an effect, and the desktop bridge asks the too
   assert.deepEqual(run([call('test-3', 'npm test'), call('ls-3', 'ls src')]), ['ls-3'], 'another effect succeeding in between changes nothing');
 });
 
-test('only an answer that still waits for its check counts as written', () => {
+test('the last answer that was written is what a turn that ends early delivers', () => {
   const core = createCoreTurn({ goal: '读取目录并总结', tools: [{ id: 'file_read' }], allowedTools: ['file_read'] });
   assert.equal(core.pendingCandidate, '');
   core.update('request');
-  assert.equal(core.candidate('目录里有三个文件。'), true);
-  assert.equal(core.pendingCandidate, '目录里有三个文件。');
-  core.update('feedback'); core.update('request');
-  core.review(JSON.stringify({ decision: 'continue', reasonType: 'lookup_missing', reason: '没有读取目录', nextStep: '读取目录', requirements: [{ text: '目录', kind: 'external_fact', status: 'missing', evidenceIds: [] }] }));
-  assert.equal(core.pendingCandidate, '', 'an answer the check sent back is no longer a pending answer');
-  assert.equal(core.candidateReply, '目录里有三个文件。');
+  assert.equal(core.candidate('目录里有三个文件。\n[UNCERTAIN: 子目录]'), false);
+  assert.deepEqual([core.repairPending, core.pendingCandidate], [true, '目录里有三个文件。\n[UNCERTAIN: 子目录]'], 'still written while the Agent goes on');
+  core.amend('只看顶层');
+  assert.equal(core.pendingCandidate, '', 'it answered an older request');
 });
 
 test('half a surrogate pair never leaves the core', () => {
@@ -103,24 +101,6 @@ test('half a surrogate pair never leaves the core', () => {
   // A whole emoji is untouched.
   const whole = JSON.parse(evaluateJSON(JSON.stringify({ version: 1, op: 'goal', action: 'candidate', state, candidate: { reply: '🌧 rain', tools: ['web_search'] }, observations: [] }))).value;
   assert.equal(whole.candidate, '🌧 rain');
-});
-
-test('a delivered answer whose check gave no verdict is unverified, not blocked', () => {
-  const task = reason => ({ decision: 'partial', reason, requirements: [] });
-  for (const reason of ['GOAL_CHECK_UNAVAILABLE', 'GOAL_CHECK_INVALID', 'GOAL_CHECK_TRUNCATED', 'GOAL_CHECK_CONTEXT', 'GOAL_EVIDENCE_INVALID']) {
-    const receipt = completionReceipt({ goal: '整理这份笔记', kind: 'answer', reply: '整理好了。', task: task(reason) });
-    assert.equal(receipt.outcome, 'unverified', reason);
-    assert.equal(receipt.reason, reason);
-    assert.match(completionSummary(receipt, '整理这份笔记', 'zh'), /^回答已保留/u);
-  }
-  // With a tool run it used to read "partial", without one "blocked".
-  const ran = [{ id: 'read', type: 'tool', name: 'file_read', ok: true, executed: true, output: 'notes' }];
-  assert.equal(completionReceipt({ goal: '整理这份笔记', reply: '整理好了。', observations: ran, task: task('GOAL_CHECK_UNAVAILABLE') }).outcome, 'unverified');
-  // A check that did judge the answer keeps its verdict.
-  assert.equal(completionReceipt({ goal: '整理这份笔记', reply: '整理好了。', observations: ran, task: task('GOAL_COVERAGE_MISSING') }).outcome, 'partial');
-  assert.equal(completionReceipt({ goal: '整理这份笔记', reply: '整理好了。', task: task('GOAL_CORRECTION_LIMIT') }).outcome, 'blocked');
-  // No answer at all is still not a delivery.
-  assert.equal(completionReceipt({ goal: '整理这份笔记', reply: '', task: task('GOAL_CHECK_UNAVAILABLE') }).outcome, 'blocked');
 });
 
 test('a direct interrupted write stays uncertain across call ids, while a timed-out read can retry', () => {

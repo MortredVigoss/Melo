@@ -452,28 +452,36 @@ struct HistoryToolContext {
     var onCall: (@MainActor (ResponsesFunctionCall, String) -> Void)? = nil
 }
 
+/// The picture tool of this reply (PictureTool, ImageContext.swift).
+struct PictureToolContext {
+    var definition: PhoneToolDefinition
+    var execute: @MainActor (ResponsesFunctionCall) async -> PhoneToolResult
+}
+
 /// Everything a reply needs to run phone tools: device data (gated by the
-/// device switches and per-Agent grants) plus, optionally, the web page tools
-/// and read_history.
+/// device switches and per-Agent grants) plus, optionally, the web page tools,
+/// read_history and the picture tool.
 struct DeviceToolContext {
     var policy: DeviceToolPolicy
     var execute: @MainActor (ResponsesFunctionCall) async -> String
     var onCall: (@MainActor (ResponsesFunctionCall, String) -> Void)? = nil
     var web: WebToolContext? = nil
     var history: HistoryToolContext? = nil
+    var pictures: PictureToolContext? = nil
     /// Capability elevation (2026-10-20): every call is decided here, before
     /// any dispatch, with the live permissions and grant ledger
     /// (CapabilityElevationBroker.authorize). nil = no capability gate.
     var gate: (@MainActor (ResponsesFunctionCall) async -> CapabilityGate)? = nil
 
     /// Protocol-neutral definitions: device tools first, then web tools, then read_history.
-    var definitions: [PhoneToolDefinition] { policy.tools.map(\.definition) + (web?.tools.map(\.definition) ?? []) + (history == nil ? [] : [PhoneReadHistory.definition]) }
+    var definitions: [PhoneToolDefinition] { policy.tools.map(\.definition) + (web?.tools.map(\.definition) ?? []) + (history == nil ? [] : [PhoneReadHistory.definition]) + (pictures.map { [$0.definition] } ?? []) }
     var instructions: String {
         [DeviceToolLoop.instructions(policy), web == nil ? "" : WebPageToolSpec.instructions, history == nil ? "" : PhoneReadHistory.instructions].filter { !$0.isEmpty }.joined(separator: "\n")
     }
     /// Loop status while a call runs.
     func statusText(for call: ResponsesFunctionCall) -> String {
         if call.name == PhoneReadHistory.name { return "正在读取早期对话…" }
+        if call.name == PictureTool.name { return "正在处理图片…" }
         return WebPageToolSpec.named(call.name).map(\.statusText) ?? "正在读取手机数据…"
     }
     /// Dispatches one call (web tools by name first, then read_history, then
@@ -511,6 +519,12 @@ struct DeviceToolContext {
             if let stopped = aborted() { return stopped }
             history.onCall?(call, output)
             return PhoneToolResult(output: output, capability: audit)
+        }
+        if let pictures, call.name == PictureTool.name {
+            var result = await pictures.execute(call)
+            if let stopped = aborted() { return stopped }
+            result.capability = audit
+            return result
         }
         let output = await execute(call)
         if let stopped = aborted() { return stopped }

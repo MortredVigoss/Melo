@@ -10,18 +10,25 @@ export async function hostedConnectionFingerprint(config, { accountId } = {}) {
   return digest(connectionIdentity(captured));
 }
 
+/**
+ * 'verified': a search was seen to work on exactly this connection within a day. 'builtin': a ChatGPT login, whose
+ * service is known to have web search. Another endpoint that speaks the same protocol may reject the tool, so
+ * it stays 'unknown' until it was tested.
+ */
 export async function resolveHostedSearchCapability(config, options = {}) {
+  const untested = { status: config.authMode === 'codex' ? 'builtin' : 'unknown' };
   const capturedProof = config.llmProfiles?.[config.activeLlmProfileId]?.searchTest?.proof || config.searchTest?.proof;
-  if (!capturedProof) return { status: 'unknown' };
+  if (!capturedProof) return untested;
   const fingerprint = await hostedConnectionFingerprint(config, options);
-  return hostedCapability(capturedProof, fingerprint, options.now ?? Date.now());
+  const proven = hostedCapability(capturedProof, fingerprint, options.now ?? Date.now());
+  return proven.status === 'verified' ? proven : untested;
 }
 
 export async function probeHostedSearch(config, { reply, signal, accountId } = {}) {
   if (config.authMode !== 'codex' && config.apiProtocol !== 'responses') throw new Error('此连接的 Adapter 没有 Hosted Search 编码；请使用 Responses 连接或 HTTP Search Backend。');
   const fingerprint = await hostedConnectionFingerprint(config, { accountId });
   let metadata = {};
-  const response = await reply({ ...config, signal, nativeWebSearchEnabled: true, nativeImageGenerationEnabled: false, functionTools: [], workspacePath: null,
+  const response = await reply({ ...config, signal, nativeWebSearchEnabled: true, functionTools: [],
     systemPrompt: 'Run web_search once to verify the configured tool and cite a returned official source. Do not claim a search happened without using the tool.',
     messages: [{ role: 'user', content: 'Search the official Android JavaScriptEngine documentation and cite its URL.' }],
     onProviderResponse: value => { metadata = value; },

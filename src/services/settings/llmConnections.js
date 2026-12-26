@@ -43,7 +43,7 @@ export function saveLlmProfile(patch, { oauthKey, expectedRevision, signal } = {
     if (!/^[a-zA-Z0-9_-]{1,100}$/.test(id) || ['__proto__', 'constructor', 'prototype'].includes(id)) throw new Error('无效连接标识。');
     const previous = profiles[id];
     const revision = expectedRevision ?? patch.revision;
-    if (revision != null && Number(revision) !== (previous?.revision || 0)) throw new Error('连接已发生变化，请刷新后重试。');
+    if (revision != null && Number(revision) !== (previous?.revision || 0)) throw Object.assign(new Error('连接已发生变化，请刷新后重试。'), { code: 'LLM_PROFILE_CONFLICT' });
     if (previous && previous.providerId !== provider.id) throw new Error('请为其他平台建立独立连接。');
     const baseUrl = normalizeLlmBaseUrl(patch.baseUrl ?? previous?.baseUrl ?? provider.baseUrl);
     if (provider.id === 'chatgpt' && baseUrl !== provider.baseUrl) throw new Error('ChatGPT OAuth 仅发送到官方模型地址。');

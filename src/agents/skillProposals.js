@@ -8,17 +8,13 @@
  * them into an in-memory store. A `/api/skill-proposals` route can then
  * serve the store to the UI.
  *
- * Why regex / keyword heuristics instead of embeddings?
- *   - We run per-turn in the polling loop; can't afford a 200ms embedding
- *     call per message.
- *   - The threshold the user asked for is coarse: "tool_call count >= 3
- *     AND (involves external connectors OR file writes)". That is already
- *     a structural signal; similarity clustering is a nice-to-have.
- *   - LLM drafting happens *after* clustering (via
- *     draftSkillFromConversation), so the heuristic just needs to be
- *     precise enough to avoid noisy suggestions.
+ * A proposal is a workflow that came back: conversations of their own that went through similar tools and
+ * changed something with them. What a tool does is what the shared table says of it (toolEffects.js); until
+ * 2026-12-26 a list of names guessed it. The suggestions read tool calls out of the text of a reply, where
+ * they have not stood since tools are called natively, so nothing was ever suggested.
  */
 
+import { toolEffect } from '../../shared/agent/toolEffects.js';
 import {
   UPGRADE_SIMILARITY_THRESHOLD,
   computeSkillCandidateSimilarity,
@@ -26,48 +22,18 @@ import {
 } from './skillUpgrade.js';
 
 const DEFAULT_MIN_TOOL_CALLS = 3;
+const DEFAULT_MIN_OCCURRENCES = 2;
 const DEFAULT_MAX_TURNS_SCANNED = 200;
 const DEFAULT_CLUSTER_SIMILARITY = 0.5;
 
-// Heuristic lists — kept inline so adjustments don't fan out across files.
-// The match is substring-based (case-insensitive) on the tool id.
-const CONNECTOR_TOOL_HINTS = [
-  'telegram',
-  'slack',
-  'gmail',
-  'calendar',
-  'notion',
-  'linear',
-  'github',
-  'jira',
-  'discord',
-  'mcp:', // any MCP tool
-  'connector',
-  'webhook',
-];
-
-const FILE_WRITE_TOOL_HINTS = [
-  'file_write',
-  'write_file',
-  'save_file',
-  'create_artifact',
-  'apply_artifact',
-  'save_workspace_file',
-  'docx',
-  'xlsx',
-  'pdf',
-  'pptx',
-];
-
-function toolIdMatchesAny(toolId, hints) {
-  if (!toolId) return false;
-  const lc = String(toolId).toLowerCase();
-  return hints.some(h => lc.includes(h));
-}
+const fromConnector = id => /^mcp(?::|__)/.test(id);
+const parsed = text => { try { return JSON.parse(text) || {}; } catch { return {}; } };
+const changes = call => !fromConnector(call.toolId) && toolEffect(call.toolId, call.args || {}) === 'write';
 
 /**
- * Extract tool invocations from a list of messages. We accept the two
- * shapes the pipeline actually produces:
+ * Extract tool invocations from a list of messages:
+ *   - A reply with the record of its tool calls (`metadata.toolChain`,
+ *     toolProtocol.js), which is how a conversation keeps them.
  *   - A message with `role:'tool'` and a `toolName` field (our parser
  *     output).
  *   - An assistant message whose content contains `<tool_call>…</tool_call>`
@@ -81,6 +47,11 @@ export function extractToolCallsFromMessages(messages) {
   for (let i = 0; i < messages.length; i++) {
     const m = messages[i];
     if (!m) continue;
+    const recorded = (m.metadata?.toolChain?.turns || []).flatMap(turn => turn?.toolCalls || []);
+    if (recorded.length) {
+      for (const call of recorded) if (call?.name) out.push({ turnIndex: i, toolId: String(call.name), args: parsed(call.arguments) });
+      continue;
+    }
     if (m.role === 'tool' && m.toolName) {
       out.push({ turnIndex: i, toolId: String(m.toolName), args: m.args || null });
       continue;
@@ -123,22 +94,6 @@ function toolCallSimilarity(a, b) {
 }
 
 /**
- * Group an activity log into per-chat sequences. We treat a chat id as a
- * natural cluster boundary — the user's intent is usually consistent
- * within one chat, while two different chats probably represent two
- * different workflows.
- */
-function groupByChat(activities) {
-  const out = new Map();
-  for (const a of activities) {
-    const key = a.chatId || a.taskId || '__unscoped__';
-    if (!out.has(key)) out.set(key, []);
-    out.get(key).push(a);
-  }
-  return out;
-}
-
-/**
  * Build a human-readable summary of a sequence — used as the proposal's
  * title until the user asks for a full LLM draft.
  */
@@ -159,14 +114,9 @@ function summarizeSequence(sequence) {
  * Input: an array of "activity" records — `{ chatId, messages, taskId }`.
  * Output: an array of skill proposals, newest first.
  *
- * A proposal is emitted when a single activity has:
- *   - at least `minToolCalls` tool invocations, AND
- *   - at least one external connector call OR at least one file-writing
- *     tool call (the "external effect" gate the user asked for).
- *
- * When multiple activities match and their tool-call sets are similar
- * (Jaccard ≥ clusterSimilarity), we merge them into a single proposal
- * carrying multiple sample turn-windows. That's the "clustering" piece.
+ * An activity counts when it has at least `minToolCalls` tool invocations and one of them went to a connector
+ * or changed a file. Activities whose tools are similar (Jaccard ≥ clusterSimilarity) are one workflow, and a
+ * workflow is proposed once it occurred `minOccurrences` times.
  */
 /**
  * Skills that Melo ships itself (source === 'melo-bundle') — and any
@@ -209,6 +159,7 @@ function pickBestMatchingSkill(cluster, existingSkills, threshold) {
 
 export function proposeSkillsFromActivity(activities, {
   minToolCalls = DEFAULT_MIN_TOOL_CALLS,
+  minOccurrences = DEFAULT_MIN_OCCURRENCES,
   clusterSimilarity = DEFAULT_CLUSTER_SIMILARITY,
   maxTurnsScanned = DEFAULT_MAX_TURNS_SCANNED,
   // Phase 3.4.2: when provided, clusters that strongly resemble an
@@ -227,8 +178,8 @@ export function proposeSkillsFromActivity(activities, {
     if (msgs.length === 0) continue;
     const toolCalls = extractToolCallsFromMessages(msgs);
     if (toolCalls.length < minToolCalls) continue;
-    const involvesConnectors = toolCalls.some(tc => toolIdMatchesAny(tc.toolId, CONNECTOR_TOOL_HINTS));
-    const involvesWrites = toolCalls.some(tc => toolIdMatchesAny(tc.toolId, FILE_WRITE_TOOL_HINTS));
+    const involvesConnectors = toolCalls.some(tc => fromConnector(tc.toolId));
+    const involvesWrites = toolCalls.some(changes);
     if (!involvesConnectors && !involvesWrites) continue;
     candidates.push({
       chatId: activity.chatId || null,
@@ -241,60 +192,37 @@ export function proposeSkillsFromActivity(activities, {
   }
   if (candidates.length === 0) return [];
 
-  // Step 2: per-chat clustering so repeated workflows in the same chat
-  // collapse into a single proposal.
-  const byChat = groupByChat(candidates);
+  // Step 2: the same workflow in several conversations is one proposal. The newest conversation comes first.
+  const clusters = [];
+  for (const sample of candidates) {
+    const known = clusters.find(cluster => toolCallSimilarity(cluster.toolCalls, sample.toolCalls) >= clusterSimilarity);
+    if (known) { known.samples.push(sample); known.toolCalls = known.toolCalls.concat(sample.toolCalls); }
+    else clusters.push({ chatId: sample.chatId, toolCalls: sample.toolCalls.slice(), samples: [sample] });
+  }
   const proposals = [];
-  for (const [chatId, seqs] of byChat.entries()) {
-    const clusters = [];
-    for (const seq of seqs) {
-      let placed = false;
-      for (const cl of clusters) {
-        if (toolCallSimilarity(cl.toolCalls, seq.toolCalls) >= clusterSimilarity) {
-          cl.samples.push(seq);
-          cl.toolCalls = cl.toolCalls.concat(seq.toolCalls);
-          placed = true;
-          break;
-        }
-      }
-      if (!placed) {
-        clusters.push({
-          chatId,
-          toolCalls: seq.toolCalls.slice(),
-          samples: [seq],
-        });
-      }
-    }
-    for (const cl of clusters) {
-      // Phase 3.4.2: if this cluster strongly resembles an existing
-      // skill, emit an upgrade proposal targeting that skill. Otherwise
-      // fall back to the original "create new skill" proposal path.
-      const match = pickBestMatchingSkill(cl, existingSkills, upgradeThreshold);
-      if (match) {
-        const upgrade = buildUpgradeProposal(match.skill, cl, { nowFn });
-        if (upgrade) {
-          upgrade.similarityScore = match.score;
-          proposals.push(upgrade);
-          continue;
-        }
-      }
-      proposals.push({
-        seedId: `proposal-${cl.chatId || 'unscoped'}-${nowFn()}-${proposals.length}`,
-        kind: 'create',
-        chatId: cl.chatId,
-        occurrences: cl.samples.length,
-        toolCallCount: cl.toolCalls.length,
-        involvesConnectors: cl.samples.some(s => s.involvesConnectors),
-        involvesWrites: cl.samples.some(s => s.involvesWrites),
-        summary: summarizeSequence(cl),
-        sampleMessages: cl.samples[0].messages,
-        createdAt: nowFn(),
-      });
-    }
+  for (const cl of clusters) {
+    if (cl.samples.length < minOccurrences) continue;
+    // Named after the conversation it was first seen in, so the scan after the next reply finds it again: with the
+    // time in its name the same workflow was new every time, also after the user had dismissed it.
+    const first = cl.samples.at(-1), origin = first.chatId || first.taskId || 'unscoped';
+    // Before proposing a brand-new skill, look for an existing one this workflow belongs to.
+    const match = pickBestMatchingSkill(cl, existingSkills, upgradeThreshold);
+    const upgrade = match && buildUpgradeProposal(match.skill, cl, { nowFn, seedId: `upgrade-${match.skill.id}-${origin}` });
+    if (upgrade) { proposals.push({ ...upgrade, similarityScore: match.score }); continue; }
+    proposals.push({
+      seedId: `proposal-${origin}`,
+      kind: 'create',
+      chatId: cl.chatId,
+      occurrences: cl.samples.length,
+      toolCallCount: cl.toolCalls.length,
+      involvesConnectors: cl.samples.some(s => s.involvesConnectors),
+      involvesWrites: cl.samples.some(s => s.involvesWrites),
+      summary: summarizeSequence(cl),
+      sampleMessages: cl.samples[0].messages,
+      createdAt: nowFn(),
+    });
   }
 
-  // Step 3: newest first (a proposal derived from today is more relevant
-  // than one from a week ago).
   proposals.sort((a, b) => b.createdAt - a.createdAt);
   return proposals;
 }
@@ -361,9 +289,6 @@ export const defaultSkillProposalStore = createSkillProposalStore();
 
 // ─── Test exports ───────────────────────────────────────────────────────────
 export const __internals__ = {
-  CONNECTOR_TOOL_HINTS,
-  FILE_WRITE_TOOL_HINTS,
-  toolIdMatchesAny,
   toolCallSimilarity,
   summarizeSequence,
   isUpgradableSkill,

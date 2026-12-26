@@ -41,7 +41,6 @@ internal class DeviceActionSession(
     private val validateCurrent: () -> Boolean = { true },
     private val scriptCurrent: (DeviceScript) -> Boolean = { true },
     private val onReplay: suspend (DeviceScript, ScriptReplay) -> Unit = { _, _ -> },
-    private val playbackRequired: Boolean = false,
     private val displayId: Int = 0,
     private val screenshots: Boolean = false,
     private val credentialCurrent: suspend () -> Boolean = { true },
@@ -56,7 +55,9 @@ internal class DeviceActionSession(
     private var verifiedSubgoal: DeviceOutcome? = null
     private var pendingScript: DeviceScript? = null
     private var usedWorkflowReplay = false
-    private var rawTrace: MutableList<RawToolStep>? = if (extractWorkflow != null && !playbackRequired) mutableListOf() else null
+    private var rawTrace: MutableList<RawToolStep>? = if (extractWorkflow != null) mutableListOf() else null
+    /** What the accepted finish says: something plays. Such a task leaves no recipe, a replay could not start the same content again. */
+    private var playing = false
     private fun remember(args: JsonObject, before: JsonObject?, result: DeviceToolResult) {
         val trace = rawTrace ?: return
         val action = args.text("action")
@@ -147,7 +148,7 @@ internal class DeviceActionSession(
         try { DeviceTools.validate(args) } catch (error: IllegalArgumentException) { return DeviceToolResult.error(error.message.orEmpty(), "invalid_arguments") }
         begin()
         val action = args.text("action")
-        if (action == "finish") { verifiedSubgoal = null; pendingScript = null }
+        if (action == "finish") { verifiedSubgoal = null; pendingScript = null; playing = args["playing"]?.jsonPrimitive?.booleanOrNull == true }
         phase("手机 · $action")
         val started = System.nanoTime()
         val result = if (action in setOf("checkpoint", "finish")) {
@@ -157,7 +158,7 @@ internal class DeviceActionSession(
                 val previous = latest
                 val fresh = native(buildJsonObject { put("action", "observe"); previous?.data?.get("window_id")?.let { put("window_id", it) } })
                 val checked = DeviceCompletion.verify(args, previous, fresh)
-                if (checked.ok && action == "finish" && playbackRequired) DevicePlayback.verify(run.goal, args, checked)
+                if (checked.ok && action == "finish" && playing) DevicePlayback.verify(run.goal, args, checked)
                 else if (action == "finish") DeviceCompletion.shown(run.goal, args, checked) else checked
             }
         } else if (action == "open_app" && launches.count(args) >= 4) DeviceToolResult.error("已反复请求打开同一 App；请根据已有结果改变策略。", "repeated_launch")
@@ -171,7 +172,7 @@ internal class DeviceActionSession(
             remember(args, latest?.data, result)
             recorder.record(args, result); publisher.record(args, result)
         }
-        if (!usedWorkflowReplay && action == "finish" && result.ok && args.text("outcome") == "achieved" && !playbackRequired) {
+        if (!usedWorkflowReplay && action == "finish" && result.ok && args.text("outcome") == "achieved" && !playing) {
             recorder.compileCanonical(scope, run.id)?.copy(cacheKind = "subflow")?.let { script ->
                 val env = executor.cacheEnvironment(displayId, script.packages())
                 if (env != null && env.layout == initialLayout && versions.all { (pkg, version) -> env.appVersions[pkg] == version }) {
@@ -252,7 +253,7 @@ internal class DeviceActionSession(
                 val proof = verifiedSubgoal.takeIf { rootCompleted && !cancelled && authorized() }
                 if (proof != null) {
                     val trace = rawTrace
-                    val extracted = if (!usedWorkflowReplay && !playbackRequired && extractWorkflow != null && trace != null) {
+                    val extracted = if (!usedWorkflowReplay && !playing && extractWorkflow != null && trace != null) {
                         runCatching {
                             val pkgs = trace.mapNotNull { it.result.data.text("package_name").takeIf(String::isNotBlank) }.toSet()
                             val env = executor.cacheEnvironment(displayId, pkgs)

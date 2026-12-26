@@ -2,7 +2,7 @@ import { interpretationModes, measuredReader } from './modes.js';
 import { parseInterpretation } from './parse.js';
 import { interpretationRequest } from './request.js';
 
-const attention = (modes, name) => Object.values(modes).includes(name);
+const reads = modes => Object.values(modes).includes('model');
 
 /**
  * Interpretation for a host behind the JSON bridge. `request` is what the host
@@ -14,10 +14,10 @@ const attention = (modes, name) => Object.values(modes).includes(name);
  */
 export function interpretationOperation({ action, saved, override, reader, text = '', messages = [], attachments = {}, reply, skipped } = {}) {
   const modes = interpretationModes(saved, override, measuredReader(reader)), turn = { text, messages, attachments };
-  if (action === 'modes') return { modes, decides: attention(modes, 'model'), compares: attention(modes, 'shadow') };
-  if (action === 'request') return attention(modes, 'model') || attention(modes, 'shadow') ? interpretationRequest(turn) : null;
+  if (action === 'modes') return { modes, decides: reads(modes) };
+  if (action === 'request') return reads(modes) ? interpretationRequest(turn) : null;
   if (action !== 'reading') throw Object.assign(new Error('Unknown interpretation action.'), { code: 'UNKNOWN_OPERATION' });
-  if (!attention(modes, 'model')) return { modes };
+  if (!reads(modes)) return { modes };
   if (!String(text).trim() || skipped === true) return { modes, text, ok: false, skipped: true };
   return { modes, text, ...(typeof reply === 'string' ? parseInterpretation(reply, turn) : { ok: false, reason: 'REQUEST_FAILED' }) };
 }

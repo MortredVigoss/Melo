@@ -84,14 +84,17 @@ test('oversize amendments are rejected whole and never consume an ID or alias an
 });
 
 test('pending and consumed limits are monotone, bound to one turn and never mark the amendment used early',async () => {
-  const {supplementPolicy} = await import('./supplements.js');
+  const {supplementPolicy,readSupplements} = await import('./supplements.js');
   const {runWithRequestContext} = await import('../../runtime/requestScope.js');
+  const {limitsReader} = await import('../../testSupport/messageReading.js');
   const chat = 'scoped-early', a={requestId:'first',home:'one'}, b={requestId:'next',home:'two'};
   const handles = [beginSupplements(chat,a),beginSupplements(chat,b)];
   try {
+    readSupplements(chat,a,limitsReader({'不要联网':['noNetwork']}));
     for (const [index,text] of ['不要联网','现在继续'].entries()) {
       addSupplement(chat,text,{...a,supplementId:'edit-'+index});
     }
+    await Promise.all(handles[0].readings.values());
     const policy = ctx=>runWithRequestContext(ctx,()=>supplementPolicy(chat,{}));
     assert.equal(policy(a).fetchForbidden,true);
     assert.equal(policy(b).fetchForbidden,undefined);

@@ -1,4 +1,5 @@
 import {platformSite,searchPublicIndex} from '../../services/search/publicPlatformIndex.js';
+import { engineMissing, ownSearchRefused, refusing, searchRefused } from '../../services/search/engineRefusals.js';
 import { captureBehavior } from '../../runtime/runtimeBehavior.js';
 import { searchLimits, scopedSearchRun, normalizeSearchLimits } from '../../services/search/searchLimits.js';
 /**
@@ -152,40 +153,20 @@ import { createNetworkGuard } from '../../web/networkGuard.js';
 import { hostMatchesAnySuffix, SOCIAL_HOST_SUFFIXES } from '../../services/search/socialLinkReader.js';
 import { tokenizeQuery, normalizeSearchValue } from '../../search/tokenizer.js';
 import { getEmbedding, EMBEDDING_DIMS } from '../../memory/embeddings.js';
+import { JINA_READER_BASE, JINA_PAGE_HEADERS } from './fetchUrlTool.js';
 
-const JINA_READER_BASE = 'https://r.jina.ai/';
 
 const CONTENT_FETCH_COUNT = 4;
 
 const SYNONYM_RETRY_THRESHOLD = 3;
 
-// Metadata affects cache freshness and ranking only. It must not select an
-// external service. English matches require whole words, including in mixed text.
-const TIME_SENSITIVE_RE = /现在|目前|今天|今日|今晚|最新|最近|刚刚|实时|当前|本周|本月|近期|\b(?:now|current(?:ly)?|today|tonight|latest|live|breaking|this (?:week|month)|real-?time|recent(?:ly)?)\b/iu;
-const INTENT_PATTERNS = [
-  { kind: 'weather',  re: /天气|气温|温度|下雨|下雪|\b(?:weather|forecast|rain|snow|humid(?:ity)?)\b/iu },
-  { kind: 'price',    re: /价格|报价|多少钱|股价|汇率|\b(?:prices?|stocks?|quotes?|exchange rates?)\b/iu },
-  { kind: 'news',     re: /新闻|快讯|头条|突发|\b(?:news|breaking|announce(?:d|ments?)?)\b/iu },
-  { kind: 'schedule', re: /日程|赛程|比赛时间|几点开始|\b(?:schedule|when is)\b/iu },
-  { kind: 'docs',     re: /文档|\b(?:api|reference|docs?|manual|guide)\b/iu },
-];
-
+// How soon an answer goes out of date is stated by whoever asks. The words of the query are not read for it:
+// they are in any language, and "Paris weather records of 1911" is no live question. Without a statement a
+// result may be reused only for the short time that also suits a live value, and is not ranked by date.
 const FRESHNESS = ['live', 'recent', 'any'];
-
-/** `freshness` is the statement of the caller. Without one the words of the query are read as before. */
-function classifyQueryIntent(rawQuery, freshness) {
-  const query = String(rawQuery || '').trim();
-  const lower = query.toLowerCase();
-  const timeSensitive = TIME_SENSITIVE_RE.test(lower);
-  let kind = 'general';
-  for (const { kind: k, re } of INTENT_PATTERNS) {
-    if (re.test(lower)) { kind = k; break; }
-  }
-  // News, weather, and price are intrinsically time-sensitive even without
-  // an explicit keyword — override.
-  const intrinsicallyFresh = new Set(['weather', 'price', 'news']);
-  const effectiveTimeSensitive = timeSensitive || intrinsicallyFresh.has(kind);
-  return { kind, timeSensitive: FRESHNESS.includes(freshness) ? freshness !== 'any' : effectiveTimeSensitive };
+function statedFreshness(freshness, kind = 'general') {
+  const stated = FRESHNESS.includes(freshness) ? freshness : null;
+  return { kind, timeSensitive: stated !== 'any', byDate: stated === 'live' || stated === 'recent' };
 }
 
 // ─── Debug log (P2-3) ────────────────────────────────────────────────────────
@@ -375,7 +356,8 @@ async function searchViaPlaywright(query, numResults) {
           results.push({ title, url, snippet });
         }
       });
-      return JSON.stringify(results);
+      // A page of results is found at /search. The robot check and the consent page are not.
+      return JSON.stringify({ page: location.pathname, results });
     })()`;
 
     const raw = await runPlaywrightCli(['eval', extractScript], searchLimits().timeoutMs);
@@ -387,10 +369,11 @@ async function searchViaPlaywright(query, numResults) {
         parsed = JSON.parse(JSON.parse(raw));
       } catch (err2) {
         debugWarn('web_search', `SERP extract JSON parse failed for query="${query}":`, err2?.message || err2);
-        parsed = [];
+        throw new Error('Google returned a page that could not be read');
       }
     }
-    return Array.isArray(parsed) ? parsed.slice(0, numResults) : [];
+    if (parsed?.page !== '/search') throw searchRefused('google', parsed?.page);
+    return parsed.results.slice(0, numResults);
   });
 }
 
@@ -410,7 +393,7 @@ function decodeDdgUrl(ddgRedirectUrl) {
 
 async function searchViaDdg(query, numResults, signal) {
   if(platformSite(query)){
-    const publicLinks=await searchPublicIndex(query,numResults,signal);
+    const publicLinks=await searchPublicIndex(query,numResults,signal).catch(error=>{signal?.throwIfAborted();debugWarn('web_search','public index:',error?.message);return [];});
     if(publicLinks.length)return publicLinks;
   }
   const ddgUrl = `https://lite.duckduckgo.com/lite/?q=${encodeURIComponent(query)}`;
@@ -428,7 +411,10 @@ async function searchViaDdg(query, numResults, signal) {
     clearTimeout(timer);
     if (!res.ok) throw new Error(`Jina/DDG returned ${res.status}`);
     const text = await res.text();
-    return parseDdgMarkdown(text, numResults);
+    const results = parseDdgMarkdown(text, numResults);
+    // DuckDuckGo says so when it found nothing. A page without results that does not say it is no search.
+    if (!results.length && !/^\s*No (?:more )?results\b/imu.test(text)) throw searchRefused('duckduckgo');
+    return results;
   } finally {
     clearTimeout(timer);
   }
@@ -695,16 +681,15 @@ function titleFingerprint(title) {
 // "Node.js LTS" vs "node js lts".  We now route through tokenizeQuery so
 // that both queries collapse to the same sorted token-set key.
 //
-// Cache keys also embed the intent kind so a time-sensitive "weather in
-// Tokyo" never shares a row with the same string asked as a cooking query.
+// Cache keys also embed the kind and the freshness of the question, so a weather
+// report never shares a row with the same string asked as an ordinary search.
 
 function normalizeQuery(q) {
   const { tokens, graphemes } = tokenizeQuery(q);
   const combined = [...tokens, ...graphemes]
     .map(t => String(t).toLowerCase())
     .filter(Boolean);
-  // Sort so word-order variations don't miss the cache.  For intent
-  // detection we keep the raw query separately (see classifyQueryIntent).
+  // Sort so word-order variations don't miss the cache.
   combined.sort();
   const deduped = [];
   let last = null;
@@ -1226,7 +1211,7 @@ async function fetchViaJina(url, signal, { etag = null, lastModified = null } = 
   const timer = setTimeout(() => ac.abort(), searchLimits().contentTimeoutMs);
   const combined = signal ? AbortSignal.any([signal, ac.signal]) : ac.signal;
 
-  const headers = { 'X-Return-Format': 'markdown', 'X-Timeout': '12' };
+  const headers = { ...JINA_PAGE_HEADERS, 'X-Timeout': '12' };
   if (etag) headers['If-None-Match'] = etag;
   if (lastModified) headers['If-Modified-Since'] = lastModified;
 
@@ -1685,8 +1670,9 @@ async function raceSerpProviders(query, limit, signal, deps = {}) {
   // fallback hangs, abort mid-await".  Without seams the previous test
   // hit a different abort point (SERP race entry gate) and the
   // _fetchViaPlaywrightCli stub was never called — false-green.
-  const pwSearchImpl = deps._searchViaPlaywright || searchViaPlaywright;
-  const ddgImpl = deps._searchViaDdg || searchViaDdg;
+  const unlessRefusing = (engine, search) => (...args) => refusing(engine) ? Promise.reject(Object.assign(new Error(`${engine} still refuses automated searches`), { code: 'SEARCH_REFUSED', engine })) : search(...args);
+  const pwSearchImpl = deps._searchViaPlaywright || unlessRefusing('google', searchViaPlaywright);
+  const ddgImpl = deps._searchViaDdg || unlessRefusing('duckduckgo', searchViaDdg);
   const pwAvailableImpl = deps._isPlaywrightCliAvailable || isPlaywrightCliAvailable;
   // G-1c follow-up #3 (round-3): abort gate BEFORE the CLI probe +
   // abort-race AROUND the probe.  Pre-round-3 the listener was only
@@ -1709,6 +1695,7 @@ async function raceSerpProviders(query, limit, signal, deps = {}) {
 
   // Degenerate case: no Playwright → no race, just run Jina directly.
   if (!usePw) {
+    if (!deps._isPlaywrightCliAvailable) engineMissing('google');
     try {
       const r = await ddgImpl(query, limit, signal);
       return {
@@ -1832,7 +1819,7 @@ export const webSearchTool = {
     properties: {
       query: {
         type: 'string',
-        description: 'The search query. Be specific and include relevant keywords.',
+        description: 'The search query. Be specific and include relevant keywords. Start it with "wiki:", "github:", "arxiv:", "stackoverflow:" or "hn:" to search only that site.',
       },
       weatherLocation: {
         type: 'string',
@@ -1908,10 +1895,8 @@ export const webSearchTool = {
     // be grepped back to one query.  Never thrown, never awaited.
     const spanId = nextWebSearchSpanId();
 
-    // P0-3 — classify once and thread everywhere.  Weather/price/news are
-    // time-sensitive, which changes both TTL and ranking.
     const location = weatherPlace(weatherLocation);
-    const intent = location ? { kind: 'weather', timeSensitive: true } : classifyQueryIntent(q, freshness);
+    const intent = location ? statedFreshness('live', 'weather') : statedFreshness(freshness);
 
     // Shared query-token list (CJK-aware) — used by selectContentUrls AND
     // the biased-snippet formatter, so compute once.
@@ -2139,49 +2124,21 @@ export const webSearchTool = {
       recordWebSearchTrail(trail, 'cache', 'skip', { reason: 'noCache=true' });
     }
 
-    // ── API-direct layer ──────────────────────────────────────────────
-    // Before paying SERP latency, try structured-data providers (Wikipedia
-    // for "what is X" / "who is X" / explicit "wiki: X" prefix; future:
-    // HN / arXiv / GitHub).  Each provider has a cheap matchKind() check;
-    // when no provider claims the query we record `skip no-provider-match`
-    // and fall through to SERP unchanged.  When a provider succeeds, we
-    // return its result formatted through the same formatResults() path
-    // SERP uses, so downstream consumers (UI, evidence trail, cache miss
-    // re-fill) see no shape difference.
-    //
-    // Why no cache write on api-direct hit: Wikipedia REST is sub-second
-    // and free; caching it would create a stale-vs-fresh tier inversion
-    // (cache hit returning yesterday's Wikipedia summary when the live
-    // API has today's edit).  The cache layer is for SERP, which is slow
-    // + expensive — api-direct doesn't share those constraints.
-    //
-    // No pre-await abort gate here.  tryApiDirect short-circuits on
-    // no-match / time-sensitive-skip with zero network — the only network
-    // it does is the actual provider.fetch() call, which has its own abort
-    // handling inside fetchFromWikipedia.  An entry-level abort gate would
-    // overwrite the real api-direct outcome (skip no-provider-match / skip
-    // time-sensitive) with `fail aborted-mid-loop`, making trail analysis
-    // unable to distinguish "abort hit while api-direct was about to skip
-    // anyway" from "abort interrupted a Wikipedia fetch".  The serp phase
-    // below keeps its own pre-await gate; abort during the SERP race
-    // remains the canonical bail point.
+    // ── One named site ────────────────────────────────────────────────
+    // "wiki: X", "github: X" and the like go to the API of that site (apiDirect.js). It is not cached:
+    // the API answers in under a second and is always current. No abort gate in front: a query without a
+    // named site costs no network, and its trail entry should say so.
     const tApi = Date.now();
     let apiResult = null;
     let apiFetchErr = null;
     try {
       const apiImpl = _tryApiDirect || tryApiDirect;
-      apiResult = await apiImpl(q, intent, signal);
+      apiResult = await apiImpl(q, signal);
     } catch (err) {
       apiFetchErr = err;
     }
 
-    // Record the api-direct trail entry FIRST, before the post-await abort
-    // gate.  Synchronous gate outcomes (skip no-provider-match / skip
-    // time-sensitive) must show up as their real semantics in the trail
-    // even if the signal flipped during tryApiDirect's microtask — see
-    // the no-pre-gate rationale above.  An abort during a real
-    // provider.fetch() call surfaces as apiFetchErr, which routes to the
-    // bail path below with `fail aborted-mid-loop`.
+    // Recorded before the abort gate below, so that the trail keeps what this step really did.
     if (apiFetchErr) {
       if (signal?.aborted || apiFetchErr?.name === 'AbortError') {
         return bailAbortedWebSearch(trail, 'api-direct', q, { intent, spanId });
@@ -2192,16 +2149,6 @@ export const webSearchTool = {
       });
     } else if (apiResult === null) {
       recordWebSearchTrail(trail, 'api-direct', 'skip', { reason: 'no-provider-match' });
-    } else if (apiResult.skipped) {
-      // Provider matched but elected not to fire (e.g. implicit definition
-      // shape collided with intent.timeSensitive).  Record method=provider
-      // so trail analysis can distinguish "no provider knows this query"
-      // from "Wikipedia knows it but the gate said no".
-      recordWebSearchTrail(trail, 'api-direct', 'skip', {
-        latencyMs: apiResult.latencyMs,
-        method: apiResult.provider,
-        reason: apiResult.reason || 'gated',
-      });
     } else if (apiResult.ok) {
       recordWebSearchTrail(trail, 'api-direct', 'ok', {
         latencyMs: apiResult.latencyMs,
@@ -2317,7 +2264,7 @@ export const webSearchTool = {
     recordWebSearchTrail(trail, 'serp', results.length ? 'ok' : 'fail', {
       latencyMs: Date.now() - tSerp,
       method: provider || 'none',
-      reason: results.length ? undefined : 'no-results',
+      reason: results.length ? undefined : ownSearchRefused() ? 'search-refused' : errors.length ? 'search-failed' : 'no-results',
       extra: { resultCount: results.length, errorCount: errors.length },
     });
 
@@ -2326,7 +2273,7 @@ export const webSearchTool = {
     // provider so debug can see the retry happened.
     let synonymRetry = null;
     const tSynonym = Date.now();
-    if (results.length < SYNONYM_RETRY_THRESHOLD) {
+    if (results.length < SYNONYM_RETRY_THRESHOLD && !ownSearchRefused()) {
       const variants = expandQuerySynonyms(q, config?.webSearchSynonyms).slice(1); // index 0 is the raw query we already tried
       let synonymTried = 0;
       for (const variant of variants) {
@@ -2362,8 +2309,8 @@ export const webSearchTool = {
         extra: { variantsTried: synonymTried, picked: synonymRetry || null },
       });
     } else {
-      // serp returned strong results, no retry needed.
-      recordWebSearchTrail(trail, 'synonym-retry', 'skip', { reason: 'serp-strong-no-retry-needed' });
+      // Enough results, or engines that refuse every wording.
+      recordWebSearchTrail(trail, 'synonym-retry', 'skip', { reason: results.length ? 'serp-strong-no-retry-needed' : 'search-refused' });
     }
 
     tAfterSerp = Date.now();
@@ -2394,8 +2341,10 @@ export const webSearchTool = {
       }
       return {
         ok: false,
-        output: `Web search failed for "${q}". Errors: ${errors.join('; ')}`,
-        error: 'PROVIDER_DOWN',
+        output: ownSearchRefused()
+          ? `Web search could not run for "${q}": the search engines take this computer for a robot and refuse it for now. This is not "no results", and other words will not help. Open a site that is likely to have the answer with fetch_url.`
+          : `Web search failed for "${q}". Errors: ${errors.join('; ')}`,
+        error: ownSearchRefused() ? 'SEARCH_REFUSED' : 'PROVIDER_DOWN',
         meta: {
           query: q,
           timings: {
@@ -2414,7 +2363,7 @@ export const webSearchTool = {
 
     // Content fetching: Jina primary (parallel), Playwright fallback (serialised)
     const smartUrls = selectContentUrls(results, q, {
-      timeSensitive: intent.timeSensitive,
+      timeSensitive: intent.byDate,
       allowBlockedDomains,
     });
     const tContent = Date.now();
@@ -2555,7 +2504,7 @@ async function _refreshInBackground(q, limit, intent, queryTokens, allowBlockedD
   });
   if (signal.aborted || !serp.results.length) return;
   const smartUrls = selectContentUrls(serp.results, q, {
-    timeSensitive: intent.timeSensitive,
+    timeSensitive: intent.byDate,
     allowBlockedDomains,
   });
   // Stage 2c round-3 闭环 (2026-05-17): fetchResultContents now returns
@@ -2751,7 +2700,8 @@ async function probeCacheDb(path = cacheDbPath()) {
  * application code.
  */
 export const __webSearchInternals = {
-  classifyQueryIntent,
+  statedFreshness,
+  parseDdgMarkdown,
   canonicalizeUrl,
   titleFingerprint,
   normalizeQuery,

@@ -104,18 +104,12 @@ enum MobileMemoryExtraction {
 /// All inference stays on the phone. Scope filtering happens before any ranking.
 /// The OS may lack a language model; that case is explicitly keyword-only.
 enum MobileMemoryRecall {
-    // Match the desktop's narrow greeting exemption. Task continuations such as
-    // "好 / ok / 继续" and messages with images still need their context.
-    static func isStandaloneGreeting(_ query: String, hasAttachments: Bool = false) -> Bool {
-        !hasAttachments && query.trimmingCharacters(in: .whitespacesAndNewlines).range(of: #"^(?:hi|hello|hey|thanks|thank you|你好|嗨|谢谢)[\s!.?。！？]*$"#, options: [.regularExpression, .caseInsensitive]) != nil
-    }
     static func withinBudget(_ facts: [MobileMemoryFact], remainingBytes: Int) -> [MobileMemoryFact] {
         var result = facts
         while !result.isEmpty && instructions(result).utf8.count > remainingBytes { result.removeLast() }
         return result
     }
-    static func recall(_ facts: [MobileMemoryFact], query: String, chatID: String, projectID: String?, agentID: String, liveChats: Set<String>, liveProjects: Set<String> = [], conflicts: Set<String> = [], hasAttachments: Bool = false) -> (facts: [MobileMemoryFact], semantic: Bool) {
-        guard !isStandaloneGreeting(query, hasAttachments: hasAttachments) else { return ([], false) }
+    static func recall(_ facts: [MobileMemoryFact], query: String, chatID: String, projectID: String?, agentID: String, liveChats: Set<String>, liveProjects: Set<String> = [], conflicts: Set<String> = []) -> (facts: [MobileMemoryFact], semantic: Bool) {
         let eligible = facts.filter { !conflicts.contains($0.id) && $0.eligible(chat: chatID, project: projectID, agent: agentID, liveChats: liveChats, liveProjects: liveProjects) }
         let language = NLLanguageRecognizer.dominantLanguage(for: query) ?? .simplifiedChinese
         let embedding = NLEmbedding.sentenceEmbedding(for: language)

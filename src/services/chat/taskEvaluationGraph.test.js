@@ -18,7 +18,7 @@ const {bootstrapBuiltinTools,registerTool,unregisterTool}=await import('../../to
 const call=(name,args,id)=>'<tool_call>'+JSON.stringify({id,name,arguments:args})+'</tool_call>';
 for(const count of [8,20])await t.test(`full graph: ${count}/20 products, real reads vs coordinator control calls`,async()=>{
  assert.equal(process.env.MELO_HOME,home,'this test still runs inside its fixture home');
- let executions=0,lead=0,checks=0;const events=[];
+ let executions=0,lead=0;const events=[];
  const items=Array.from({length:count},(_,i)=>{
   const quote=`Catalog model ${i}: Model ${i}, price 100 AUD, region AU, available now.`;
   return {fields:Object.fromEntries(Object.entries({name:'Catalog model '+i,model:'Model '+i,price:100,currency:'AUD',region:'AU',availability:'available'}).map(([k,value])=>[k,{value,evidence:[{id:'catalog-read',quote}]}])),match:35,diversity:8,reason:'Meets the user catalog request.',conflicts:[],tags:[]};
@@ -31,7 +31,7 @@ for(const count of [8,20])await t.test(`full graph: ${count}/20 products, real r
  const state={projects:[],chats:[chat],tasks:[],approvals:[],artifacts:[],commandRuns:[],externalConnectors:[],agentProfiles:{main:{id:'main',name:'Fixture',model:'opaque',tools:['local-files'],skills:[],channels:{},evaluationMode:'quick',collaboration:{canDelegate:false}}},projectAgentOverrides:{},settings:{selectedProjectId:null,selectedChatId:chat.id,selectedAgentId:'main',activeMode:'chat',promptHistory:[]}};
  await saveState(state);
  const result=await runChatAgentExecutionGraph({config:{replyLanguage:'en',authMode:'unset',apiKey:'',baseUrl:'',model:'opaque',toolCalling:'legacy'},state,chat,workspace:{rootPath:home,exists:true,entries:[],filePaths:[],fileCount:0,commandTemplates:[],commandRuns:[]},connectors:[],skills:[],latestUserMessage:goal,agentId:'main',sseEmitter:(type,event)=>events.push({type,...event}),_dependencies:{getEmbedding:async()=>null,createReply:async request=>{
-  if(request.systemPrompt.startsWith("You are Melo's task completion checker")){checks++;return JSON.stringify({decision:'complete',evaluationValid:true,reason:'Reported items checked',requirements:[{text:'20 products',kind:'external_fact',status:'met',evidenceIds:['catalog-read']}]});}
+  if(count<20&&lead===4)assert.match(request.messages.at(-1).content,/asked for 20; your task_progress ledger holds 8 that fit/,'the ledger says what is missing, and the Agent goes on once');
   lead++;
   if(lead===1)return call('task_progress',{action:'contract',data:JSON.stringify({category:'products',explicitCount:{value:20,quote:'20 products'},mode:'deep'})},'contract');
   if(lead===2)return call(tool,{},'catalog-read');
@@ -40,9 +40,10 @@ for(const count of [8,20])await t.test(`full graph: ${count}/20 products, real r
  }}});
  const receipt=result.normalizedReply.completion;
  assert.equal(executions,1,'bookkeeping is never dispatched as a physical tool');
- assert.ok(checks>0,'final no-tool checker ran');assert.equal(receipt.task.evaluation.contract.mode,'quick','host preference wins over model');
+ assert.equal(lead,count===20?4:5,'the ledger is settled, or the Agent is asked once to go on');assert.equal(receipt.task.evaluation.contract.mode,'quick','host preference wins over model');
  assert.equal(receipt.task.evaluation.summary.verified,count);
- assert.equal(receipt.outcome,count===20?'completed':'partial');
+ assert.equal(receipt.outcome,count===20?'completed':'partial','the user named the number');
+ assert.match(result.normalizedReply.content,new RegExp(`^Found ${count} catalog products`),'the answer is delivered either way');
  assert.ok(events.some(event=>event.id?.startsWith('task-evaluation:')&&event.output.includes(`${count}/20`)));
  // Plan C: each evaluation stage carries the bounded ledger view, built after
  // the update and never dispatched as a tool (executions stays 1 above).

@@ -37,7 +37,6 @@ async function toolTypesOnTheWire(options) {
     providerProfile: options.providerProfile,
     ...('nativeWebSearchEnabled' in options ? { nativeWebSearchEnabled: options.nativeWebSearchEnabled } : {}),
     model: 'fixture-model',
-    nativeImageGenerationEnabled: false,
     _credentialProvider: async () => ({ loggedIn: true, accountId: 'fixture', accessToken: 'fixture-token' }),
     _fetchImpl: async (_url, init) => { body = JSON.parse(init.body); return completed('ok'); },
   });
@@ -45,13 +44,13 @@ async function toolTypesOnTheWire(options) {
   return (body.tools || []).map(tool => tool.type);
 }
 
-// Every fixture below is about the weather on purpose. This helper proves the
-// fixture has teeth: the same messages WITHOUT the flag do get the tool.
+// Every fixture below is about the weather on purpose: no word of a text adds a tool. With the
+// flag set the same messages do get it, so the check has teeth.
 async function assertHelperRequest(options, label) {
   assert.equal(options.nativeWebSearchEnabled, false, `${label}: the helper states that hosted search is off`);
-  const withoutFlag = { ...options };
-  delete withoutFlag.nativeWebSearchEnabled;
-  assert.ok((await toolTypesOnTheWire(withoutFlag)).includes('web_search'), `${label}: this text does trip the keyword fallback when the flag is left out`);
+  const { nativeWebSearchEnabled, ...withoutFlag } = options;
+  assert.deepEqual(await toolTypesOnTheWire(withoutFlag), [], `${label}: leaving the flag out adds nothing either`);
+  assert.ok((await toolTypesOnTheWire({ ...options, nativeWebSearchEnabled: true })).includes('web_search'), `${label}: only the flag adds it`);
   assert.deepEqual(await toolTypesOnTheWire(options), [], `${label}: the request on the wire carries no tool`);
 }
 

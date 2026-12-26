@@ -83,6 +83,7 @@ test('HTTP rejects foreign-origin writes and approvals and runs no command line;
 
   // Exercise pre-model media extraction through HTTP; a mock model cannot
   // manufacture these requests, and the positive case prevents false greens.
+  // A link in a sentence is the model's to open; only a link sent alone is fetched ahead.
   const hits = [];
   const fixture = createServer((req, res) => {
     hits.push(req.url);
@@ -96,17 +97,18 @@ test('HTTP rejects foreign-origin writes and approvals and runs no command line;
     `不要打开 ${fixtureUrl} ，只解释网址结构`,
     `翻译这句话："Open ${fixtureUrl}"`,
     `解释代码：\`fetch("${fixtureUrl}")\``,
-    `读取 http://127.0.0.1:${fixture.address().port}/this-machine`,
+    `读取 ${fixtureUrl}`,
+    `http://127.0.0.1:${fixture.address().port}/this-machine`,
   ]) {
     const result = await post('/api/chat/send', { chatId: 'reminder-chat', mode: 'chat', content });
     assert.equal(result.ok, true, await result.text());
     assert.deepEqual(hits, [], content);
   }
   const readResult = await post('/api/chat/send', {
-    chatId: 'reminder-chat', mode: 'chat', content: `读取 ${fixtureUrl}。`,
+    chatId: 'reminder-chat', mode: 'chat', content: `${fixtureUrl}。`,
   });
   assert.equal(readResult.ok, true, await readResult.text());
-  assert.ok(hits.includes('/report'), 'explicit read must fetch the clean URL');
+  assert.ok(hits.includes('/report'), 'a link sent alone is fetched, without the punctuation after it');
   assert.ok(hits.every(path => path === '/report'), 'prose punctuation must not be sent to the server');
   const diagnostics = await (await fetch(base + '/api/diagnostics')).json();
   assert.equal(diagnostics.paths.home, resolve(root));

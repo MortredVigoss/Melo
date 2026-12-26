@@ -2517,6 +2517,15 @@ test('an interrupted paid request keeps its warning across repeated in-progress 
   assert.equal(sse.streams.length,3);
 });
 
+const sent = sse => sse.streams.filter(row => row.url === '/api/chat/send/stream');
+/** The run starts, tells what `events` say, and the window loses it for good: also reading it again fails. */
+async function loseRun(sse, sending, events = []) {
+  sse.send('started', { requestId: sent(sse).at(-1).body.requestId, runId: 'run-1' });
+  for (const [event, payload] of events) sse.send(event, payload);
+  sse.close(); await flush();
+  sse.close(); await sending;
+}
+
 test('changing only a paid prompt requires confirmation even after the image options were cleared',async t=>{
   const proto=dom.window.HTMLDialogElement.prototype,show=proto.showModal;
   proto.showModal=function(){this.open=true;};
@@ -2528,28 +2537,28 @@ test('changing only a paid prompt requires confirmation even after the image opt
     if(kind==='image'||kind==='reset')restoreImageTask({references:[],count:2});
     const send=()=>kind==='team'?sendWithTeam(h,'research'):h.send();
     const first=send();await flush();
-    if(kind==='inferred')sse.send('image_task_resolved',{action:'edit',count:2});
-    sse.close();await first;
+    if(kind==='natural'||kind==='inferred')await loseRun(sse,first,kind==='inferred'?[['image_task_resolved',{action:'edit',count:2}]]:[]);
+    else{sse.close();await first;}
     if(kind==='reset')(await import('../../imageControls.js')).clearImageTask();
-    if(kind==='natural')assert.equal(sse.streams[0].body.imageTask,undefined);
+    if(kind==='natural')assert.equal(sent(sse)[0].body.imageTask,undefined);
     h.chat().composer=revised;
     for(const accept of [false,true]){
       const attempt=send();await flush();
-      assert.equal(sse.streams.length,1,kind);
+      assert.equal(sent(sse).length,1,kind);
       const dialog=document.querySelector('dialog[open]');
       assert.match(dialog.textContent,/重复计费/);
       dialog.querySelector(accept?'[type=submit]':'[type=button]').click();
       await flush();
       if(!accept){
-        await attempt;assert.equal(sse.streams.length,1);
+        await attempt;assert.equal(sent(sse).length,1);
         assert.equal(h.chat().composer,revised);
         continue;
       }
-      assert.equal(sse.streams.length,2);
-      assert.notEqual(sse.streams[1].body.requestId,sse.streams[0].body.requestId);
-      assert.equal(sse.streams[1].body.content,revised);
-      if(kind==='image')assert.equal(sse.streams[1].body.imageTask.count,2);
-      if(kind==='team')assert.deepEqual(sse.streams[1].body.teamPlan.members,['research']);
+      assert.equal(sent(sse).length,2);
+      assert.notEqual(sent(sse)[1].body.requestId,sent(sse)[0].body.requestId);
+      assert.equal(sent(sse)[1].body.content,revised);
+      if(kind==='image')assert.equal(sent(sse)[1].body.imageTask.count,2);
+      if(kind==='team')assert.deepEqual(sent(sse)[1].body.teamPlan.members,['research']);
       sse.send('done');sse.close();await attempt;
     }
   }
@@ -2645,40 +2654,49 @@ for (const issue of ['wrong-used-id','persisted-ban']) test('a disputed durable 
   assert.deepEqual(h.chat().recoveredDrafts.map(d=>d.composer),['keep']);
 });
 
-test('a changed multilingual image prompt needs confirmation even before the resolved-task event',async t=>{
+test('a turn cut off before the service said whether it makes a picture needs confirmation in any language; once it said no, none',async t=>{
   const proto = dom.window.HTMLDialogElement.prototype, show = proto.showModal;
   proto.showModal = function(){this.open=true;};
   t.after(()=>{if(show)proto.showModal=show;else delete proto.showModal;});
   for (const content of ['Dibuja un faro', '駅を描いて', '나무를 그려줘', 'Dibújame una vela', 'Doodle a lighthouse', 'Cambia el fondo de la foto', '写真の背景を変えて', '사진 배경을 바꿔']) {
     const sse = server(), h = harness();
     h.chat().composer = content;
-    const first = h.send(); await flush(); sse.close(); await first;
-    const original = sse.streams[0].body;
+    const first = h.send(); await flush();
+    const original = sent(sse)[0].body;
+    await loseRun(sse, first);
     assert.equal(original.imageTask,undefined);
     assert.equal(h.chat().composerRetry.imageRisk,true,content);
     const replay = h.send(); await flush();
-    assert.deepEqual(sse.streams[1].body,original,content);
+    assert.deepEqual(sent(sse)[1].body,original,content);
     sse.close(); await replay;
     const revised = content + ' 2';
     h.chat().composer = revised;
     for (const accept of [false,true]) {
       const send = h.send(); await flush();
-      assert.equal(sse.streams.length,2,content);
+      assert.equal(sent(sse).length,2,content);
       const dialog = document.querySelector('dialog[open]');
       assert.match(dialog.textContent,/重复计费/);
       dialog.querySelector(accept?'[type=submit]':'[type=button]').click();
       await flush();
       if (!accept) {
         await send;
-        assert.equal(sse.streams.length,2);
+        assert.equal(sent(sse).length,2);
         assert.equal(h.chat().composer,revised);
         assert.equal(h.chat().composerRetry.imageRisk,true);
       } else {
-        assert.equal(sse.streams.length,3);
-        assert.notEqual(sse.streams[2].body.requestId,original.requestId);
-        assert.equal(sse.streams[2].body.content,revised);
+        assert.equal(sent(sse).length,3);
+        assert.notEqual(sent(sse)[2].body.requestId,original.requestId);
+        assert.equal(sent(sse)[2].body.content,revised);
         sse.send('done'); sse.close(); await send;
       }
     }
   }
+  const sse = server(), h = harness();
+  h.chat().composer = '生成图片要怎么写接口？';
+  const first = h.send(); await flush();
+  await loseRun(sse, first, [['image_task_resolved', { action: 'none' }]]);
+  h.chat().composer = '换个问法';
+  const second = h.send(); await flush();
+  assert.equal(document.querySelector('dialog[open]'), null); assert.equal(sent(sse).length, 2);
+  sse.send('done'); sse.close(); await second;
 });

@@ -163,7 +163,7 @@ export function createFunctionCallingSession(config, tools = [], { callIds = new
       if (!urls.some(url=>typeof url==='string' && url.startsWith('data:image/'))) continue;
       const target = result?.meta?.finalUrl || result?.meta?.url || call.arguments?.url || '';
       const text = typeof labelFor === 'function' ? labelFor(call, result) : `[${call.name}${target ? ` of ${target}` : ''}]`;
-      for (const dataUrl of urls.slice(0,4)) if (typeof dataUrl==='string' && dataUrl.startsWith('data:image/')) images.push({ callId: call.id, name: call.name, text, dataUrl });
+      for (const dataUrl of urls.slice(0,4)) if (typeof dataUrl==='string' && dataUrl.startsWith('data:image/')) images.push({ callId: call.id, name: call.name, text, dataUrl, detail: result.meta.imageDetail });
     }
     return normalizeToolImages(images);
   };

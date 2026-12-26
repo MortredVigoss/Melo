@@ -1,37 +1,19 @@
 /**
- * API-direct router for webSearchTool.
+ * One named site instead of the whole web.
  *
- * The webSearchTool's default path is SERP-scrape-extract — agent picks a
- * URL from search results, we fetch + extract HTML.  That's the right call
- * for the long tail, but for many query shapes there's a structured API
- * that returns the same answer in one call, with citations, no anti-bot
- * fight, and no risk of the SERP snippet being a stale cache.
+ * A search that starts with a site's name ("wiki: Marie Curie", "github: vue")
+ * goes to the public API of that site. Whoever writes the query names the site.
+ * Until 2026-12-26 the wording of any query could choose one, and its answer
+ * replaced the web search: "什么是澳洲打工度假签证的最新年龄限制" returned the
+ * article on a politician, "github copilot pricing 2026" three unknown
+ * repositories. A sentence that merely mentions a site is searched on the web.
  *
- * v1 wires Wikipedia.  Adding HN / arXiv / GitHub / Stack Exchange later
- * is the same shape: a `{ name, matches, fetch }` provider plus an entry
- * in PROVIDERS.  No new test gates needed per provider — the router test
- * stays generic and each provider gets its own focused test block.
+ * Each fetch returns one of:
+ *   - `{ provider, ok: true, results, contentMap, latencyMs }`
+ *   - `{ provider, ok: false, reason, latencyMs }`: the caller records the
+ *     reason and searches the web instead.
  *
- * Phase placement:
- *   weather-fast-path → cache → api-direct → serp → ...
- *
- * The cache layer sits in front of us deliberately — repeated queries
- * skip the API roundtrip just like they skip SERP.  Provider matches()
- * is a cheap heuristic (regex/intent inspection), so when no provider
- * applies we record `skip` with `no-provider-match` and fall straight
- * through to SERP without paying any latency.
- *
- * Each provider.fetch() returns one of:
- *   - `{ provider, ok: true, results, contentMap, latencyMs }` — caller
- *     formats this into the existing webSearchTool output shape and
- *     returns success.
- *   - `{ provider, ok: false, reason, latencyMs }` — soft fail, caller
- *     records the trail tier+reason and falls through to SERP.
- *   - thrown error — caller catches, records `fail`, falls through.
- *
- * Result shape matches what cache/formatResults expects:
- *   results: [{ title, url, snippet }]
- *   contentMap: Map<url, fullText>
+ * Result shape: `results: [{ title, url, snippet }]`, `contentMap: Map<url, fullText>`.
  */
 
 // DI seam for tests — same convention as _setWhisperCliForTests etc.
@@ -80,60 +62,9 @@ function combineApiDirectSignal(externalSignal, timeoutMs) {
   return { signal: ac.signal, cleanup };
 }
 
+const searchTerm = query => String(query).trim().replace(/[?？.。!！]+$/, '').trim();
+
 // ─── Wikipedia provider ──────────────────────────────────────────────────────
-
-// Heuristics chosen to be conservative — false positives are worse than
-// false negatives here because a wrong API match short-circuits SERP and
-// the user sees one bad answer instead of a SERP they could have refined.
-// Patterns:
-//   • explicit prefix:  "wikipedia: X" / "wiki: X" / "维基百科：X"
-//   • EN definition:    "what is X" / "who is X" / "define X"
-//   • ZH definition:    "什么是X" / "谁是X" / "定义X" (no space required)
-// EN uses `\s+\S` to require an actual term after the prefix; ZH uses
-// `\s*\S` because Chinese definition queries typically have no space
-// between prefix and term (`什么是光合作用` is one token-stream).
-const WIKI_EXPLICIT = /^(wikipedia|wiki|维基百科|维基)\s*[:：]\s*\S/i;
-const WIKI_DEFINITION_EN = /^(what\s+is|what\s+are|who\s+is|who\s+was|who\s+were|define)\s+\S/i;
-const WIKI_DEFINITION_ZH = /^(什么是|谁是|定义)\s*\S/;
-
-// Three-state match: 'explicit' (user typed `wiki:` or `维基百科：` prefix —
-// always honor), 'implicit' (definition shape — gate on intent.timeSensitive
-// upstream so "what is the latest Node.js version" doesn't hit a possibly
-// stale Wikipedia summary), or false (no match — caller skips silently).
-//
-// Codex G-2b round-5 (2026-05-14): split out from isWikipediaQuery to give
-// the router enough information to enforce "explicit overrides time-sensitive
-// gate" — the original boolean predicate let `what is the latest X` short-
-// circuit SERP unconditionally.
-function wikipediaMatchKind(query) {
-  if (typeof query !== 'string') return false;
-  const q = query.trim();
-  if (!q) return false;
-  if (WIKI_EXPLICIT.test(q)) return 'explicit';
-  if (WIKI_DEFINITION_EN.test(q) || WIKI_DEFINITION_ZH.test(q)) return 'implicit';
-  return false;
-}
-
-// Backwards-compat boolean predicate.  Kept for callers that only care
-// "does this query route to Wikipedia at all" (status checks / debug
-// logging); routing decisions inside this module use wikipediaMatchKind
-// directly so they can branch on explicit vs implicit.
-export function isWikipediaQuery(query) {
-  return wikipediaMatchKind(query) !== false;
-}
-
-function cleanWikipediaQuery(query) {
-  // Trailing `\b\s*` (vs the old `\s+`) lets us strip a prefix even when
-  // the rest of the query is whitespace-only (e.g. user typed "what is "
-  // and hit enter early) — clean → "", caller returns reason=empty-query
-  // instead of forwarding garbage to the Wikipedia API.
-  return query.trim()
-    .replace(/^(wikipedia|wiki|维基百科|维基)\s*[:：]\s*/i, '')
-    .replace(/^(what\s+is|what\s+are|who\s+is|who\s+was|who\s+were|define)\b\s*/i, '')
-    .replace(/^(什么是|谁是|定义)\s*/, '')
-    .replace(/[?？.。!！]+$/, '')
-    .trim();
-}
 
 function detectWikiLang(query) {
   // CJK majority → Chinese Wikipedia; otherwise English.  Simple coverage
@@ -144,7 +75,7 @@ function detectWikiLang(query) {
 
 export async function fetchFromWikipedia(query, signal) {
   const startTs = Date.now();
-  const cleaned = cleanWikipediaQuery(query);
+  const cleaned = searchTerm(query);
   if (!cleaned) {
     return { provider: 'wikipedia', ok: false, reason: 'empty-query', latencyMs: 0 };
   }
@@ -232,34 +163,11 @@ export async function fetchFromWikipedia(query, signal) {
 // ─── HN Algolia provider ─────────────────────────────────────────────────────
 //
 // Hacker News full-text search via the public Algolia mirror.  Anonymous
-// access, no rate-limit issues at Melo scale.  All matches are 'explicit'
-// — there's no "implicit" definition shape that should auto-route to HN.
-// User must name the site ("hacker news" / "hn:") for us to fire.
-
-const HN_PREFIX = /^(hn|hackernews|hacker\s+news)\s*[:：]\s*\S/i;
-const HN_PHRASE = /\bhacker\s+news\b|\bhn\s+(discussion|comments|thread|story|stories)/i;
-
-export function hnMatchKind(query) {
-  if (typeof query !== 'string') return false;
-  const q = query.trim();
-  if (!q) return false;
-  return (HN_PREFIX.test(q) || HN_PHRASE.test(q)) ? 'explicit' : false;
-}
-
-function cleanHnQuery(query) {
-  return query.trim()
-    .replace(/^(hn|hackernews|hacker\s+news)\s*[:：]\s*/i, '')
-    .replace(/\b(hn|hacker\s+news)\s+(discussion|comments|thread|story|stories)(\s+(on|about))?\s*/gi, '')
-    .replace(/\b(on|about)\s+hacker\s+news\b/gi, '')
-    .replace(/\bhacker\s+news\b/gi, '')
-    .replace(/[?？.。!！]+$/, '')
-    .replace(/\s+/g, ' ')
-    .trim();
-}
+// access, no rate-limit issues at Melo scale.
 
 export async function fetchFromHN(query, signal) {
   const startTs = Date.now();
-  const cleaned = cleanHnQuery(query);
+  const cleaned = searchTerm(query);
   if (!cleaned) {
     return { provider: 'hackernews', ok: false, reason: 'empty-query', latencyMs: 0 };
   }
@@ -321,37 +229,9 @@ export async function fetchFromHN(query, signal) {
 // round-5 lesson: don't pretend to be one provider while quietly serving
 // another's data.
 
-// Codex G-2b round-6 (2026-05-16): split into explicit (user named arXiv)
-// vs implicit (academic-intent phrasing but no site mention).  Implicit
-// flows through the time-sensitive gate so "latest research on AI safety"
-// goes to SERP, not arXiv where the data is necessarily lagged behind
-// preprints / publication cycles.  Mirrors the Wikipedia matchKind shape.
-const ARXIV_EXPLICIT = /^(arxiv|arXiv)\s*[:：]\s*\S|\barxiv\b/i;
-const ARXIV_IMPLICIT = /\b(paper|research|论文)s?\s+(on|about|关于)\s+\S|\S\s*论文\s*$/i;
-
-export function arxivMatchKind(query) {
-  if (typeof query !== 'string') return false;
-  const q = query.trim();
-  if (!q) return false;
-  if (ARXIV_EXPLICIT.test(q)) return 'explicit';
-  if (ARXIV_IMPLICIT.test(q)) return 'implicit';
-  return false;
-}
-
-function cleanArxivQuery(query) {
-  return query.trim()
-    .replace(/^(arxiv|arXiv)\s*[:：]\s*/i, '')
-    .replace(/^\s*(papers?|research|论文)\s+(on|about|关于)\s+/i, '')
-    .replace(/\s+论文\s*$/, '')
-    .replace(/\barxiv\b/gi, '')
-    .replace(/[?？.。!！]+$/, '')
-    .replace(/\s+/g, ' ')
-    .trim();
-}
-
 export async function fetchFromArxiv(query, signal) {
   const startTs = Date.now();
-  const cleaned = cleanArxivQuery(query);
+  const cleaned = searchTerm(query);
   if (!cleaned) {
     return { provider: 'arxiv', ok: false, reason: 'empty-query', latencyMs: 0 };
   }
@@ -410,31 +290,9 @@ export async function fetchFromArxiv(query, signal) {
 // search / code search are intentionally out of scope for v1 — same
 // matchKind/fetch pattern, just deferred until shape signal warrants it.
 
-const GH_PREFIX = /^(github|gh)\s*[:：]\s*\S/i;
-const GH_PHRASE = /\bgithub\b|\bgh\s+(repo|repos|repository|repositories)\b/i;
-
-export function githubMatchKind(query) {
-  if (typeof query !== 'string') return false;
-  const q = query.trim();
-  if (!q) return false;
-  return (GH_PREFIX.test(q) || GH_PHRASE.test(q)) ? 'explicit' : false;
-}
-
-function cleanGithubQuery(query) {
-  return query.trim()
-    .replace(/^(github|gh)\s*[:：]\s*/i, '')
-    .replace(/^\s*github\s+(repo|repos|repository|repositories)\s+(for|of)?\s*/i, '')
-    .replace(/\bgh\s+(repo|repos|repository|repositories)\b/gi, '')
-    .replace(/\bon\s+github\b/gi, '')
-    .replace(/\bgithub\b/gi, '')
-    .replace(/[?？.。!！]+$/, '')
-    .replace(/\s+/g, ' ')
-    .trim();
-}
-
 export async function fetchFromGitHub(query, signal) {
   const startTs = Date.now();
-  const cleaned = cleanGithubQuery(query);
+  const cleaned = searchTerm(query);
   if (!cleaned) {
     return { provider: 'github', ok: false, reason: 'empty-query', latencyMs: 0 };
   }
@@ -495,29 +353,9 @@ export async function fetchFromGitHub(query, signal) {
 // needs).  Stackoverflow site only for v1; superuser/serverfault/codereview
 // can be added as separate providers later if there's signal in the trail.
 
-const SO_PREFIX = /^(stackoverflow|stack\s+overflow)\s*[:：]\s*\S/i;
-const SO_PHRASE = /\bstack\s+overflow\b/i;
-
-export function stackOverflowMatchKind(query) {
-  if (typeof query !== 'string') return false;
-  const q = query.trim();
-  if (!q) return false;
-  return (SO_PREFIX.test(q) || SO_PHRASE.test(q)) ? 'explicit' : false;
-}
-
-function cleanStackOverflowQuery(query) {
-  return query.trim()
-    .replace(/^(stackoverflow|stack\s+overflow)\s*[:：]\s*/i, '')
-    .replace(/\bon\s+stack\s+overflow\b/gi, '')
-    .replace(/\bstack\s+overflow\b/gi, '')
-    .replace(/[?？.。!！]+$/, '')
-    .replace(/\s+/g, ' ')
-    .trim();
-}
-
 export async function fetchFromStackOverflow(query, signal) {
   const startTs = Date.now();
-  const cleaned = cleanStackOverflowQuery(query);
+  const cleaned = searchTerm(query);
   if (!cleaned) {
     return { provider: 'stackoverflow', ok: false, reason: 'empty-query', latencyMs: 0 };
   }
@@ -580,65 +418,21 @@ export async function fetchFromStackOverflow(query, signal) {
 // ─── Router ──────────────────────────────────────────────────────────────────
 
 const PROVIDERS = [
-  // Wikipedia first — it covers the broadest implicit definition shape; the
-  // others below are explicit-site-named providers so they only fire when
-  // the user has clearly stated which corpus they want.  Order within the
-  // explicit-named group is by expected hit volume (HN gets the most
-  // organic mentions in tech queries, etc).
-  { name: 'wikipedia', matchKind: wikipediaMatchKind, fetch: fetchFromWikipedia },
-  { name: 'hackernews', matchKind: hnMatchKind, fetch: fetchFromHN },
-  { name: 'arxiv', matchKind: arxivMatchKind, fetch: fetchFromArxiv },
-  { name: 'github', matchKind: githubMatchKind, fetch: fetchFromGitHub },
-  { name: 'stackoverflow', matchKind: stackOverflowMatchKind, fetch: fetchFromStackOverflow },
+  { name: 'wikipedia', prefix: /^(?:wikipedia|wiki|维基百科|维基)\s*[:：]\s*(?=\S)/i, fetch: fetchFromWikipedia },
+  { name: 'hackernews', prefix: /^(?:hn|hackernews|hacker\s+news)\s*[:：]\s*(?=\S)/i, fetch: fetchFromHN },
+  { name: 'arxiv', prefix: /^arxiv\s*[:：]\s*(?=\S)/i, fetch: fetchFromArxiv },
+  { name: 'github', prefix: /^(?:github|gh)\s*[:：]\s*(?=\S)/i, fetch: fetchFromGitHub },
+  { name: 'stackoverflow', prefix: /^(?:stackoverflow|stack\s+overflow)\s*[:：]\s*(?=\S)/i, fetch: fetchFromStackOverflow },
 ];
 
-/**
- * Try each provider in declared order.  Returns:
- *   • null                                                              — no provider matched (caller skips silently)
- *   • { provider, ok: true,  results, contentMap, latencyMs }           — success (caller returns)
- *   • { provider, ok: false, reason, latencyMs }                        — provider tried + failed (caller falls through)
- *   • { provider, ok: false, skipped: true, reason, latencyMs }         — provider matched but skipped (e.g. implicit
- *                                                                        match collided with intent.timeSensitive);
- *                                                                        caller falls through to SERP without paying
- *                                                                        any API latency
- *
- * Time-sensitivity gate (Codex G-2b round-5, 2026-05-14): when the
- * provider's matchKind() is 'implicit' (definition-shape heuristic, not an
- * explicit `wiki:` prefix) AND the upstream classifier says the query is
- * time-sensitive (`latest` / `current` / `今天` / `最新` / weather/price/
- * news intent), we skip the API.  Wikipedia summaries lag live data — a
- * structured-data short-circuit for "what is the latest Node.js version"
- * would silently return a possibly-stale answer instead of letting SERP
- * find a current source.  Explicit `wiki:` prefix bypasses this gate
- * because the user has stated their preference.
- */
-export async function tryApiDirect(query, intent, signal) {
-  for (const provider of PROVIDERS) {
-    const kind = provider.matchKind(query);
-    if (!kind) continue;
-    if (kind === 'implicit' && intent?.timeSensitive) {
-      return {
-        provider: provider.name,
-        ok: false,
-        skipped: true,
-        reason: 'time-sensitive',
-        latencyMs: 0,
-      };
-    }
-    return provider.fetch(query, signal);
-  }
-  return null;
+/** The site a query names in front, or null for a search of the whole web. */
+export function namedSite(query) {
+  const text = typeof query === 'string' ? query.trim() : '';
+  return PROVIDERS.find(provider => provider.prefix.test(text)) || null;
 }
 
-// Test surface — exposed only so test files can introspect the provider
-// list without re-deriving it.  Do NOT consume in production code.
-export const _internals = {
-  PROVIDERS,
-  cleanWikipediaQuery,
-  detectWikiLang,
-  wikipediaMatchKind,
-  cleanHnQuery,
-  cleanArxivQuery,
-  cleanGithubQuery,
-  cleanStackOverflowQuery,
-};
+/** Null when no site is named; otherwise the result of that site. */
+export async function tryApiDirect(query, signal) {
+  const provider = namedSite(query);
+  return provider ? provider.fetch(query.trim().replace(provider.prefix, ''), signal) : null;
+}

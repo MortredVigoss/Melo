@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { interpretationInput } from '../shared/agent/interpretation/request.js';
-import { DATASETS, expectations, gates, loadCases, MEASURED, paced, readByRules, readReply, readTurns, score } from './eval-interpretation.mjs';
+import { DATASETS, expectations, gates, loadCases, MEASURED, paced, readReply, readTurns, score } from './eval-interpretation.mjs';
 import { evaluateSkills, memoryReply, memorySample, scoreMemory, skillSample } from './eval-local-families.mjs';
 
 // A reply that says exactly what the label says, quoting the whole message.
@@ -58,11 +58,11 @@ test('a family is ready only when it meets the condition for its kind of mistake
   assert.deepEqual(readReply(rows[0], 'not json'), {}, 'an unreadable reply misses every expectation');
 });
 
-test('a case without a usable reply is read by the rules and named', async () => {
+test('a case without a usable reply counts as missed and is named', async () => {
   const rows = (await loadCases()).slice(0, 3), good = labelledReply(rows[0]);
   const { answers, unanswered } = readTurns(rows, [good, '', 'not json']);
   assert.deepEqual(unanswered, [1, 2]);
-  assert.deepEqual(answers, [readReply(rows[0], good), readByRules(rows[1]), readByRules(rows[2])]);
+  assert.deepEqual(answers, [readReply(rows[0], good), {}, {}]);
 });
 
 test('requests are spaced out, and only one refused for its rate is sent again', async t => {
@@ -84,10 +84,10 @@ test('requests are spaced out, and only one refused for its rate is sent again',
   assert.deepEqual(await failing('timed out', 100), [1]);
 });
 
-test('the saved cases can show every family ready, and the current rules reach none', async () => {
+test('the saved cases can show every family ready, and silence reaches none', async () => {
   const sets = await Promise.all(DATASETS.map(path => loadCases([path])));
   assert.ok(Object.values(gates(sets.map(rows => score(rows, rows.map(row => row.expect))))).every(Boolean));
-  assert.ok(Object.values(gates(sets.map(rows => score(rows, rows.map(readByRules))))).every(ok => !ok));
+  assert.ok(Object.values(gates(sets.map(rows => score(rows, rows.map(() => ({})))))).every(ok => !ok));
   // A limit is the dangerous one to miss, so each has enough sentences of its own.
   const fields = score(sets[0], sets[0].map(row => row.expect));
   for (const field of MEASURED.restrictions) assert.ok(fields['restrictions.' + field].positives >= 20, field);

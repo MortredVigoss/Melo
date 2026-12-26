@@ -70,7 +70,7 @@ final class Counter: @unchecked Sendable {
             }
             return "late"
         }
-        assert(summary.timedOut && summary.text == nil)
+        assert(summary == nil)
         // Cancellation is issued before the deadline returns, but the provider
         // handles it on its own task. Await that event with a bound; do not
         // assert that a separately scheduled catch already ran synchronously.
@@ -79,9 +79,9 @@ final class Counter: @unchecked Sendable {
         }
         assert(summaryCalls.calls == ["start", "cancelled"])
         let expired = try! await AgentTeam.summarize(deadline: shortDeadline) { summaryCalls.add("unexpected"); return "x" }
-        assert(expired.timedOut && summaryCalls.calls.count == 2)
+        assert(expired == nil && summaryCalls.calls.count == 2)
         let good = try! await AgentTeam.summarize(deadline: Date().addingTimeInterval(2)) { "finished" }
-        assert(good.text == "finished" && !good.timedOut)
+        assert(good == "finished")
         let stoppedSummary = Task { try await AgentTeam.summarize(deadline: Date().addingTimeInterval(2)) { summaryCalls.add("unexpected"); return "x" } }
         stoppedSummary.cancel()
         do { _ = try await stoppedSummary.value; assertionFailure("cancel must propagate") } catch { assert(error is CancellationError) }
@@ -93,6 +93,21 @@ final class Counter: @unchecked Sendable {
         cancelled.cancel()
         let stopped = await cancelled.value
         assert(none.calls.isEmpty && stopped.cancelled && !stopped.ok && stopped.results.allSatisfy { $0.handoff.status == "cancelled" })
+
+        // A reviewer that breaks costs a note: the work is delivered in full and not done again. After a
+        // correction the reviewer gets its own report back and settles only the points it had raised.
+        let loop = AgentTeam.Plan(mode: .reviewLoop, members: ["maker", "critic"]), long = String(repeating: "完整结果。", count: 300)
+        let ran = Counter()
+        let unreviewed = await AgentTeam.run(loop, task: "t") { call in ran.add(call.memberID); if call.memberID == "critic" { throw URLError(.networkConnectionLost) }; return "{\"conclusion\":\"\(long)\"}" }
+        assert(ran.calls == ["maker", "critic"] && !unreviewed.accepted && !unreviewed.reviewed)
+        let unreviewedText = AgentTeam.digest(unreviewed, name: { $0 })
+        assert(unreviewedText.hasPrefix("复核没有完成，实施结果未经复核。") && unreviewedText.contains(long))
+        let seen = Counter()
+        let corrected = await AgentTeam.run(loop, task: "t") { call in
+            if call.memberID == "critic" { seen.add(call.hints) }
+            return call.memberID == "maker" ? "{\"conclusion\":\"build \(call.round)\"}" : call.round == 1 ? #"{"conclusion":"needs fix","review":"revise"}"# : #"{"conclusion":"fixed","review":"approve"}"#
+        }
+        assert(corrected.accepted && seen.calls.count == 2 && seen.calls[0].hasPrefix("前序交接记录") && seen.calls[1].hasPrefix("下面是你上一轮的复核意见") && seen.calls[1].contains("needs fix") && seen.calls[1].contains("build 2"))
 
         // A failing member is reported, not hidden; the digest never shows raw JSON.
         let mixed = await AgentTeam.run(plan, task: "t") { call in

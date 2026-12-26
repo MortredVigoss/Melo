@@ -19,8 +19,9 @@ const fileFor = (home, runId) => {
   return join(home, 'desktop', 'execution-scenes', `${runId}.json`);
 };
 const copy = value => structuredClone(value);
+/** What a short message can refer to. It only helps to tell which sources belong to the question. */
 export function executionSearchContext(messages = [], query = '') {
-  if (query.length > 40 || !/^(再|继续|还是|那|这|重试|往下|多查|多搜)/.test(query)) return '';
+  if (query.length > 40) return '';
   return messages.filter(m => m.role === 'user').slice(-4).map(m => m.content).join('\n').slice(-2000);
 }
 function refreshArtifactUrls(scene) {
@@ -75,9 +76,10 @@ export function recoverSceneObservations(scene, { message, searchContext = '' } 
   mergeSceneSources(copyScene, citations);
   const cited = new Set(citations.map(s => sceneSourceUrl(s.url)));
   if (message) copyScene.sources.forEach(s => { s.cited = cited.has(sceneSourceUrl(s.url)); });
-  // Older routing treated the 查 in 检查 as a research request. Correct only
-  // that class of evidence-free, successfully delivered answer on projection;
-  // never rewrite history, retry tools, or certify a recorded external action.
+  // Until 2026-12-26 words such as 查 made a research request of a message, and
+  // an answer without a source was then recorded as blocked. Such an answer was
+  // delivered; it is shown as one. Never rewrite history, retry tools, or
+  // certify a recorded external action.
   const receipt = scene.completion;
   if (terminalStatus === 'completed' && receipt?.kind === 'research' && receipt.outcome === 'blocked' &&
       receipt.reason === 'RELEVANT_READ_SOURCE_MISSING' && receipt.completedSteps === 0 &&

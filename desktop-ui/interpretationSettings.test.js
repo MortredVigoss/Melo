@@ -8,21 +8,21 @@ import { renderInterpretationSettings, editInterpretationSettings, handleInterpr
 test('each judgement is chosen on its own; a failed save keeps the draft and an override stays locked', async () => {
   const dom = new JSDOM('<main></main>'), root = dom.window.document.querySelector('main');
   let saved = { model: 'small' }, fail = true;
-  const config = {}, sent = [], load = () => { config.interpretationSettings = interpretationSettings(saved, 'delivery=shadow'); };
+  const config = {}, sent = [], load = () => { config.interpretationSettings = interpretationSettings(saved, 'delivery=model'); };
   const render = () => updateNeuralWorkspace(root, renderInterpretationSettings(config));
   const deps = { render, refresh: async () => load(), api: async (path, request) => { sent.push(request.body); if (fail) throw new Error('fixture failure'); saved = updateInterpretation(saved, request.body.interpretation); } };
   const field = name => root.querySelector('[name=' + name + ']'), choose = (name, value) => { field(name).value = value; editInterpretationSettings(field(name)); };
   load(); render();
   assert.equal(root.querySelectorAll('select').length, config.interpretationSettings.length); assert.equal(root.querySelector('fieldset').disabled, true);
   await handleInterpretationSettings('interpretation-settings-edit', deps);
-  assert.deepEqual([field('delivery').disabled, field('delivery').value, field('intent').disabled, field('intent').value], [true, 'shadow', false, '']);
-  assert.deepEqual([...field('memory').options].map(option => option.value), ['', 'rules', 'model'], 'nothing to compare, so no such choice');
+  assert.deepEqual([field('delivery').disabled, field('delivery').value, field('intent').disabled, field('intent').value], [true, 'model', false, '']);
+  assert.deepEqual([...field('memory').options].map(option => option.value), ['', 'rules', 'model']);
   choose('restrictions', 'model');
   await handleInterpretationSettings('interpretation-settings-save', deps);
   assert.equal(field('restrictions').value, 'model'); assert.equal(root.querySelector('.settings-edit-toolbar').dataset.editStatus, 'error'); assert.match(root.textContent, /fixture failure/);
   fail = false; await handleInterpretationSettings('interpretation-settings-save', deps);
   assert.deepEqual([sent.length, saved], [2, { model: 'small', restrictions: 'model' }]);
-  await handleInterpretationSettings('interpretation-settings-edit', deps); choose('restrictions', 'shadow');
+  await handleInterpretationSettings('interpretation-settings-edit', deps); choose('restrictions', 'rules');
   await handleInterpretationSettings('interpretation-settings-cancel', deps);
   assert.deepEqual([field('restrictions').value, sent.length], ['model', 2]);
   await handleInterpretationSettings('interpretation-settings-edit', deps); choose('restrictions', '');

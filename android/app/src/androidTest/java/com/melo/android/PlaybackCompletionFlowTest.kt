@@ -68,7 +68,7 @@ class PlaybackCompletionFlowTest {
         return MockResponse().setBody(payload.toString())
     }
     private fun result(body: JsonObject): JsonObject = ModelScreen.parse(body["messages"]!!.jsonArray.map { it.jsonObject }.last { it.text("role") == "tool" }.text("content"))
-    private fun finish(screen: JsonObject, text: String = "Episode 2") = buildJsonObject { put("action", "finish"); put("outcome", "achieved"); put("summary", "Episode 2 is playing."); put("screen_id", screen.text("screen_id")); put("expected_package", "com.melo.android"); put("visible_text", text) }
+    private fun finish(screen: JsonObject, text: String = "Episode 2") = buildJsonObject { put("action", "finish"); put("outcome", "achieved"); put("summary", "Episode 2 is playing."); put("playing", true); put("screen_id", screen.text("screen_id")); put("expected_package", "com.melo.android"); put("visible_text", text) }
     private suspend fun run(server: MockWebServer, goal: String, playing: Boolean, controls: Boolean): Pair<RunRecord, DeviceRun> {
         val connection = Connection(name = "Local playback model fixture", endpoint = server.url("/chat").toString(), model = "fixture", stream = false)
         app.repository.saveConnection(connection, "fixture-key")
@@ -80,13 +80,12 @@ class PlaybackCompletionFlowTest {
         withTimeout(40_000) { while (app.engine.runtime.value.turns.containsKey(chat) || app.deviceAgent.runtime.value.running) delay(50) }
         return app.repository.data.value.runs.single { it.chatId == chat } to app.repository.data.value.deviceRuns.single()
     }
-    @Test fun nativePlayingStateCompletesWithoutAnyReviewerRequest() = runBlocking {
+    @Test fun nativePlayingStateCompletesTheTurn() = runBlocking {
         MockWebServer().use { server ->
-            val rounds = AtomicInteger(); val reviews = AtomicInteger()
+            val rounds = AtomicInteger()
             val failure = java.util.concurrent.atomic.AtomicReference<Throwable?>(null)
             server.dispatcher = object : Dispatcher() { override fun dispatch(request: RecordedRequest): MockResponse { try {
                 val b = MeloJson.parseToJsonElement(request.body.readUtf8()).jsonObject
-                if (b.toString().contains("You are Melo's task completion checker")) { reviews.incrementAndGet(); return textResponse("{}") }
                 return when (rounds.incrementAndGet()) {
                     1 -> action("observed", buildJsonObject { put("action", "wait"); put("duration_ms", 1500) })
                     2 -> { val s = result(b); assertEquals("playing", s["media_playback"]!!.jsonObject.text("state")); assertEquals("media_session", s["media_playback"]!!.jsonObject.text("source")); action("finished", finish(s)) }
@@ -97,18 +96,17 @@ class PlaybackCompletionFlowTest {
             server.start(); val (root, device) = run(server, "Play Episode 2", true, false)
             failure.get()?.let { throw AssertionError("Local model fixture assertion", it) }
             assertEquals("completed", root.status); assertEquals("achieved", device.status)
-            assertEquals(0, reviews.get()); assertEquals(3, rounds.get()); assertEquals(0, device.modelRequests)
+            assertEquals(3, rounds.get()); assertEquals(0, device.modelRequests)
             assertEquals(listOf("wait", "finish"), device.steps.map { it.action })
             assertTrue(root.sharedScene!!["pipeline"]!!.jsonArray.any { it.jsonObject.text("id") == "goal-proof" })
         }
     }
     @Test fun aTitleWithoutPlaybackCannotFinishButTheSameSessionCanStartPlayback() = runBlocking {
         MockWebServer().use { server ->
-            val rounds = AtomicInteger(); val reviews = AtomicInteger()
+            val rounds = AtomicInteger()
             val failure = java.util.concurrent.atomic.AtomicReference<Throwable?>(null)
             server.dispatcher = object : Dispatcher() { override fun dispatch(request: RecordedRequest): MockResponse { try {
                 val b = MeloJson.parseToJsonElement(request.body.readUtf8()).jsonObject
-                if (b.toString().contains("You are Melo's task completion checker")) { reviews.incrementAndGet(); return textResponse("{}") }
                 return when (rounds.incrementAndGet()) {
                     1 -> action("observed", buildJsonObject { put("action", "wait"); put("duration_ms", 1000) })
                     2 -> action("too-early", finish(result(b)))
@@ -121,7 +119,7 @@ class PlaybackCompletionFlowTest {
             server.start(); val (root, device) = run(server, "Play Episode 2", false, true)
             failure.get()?.let { throw AssertionError("Local model fixture assertion", it) }
             assertEquals("completed", root.status); assertEquals("achieved", device.status)
-            assertEquals(0, reviews.get()); assertEquals(5, rounds.get())
+            assertEquals(5, rounds.get())
             assertEquals("playback_unverified", device.steps[1].code)
             assertTrue(device.steps.any { it.action == "tap" && it.ok })
             assertFalse(device.steps.any { it.code == "DEVICE_TASK_FINISHED" })

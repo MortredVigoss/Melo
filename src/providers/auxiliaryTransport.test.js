@@ -26,7 +26,7 @@ test('actual API and OAuth adapters send supported fast reasoning without servic
       assert.equal(calls.at(-1).reasoning_effort, effort);
       assert.equal(calls.at(-1).service_tier, undefined);
       await createCodexResponsesReply({ model, modelCapabilities:{reasoning:true,reasoningEfforts:[effort],defaultReasoningEffort:effort}, providerProfile: 'fast', systemPrompt: 'classify', messages: [{ role: 'user', content: 'test' }],
-        nativeWebSearchEnabled: false, nativeImageGenerationEnabled: false,
+        nativeWebSearchEnabled: false,
         _credentialProvider: async () => ({ loggedIn: true, accountId: 'fixture', accessToken: 'fixture-token' }),
         _fetchImpl: async (_url, options) => {
           const body = JSON.parse(options.body);
