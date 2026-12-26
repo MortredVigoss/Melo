@@ -269,6 +269,29 @@ class ChatPhoneUseFlowTest {
             assertFalse(app.deviceAgent.runtime.value.running)
         }
     }
+    // 2026-12-26: after a search the user is asked once, on the real card, before the phone is touched.
+    @CoreFlow @Test fun afterASearchTheCardIsShownOnceAndItsAnswerDecides() = runBlocking {
+        for (agrees in listOf(true, false)) MockWebServer().use { server -> MockWebServer().use { backend ->
+            backend.dispatcher = object : Dispatcher() { override fun dispatch(request: RecordedRequest) = MockResponse().setHeader("Content-Type", "application/json")
+                .setBody("""{"results":[{"title":"Fixture","url":"https://fixture.invalid/a","snippet":"Fixture text"}]}""") }
+            server.enqueue(call("web_search", "search", buildJsonObject { put("query", "fixture") }))
+            server.enqueue(device("look", buildJsonObject { put("action", "observe") }))
+            if (agrees) server.enqueue(device("again", buildJsonObject { put("action", "observe"); put("detail", true) }))
+            server.enqueue(final()); server.start(); backend.start()
+            app.repository.change { it.copy(settings = it.settings.copy(agentRuntime = buildJsonObject { put("search", buildJsonObject { put("backend", "http"); put("endpoint", backend.url("/search").toString()) }) })) }
+            val id = chat(server)
+            withContext(Dispatchers.Main) { assertTrue(app.engine.send(id, "查一下这家店，再看看手机上的页面")) }
+            val pending = withTimeout(20_000) { app.deviceAgent.runtime.first { it.approval != null }.approval!! }
+            assertEquals("use", pending.kind); assertEquals(1, backend.requestCount); assertEquals(2, server.requestCount)
+            assertTrue("nothing is done before the answer", app.repository.data.value.deviceRuns.single { it.taskContext?.chatId == id }.steps.isEmpty())
+            withContext(Dispatchers.Main) { app.deviceAgent.confirmApproval(pending.id, agrees) }
+            complete(id)
+            val state = app.repository.data.value; val run = state.deviceRuns.single { it.taskContext?.chatId == id }
+            assertEquals(if (agrees) listOf("observe", "observe") else emptyList<String>(), run.steps.map { it.action })
+            assertEquals(!agrees, state.runs.last { it.chatId == id }.sharedScene.toString().contains("user_declined"))
+            assertFalse(app.deviceAgent.runtime.value.running)
+        } }
+    }
     @Test fun feedbackAboutNavigationNeverStartsAnotherDeviceTask() = runBlocking {
         MockWebServer().use { server ->
             server.enqueue(MockResponse().setBody("""{"choices":[{"message":{"role":"assistant","content":"收到，这里应在验证导航开始后停止设备操作。"},"finish_reason":"stop"}]}""")); server.start(); val id = chat(server)

@@ -51,6 +51,7 @@ export const reminderTool = {
   examples: [{ action: 'list' }, { action: 'set', delaySeconds: 1800, text: 'Submit expense report' },
     { action: 'cancel', id: 'rem-example' }],
 
+  effectFor: args => args?.action === 'list' ? 'read' : 'unknown',
   async run({ action, delaySeconds, time, text, id }, context = {}) {
     const scheduler = getReminderScheduler(context.meloHome);
     const chatId = context.chatId;

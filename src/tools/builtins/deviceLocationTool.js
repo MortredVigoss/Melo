@@ -58,6 +58,7 @@ export const deviceLocationTool = {
   requiresPermission: false,
   parametersSchema: { type: 'object', properties: {}, additionalProperties: false },
   examples: [{}],
+  effectFor: () => 'read',
 
   async run(_args = {}, context = {}) {
     // Bind the port and home before any await (CLAUDE.md §6).

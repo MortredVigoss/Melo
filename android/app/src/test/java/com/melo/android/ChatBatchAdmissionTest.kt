@@ -4,7 +4,7 @@ import com.melo.android.chat.ChatDeviceBatch
 import com.melo.android.chat.completionData
 import com.melo.android.chat.ChatPhoneUse
 import com.melo.android.chat.PhoneDispatchEvidence
-import com.melo.android.chat.dispatchWithActionEvidence
+import com.melo.android.chat.dispatchAdmitted
 import com.melo.android.data.text
 import com.melo.android.device.DeviceCall
 import com.melo.android.device.DeviceToolResult
@@ -56,9 +56,9 @@ class ChatBatchAdmissionTest {
                     assertEquals("PRIOR_ACTION_FAILED", decision.code)
                     continue
                 }
-                val result = dispatchWithActionEvidence(call.name, {
+                val result = dispatchAdmitted(call.name, {
                     checks++
-                    DeviceToolResult.error("not requested", "PHONE_NOT_REQUESTED").data
+                    DeviceToolResult.error("declined", "user_declined")
                 }) { actions++; screen("new", "n5") }
                 batch.record(call.name, call.arguments, result, executed = false)
             }
@@ -132,8 +132,7 @@ class ChatBatchAdmissionTest {
         policy.addSearchSources(source(observed), verified = true)
         var effects = 0
         suspend fun attempt(scope: PhoneDispatchEvidence, args: JsonObject, shell: Boolean = true) =
-            dispatchWithActionEvidence("phone_action", evidence = { buildJsonObject { put("ok", true) } },
-                admission = { scope.refusal(args) { shell } }) {
+            dispatchAdmitted("phone_action", admission = { scope.refusal(args) { shell } }) {
                 effects++
                 DeviceToolResult(buildJsonObject { put("ok", true) })
             }

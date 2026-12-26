@@ -156,7 +156,6 @@ async function runSubAgentLoop({
   // request (2026-11-04 probes), while local web_search / fetch_url give
   // bounded, verifiable observations.
   nativeWebSearch = true,
-  nativeImageGeneration = true,
   // Condense every earlier round's tool outputs after each round so a member's
   // context stays near the latest round instead of carrying every page read.
   condenseEachRound = false,
@@ -308,7 +307,6 @@ async function runSubAgentLoop({
       systemPrompt,
       messages: request.messages,
       nativeWebSearchEnabled: hostedRequested,
-      nativeImageGenerationEnabled: nativeImageGeneration !== false && !coreTurn.repairing && nativeFeaturesForScope(currentRequestContext().capabilityScope,currentRequestContext().requestToolPolicy).nativeImageGenerationEnabled,
       // Native events carry this round's prefix and reach the task space the
       // way the lead's do (2026-11-07 post-push review); the caller prefixes
       // a member's ids with its job.

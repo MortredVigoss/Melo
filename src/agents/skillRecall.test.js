@@ -31,12 +31,11 @@ test('texts are read once', async () => {
   assert.equal(seen.length, 2);
 });
 
-test('a related skill joins the ones the words name and never overrules an opt-out', () => {
+test('a related skill joins the ones the words name', () => {
   const skills = [skill('alpha'), skill('beta'), skill('off', { enabled: false })];
   const ids = (text, options) => selectTurnSkills(skills, text, [], options).map(row => row.id);
   assert.deepEqual(ids('use alpha now'), ['alpha']);
   assert.deepEqual(ids('use alpha now', { recalled: ['beta', 'off'] }), ['alpha', 'beta']);
-  assert.deepEqual(ids('without beta please', { recalled: ['beta'] }), []); assert.deepEqual(ids('不要任何技能', { recalled: ['beta'] }), []);
   const meant = { byMeaning: true, recalled: ['beta'] };
   assert.deepEqual(ids('use alpha now', { ...meant, recalled: [] }), ['alpha'], 'a skill that is named is asked for');
   const quiet = [skill('alpha', { name: 'Alpha skill', id: 'id-1', triggers: ['weekly'] }), skill('beta')];

@@ -60,12 +60,12 @@ async function fixture(t, respond = () => ({bytes:blue}), extraEnv = {}) {
 test('follow-up edit uses the last generated result, including text-only generation', async t=>{
   const f=await fixture(t);
   await f.send('first',{content:'把图片换背景',imageTask:{action:'edit'},attachments:[{id:'original',kind:'image',url:dataUrl(red)}]});
-  await f.send('second',{content:'把刚才的图片换背景，改成白色背景',imageTask:null});
+  await f.send('second',{content:'改成白色背景',imageTask:{action:'edit'}});
   assert.equal(f.requests.length,2);
   assert.ok(f.requests[1].images[0].equals(blue),'second edit must use the generated blue image, not red upload');
-  await f.send('third',{imageTask:null});
+  await f.send('third');
   assert.equal(f.requests[2].url,'/v1/images/generations','new generation must not inherit an old reference');
-  await f.send('fourth',{content:'把刚才的图片换背景',imageTask:null});
+  await f.send('fourth',{content:'换背景',imageTask:{action:'edit'}});
   assert.equal(f.requests.length,4,'a text-only generation must also be editable');
   assert.ok(f.requests[3].images[0].equals(blue));
 });
@@ -78,7 +78,7 @@ test('selected candidate is the editing source; expired presentation URLs are no
   scene.artifacts.push({...scene.artifacts[0],id:'candidate',path,url:'http://127.0.0.1/expired.png'});
   selectSceneImage(scene,'candidate');
   await runWithRequestContext(f.scope,()=>saveExecutionScene(f.home,scene));
-  await f.send('second',{content:'把刚才的图片换背景',imageTask:null});
+  await f.send('second',{content:'换背景',imageTask:{action:'edit'}});
   assert.ok(f.requests[1].images[0].equals(blue));
 });
 
@@ -120,10 +120,10 @@ test('cancelling inspection keeps the delivered image and cancellation state in 
   assert.equal(f.requests.length,1,'retry of same request cannot regenerate');
 });
 
-test('missing-image retry restores full original text and inferred task, ignoring shortened UI summary', async t=>{
+test('missing-image retry restores the full original text and the task, ignoring the shortened UI summary', async t=>{
   const f=await fixture(t,n=>n===2?{status:500}:{bytes:blue});
   const content='生成两张海报。'+'保持柔和光线和清晰布局。'.repeat(370)+'最终必须写出 TAIL-KEEP。';
-  const first=await f.send('first',{content,imageTask:null});
+  const first=await f.send('first',{content});
   const scene=await f.scene(first.runId);
   assert.ok(scene.query.length<content.length);
   await f.send('retry',{content:scene.query,imageTask:{action:'generate',count:1,retryOf:first.runId}});
@@ -139,7 +139,7 @@ test('a missing selected artifact fails clearly instead of editing the old uploa
   const first=await f.send('first',{content:'把图片换背景',imageTask:{action:'edit'},attachments:[{id:'original',kind:'image',url:dataUrl(red)}]});
   const scene=await f.scene(first.runId);
   await rm(scene.artifacts[0].path);
-  await assert.rejects(f.send('second',{content:'把刚才的图片换背景',imageTask:null}),/不会退回更早的原图/);
+  await assert.rejects(f.send('second',{content:'换背景',imageTask:{action:'edit'}}),/不会退回更早的原图/);
   assert.equal(f.requests.length,1);
 });
 
@@ -148,7 +148,7 @@ test('an artifact in another chat cannot be inherited through a forged run refer
   const first=await f.send('first');
   const state=await f.state();
   const assistant=state.chats[0].messages.find(m=>m.role==='assistant');
-  const attachments=await runWithRequestContext(f.scope,()=>imageFollowUpAttachments({chat:{id:'other',messages:[assistant]},home:f.home,content:'把刚才的图片换背景',attachments:[],imageTask:null}));
+  const attachments=await runWithRequestContext(f.scope,()=>imageFollowUpAttachments({chat:{id:'other',messages:[assistant]},home:f.home,content:'换背景',attachments:[],imageTask:{action:'edit'}}));
   assert.deepEqual(attachments,[]);
   assert.ok(first.runId);
 });
@@ -195,7 +195,8 @@ for (const [generated,expected] of [[0,'failed'],[1,'partial'],[2,'completed']])
 }
 
 test('revocation while generating stops the next image and preserves the first receipt on replay',async t=>{
-  const {beginSupplements,addSupplement,endSupplements}=await import('./supplements.js');
+  const {beginSupplements,addSupplement,endSupplements,readSupplements}=await import('./supplements.js');
+  const {limitsReader}=await import('../../testSupport/messageReading.js');
   let revoked;
   const f=await fixture(t,n=>{
     if(n===1) revoked=addSupplement('chat','不要再使用工具',{home:f.home,requestId:'revoke',supplementId:'stop'});
@@ -203,6 +204,7 @@ test('revocation while generating stops the next image and preserves the first r
   });
   const options={content:'生成两张海报',imageTask:{action:'generate',count:2}};
   const run=beginSupplements('chat',f.context('revoke'),options.content);
+  readSupplements('chat',f.context('revoke'),limitsReader({'不要再使用工具':['noTools']}));
   t.after(()=>endSupplements('chat',run));
   const result=await f.send('revoke',options);
   assert.ok(revoked);
@@ -216,41 +218,38 @@ test('revocation while generating stops the next image and preserves the first r
   assert.equal(f.requests.length,1);
 });
 
-test('a message that could not be read asks before a picture is sent to a service, and changes nothing on a refusal', async t => {
+test('a picture the reading proved still asks first when what the user added could not be read', async t => {
   const { resolvePermission } = await import('../../tools/permissions.js');
   const { runtimeMessage } = await import('../../../shared/agent/runtimeMessages.js');
-  // The fixture answers the interpretation with plain text, so no reading ever arrives.
-  const f = await fixture(t, undefined, { MELO_INTERPRETATION: 'restrictions=model' });
-  const cards = [];
-  const run = (id, answer, options = {}) => f.send(id, { imageTask: { action: 'auto' }, ...options, sseEmitter: (type, event) => {
-    if (type !== 'tool_permission') return;
-    cards.push([id, event.confirm]);
-    runWithRequestContext(f.context('answer'), () => resolvePermission(event.requestId, answer, 'task'));
-  } });
-  const refused = await run('refused', false);
-  assert.equal(f.requests.length, 0); assert.equal(refused.assistantMessage.content, runtimeMessage('networkUnconfirmed', 'zh-CN'));
-  await run('agreed', true); assert.equal(f.requests.length, 1);
-  await run('chosen', false, { imageTask: { action: 'generate' } }); assert.equal(f.requests.length, 2, 'the picture action was chosen on screen');
-  assert.deepEqual(cards, [['refused', ['network']], ['agreed', ['network']]]);
-});
-
-test('without a reading the rules find the picture request, and nothing is paid before the user agrees', async t => {
-  const { resolvePermission } = await import('../../tools/permissions.js');
-  const { runtimeMessage } = await import('../../../shared/agent/runtimeMessages.js');
-  // The fixture answers the interpretation with plain text, so no reading ever arrives.
-  for (const [families, topics] of [['authorization=model', ['media']], ['restrictions=model,authorization=model', ['network', 'media']]]) {
-    const f = await fixture(t, undefined, { MELO_INTERPRETATION: families });
-    const cards = [];
-    const run = (id, answer) => f.send(id, { content: '生成一张海报', imageTask: undefined, sseEmitter: (type, event) => {
+  const { beginSupplements, addSupplement, endSupplements, readSupplements } = await import('./supplements.js');
+  const { clearInterpretationCache } = await import('./interpretation/turnInterpretation.js');
+  const content = '生成一张海报', reading = JSON.stringify({ taskType: 'creative', risk: 'normal', restrictions: [], needsCurrentData: false, continuesPrevious: false, replyLanguage: 'zh-CN', refersToPreviousAttachment: false, linksToRead: [],
+    requestedEffects: [{ kind: 'generate_media', medium: 'image', revises: false, target: content, confidence: 0.95 }] });
+  const f = await fixture(t, undefined, { MELO_INTERPRETATION: 'restrictions=model,authorization=model', MELO_MOCK_RESPONSE: reading });
+  for (const [id, answer, requests] of [['refused', false, 0], ['agreed', true, 1]]) {
+    clearInterpretationCache();
+    const run = beginSupplements('chat', f.context(id), content), cards = [];
+    readSupplements('chat', f.context(id), async () => ({ modes: { restrictions: 'model' }, ok: false, reason: 'TIMEOUT' }));
+    addSupplement('chat', '还有一件事', { home: f.home, requestId: id, supplementId: 'added' });
+    const result = await f.send(id, { content, imageTask: undefined, sseEmitter: (type, event) => {
       if (type !== 'tool_permission') return;
       cards.push(event.confirm); assert.equal(f.requests.length, 0, 'nothing is sent while the question is open');
       runWithRequestContext(f.context('answer'), () => resolvePermission(event.requestId, answer, 'task'));
     } });
-    const refused = await run('refused', false);
-    assert.equal(f.requests.length, 0); assert.equal(refused.assistantMessage.content, runtimeMessage('mediaUnconfirmed', 'zh-CN'));
-    await run('agreed', true);
-    assert.equal(f.requests.length, 1, families); assert.deepEqual(cards, [topics, topics]);
+    endSupplements('chat', run);
+    assert.deepEqual([cards, f.requests.length], [[['network']], requests], id);
+    if (!answer) assert.equal(result.assistantMessage.content, runtimeMessage('networkUnconfirmed', 'zh-CN'));
   }
+});
+
+test('a message nobody has read starts no picture by its words: the model decides, and only a choice on screen is taken at once', async t => {
+  // The fixture answers the interpretation with plain text, so no reading ever arrives.
+  const f = await fixture(t, undefined, { MELO_INTERPRETATION: 'restrictions=model,authorization=model' });
+  const events = [];
+  for (const [id, imageTask] of [['words', undefined], ['auto', { action: 'auto' }]]) await f.send(id, { content: '生成一张海报', imageTask, sseEmitter: (type, event) => { if (['tool_permission', 'image_task_resolved'].includes(type)) events.push([type, event.action]); } });
+  assert.deepEqual([f.requests.length, events[0]], [0, ['image_task_resolved', 'none']]);
+  assert.ok(!events.some(([type]) => type === 'tool_permission'));
+  await f.send('chosen'); assert.equal(f.requests.length, 1);
 });
 
 test('a limit on producing pictures turns the image task into looking at the picture', async t => {

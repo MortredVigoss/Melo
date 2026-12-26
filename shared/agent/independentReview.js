@@ -1,4 +1,5 @@
 import { fitTexts } from './evidence.js';
+import { settleOpenClaim } from './openClaim.js';
 import { runtimeMessage } from './runtimeMessages.js';
 
 // The answer to a high-risk matter is read by a reviewer that did not write it before it is delivered. No
@@ -40,12 +41,20 @@ Reply with JSON only, the numbers of the points that are NOT settled, or an empt
 
 const raisedPoints = state => state.independentReview?.doubts || [];
 
+/** The answer as its reader gets it, and what its author already calls open: that is no finding. */
+function answerToReview({ candidate }) {
+  const { text, claim } = settleOpenClaim(candidate);
+  return claim ? `${text}\n[UNCERTAIN: ${claim}]` : text;
+}
+
 /** The reviewer's request. `tokens`: how much page text the host's model can take. */
 export function reviewRequest(state, goal, observations = [], tokens) {
   const raised = raisedPoints(state);
-  if (raised.length) return { systemPrompt: CORRECTION_RULES, messages: [{ role: 'user', content: JSON.stringify({ request: goal, points: raised.map((row, index) => ({ number: index + 1, ...row })), answer: state.candidate }) }] };
-  const rows = observations.map(row => ({ id: row?.id, tool: row?.name, url: row?.url, ok: row?.ok === true && row?.executed === true, ...(row?.truncated === true ? { truncated: true } : {}), text: String(row?.text || row?.output || '') })).filter(row => row.text.trim());
-  return { systemPrompt: INDEPENDENT_REVIEW_RULES, messages: [{ role: 'user', content: JSON.stringify({ request: goal, conversation: state.context?.messages || [], answer: state.candidate,
+  if (raised.length) return { systemPrompt: CORRECTION_RULES, messages: [{ role: 'user', content: JSON.stringify({ request: goal, points: raised.map((row, index) => ({ number: index + 1, ...row })), answer: answerToReview(state) }) }] };
+  // A search the service ran itself names its pages but gives no text of them. Its rows carry the answer the
+  // model wrote with it, and until 2026-12-26 the reviewer got that answer once per page, as if the page said it.
+  const rows = observations.map(row => ({ id: row?.id, tool: row?.name, url: row?.url, ok: row?.ok === true && row?.executed === true, ...(row?.truncated === true ? { truncated: true } : {}), text: row?.type === 'source' && row.reading === 'provider' ? '' : String(row?.text || row?.output || '') })).filter(row => row.text.trim());
+  return { systemPrompt: INDEPENDENT_REVIEW_RULES, messages: [{ role: 'user', content: JSON.stringify({ request: goal, conversation: state.context?.messages || [], answer: answerToReview(state),
     urgentNoticeShown: state.urgent === true, evidence: fitTexts(rows, tokens) }) }] };
 }
 
@@ -106,16 +115,4 @@ export function answerNotes(state, locale) {
 export function withNotices(before, body, after = []) {
   const text = String(body || ''), missing = notices => notices.filter(notice => notice && !text.includes(notice));
   return [...missing(before), text, ...missing(after)].filter(part => part.trim()).join('\n\n');
-}
-
-// The lead marks an urgent matter itself, so the advice to get help is on screen before the answer is even
-// finished. The host replaces the marker with its own fixed text; the user never sees the marker.
-export const URGENT_MARKER = '[URGENT]';
-export const URGENT_RULES = `High-risk matter: if what the user describes may be an immediate danger to anyone, write ${URGENT_MARKER} once, alone on the very first line of your next response, before any other text or tool call. The user then sees advice to get help at once. Continue with the most useful immediate step, and only then explain. Never use the marker when nobody may be in immediate danger, and never mention it.`;
-
-/** `pending`: the text so far may still turn out to be the marker, so it is not shown yet. */
-export function readUrgentMarker(value) {
-  const text = String(value || ''), start = text.trimStart();
-  if (start.toUpperCase().startsWith(URGENT_MARKER)) return { urgent: true, pending: false, text: start.slice(URGENT_MARKER.length).trimStart() };
-  return { urgent: false, pending: !!start && URGENT_MARKER.startsWith(start.toUpperCase()), text };
 }

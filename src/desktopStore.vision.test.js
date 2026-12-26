@@ -2,152 +2,46 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { buildModelMessagesFromChat } from './desktopStore.js';
 
-function latestContentParts(messages) {
-  return messages[messages.length - 1]?.content;
-}
+const IMAGE = { kind: 'image', url: 'data:image/png;base64,AAAA', title: 'shot.png', fileName: 'shot.png' };
+const AUDIO = { kind: 'audio', url: 'data:audio/mpeg;base64,QUJD', title: 'voice.mp3', mimeType: 'audio/mpeg', fileName: 'voice.mp3' };
+const ARTICLE = { attachments: [{ kind: 'link', url: 'https://example.com/article', title: 'example.com/article' }],
+  extractedMedia: [{ kind: 'article', text: 'This article is about migration planning.', metadata: { title: 'Migration planning', url: 'https://example.com/article' } }] };
+/** What the model gets for a message that follows one with media. */
+const followUp = (media, options, content = '里面有什么') => buildModelMessagesFromChat({ messages: [
+  { role: 'user', content: 'first', ...media }, { role: 'assistant', content: 'seen' }, { role: 'user', content, attachments: [] },
+] }, options).map(row => row.content);
+const holds = (content, type) => Array.isArray(content) && content.some(part => part.type === type);
 
-test('buildModelMessagesFromChat carries the most recent image into a contextual follow-up turn', () => {
-  const modelMessages = buildModelMessagesFromChat({
-    messages: [
-      {
-        role: 'user',
-        content: '这张图里写了什么？',
-        attachments: [
-          {
-            kind: 'image',
-            url: 'data:image/png;base64,AAAA',
-            title: '截图.png',
-          },
-        ],
-      },
-      {
-        role: 'assistant',
-        content: '我先看看这张图。',
-      },
-      {
-        role: 'user',
-        content: '里面有什么',
-        attachments: [],
-      },
-    ],
-  });
-
-  const latestParts = latestContentParts(modelMessages);
-  assert.ok(Array.isArray(latestParts));
-  assert.ok(latestParts.some(part => part?.type === 'image_url'));
+test('a message that a reading ties to earlier media gets that media; one that it does not gets none', () => {
+  for (const [media, type] of [[{ attachments: [IMAGE] }, 'image_url'], [{ attachments: [AUDIO] }, 'audio_attachment']]) {
+    const [before, , latest] = followUp(media, { refersToPrevious: true });
+    assert.deepEqual([holds(before, type), holds(latest, type)], [false, true]);
+    assert.ok(!followUp(media, { refersToPrevious: false }).some(row => holds(row, type)));
+  }
+  const text = options => followUp(ARTICLE, options).map(row => JSON.stringify(row).includes('migration planning.'));
+  assert.deepEqual(text({ refersToPrevious: true }), [false, false, true]);
+  assert.deepEqual(text({ refersToPrevious: false }), [false, false, false]);
 });
 
-test('buildModelMessagesFromChat does not carry old images into unrelated new questions', () => {
-  const modelMessages = buildModelMessagesFromChat({
-    messages: [
-      {
-        role: 'user',
-        content: '这张图里写了什么？',
-        attachments: [
-          {
-            kind: 'image',
-            url: 'data:image/png;base64,AAAA',
-            title: '截图.png',
-          },
-        ],
-      },
-      {
-        role: 'assistant',
-        content: '我先看看这张图。',
-      },
-      {
-        role: 'user',
-        content: '顺便帮我写个 Python 函数',
-        attachments: [],
-      },
-    ],
-  });
-
-  const latestParts = latestContentParts(modelMessages);
-  if (Array.isArray(latestParts)) {
-    assert.equal(latestParts.some(part => part?.type === 'image_url'), false);
-  } else {
-    assert.match(String(latestParts || ''), /Python 函数/);
+test('without a reading the exchange just before stays as it was, whatever the words are, and the model sees what they mean', () => {
+  for (const content of ['里面有什么', '顺便帮我写个 Python 函数', 'und jetzt?']) {
+    const [before, , latest] = followUp({ attachments: [IMAGE] }, {}, content);
+    assert.deepEqual([holds(before, 'image_url'), latest], [true, content]);
   }
+  // A connection that takes no pictures keeps the words only: the name of the picture and what a tool read from it.
+  const [before] = followUp({ ...ARTICLE, attachments: [IMAGE, ...ARTICLE.attachments] }, { seesPictures: false });
+  assert.equal(holds(before, 'image_url'), false);
+  for (const said of [/migration planning\./, /not shown again: image \\"shot\.png/]) assert.match(JSON.stringify(before), said);
 });
 
-test('buildModelMessagesFromChat does not over-match generic Chinese words like 内容', () => {
-  const modelMessages = buildModelMessagesFromChat({
-    messages: [
-      {
-        role: 'user',
-        content: '这张图里写了什么？',
-        attachments: [
-          {
-            kind: 'image',
-            url: 'data:image/png;base64,AAAA',
-            title: '截图.png',
-          },
-        ],
-      },
-      {
-        role: 'assistant',
-        content: '我先看看。',
-      },
-      {
-        role: 'user',
-        content: '帮我整理一下这次对话的内容',
-        attachments: [],
-      },
-    ],
-  });
-
-  const latestParts = latestContentParts(modelMessages);
-  if (Array.isArray(latestParts)) {
-    assert.equal(latestParts.some(part => part?.type === 'image_url'), false);
-  } else {
-    assert.match(String(latestParts || ''), /这次对话的内容/);
-  }
-});
-
-test('buildModelMessagesFromChat strips historical rich-media attachments from earlier user turns', () => {
-  const modelMessages = buildModelMessagesFromChat({
-    messages: [
-      {
-        role: 'user',
-        content: '先看这张旧图',
-        attachments: [
-          {
-            kind: 'image',
-            url: 'data:image/png;base64,AAAA',
-            title: 'old.png',
-          },
-        ],
-      },
-      {
-        role: 'assistant',
-        content: '我看到了。',
-      },
-      {
-        role: 'user',
-        content: '现在看这张新图',
-        attachments: [
-          {
-            kind: 'image',
-            url: 'data:image/png;base64,BBBB',
-            title: 'new.png',
-          },
-        ],
-      },
-    ],
-  });
-
-  const firstUserContent = modelMessages[0]?.content;
-  const latestUserContent = latestContentParts(modelMessages);
-
-  if (Array.isArray(firstUserContent)) {
-    assert.equal(firstUserContent.some(part => part?.type === 'image_url'), false);
-  } else {
-    assert.match(String(firstUserContent || ''), /先看这张旧图/);
-  }
-
-  assert.ok(Array.isArray(latestUserContent));
-  assert.equal(latestUserContent.some(part => part?.type === 'image_url'), true);
+test('older media is named instead of being sent again, and new media replaces it', () => {
+  const rows = buildModelMessagesFromChat({ messages: [
+    { role: 'user', content: 'old', attachments: [IMAGE] }, { role: 'assistant', content: 'seen' },
+    { role: 'user', content: 'between' }, { role: 'assistant', content: 'ok' },
+    { role: 'user', content: 'new', attachments: [{ ...IMAGE, url: 'data:image/png;base64,BBBB', fileName: 'new.png' }] },
+  ] }).map(row => row.content);
+  assert.equal(rows[0], 'old\n[Supplied with this message, not shown again: image "shot.png"]');
+  assert.match(JSON.stringify(rows.at(-1)), /BBBB/); assert.doesNotMatch(JSON.stringify(rows), /AAAA/);
 });
 
 // The window is now token-budget bounded (see buildRecentWindow in
@@ -200,125 +94,4 @@ test('buildModelMessagesFromChat trims the window when history exceeds the token
     String(modelMessages[0]?.content || ''),
     new RegExp(`message-${firstKeptIndex}-`),
   );
-});
-
-test('buildModelMessagesFromChat carries recent audio into a contextual follow-up turn', () => {
-  const modelMessages = buildModelMessagesFromChat({
-    messages: [
-      {
-        role: 'user',
-        content: '听一下这段语音',
-        attachments: [
-          {
-            kind: 'audio',
-            url: 'data:audio/mpeg;base64,QUJD',
-            title: 'voice.mp3',
-            mimeType: 'audio/mpeg',
-            fileName: 'voice.mp3',
-          },
-        ],
-      },
-      {
-        role: 'assistant',
-        content: '我先听一下。',
-      },
-      {
-        role: 'user',
-        content: '他说了什么',
-        attachments: [],
-      },
-    ],
-  });
-
-  const latestParts = latestContentParts(modelMessages);
-  assert.ok(Array.isArray(latestParts));
-  assert.equal(latestParts.some(part => part?.type === 'audio_attachment'), true);
-});
-
-test('buildModelMessagesFromChat carries recent link context into a contextual follow-up turn', () => {
-  const modelMessages = buildModelMessagesFromChat({
-    messages: [
-      {
-        role: 'user',
-        content: '看看这个链接',
-        attachments: [
-          {
-            kind: 'link',
-            url: 'https://example.com/article',
-            title: 'example.com/article',
-          },
-        ],
-        extractedMedia: [
-          {
-            kind: 'article',
-            text: 'This article is about migration planning.',
-            metadata: {
-              title: 'Migration planning',
-              url: 'https://example.com/article',
-            },
-          },
-        ],
-      },
-      {
-        role: 'assistant',
-        content: '我先看一下。',
-      },
-      {
-        role: 'user',
-        content: '这个链接讲了什么',
-        attachments: [],
-      },
-    ],
-  });
-
-  const latestParts = latestContentParts(modelMessages);
-  assert.ok(Array.isArray(latestParts));
-  const textParts = latestParts.filter(part => part?.type === 'text').map(part => String(part.text || ''));
-  assert.equal(textParts.some(part => part.includes('This article is about migration planning.')), true);
-});
-
-test('buildModelMessagesFromChat strips historical extracted media from earlier turns', () => {
-  const modelMessages = buildModelMessagesFromChat({
-    messages: [
-      {
-        role: 'user',
-        content: '看看这个链接',
-        attachments: [
-          {
-            kind: 'link',
-            url: 'https://example.com/article',
-            title: 'example.com/article',
-          },
-        ],
-        extractedMedia: [
-          {
-            kind: 'article',
-            text: 'Historical article body should not be replayed forever.',
-            metadata: {
-              title: 'Old article',
-            },
-          },
-        ],
-      },
-      {
-        role: 'assistant',
-        content: '我先看一下。',
-      },
-      {
-        role: 'user',
-        content: '换个话题',
-        attachments: [],
-      },
-    ],
-  });
-
-  const firstUserContent = modelMessages[0]?.content;
-  if (Array.isArray(firstUserContent)) {
-    const textParts = firstUserContent
-      .filter(part => part?.type === 'text')
-      .map(part => String(part.text || ''));
-    assert.equal(textParts.some(part => part.includes('Historical article body should not be replayed forever.')), false);
-  } else {
-    assert.doesNotMatch(String(firstUserContent || ''), /Historical article body should not be replayed forever/);
-  }
 });

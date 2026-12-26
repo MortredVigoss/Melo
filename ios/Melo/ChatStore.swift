@@ -268,7 +268,7 @@ import Combine
         let message = ChatMessage(role: "assistant", content: lines.joined(separator: "\n"))
         let before = chats[idx]
         chats[idx].messages.append(message); chats[idx].updatedAt = timestamp()
-        do { try save() } catch { chats[idx] = before; self.error = error.localizedDescription; return }
+        do { try movePictures(runID, to: message.id); try save() } catch { chats[idx] = before; self.error = error.localizedDescription; return }
         executionRecords[scene].messageId = message.id; saveExecutionRecords()
         discardCheckpoint(runID)
     }
@@ -286,8 +286,10 @@ import Combine
     private var preferencesFile: URL { file.deletingLastPathComponent().appendingPathComponent("preferences.json") }
     private var syncRecoveryFile: URL { file.deletingLastPathComponent().appendingPathComponent("pending-sync.json") }
     private let loadConnections: () throws -> [LLMConnection]
-    init(directory: URL? = nil, background: ReplyBackgroundLifetime? = nil, replyLoader: (([ChatMessage], String) async throws -> ModelReply)? = nil, syncLoader: ((Data) async throws -> Data)? = nil, loadConnections: @escaping () throws -> [LLMConnection] = LLMConnection.saved) {
-        self.loadConnections = loadConnections
+    /// For API-key connections; the simulator checks pass one with fixed answers.
+    private let session: URLSession
+    init(directory: URL? = nil, background: ReplyBackgroundLifetime? = nil, replyLoader: (([ChatMessage], String) async throws -> ModelReply)? = nil, syncLoader: ((Data) async throws -> Data)? = nil, loadConnections: @escaping () throws -> [LLMConnection] = LLMConnection.saved, session: URLSession = Network.session) {
+        self.loadConnections = loadConnections; self.session = session
         self.replyLoader = replyLoader
         self.syncLoader = syncLoader
         imageLibrary = ImageLibrary(directory: (directory ?? FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("Melo")).appendingPathComponent("Images"))
@@ -538,7 +540,6 @@ import Combine
         }
         var clean = text.trimmingCharacters(in: .whitespacesAndNewlines)
         if !retry, clean.isEmpty, imageTask?.references.isEmpty == false {
-            guard imageTask?.makesImage != true else { fail("请先填写想怎样修改或生成图片。"); return }
             clean = "请分析这些图片。"
         }
         let video = retry ? nil : pendingVideos[chatID]
@@ -547,23 +548,21 @@ import Combine
         var plan: ImageTaskPlan
         let imageInputs: [ImageInput]
         do {
-            // Follow-ups mean specific earlier images ("第二张", "原图", "这几张"…), not just the latest message's.
-            let library = imageLibrary
-            let previousImages = ImageContext.resolve(clean, catalog: ImageContext.catalog(chats[index].messages) { library.images(for: $0) })
             // A tool trace written after a stopped reply stays in history; the question is the last user message.
             if retry, let last = chats[index].messages.last(where: { !PhoneToolTrace.isTrace($0) }) {
                 clean = last.content
-                plan = try (imageLibrary.index.requests[last.id] ?? ImageTaskPlan(action: .analyze)).resolved(prompt: clean, previousImages: [])
-            } else { plan = try (imageTask ?? ImageTaskPlan()).resolved(prompt: clean, previousImages: previousImages) }
+                plan = imageLibrary.index.requests[last.id] ?? ImageTaskPlan()
+            } else { plan = imageTask ?? ImageTaskPlan() }
+            // What is to be done with the pictures is for the model to understand; only a review ("只检查这张图") is fixed.
+            if plan.makesImage { plan.action = .auto }
             // A deliberate retry may choose a new image connection; keep the original input and other parameters.
             if retry, let connectionID = imageTask?.connectionID { plan.connectionID = connectionID }
-            // Per-photo edits read each photo when its own request starts.
-            // Analysis needs less detail than editing; both send transfer copies, never the stored file itself when large.
-            imageInputs = plan.separately == true ? [] : try imageLibrary.inputs(plan.references, maxDimension: plan.makesImage ? 4096 : 2048)
+            plan = try plan.checked()
+            imageInputs = try imageLibrary.inputs(plan.references, maxDimension: 2048)
         } catch { fail(error.localizedDescription); return }
         do { try ConversationContext.validate(preferences: preferences, chatID: chatID) } catch { fail(error.localizedDescription); return }
         let choice = preferences.chatModels?[chatID]
-        if video != nil && (plan.makesImage || !plan.references.isEmpty) { fail("视频和图片请分开发送：先发视频提问，或移除视频后再处理图片。"); return }
+        if video != nil && !plan.references.isEmpty { fail("视频和图片请分开发送：先发视频提问，或移除视频后再处理图片。"); return }
         let selectedAgent = agent(for: chatID)
         // Phone execution is governed by this iPhone's per-Agent permissions;
         // desktop capability settings govern desktop execution only.
@@ -572,12 +571,9 @@ import Combine
         // whether a card can be shown (decides which tools the model may ask for).
         let leadSnapshot = phonePermissions.allowed(selectedAgent.id)
         let surfaceAtStart = !isBackground
-        if plan.makesImage && !phonePermissions.allows(selectedAgent.id, .generateMedia) {
-            fail("当前 Agent 在这台手机上未开启“生成与修改图片”。可在 Agent 页的本机权限中开启；要求和图片已保留。"); return
-        }
         var teamPlan: AgentTeam.Plan?
         if let armed = retry ? nil : pendingTeams[chatID] {
-            guard !plan.makesImage, plan.references.isEmpty else { fail("团队任务只支持文字。请先移除图片，或取消团队后再发送。"); return }
+            guard plan.references.isEmpty else { fail("团队任务只支持文字。请先移除图片，或取消团队后再发送。"); return }
             do {
                 let validated = try AgentTeam.validate(templateID: armed.templateID, members: armed.members)
                 try AgentTeam.authorize(validated, lead: selectedAgent, agents: AgentTeam.effectiveAgents(preferences, projectID: preferences.chatProjects?[chatID]))
@@ -585,7 +581,7 @@ import Combine
             } catch { fail(error.localizedDescription); return }
         }
         let roleModel = selectedAgent.model?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        var useChatGPT = choice.map { $0.connectionID == "chatgpt" } ?? ((UserDefaults.standard.string(forKey: "modelAuthMode") ?? "chatgpt") == "chatgpt")
+        let useChatGPT = choice.map { $0.connectionID == "chatgpt" } ?? ((UserDefaults.standard.string(forKey: "modelAuthMode") ?? "chatgpt") == "chatgpt")
         var endpoint = UserDefaults.standard.string(forKey: "modelEndpoint") ?? ""
         var model = UserDefaults.standard.string(forKey: "modelName") ?? ""
         var contextCapacity = choice?.contextWindow ?? (UserDefaults.standard.object(forKey: "modelContextWindow") as? Int)
@@ -594,7 +590,7 @@ import Combine
         var apiProtocol = UserDefaults.standard.string(forKey: "modelProtocol") ?? "chat-completions"
         var selectedConnection: LLMConnection?
         let activeConnectionID = UserDefaults.standard.string(forKey:"activeLLMConnection") ?? ""
-        if !useChatGPT, choice != nil || !activeConnectionID.isEmpty, !(plan.makesImage && plan.connectionID?.isEmpty == false) {
+        if !useChatGPT, choice != nil || !activeConnectionID.isEmpty {
             do {
                 let saved = try loadConnections()
                 let bound = choice.map { LLMConnection.resolve($0, in:saved) } ?? saved.first { $0.id == activeConnectionID }
@@ -606,18 +602,8 @@ import Combine
                 contextCapacity = connection.contextWindows?[model] ?? choice?.contextWindow
             } catch { fail(error.localizedDescription); return }
         }
-        if plan.makesImage, plan.connectionID == "chatgpt" { useChatGPT = true }
-        else if plan.makesImage, let connectionID = plan.connectionID, !connectionID.isEmpty {
-            do {
-                guard let connection = try loadConnections().first(where: { $0.id == connectionID }) else { throw MeloError.message("所选图片连接尚未在此手机配置，请重新选择；原图和要求已保留。") }
-                selectedConnection = connection
-                endpoint = try connection.endpoint(); key = connection.key; apiProtocol = connection.apiProtocol
-                useChatGPT = false
-            } catch { fail(error.localizedDescription); return }
-        }
         let defaultCodexModel = UserDefaults.standard.string(forKey: "chatgptModel") ?? ""
-        let explicitCodexImage = plan.makesImage && plan.connectionID == "chatgpt"
-        let chatGPTModel = explicitCodexImage && choice?.connectionID != "chatgpt" ? defaultCodexModel : (choice?.mode == "smart" && !roleModel.isEmpty ? roleModel : choice?.model) ?? (roleModel.isEmpty ? defaultCodexModel : roleModel)
+        let chatGPTModel = (choice?.mode == "smart" && !roleModel.isEmpty ? roleModel : choice?.model) ?? (roleModel.isEmpty ? defaultCodexModel : roleModel)
         let resolvedContext = ConversationContext.resolve(agent: selectedAgent, project: project(for: chatID), notes: knowledge(for: chatID), query: clean)
         // Stable prefix (instructions) vs. per-question material (turnParts, joined to the newest
         // user message at send time) — see PhoneTurnContext.
@@ -639,37 +625,30 @@ import Combine
         // Desktop compact sync (design 2026-10-17 手机对齐): only the turns after the
         // synced boundary go to the model; the desktop summary (≤8 KB) leads the instructions.
         let contextBudget = PhoneContextBudget(capacity: useChatGPT ? (account.models.first { $0.slug == chatGPTModel }?.context_window ?? choice?.contextWindow) : contextCapacity, local: choice?.authMode == "local")
-        let runsLoop = replyLoader == nil && teamPlan == nil && !plan.makesImage && !(plan.separately == true && plan.references.count > 1)
+        let runsLoop = replyLoader == nil && teamPlan == nil
         if runsLoop { turnParts.append(AgentLoop.finishingRules) }
         // Live voice call (2026-11-16): this turn only, the same text as the desktop's "voice-turn" section.
-        if voiceTurn, !plan.makesImage { turnParts.append(VoiceTurnRules.instruction(for: clean)) }
-        var recalled: (facts: [MobileMemoryFact], semantic: Bool) = (plan.makesImage || selectedAgent.contextSources?["memory"].bool == false) ? ([], false) : MobileMemoryRecall.recall(preferences.memoryFacts ?? [], query: clean, chatID: chatID, projectID: project(for: chatID)?.id, agentID: selectedAgent.id, liveChats: Set(chats.map(\.id)), liveProjects: Set((preferences.projects ?? []).map(\.id)), conflicts: Set((preferences.workspaceSync?.conflicts ?? []).filter { $0.kind == "memory" }.map(\.id) + (preferences.projectMemorySync?.conflicts ?? []).map(\.id)), hasAttachments: !plan.references.isEmpty)
+        if voiceTurn { turnParts.append(VoiceTurnRules.instruction(for: clean)) }
+        var recalled: (facts: [MobileMemoryFact], semantic: Bool) = selectedAgent.contextSources?["memory"].bool == false ? ([], false) : MobileMemoryRecall.recall(preferences.memoryFacts ?? [], query: clean, chatID: chatID, projectID: project(for: chatID)?.id, agentID: selectedAgent.id, liveChats: Set(chats.map(\.id)), liveProjects: Set((preferences.projects ?? []).map(\.id)), conflicts: Set((preferences.workspaceSync?.conflicts ?? []).filter { $0.kind == "memory" }.map(\.id) + (preferences.projectMemorySync?.conflicts ?? []).map(\.id)), hasAttachments: !plan.references.isEmpty)
         let memoryBudget = max(0, contextBudget.input * 2 - ConversationHistory.instructionReserve - clean.utf8.count - instructions.utf8.count - PhoneTurnContext.note(turnParts).utf8.count - 64)
-        recalled.facts = plan.makesImage ? [] : MobileMemoryRecall.withinBudget(recalled.facts, remainingBytes: memoryBudget)
+        recalled.facts = MobileMemoryRecall.withinBudget(recalled.facts, remainingBytes: memoryBudget)
         let memoryText = MobileMemoryRecall.instructions(recalled.facts)
         instructions += MobileMemoryRecall.instructions(recalled.facts.filter(MobileMemoryRecall.isStable))
         turnParts.append(MobileMemoryRecall.instructions(recalled.facts.filter { !MobileMemoryRecall.isStable($0) }))
-        let compactPlan = PhoneCompact.turnPlan(messages: prospectiveMessages, existing: preferences.chatCompact?[chatID], budget: contextBudget, instructions: instructions + PhoneTurnContext.note(turnParts), attempts: preferences.compactRetryCounts ?? [:],
-                                                makesImage: plan.makesImage, memorySource: selectedAgent.contextSources?["memory"].bool != false)
+        let compactPlan = PhoneCompact.plan(messages: prospectiveMessages, existing: preferences.chatCompact?[chatID], budget: contextBudget, instructions: instructions + PhoneTurnContext.note(turnParts), attempts: preferences.compactRetryCounts ?? [:])
         // The summary is rendered the same way every turn; the card most related to this question joins the turn.
         let compact = ConversationHistory.compactContext(compactPlan.value, messages: prospectiveMessages, summaryLimit: contextBudget.summaryCharacters)
         if !compact.summary.isEmpty { instructions = compact.summary + "\n\n" + instructions }
         turnParts.append(PhoneTurnContext.relevantCard(compactPlan.value, query: clean, shownIn: compact.summary))
         let turnNote = PhoneTurnContext.note(turnParts)
-        if !plan.makesImage {
-            do { try ConversationHistory.validateCurrentInput(clean, instructions: instructions + turnNote, budget: contextBudget) }
-            catch { fail(error.localizedDescription); return }
-        }
-        if replyLoader == nil {
-            do { try plan.validateRoute(useChatGPT: useChatGPT, apiProtocol: apiProtocol) }
-            catch { fail(error.localizedDescription); return }
-        }
+        do { try ConversationHistory.validateCurrentInput(clean, instructions: instructions + turnNote, budget: contextBudget) }
+        catch { fail(error.localizedDescription); return }
         if replyLoader == nil {
             do {
                 if useChatGPT {
                     guard account.signedIn, !chatGPTModel.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { throw MeloError.message(CodexOAuth.loginRequired + " 请在模型服务中选择可用模型。") }
                 } else {
-                    guard !key.isEmpty, !(plan.makesImage ? plan.model : model).trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { throw MeloError.message("请先配置本对话的模型与 API 密钥。") }
+                    guard !key.isEmpty, !model.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { throw MeloError.message("请先配置本对话的模型与 API 密钥。") }
                     _ = try Network.endpoint(endpoint)
                 }
             } catch { fail(error.localizedDescription); return }
@@ -681,8 +660,8 @@ import Combine
             selectedConnection = matches.first { $0.id == UserDefaults.standard.string(forKey: "activeLLMConnection") }
                 ?? (matches.count == 1 ? matches[0] : nil)
         }
-        let connectionCapabilities = useChatGPT ? [:] : (selectedConnection?.capabilities(for: plan.makesImage ? plan.model : model) ?? [:])
-        let requested = useChatGPT ? chatGPTModel : plan.makesImage ? plan.model : model
+        let connectionCapabilities = useChatGPT ? [:] : (selectedConnection?.capabilities(for: model) ?? [:])
+        let requested = useChatGPT ? chatGPTModel : model
         let devicePolicy = DeviceToolPolicy.load()
         let deviceScope = devicePolicy.enabled.map(\.rawValue).sorted().joined(separator: ",")
         let bindingFields: [String] = [chatID, selectedAgent.id, project(for: chatID)?.id ?? "", selectedConnection?.id ?? "",
@@ -702,19 +681,23 @@ import Combine
             fail(InterfaceCopy.localized("恢复前请核对原对话的连接、Agent 和权限。"))
             return
         }
-        if plan.makesImage, connectionCapabilities["imageGen"] == false { fail("此模型已设为不支持图片输出，请选择生图模型或修改能力设置。"); return }
-        if retry, plan.makesImage, let question = chats[index].messages.last, question.role == "user" {
-            do { try imageLibrary.bind(plan.references.compactMap { imageLibrary.index.assets[$0.id] }, to: question.id, request: plan) }
-            catch { fail(error.localizedDescription); return }
+        // The size, quality and connection chosen for pictures stay with the question, for a retry or a continued reply.
+        func keepPlan(_ questionID: String) throws {
+            guard plan != imageLibrary.index.requests[questionID] ?? ImageTaskPlan() else { return }
+            try imageLibrary.bind(plan.references.compactMap { imageLibrary.index.assets[$0.id] }, to: questionID, request: plan); imageRevision += 1
+        }
+        if retry, let question = chats[index].messages.last(where: { !PhoneToolTrace.isTrace($0) }), question.role == "user" {
+            do { try keepPlan(question.id) } catch { fail(error.localizedDescription); return }
         }
         // Resolve against the prior question before appending the replacement.
         let superseded = retry ? nil : recovery(for: chatID)
+        var pictures: ChatMessage?
         if !retry {
             let original = chats[index]
-            if plan.makesImage || !plan.references.isEmpty {
-                do { try imageLibrary.bind(plan.references.compactMap { imageLibrary.index.assets[$0.id] }, to: question.id, request: plan); imageRevision += 1 }
-                catch { fail(error.localizedDescription); return }
-            }
+            do { try keepPlan(question.id) } catch { fail(error.localizedDescription); return }
+            // Pictures of a reply that is not continued stay in the conversation, before the new question.
+            if let superseded, !imageLibrary.images(for: superseded.runID).isEmpty { pictures = toolTrace(superseded.runID, status: "cancelled") }
+            if let pictures { chats[index].messages.append(pictures) }
             chats[index].messages.append(question)
             if chats[index].messages.count == 1 { chats[index].title = String(clean.prefix(50)) }
             chats[index].updatedAt = timestamp()
@@ -730,22 +713,25 @@ import Combine
                 }, reportFailure: false)
             }
         }
-        let history = compact.messages
+        var history = compact.messages
+        if let pictures, let question = history.popLast() { history += [pictures, question] }
         var compactSummary = compact.summary
         // The model sees the video as frames plus its transcript; the chat keeps a short line.
         var modelHistory = video.map { digest -> [ChatMessage] in var copy = history; if let last = copy.indices.last { copy[last].content = VideoStudy.modelText(clean, digest: digest) }; return copy } ?? history
-        // Every message that carried images says which numbers they have, so the model can follow
-        // "图2" / "第二张" across turns; the current turn names the images actually attached.
+        // Every message that carried images says which numbers they have; the picture tool takes these numbers.
+        // The numbers count from the start of the conversation, so they stay the same when it is compacted.
         let library = imageLibrary
-        let catalog = ImageContext.catalog(history) { library.images(for: $0) }
+        let catalog = ImageContext.catalog(chats[index].messages) { library.images(for: $0) }
         for position in modelHistory.indices {
             if let marker = ImageContext.marker(for: modelHistory[position].id, in: catalog) { modelHistory[position].content += "\n" + marker }
         }
         if let lastPosition = modelHistory.indices.last, !plan.references.isEmpty, catalog.contains(where: { $0.messageID != modelHistory[lastPosition].id && plan.references.map(\.id).contains($0.id) }),
            let note = ImageContext.attachmentNote(plan.references.map(\.id), catalog: catalog) { modelHistory[lastPosition].content += "\n" + note }
-        // Image requests keep everything in their instructions (their prompt is built from the request alone).
-        if plan.makesImage { if !turnNote.isEmpty { instructions += "\n\n" + turnNote } } else { modelHistory = PhoneTurnContext.attach(turnNote, to: modelHistory) }
-        let modelImages = imageInputs + (video?.frames.map { ImageInput(data: $0, mimeType: "image/jpeg") } ?? [])
+        modelHistory = PhoneTurnContext.attach(turnNote, to: modelHistory)
+        let seesPictures = useChatGPT ? account.models.first { $0.slug == chatGPTModel }?.input_modalities?.contains("image") ?? true : connectionCapabilities["vision"] != false
+        // A model without eyes can still have a numbered picture changed; sending it the picture would only fail.
+        let changesPictures = plan.action != .analyze && phonePermissions.allows(selectedAgent.id, .generateMedia)
+        let modelImages = (seesPictures || !changesPictures ? imageInputs : []) + (video?.frames.map { ImageInput(data: $0, mimeType: "image/jpeg") } ?? [])
         guard history.last?.role == "user" else { return }
         let runBudget = PhoneRunBudget()
         runBudget.reserveDelivery()
@@ -781,9 +767,8 @@ import Combine
             executionRecords[idx] = record
         } else {
             record = ExecutionRecord(chatId: chatID, query: history.last?.content ?? "", requestedModel: requested); record.beginActivity(newRun: true)
-            if plan.makesImage { record.imageProgress = ExecutionImageProgress(startedAt: record.startedAt) }
             saved = ReplyCheckpoint(runID: record.runId, chatID: chatID, questionID: history.last!.id, binding: binding,
-                                    supportsContinuation: teamPlan == nil && video == nil && !plan.makesImage)
+                                    supportsContinuation: teamPlan == nil && video == nil)
             do { try persist(saved) } catch { fail(error.localizedDescription); return }
             if let superseded, restoreNotes(superseded.supplements, chatID: chatID, submitted: voiceTurn ? nil : text) {
                 discardCheckpoint(superseded.runID)
@@ -791,7 +776,6 @@ import Combine
             executionRecords.append(record)
         }
         saveExecutionRecords()
-        activeImageActions[chatID] = plan.makesImage ? plan.action : nil
         if teamPlan != nil { pendingTeams[chatID] = nil }
         if video != nil { pendingVideos[chatID] = nil }
         let catalogModel = account.models.first { $0.id == chatGPTModel }
@@ -819,7 +803,7 @@ import Combine
             let binding = self.elevationBinding(runID: record.runId, agent: agent, parent: agent.id == selectedAgent.id ? nil : selectedAgent, chatID: chatID,
                                                 ownSnapshot: phonePermissions.allowed(agent.id), parentSnapshot: leadSnapshot, budget: child)
             let callID = UUID().uuidString
-            let tools = self.deviceToolContext(runID: record.runId, scope: callID, binding: binding, surfaceAtStart: surfaceAtStart, chatID: chatID, screenshots: teamScreenshots, showsScreenshots: WebPageText.userWantsScreenshot(clean),
+            let tools = self.deviceToolContext(runID: record.runId, scope: callID, binding: binding, surfaceAtStart: surfaceAtStart, chatID: chatID, screenshots: teamScreenshots,
                                               readHistory: selectedAgent.contextSources?["memory"].bool != false && agent.contextSources?["memory"].bool != false)
             // Writers queue; with a surface any member may be granted a write kind the device allows.
             let deviceKinds = DeviceToolPolicy.load().enabled
@@ -852,7 +836,7 @@ import Combine
             return result
         }
         let loopHooks = AgentLoopHooks(
-            internalRouting: teamPlan == nil && video == nil && !plan.makesImage,
+            internalRouting: teamPlan == nil && video == nil,
             memberAnswerPersona: resolvedContext.persona,
             onDraft: { [weak self] text, whole in
                 guard isCurrent() else { return }
@@ -881,7 +865,11 @@ import Combine
         let generationAtStart = foregroundGeneration
         runs[chatID] = ActiveRun(runID: record.runId, attempt: attempt, task: nil, background: replyBackground)
         let leadBinding = elevationBinding(runID: record.runId, agent: selectedAgent, parent: nil, chatID: chatID, ownSnapshot: leadSnapshot, parentSnapshot: nil, budget: runBudget)
-        supplements.hostAllows = { isCurrent() && leadBinding.allowsHostedTool($0) }
+        supplements.hostAllows = { [weak self] name in
+            guard isCurrent(), let self else { return false }
+            // The request of the picture tool goes by the permission of that tool, a grant given on its card included.
+            return name == "image_generation" ? self.capabilityBroker.allowsNow(toolID: PictureTool.name, requirement: .phoneTool(PictureTool.name), binding: leadBinding) : leadBinding.allowsHostedTool(name)
+        }
         replyBackground.begin(runID: record.runId) { [weak self] in
             guard let self else { return }
             guard self.runs[chatID]?.runID == record.runId else { return }
@@ -969,41 +957,34 @@ import Combine
                 let reply: ModelReply
                 let screenshots = CapturedScreenshots()
                 // The same phone tools (device data + web pages) on every connection.
-                let phoneTools = plan.makesImage ? nil : deviceToolContext(runID: record.runId, binding: leadBinding,
-                                                                           surfaceAtStart: surfaceAtStart, chatID: chatID, screenshots: screenshots, showsScreenshots: WebPageText.userWantsScreenshot(clean), readHistory: selectedAgent.contextSources?["memory"].bool != false)
-                if plan.makesImage && !supplements.allows("image_generation") { throw MeloError.message("已按要求停止后续图片请求。") }
-                if plan.separately == true && plan.references.count > 1 { reply = try await editEachPhoto(plan, supplements: supplements, prompt: clean, history: modelHistory, instructions: instructions, runID: record.runId, useChatGPT: useChatGPT, codexModel: chatGPTModel, endpoint: endpoint, key: key) }
-                else if let teamPlan { reply = try await runTeam(teamPlan, task: clean, lead: selectedAgent, runID: record.runId, permissions: phonePermissions, budget: teamBudget, agents: teamAgents, context: resolvedContext, memory: memoryText, background: AgentTeam.background(messages: modelHistory, compact: ""), compact: compactSummary, ask: ask) }
+                let picture = PictureTool(library: imageLibrary, settings: plan, runID: record.runId, catalog: catalog, interrupted: { !supplements.queued.isEmpty },
+                                          onProgress: { [weak self] wanted, made in self?.pictureProgress(record.runId, wanted: wanted, made: made) },
+                                          make: { [weak self] plan, prompt, inputs in
+                    guard let self else { throw CancellationError() }
+                    return try await self.makePicture(plan, prompt: prompt, inputs: inputs, chatID: chatID, conversation: PictureService(useChatGPT: useChatGPT, codexModel: chatGPTModel, connection: selectedConnection, endpoint: endpoint, key: key, apiProtocol: apiProtocol), allowed: { supplements.allows("image_generation") })
+                })
+                let phoneTools = deviceToolContext(runID: record.runId, binding: leadBinding,
+                                                   surfaceAtStart: surfaceAtStart, chatID: chatID, screenshots: screenshots, readHistory: selectedAgent.contextSources?["memory"].bool != false,
+                                                   picture: (picture, view: seesPictures && !catalog.isEmpty, make: plan.action != .analyze))
+                if let teamPlan { reply = try await runTeam(teamPlan, task: clean, lead: selectedAgent, runID: record.runId, permissions: phonePermissions, budget: teamBudget, agents: teamAgents, context: resolvedContext, memory: memoryText, background: AgentTeam.background(messages: modelHistory, compact: ""), compact: compactSummary, ask: ask) }
                 else if let replyLoader { reply = try await replyLoader(modelHistory, instructions) }
-                else if useChatGPT { reply = try await account.reply(messages: modelHistory, requestHistory: history, model: chatGPTModel, instructions: instructions, imageInputs: modelImages, imageTask: plan, deviceTools: phoneTools, allowWebSearch: phonePermissions.allows(selectedAgent.id, .network), allowImageTool: resuming == nil && phonePermissions.allows(selectedAgent.id, .generateMedia), statusKey: chatID, cacheKey: ChatGPTRequest.cacheKey(chatID: chatID, agentID: selectedAgent.id), budget: runBudget, hooks: loopHooks, onObservation: { observation in if isCurrent() { self.observe(observation, runID: record.runId) } }, onReceiving: { replyBackground.update(runID: record.runId, completed: 1, subtitle: "回复中") }) }
-                else if plan.makesImage {
-                    reply = try await ImageNetwork.reply(prompt: clean, task: plan, inputs: imageInputs, endpoint: endpoint, token: key, allowed: { supplements.allows("image_generation") }, onObservation: { self.observe($0, runID: record.runId) })
-                } else {
+                else if useChatGPT { reply = try await account.reply(messages: modelHistory, requestHistory: history, model: chatGPTModel, instructions: instructions, imageInputs: modelImages, imageTask: plan, deviceTools: phoneTools, allowWebSearch: phonePermissions.allows(selectedAgent.id, .network), statusKey: chatID, cacheKey: ChatGPTRequest.cacheKey(chatID: chatID, agentID: selectedAgent.id), budget: runBudget, hooks: loopHooks, onObservation: { observation in if isCurrent() { self.observe(observation, runID: record.runId) } }, onReceiving: { replyBackground.update(runID: record.runId, completed: 1, subtitle: "回复中") }) }
+                else {
                     defer { account.setReplyStatus(nil, for: chatID) }
-                    reply = try await Network.reply(messages: modelHistory, requestHistory: history, endpoint: endpoint, model: model, token: key, instructions: instructions, apiProtocol: apiProtocol, imageInputs: modelImages, modelCapabilities: connectionCapabilities, tools: phoneTools?.toolSet, budget: runBudget, hooks: loopHooks, onObservation: { observation in if isCurrent() { self.observe(observation, runID: record.runId) } }, onStatus: { status in self.account.setReplyStatus(status, for: chatID) })
+                    reply = try await Network.reply(messages: modelHistory, requestHistory: history, endpoint: endpoint, model: model, token: key, instructions: instructions, apiProtocol: apiProtocol, imageInputs: modelImages, modelCapabilities: connectionCapabilities, tools: phoneTools?.toolSet, session: session, budget: runBudget, hooks: loopHooks, onObservation: { observation in if isCurrent() { self.observe(observation, runID: record.runId) } }, onStatus: { status in self.account.setReplyStatus(status, for: chatID) })
                 }
                 try Task.checkCancellation()
                 replyBackground.update(runID: record.runId, completed: 2, subtitle: "保存中")
                 guard let position = chats.firstIndex(where: { $0.id == chatID }) else { finishRun(record.runId, event: .restart); return }
                 let message = ChatMessage(role: "assistant", content: reply.text)
                 var attachments: [LocalImage] = []
-                // Web screenshots render under the reply like generated images, but only when the user asked to
-                // see a page: the ones taken to read or navigate stay with the model. A failed save never loses the answer.
-                for shot in WebPageText.userWantsScreenshot(clean) ? screenshots.items + teamScreenshots.items : [] {
+                // Web screenshots the user is to see render under the reply like generated images. A failed save never loses the answer.
+                for shot in screenshots.items + teamScreenshots.items {
                     do { attachments.append(try imageLibrary.store(shot.jpeg, title: "网页截图 " + (URL(string: shot.url)?.host ?? ""), photo: true)) }
                     catch { stage(record.runId, id: "web:save", name: "保存网页截图", status: "failed", output: String(error.localizedDescription.prefix(300))) }
                 }
-                if !reply.images.isEmpty {
-                    let assets = try reply.images.enumerated().map { index, payload in try imageLibrary.store(payload.data, title: plan.action == .edit ? "修改后的图片" : "生成的图片", references: reply.imageReferences.flatMap { index < $0.count ? $0[index] : nil } ?? plan.references.map(\.id), reportedModel: payload.reportedModel, revisedPrompt: payload.revisedPrompt) }
-                    attachments += assets
-                    if let runIndex = executionRecords.firstIndex(where: { $0.runId == record.runId }) {
-                        var progress = executionRecords[runIndex].imageProgress ?? ExecutionImageProgress(startedAt: record.startedAt)
-                        progress.saved = assets.count; progress.finishedAt = timestamp()
-                        executionRecords[runIndex].imageProgress = progress
-                        saveExecutionRecords()
-                    }
-                }
-                if !attachments.isEmpty { try imageLibrary.bind(attachments, to: message.id); imageRevision += 1 }
+                attachments += imageLibrary.images(for: record.runId)
+                if !attachments.isEmpty { try movePictures(record.runId, to: message.id, all: attachments) }
                 stage(record.runId, id: "reply:save", name: "保存回答", status: "running", output: "写入本机对话记录")
                 let original = chats[position]
                 chats[position].messages.append(message)
@@ -1055,51 +1036,51 @@ import Combine
             } }
         } } } } } }
     }
-    /// Several photos + an edit request: one request per photo, two at a time, each
-    /// result linked to its own original. One failed photo does not drop the others.
-    private func editEachPhoto(_ plan: ImageTaskPlan, supplements: PhoneSupplements, prompt: String, history: [ChatMessage], instructions: String, runID: String, useChatGPT: Bool, codexModel: String, endpoint: String, key: String) async throws -> ModelReply {
-        let references = plan.references, total = references.count
-        let library = imageLibrary, loader = replyLoader, chatAccount = account
-        var outcomes = [Result<ModelReply, Error>?](repeating: nil, count: total)
-        let attempt: @MainActor (Int) async throws -> ModelReply = { index in
-            let single = plan.single(references[index])
-            let inputs = try library.inputs(single.references)
-            if let loader { return try await loader(history, single.instructions(instructions)) }
-            if useChatGPT {
-                let hooks = AgentLoopHooks(liveToolAllowed: { supplements.allows($0) })
-                return try await chatAccount.reply(messages: history, model: codexModel, instructions: instructions, imageInputs: inputs, imageTask: single, hooks: hooks)
-            }
-            return try await ImageNetwork.reply(prompt: prompt, task: single, inputs: inputs, endpoint: endpoint, token: key, allowed: { supplements.allows("image_generation") })
+    /// Where a picture request goes when the picture settings name no connection: the conversation's own.
+    private struct PictureService { var useChatGPT: Bool, codexModel: String, connection: LLMConnection?, endpoint: String, key: String, apiProtocol: String }
+    private func makePicture(_ plan: ImageTaskPlan, prompt: String, inputs: [ImageInput], chatID: String, conversation: PictureService, allowed: @escaping @MainActor () -> Bool) async throws -> ModelReply {
+        var service = conversation
+        if plan.connectionID == "chatgpt" {
+            if !service.useChatGPT { service.codexModel = UserDefaults.standard.string(forKey: "chatgptModel") ?? "" }
+            service.useChatGPT = true
+        } else if let id = plan.connectionID, !id.isEmpty {
+            guard let connection = try loadConnections().first(where: { $0.id == id }) else { throw MeloError.message("所选图片连接尚未在此手机配置，请重新选择；原图和要求已保留。") }
+            service = PictureService(useChatGPT: false, codexModel: "", connection: connection, endpoint: try connection.endpoint(), key: connection.key, apiProtocol: connection.apiProtocol)
         }
-        for start in stride(from: 0, to: total, by: 2) {
-            try Task.checkCancellation()
-            let batch = start..<min(start + 2, total)
-            for index in batch { stage(runID, id: "image:each:\(index)", name: "第 \(index + 1)/\(total) 张", status: "running", output: "正在修改") }
-            for (index, outcome) in await supplements.imageBatch(batch, operation: attempt) {
-                outcomes[index] = outcome
-            }
-            try Task.checkCancellation()
-            for index in batch {
-                switch outcomes[index] {
-                case .success(let reply)?: stage(runID, id: "image:each:\(index)", name: "第 \(index + 1)/\(total) 张", status: reply.images.isEmpty ? "failed" : "completed", output: reply.images.isEmpty ? "服务没有返回图片" : "已收到修改后的图片")
-                case .failure(let error)?: stage(runID, id: "image:each:\(index)", name: "第 \(index + 1)/\(total) 张", status: "failed", output: String(error.localizedDescription.prefix(300)))
-                case nil: break
-                }
-            }
-        }
-        var images: [ImagePayload] = [], owners: [[String]] = [], failures: [String] = []
-        for (index, outcome) in outcomes.enumerated() {
-            switch outcome {
-            case .success(let reply)? where !reply.images.isEmpty:
-                images.append(contentsOf: reply.images); owners.append(contentsOf: reply.images.map { _ in [references[index].id] })
-            case .failure(let error)?: failures.append("第 \(index + 1) 张未完成：\(error.localizedDescription)")
-            default: failures.append("第 \(index + 1) 张未完成：服务没有返回图片。")
-            }
-        }
-        if images.isEmpty, case .failure(let error)? = outcomes.first { throw error }
-        if images.isEmpty { throw MeloError.message("这几张图片都没有修改成功，要求和原图已保留。") }
-        let summary = (["已逐张修改 \(total - failures.count)/\(total) 张。"] + failures).joined(separator: "\n")
-        return ModelReply(text: summary, images: images, imageReferences: owners)
+        try plan.validateRoute(useChatGPT: service.useChatGPT, apiProtocol: service.apiProtocol)
+        activeImageActions[chatID] = plan.action
+        defer { activeImageActions[chatID] = nil }
+        if service.useChatGPT { return try await account.picture(plan, prompt: prompt, inputs: inputs, model: service.codexModel, allowed: allowed) }
+        guard service.connection?.capabilities(for: plan.model)["imageGen"] != false else { throw MeloError.message("此模型已设为不支持图片输出，请选择生图模型或修改能力设置。") }
+        return try await ImageNetwork.reply(prompt: prompt, task: plan, inputs: inputs, endpoint: service.endpoint, token: service.key, session: session, allowed: allowed)
+    }
+    private func pictureProgress(_ runID: String, wanted: Int, made: Int) {
+        guard let index = executionRecords.firstIndex(where: { $0.runId == runID }) else { return }
+        var progress = executionRecords[index].imageProgress ?? { var first = ExecutionImageProgress(); first.requested = 0; return first }()
+        progress.requested += wanted; progress.saved += made
+        if made > 0 { progress.finishedAt = timestamp() }
+        executionRecords[index].imageProgress = progress
+        saveExecutionRecords()
+    }
+    /// What a reply has made is held under its run until a message can carry it.
+    private func movePictures(_ runID: String, to messageID: String, all: [LocalImage]? = nil) throws {
+        let images = all ?? imageLibrary.images(for: runID)
+        guard !images.isEmpty else { return }
+        try imageLibrary.bind(images, to: messageID)
+        try imageLibrary.removeMessages([runID])
+        imageRevision += 1
+    }
+    /// The tool trace of a reply that ended without an answer. It carries the pictures already made: they are shown under it.
+    private func toolTrace(_ runID: String, status: String) -> ChatMessage? {
+        var entries = (executionRecords.first(where: { $0.runId == runID })?.toolCalls ?? []).map { PhoneToolTrace.Entry(toolId: $0.toolId, digest: $0.argsDigest, status: $0.status, code: $0.code) }
+        let made = imageLibrary.images(for: runID).count
+        // A stopped call has no record of its own.
+        if made > 0, !entries.contains(where: { $0.toolId == PictureTool.name }) { entries.append(.init(toolId: PictureTool.name, digest: "\(made)", status: "ok")) }
+        let text = PhoneToolTrace.text(entries, status: status)
+        guard !text.isEmpty else { return nil }
+        let message = ChatMessage(role: "assistant", content: text)
+        do { try movePictures(runID, to: message.id) } catch { self.error = error.localizedDescription }
+        return message
     }
     func armTeam(_ team: PhoneTeamPlan?, chatID: String) { pendingTeams[chatID] = team }
     /// A supplement typed during a reply (desktop parity): the running reply keeps going and
@@ -1194,12 +1175,9 @@ import Combine
     /// Cancelled or failed after tools ran: a short `[工具轨迹]` assistant message
     /// (shared format) keeps what was done for the next turn and for compaction.
     private func persistToolTrace(runID: String, chatID: String, status: String) {
-        guard let calls = executionRecords.first(where: { $0.runId == runID })?.toolCalls, !calls.isEmpty,
-              let index = chats.firstIndex(where: { $0.id == chatID }) else { return }
-        let text = PhoneToolTrace.text(calls, status: status)
-        guard !text.isEmpty else { return }
+        guard let index = chats.firstIndex(where: { $0.id == chatID }), let trace = toolTrace(runID, status: status) else { return }
         let original = chats[index]
-        chats[index].messages.append(ChatMessage(role: "assistant", content: text))
+        chats[index].messages.append(trace)
         chats[index].updatedAt = timestamp()
         do { try save() } catch { chats[index] = original }
     }
@@ -1331,8 +1309,7 @@ import Combine
         executionRecords[index].recordPhoneOperation(id: id, module: module, name: name, status: status, summary: summary, page: page, textRead: textRead)
         background(forRun: runID)?.advance(runID: runID)
     }
-    /// `showsScreenshots`: whether this reply attaches web screenshots under the answer (the user asked to see a page).
-    private func deviceToolContext(runID: String, scope: String? = nil, binding: PhoneElevationBinding, surfaceAtStart: Bool, chatID: String? = nil, screenshots: CapturedScreenshots? = nil, showsScreenshots: Bool = false, readHistory: Bool = false) -> DeviceToolContext? {
+    private func deviceToolContext(runID: String, scope: String? = nil, binding: PhoneElevationBinding, surfaceAtStart: Bool, chatID: String? = nil, screenshots: CapturedScreenshots? = nil, readHistory: Bool = false, picture: (tool: PictureTool, view: Bool, make: Bool)? = nil) -> DeviceToolContext? {
         let receiptID: (String) -> String = { id in scope.map { "member:" + $0 + ":" + id } ?? id }
         let broker = capabilityBroker
         let ceiling = binding.ceiling(), base = binding.parent.map { ceiling.intersection($0()) } ?? ceiling
@@ -1352,7 +1329,7 @@ import Combine
             self?.phoneOperation(runID, id: receiptID("web:\(call.callID)"), module: "search", name: WebPageToolSpec.named(call.name)?.recordName ?? "网页 · \(call.name)",
                                  status: "running", summary: "", page: ["url": url])
             let dispatch = PhoneExecutionScope.dispatch
-            return await WebPageToolRunner.run(call: call, showsScreenshots: showsScreenshots, allowed: {
+            return await WebPageToolRunner.run(call: call, allowed: {
                 dispatch.permits(call.name) && webSwitch() && allowedNow(call.name)
             }).phoneResult
         }, onCall: { [weak self] call, result in
@@ -1363,7 +1340,7 @@ import Combine
             let status = PhoneToolEnvelope.parse(result.output).code == "ABORTED" ? "cancelled" : http >= 400 || !summary.ok ? "failed" : "completed"
             self?.phoneOperation(runID, id: receiptID("web:\(call.callID)"), module: "search", name: name, status: status,
                                  summary: http >= 400 ? "HTTP \(http)" : summary.text, page: page, textRead: call.name == WebPageToolSpec.openURL)
-            if let jpeg = result.imageJPEG, let screenshots, !ScreenshotQuality.isNearlyBlank(jpeg) { screenshots.items.append((jpeg, result.imageURL)) }
+            if let jpeg = result.imageJPEG, let screenshots, WebPageText.showsUser(call), !ScreenshotQuality.isNearlyBlank(jpeg) { screenshots.items.append((jpeg, result.imageURL)) }
         }) : nil
         // read_history: only this chat's own messages, offered when the desktop summary names ranges.
         let history: HistoryToolContext? = readHistory ? chatID.map { chatID in HistoryToolContext(execute: { [weak self] call in
@@ -1373,7 +1350,18 @@ import Combine
             let outcome = PhoneToolEnvelope.parse(output)
             self?.phoneOperation(runID, id: receiptID("history:\(call.callID)"), module: "tools", name: "早期对话 · 读取原文", status: outcome.ok ? "completed" : "failed", summary: outcome.ok ? (outcome.status == "empty" ? "该范围没有消息" : "已读取原文") : "读取失败（\(outcome.code ?? "UNKNOWN")）")
         }) } : nil
-        guard !policy.enabled.isEmpty || web != nil || history != nil else { return nil }
+        // The picture tool: looking needs no permission, making one does (and may ask for it on a card).
+        let pictures: PictureToolContext? = picture.flatMap { picture in
+            PictureTool.definition(view: picture.view, make: picture.make && visible.contains("generateMedia")).map { definition in PictureToolContext(definition: definition, execute: { [weak self] call in
+                let makes = PictureTool.makesPicture(call.arguments), id = receiptID("image:\(call.callID)")
+                if makes { self?.phoneOperation(runID, id: id, module: "create", name: "图片 · 生成或修改", status: "running", summary: "") }
+                let result = await picture.tool.run(call), outcome = PhoneToolEnvelope.parse(result.output)
+                self?.phoneOperation(runID, id: id, module: makes ? "create" : "tools", name: makes ? "图片 · 生成或修改" : "图片 · 查看", status: Task.isCancelled ? "cancelled" : outcome.ok ? "completed" : "failed",
+                                     summary: outcome.ok ? (makes ? "已保存 \(picture.tool.made.count) 张" : result.imageURL) : String(outcome.output.prefix(300)))
+                return result
+            }) }
+        }
+        guard !policy.enabled.isEmpty || web != nil || history != nil || pictures != nil else { return nil }
         let agentID = binding.agentID
         return DeviceToolContext(policy: policy, execute: { [weak self] call in
             guard let self else { return PhoneToolEnvelope.failure("ABORTED", "The request was cancelled.") }
@@ -1391,7 +1379,8 @@ import Combine
             let summary = DeviceToolSummary.of(output)
             let name = DeviceToolSpec.named(call.name).map { "手机数据 · \($0.actionLabel)" } ?? "手机数据 · \(call.name)"
             self?.phoneOperation(runID, id: receiptID("device:\(call.callID)"), module: "tools", name: name, status: summary.ok ? "completed" : "failed", summary: summary.text)
-        }, web: web, history: history, gate: { call in
+        }, web: web, history: history, pictures: pictures, gate: { call in
+            if call.name == PictureTool.name, !PictureTool.makesPicture(call.arguments) { return .pass }
             // A device kind or the web switch turned off denies exactly as before: a card could not change it.
             if let kind = DeviceToolSpec.named(call.name)?.kind, !DeviceToolPolicy.load().enabled.contains(kind) {
                 return CapabilityGate(denial: PhoneToolEnvelope.failure("CAPABILITY_DENIED", "The user has not enabled \(kind.label) access for Melo on this iPhone."), audit: nil)
@@ -1727,7 +1716,7 @@ import Combine
         try WorkspaceProjection.assertProjectMovementIdle(preferences,value.preferences,activeChats:sendingChats)
         var recovery = value
         let deleted = Set((value.snapshot.deletedChats ?? []).map(\.id))
-        recovery.removedMessageIDs = Set(chats.filter { deleted.contains($0.id) }.flatMap(\.messages).map(\.id))
+        recovery.removedMessageIDs = Set(chats.filter { deleted.contains($0.id) }.flatMap(\.messages).map(\.id)).union(executionRecords.filter { deleted.contains($0.chatId) }.map(\.runId))
         recovery.protectedImageIDs = Set(composerDrafts.filter { !deleted.contains($0.key) }.values.flatMap { $0.imagePlan.references.map(\.id) })
         recovery.records.removeAll { deleted.contains($0.chatId) }
         try BackgroundReplyStorage.write(JSONEncoder().encode(recovery),to:syncRecoveryFile)

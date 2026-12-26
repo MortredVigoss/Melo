@@ -48,6 +48,8 @@ export function createTurnAccess(initial = {}) {
   }
   const owner = Object.freeze({
     restrict, bind, watch, close,
+    // Reading a link ahead of the turn only saves time: the model can open it itself.
+    stopReadingAhead: () => media.abort(),
     binding:Object.freeze({mediaSignal:media.signal}),
     get restrictions() { return limits; },
   });

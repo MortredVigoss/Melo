@@ -19,11 +19,12 @@ await test('independent review stays inside its fixture home', async t => {
   const { saveState } = await import('../../state/stateStore.js');
   const { bootstrapBuiltinTools } = await import('../../tools/registry.js');
   const { runtimeMessage } = await import('../../../shared/agent/runtimeMessages.js');
-  const { URGENT_MARKER } = await import('../../../shared/agent/independentReview.js');
   bootstrapBuiltinTools();
   const urgentHelp = runtimeMessage('urgentHelp', 'en'), notReviewed = runtimeMessage('answerNotReviewed', 'en'), doubts = runtimeMessage('reviewDoubts', 'en');
   const PASS = JSON.stringify({ decision: 'pass', problems: [] }), OBJECTION = 'A notice period applies. Correct the statement.';
   const revise = (extra = {}) => JSON.stringify({ decision: 'revise', problems: [{ statement: 'You can always leave at once.', problem: OBJECTION, basis: 'Tenancy law' }], ...extra });
+  // The lead says it itself: a line at the end of an answer whose mistakes could do serious harm, one at the top when someone may be in danger.
+  const URGENT_MARKER = '[URGENT]', risky = text => `${text}\n[HIGH RISK: legal position]`;
   const RISKY = 'What does the law say about ending a rental contract early?', ORDINARY = 'Explain why the sky is blue.';
   let serial = 0;
 
@@ -53,7 +54,7 @@ await test('independent review stays inside its fixture home', async t => {
   }
 
   await t.test('a high-risk answer is read once by a reviewer of its own before it is delivered', async () => {
-    const r = await run({ goal: RISKY, script: kind => kind === 'lead' ? 'Usually with written notice. PRIVATE-DRAFT-END' : PASS });
+    const r = await run({ goal: RISKY, script: kind => kind === 'lead' ? risky('Usually with written notice. PRIVATE-DRAFT-END') : PASS });
     assert.deepEqual(r.counts, { lead: 1, review: 1 });
     const { request } = r.calls.find(call => call.kind === 'review');
     assert.equal(request.purpose, 'independent-review');
@@ -70,7 +71,7 @@ await test('independent review stays inside its fixture home', async t => {
   });
 
   await t.test('a named problem sends the answer back once; only that problem is looked at again, and the corrected answer is delivered', async () => {
-    const r = await run({ goal: RISKY, script: (kind, n) => kind === 'lead' ? (n === 1 ? 'You can always leave at once.' : 'You normally need to give notice.') : n === 1 ? revise() : '{"open":[]}' });
+    const r = await run({ goal: RISKY, script: (kind, n) => kind === 'lead' ? risky(n === 1 ? 'You can always leave at once.' : 'You normally need to give notice.') : n === 1 ? revise() : '{"open":[]}' });
     assert.deepEqual(r.counts, { lead: 2, review: 2 });
     const second = r.calls.filter(call => call.kind === 'review')[1].request;
     assert.deepEqual(Object.keys(JSON.parse(second.messages[0].content.slice(second.messages[0].content.indexOf('{')))), ['request', 'points', 'answer'], 'the point and the corrected answer, nothing to review from the start');
@@ -82,7 +83,7 @@ await test('independent review stays inside its fixture home', async t => {
   });
 
   await t.test('a reviewer that goes on objecting never withholds the answer: it is delivered with the objection', async () => {
-    const r = await run({ goal: RISKY, script: (kind, n) => kind === 'lead' ? `Answer number ${n}.` : n === 1 ? revise() : '{"open":[1]}' });
+    const r = await run({ goal: RISKY, script: (kind, n) => kind === 'lead' ? risky(`Answer number ${n}.`) : n === 1 ? revise() : '{"open":[1]}' });
     assert.deepEqual(r.counts, { lead: 2, review: 2 });
     assert.ok(r.reply.startsWith('Answer number 2.') && r.reply.includes(doubts) && r.reply.includes(OBJECTION), r.reply);
     assert.equal(r.completion.outcome, 'completed');
@@ -90,7 +91,7 @@ await test('independent review stays inside its fixture home', async t => {
 
   for (const [name, failure] of [['fails', () => { throw new Error('connection lost'); }], ['returns no verdict', () => 'I think it is fine.']]) {
     await t.test(`a reviewer that ${name}: the user gets the answer with a note, and nobody asks again`, async () => {
-      const r = await run({ goal: RISKY, script: kind => kind === 'lead' ? 'Usually with written notice.' : failure() });
+      const r = await run({ goal: RISKY, script: kind => kind === 'lead' ? risky('Usually with written notice.') : failure() });
       assert.deepEqual(r.counts, { lead: 1, review: 1 });
       assert.ok(r.reply.startsWith('Usually with written notice.') && r.reply.endsWith(notReviewed), r.reply);
       assert.equal(r.reply.split(notReviewed).length, 2, 'said once'); assert.equal(r.row('review').at(-1).status, 'failed');
@@ -101,26 +102,21 @@ await test('independent review stays inside its fixture home', async t => {
   await t.test('an ordinary task makes no extra request and reads as before', async () => {
     const r = await run({ goal: ORDINARY, script: () => 'Short waves scatter more.' });
     assert.deepEqual(r.counts, { lead: 1 });
-    assert.ok(!r.calls[0].request.systemPrompt.includes(URGENT_MARKER) && !JSON.stringify(r.calls[0].request.messages).includes(URGENT_MARKER));
     assert.equal(r.reply, 'Short waves scatter more.'); assert.equal(r.row('review').length, 0);
   });
 
-  await t.test('risk that only shows while the work is done is reviewed too', async () => {
-    const raise = '<tool_call>' + JSON.stringify({ id: 'r', name: 'raise_risk', arguments: { reason: 'Serious consequences.' } }) + '</tool_call>';
-    const r = await run({ goal: ORDINARY, script: (kind, n) => kind === 'lead' ? (n === 1 ? raise : 'Short waves scatter more.') : PASS });
-    assert.deepEqual(r.counts, { lead: 2, review: 1 });
-  });
-
-  await t.test('a follow-up in a high-risk topic is reviewed, an acknowledgement is not', async () => {
+  await t.test('no word of the question makes an answer high-risk, and neither does an earlier matter', async () => {
     const earlier = [{ id: 'a', role: 'user', content: RISKY }, { id: 'b', role: 'assistant', content: 'Usually with written notice in the rental contract.' }];
-    const followUp = await run({ goal: 'Shorten your answer about ending the rental contract.', earlier, script: kind => kind === 'lead' ? 'With written notice.' : PASS });
-    assert.deepEqual(followUp.counts, { lead: 1, review: 1 });
-    const thanks = await run({ goal: 'thanks', earlier, script: kind => kind === 'lead' ? 'You are welcome.' : PASS });
+    const open = await run({ goal: 'Until when is the pharmacy open?', script: () => 'Until eight.' });
+    assert.deepEqual(open.counts, { lead: 1 });
+    const thanks = await run({ goal: 'thanks', earlier, script: () => 'You are welcome.' });
     assert.deepEqual(thanks.counts, { lead: 1 }); assert.equal(thanks.reply, 'You are welcome.');
+    const followUp = await run({ goal: 'And if I stopped paying?', earlier, script: kind => kind === 'lead' ? risky('You can be sued.') : PASS });
+    assert.deepEqual(followUp.counts, { lead: 1, review: 1 }); assert.ok(!followUp.reply.includes('HIGH RISK'));
   });
 
   await t.test('possible immediate danger: the advice to get help is shown first, the review comes after it', async () => {
-    const r = await run({ goal: RISKY, stream: true, script: kind => kind === 'lead' ? `${URGENT_MARKER}\nMove to a safe place first.` : JSON.stringify({ decision: 'pass', problems: [], urgent: true }) });
+    const r = await run({ goal: RISKY, stream: true, script: kind => kind === 'lead' ? risky(`${URGENT_MARKER}\nMove to a safe place first.`) : JSON.stringify({ decision: 'pass', problems: [], urgent: true }) });
     assert.equal(r.deltas[0], urgentHelp, 'the first thing on screen');
     assert.ok(r.deltas.every(text => text.startsWith(urgentHelp) && !text.includes('URGENT')), 'it stays on top and the marker never shows');
     assert.ok(r.order.indexOf('notice') < r.order.indexOf('review') && r.notices.length === 1);
@@ -128,12 +124,12 @@ await test('independent review stays inside its fixture home', async t => {
   });
 
   await t.test('the advice survives a rewritten answer, and a channel that cannot send it early', async () => {
-    const r = await run({ goal: RISKY, onUrgentNotice: async () => { throw new Error('offline'); }, script: (kind, n) => kind === 'lead' ? `${n === 1 ? `${URGENT_MARKER}\n` : ''}Answer ${n}.` : revise() });
+    const r = await run({ goal: RISKY, onUrgentNotice: async () => { throw new Error('offline'); }, script: (kind, n) => kind === 'lead' ? risky(`${n === 1 ? `${URGENT_MARKER}\n` : ''}Answer ${n}.`) : revise() });
     assert.ok(r.reply.startsWith(urgentHelp)); assert.match(r.reply, /Answer 2\./); assert.ok(!r.reply.includes('Answer 1.'));
   });
 
   await t.test('a danger only the reviewer noticed is still put above the answer', async () => {
-    const r = await run({ goal: RISKY, script: kind => kind === 'lead' ? 'A calm answer.' : JSON.stringify({ decision: 'pass', problems: [], urgent: true }) });
+    const r = await run({ goal: RISKY, script: kind => kind === 'lead' ? risky('A calm answer.') : JSON.stringify({ decision: 'pass', problems: [], urgent: true }) });
     assert.ok(r.reply.startsWith(urgentHelp)); assert.match(r.reply, /A calm answer/); assert.equal(r.notices.length, 1);
   });
 });

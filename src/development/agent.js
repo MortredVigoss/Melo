@@ -73,7 +73,7 @@ export function createDevelopmentAgents({ run = runSubAgent } = {}) {
   async function invoke({ job, context, signal, execute, reviewing = false, diff = '', fileOperation, activity, simulate, budget, imageForModel }) {
     const profile = reviewing ? context.reviewer : context.builder;
     const evidence = JSON.stringify({ baseSha: job.baseSha, headSha: job.headSha, treeSha: job.treeSha, tests: job.tests, nativeVerification: job.nativeVerification, baseline: job.iteration?.baseline, diff });
-    const config = { ...context.config, ...(profile.model ? { model: profile.model } : {}), modelResolvedForTurn: true, nativeWebSearchEnabled: false, nativeImageGenerationEnabled: false };
+    const config = { ...context.config, ...(profile.model ? { model: profile.model } : {}), modelResolvedForTurn: true, nativeWebSearchEnabled: false };
     const hasVision = resolvedModelCapabilities(connectionForModel(config), config.model).vision === true;
     const sourceReads = new Set();
     const extraTools = candidateTools(job, execute, { readOnly: reviewing, evidence, fileOperation: reviewing ? undefined : fileOperation, activity, simulate, imageForModel: hasVision ? imageForModel : undefined, onRead: path => sourceReads.add(path) });

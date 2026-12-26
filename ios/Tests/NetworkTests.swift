@@ -61,19 +61,18 @@ func json(_ text: String) -> [String: Any] { (try? JSONSerialization.jsonObject(
         // Both API protocols publish another status before sending the bytes.
         for api in ["chat-completions", "anthropic"] {
             let start = MockProtocol.requestBodies.count
-            let queue = PhoneSupplements()
-            var statuses = 0
+            var statuses = 0, allowed = true
             let tools = DeviceToolContext(policy: DeviceToolPolicy(enabled:[.calendar]), execute:{ _ in fatalError("stale tool") })
-            let hooks = AgentLoopHooks(liveToolAllowed:{ queue.allows($0) })
+            let hooks = AgentLoopHooks(liveToolAllowed:{ _ in allowed })
             do {
                 _ = try await Network.reply(messages:[.init(role:"user",content:"My calendar")],
                     endpoint:"https://example.invalid/chat", model:"test", token:"test-key", apiProtocol:api,
                     tools:tools.toolSet, session:session, hooks:hooks, onObservation:{ _ in
                         statuses += 1
-                        if statuses == 2 { assert(queue.add("不要再用任何工具")) }
+                        if statuses == 2 { allowed = false }
                     })
             } catch { /* A stale preflight may stop the request. */ }
-            assert(statuses >= 2 && queue.requiresReview)
+            assert(statuses >= 2)
             assert(MockProtocol.requestBodies.count == start, "A revoked catalog reached the transport")
         }
         let beforeDenied = MockProtocol.requestBodies.count

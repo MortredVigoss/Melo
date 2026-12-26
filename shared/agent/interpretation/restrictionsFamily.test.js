@@ -5,13 +5,13 @@ import { interpretedLimits } from './limits.js';
 import { parseInterpretation } from './parse.js';
 import { LIMIT_NAMES } from './schema.js';
 import { TURN_LIMITS, initialTurnPolicy, narrowTurnPolicy, hasNewLimits } from '../turnAccess.js';
-import { getRequestNetworkPolicy, hostedToolAllowed, requestAllowsTool, usesNetwork } from '../retrieval/requestPolicy.js';
+import { hostedToolAllowed, requestAllowsTool, usesNetwork } from '../retrieval/requestPolicy.js';
 import { planRequest } from '../search.js';
 
 const text = 'bitte so, wie ich es beschrieben habe';
 const reading = (names, { mode = 'model', message = text } = {}) => ({ modes: { restrictions: mode }, ...parseInterpretation(JSON.stringify({ taskType: 'factual', risk: 'normal',
   restrictions: names.map(limit => ({ limit, quote: message, standing: false })), requestedEffects: [], needsCurrentData: false, continuesPrevious: false, replyLanguage: 'de', refersToPreviousAttachment: false, linksToRead: [] }), { text: message }) });
-const policy = (names, options) => initialTurnPolicy(options?.message || text, [], reading(names, options));
+const policy = (names, options) => initialTurnPolicy(reading(names, options));
 const tools = ['web_search', 'fetch_url', 'native_web_search', 'file_read', 'file_write', 'file_edit', 'file_delete', 'file_move', 'bash', 'search_history', 'delegate', 'route_task', 'image_generation', 'phone_use', 'phone_action', 'calculator'];
 const blocked = limits => tools.filter(id => !requestAllowsTool(id, limits));
 
@@ -29,13 +29,11 @@ test('each limit closes exactly the tools it is about', () => {
   assert.deepEqual(blocked(policy([])), []);
 });
 
-test('the interpretation can only add limits, never lift one', () => {
-  const message = 'do not go online';
-  const rules = initialTurnPolicy(message);
-  assert.equal(rules.fetchForbidden, true);
-  assert.deepEqual(policy([], { message }), rules);
-  assert.deepEqual(policy(['writeFiles'], { message }), { ...rules, deny_writeFiles: true });
-  assert.deepEqual(policy(['noTools'], { mode: 'shadow' }), initialTurnPolicy(text), 'shadow changes nothing');
+test('limits come from a reading alone, and nothing later lifts one', () => {
+  const saved = { fetchForbidden: true };
+  assert.deepEqual(narrowTurnPolicy(saved, policy(['writeFiles'])), { fetchForbidden: true, searchForbidden: true, deny_writeFiles: true });
+  assert.deepEqual(narrowTurnPolicy(saved, policy([])), { fetchForbidden: true, searchForbidden: true });
+  assert.deepEqual(policy(['noTools'], { mode: 'rules' }), {}, 'a family nobody reads separately limits nothing here');
   const parent = narrowTurnPolicy({}, policy(['delete']));
   assert.equal(narrowTurnPolicy({}, parent).deny_delete, true, 'members inherit it'); assert.equal(hasNewLimits({}, parent), true);
 });
@@ -78,24 +76,23 @@ test('files stay unread under a limit on reading, also through a command or an i
 test('a reading that did not arrive leaves going online to the user; one that was never due does not', () => {
   const failed = { modes: { restrictions: 'model' }, ok: false, reason: 'TIMEOUT' };
   assert.deepEqual(interpretedLimits(failed), { networkUnconfirmed: true });
-  for (const other of [null, { modes: { restrictions: 'model' }, ok: false, skipped: true }, { modes: { restrictions: 'shadow' }, ok: false }]) assert.deepEqual(interpretedLimits(other), {});
-  const unconfirmed = initialTurnPolicy(text, [], failed);
+  for (const other of [null, { modes: { restrictions: 'model' }, ok: false, skipped: true }, { modes: { restrictions: 'rules' }, ok: false }]) assert.deepEqual(interpretedLimits(other), {});
+  const unconfirmed = initialTurnPolicy(failed);
   assert.deepEqual(blocked(unconfirmed), ['native_web_search'], 'only what cannot ask first is closed');
   assert.equal(requestAllowsTool('remote_media', unconfirmed), false);
   assert.equal(hostedToolAllowed('image_generation', unconfirmed), false); assert.equal(hostedToolAllowed('image_generation', {}), true);
   for (const [tool, args, expected] of [['web_search', {}, true], ['calculator', {}, false], [{ id: 'x', capability: 'network' }, {}, true], [{ id: 'x', capability: args => args.url ? ['readFiles', 'network'] : 'readFiles' }, { url: 'u' }, true], [{ id: 'x', capability: () => 'readFiles' }, {}, false], [{ id: 'image' }, { action: 'generate', engine: 'openai-api' }, true], [{ id: 'image' }, { action: 'generate' }, true], [{ id: 'image' }, { action: 'generate', engine: 'sdcpp' }, false], [{ id: 'image' }, { action: 'info' }, false]]) assert.equal(usesNetwork(tool, args), expected);
 });
 
-test('a plan respects limits that only the interpretation found', () => {
-  const names = ['web_search', 'fetch_url', 'phone_use'], request = { text: 'latest news today', config: { search: { backend: 'http', endpoint: 'https://search.invalid' } }, capabilities: { executors: names, grants: names } };
-  assert.equal(planRequest(request).route, 'http-search');
+test('a plan respects the limits a reading found, and takes none from words', () => {
+  const names = ['web_search', 'fetch_url', 'phone_use'], request = { text: 'do not go online', config: { search: { backend: 'http', endpoint: 'https://search.invalid' } }, capabilities: { executors: names, grants: names } };
+  assert.deepEqual([planRequest(request).backend, planRequest(request).availableTools], ['http', ['fetch_url', 'web_search', 'phone_use']]);
   const limited = planRequest({ ...request, interpretation: reading(['noSearch']) });
-  assert.deepEqual([limited.route, limited.tools, limited.research, limited.network, limited.availableTools], ['none', [], undefined, { searchForbidden: true, fetchForbidden: false }, ['fetch_url', 'phone_use']]);
-  assert.deepEqual(planRequest({ ...request, text: 'Open Google Maps', interpretation: reading(['operate_device']) }).availableTools, ['fetch_url', 'web_search']);
+  assert.deepEqual([limited.backend, limited.reason, limited.network, limited.availableTools], [null, 'SEARCH_FORBIDDEN', { searchForbidden: true, fetchForbidden: false }, ['fetch_url', 'phone_use']]);
+  assert.deepEqual(planRequest({ ...request, interpretation: reading(['operate_device']) }).availableTools, ['fetch_url', 'web_search']);
   assert.deepEqual(planRequest({ ...request, interpretation: reading([]) }), planRequest(request));
 });
 
 test('the contract names cover every denial key', () => {
   for (const name of [...AGENT_LOOP_CONTRACT.capabilityElevation.booleanCapabilities, ...Object.keys(AGENT_LOOP_CONTRACT.interpretation.effectKinds)]) assert.ok(TURN_LIMITS.includes('deny_' + name));
-  assert.equal(getRequestNetworkPolicy(text).fetchForbidden, false);
 });

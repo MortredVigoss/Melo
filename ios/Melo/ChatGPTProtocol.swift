@@ -107,6 +107,8 @@ struct ChatGPTStream {
         }
         if type.hasPrefix("response.web_search_call.") { searching = !type.hasSuffix("completed"); if type.hasSuffix("completed") { searched = true } }
         if type == "response.output_text.delta", let delta = event["delta"] as? String { text += delta }
+        // What the model said on the way, before it searched, makes room for its answer.
+        if type == "response.output_item.added", let item = event["item"] as? [String: Any], item["type"] as? String == "message", item["phase"] as? String == "final_answer" { text = "" }
         if type == "response.output_item.done", let index = event["output_index"] as? Int, let item = event["item"] as? [String: Any] { streamedItems[index] = item }
         // Codex can deliver the complete image before the response tail. Only a
         // completed image tool item qualifies; partial images/text never do.
@@ -144,7 +146,9 @@ struct ChatGPTStream {
                 }
                 generatingImage = false
                 var pieces: [String] = []
-                for item in output where item["type"] as? String == "message" {
+                // The service labels what was said on the way `commentary`. It is no part of the answer (hostedSearch.js answerMessages).
+                let answered = output.contains { $0["type"] as? String == "message" && $0["phase"] as? String == "final_answer" }
+                for item in output where item["type"] as? String == "message" && !(answered && item["phase"] as? String == "commentary") {
                     for part in item["content"] as? [[String: Any]] ?? [] {
                         if part["type"] as? String == "output_text", let value = part["text"] as? String {
                             let (formatted, references) = WebReplyFormatter.format(value, annotations: part["annotations"] as? [[String: Any]] ?? [])

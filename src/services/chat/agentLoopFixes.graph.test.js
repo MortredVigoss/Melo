@@ -15,11 +15,12 @@ await test('lead loop fixes through the graph stay inside their fixture home', a
   const { runChatAgentExecutionGraph } = await import('./chatExecutionRunner.js');
   const { saveState } = await import('../../state/stateStore.js');
   const { bootstrapBuiltinTools, registerTool, unregisterTool } = await import('../../tools/registry.js'); bootstrapBuiltinTools();
-  const { beginSupplements, addSupplement, endSupplements } = await import('./supplements.js');
+  const { beginSupplements, addSupplement, endSupplements, readSupplements } = await import('./supplements.js');
+  const { limitsReader } = await import('../../testSupport/messageReading.js');
   const reviewer = request => request.purpose === 'independent-review';
   const PASS = JSON.stringify({ decision: 'pass', problems: [] });
-  // A subject in which an answer is read by a second Agent before it is delivered.
-  const RISKY = 'What does the law say about ending a rental contract early?';
+  // Such an answer is read by a second Agent before it is delivered.
+  const RISKY = 'What does the law say about ending a rental contract early?', risky = value => value + '\n[HIGH RISK: legal position]';
   let reads = 0, onRead = () => {};
   const tool = 'loop_fixture_read';
   registerTool({ id: tool, name: tool, description: 'Read the local fixture catalog', effect: 'read', capability: null, requiresPermission: false, parametersSchema: { type: 'object', properties: { page: { type: 'number' } } }, run: async args => { reads++; onRead(args); return { ok: true, output: `Catalog page ${args?.page ?? 0}: Model A, price 100 AUD, region AU, available now.` }; } });
@@ -34,6 +35,7 @@ await test('lead loop fixes through the graph stay inside their fixture home', a
     const state = { projects: [], chats: [chat], tasks: [], approvals: [], artifacts: [], commandRuns: [], externalConnectors: [], agentProfiles: { main: { id: 'main', name: 'Fixture', model: 'opaque', tools: ['local-files'], skills: [], channels: {}, evaluationMode: 'quick', collaboration: { canDelegate: false } } }, projectAgentOverrides: {}, settings: { selectedProjectId: null, selectedChatId: chat.id, selectedAgentId: 'main', activeMode: 'chat', promptHistory: [] } };
     await saveState(state);
     beginSupplements(chat.id);
+    if (extra.limits) readSupplements(chat.id, {}, limitsReader(extra.limits));
     try {
       const result = await runChatAgentExecutionGraph({ config: { replyLanguage: 'en', authMode: 'unset', apiKey: '', baseUrl: '', model: 'opaque', toolCalling: protocol }, state, chat, workspace: { rootPath: home, exists: true, entries: [], filePaths: [], fileCount: 0, commandTemplates: [], commandRuns: [] }, connectors: [], skills: [], latestUserMessage: goal, agentId: 'main', sseEmitter: (type, event) => events.push({ type, ...event }),
         _dependencies: { turnTimeoutMs: 20 * 60000, getEmbedding: async () => null, createReply: async request => {
@@ -78,7 +80,7 @@ await test('lead loop fixes through the graph stay inside their fixture home', a
       if (step === 2) { addSupplement(chat.id, '价格用澳元。'); return 'obsolete'; }
       if (step === 3) return text(tool,{page:2},'local');
       return 'Model A costs 100 AUD.';
-    },{onRead:(args,chat)=>{
+    },{limits:{'不要联网。':['noNetwork'],'不要再使用任何工具。':['noTools']},onRead:(args,chat)=>{
       const policy=currentRequestContext().requestToolPolicy;
       seen.push([args.page,policy.fetchForbidden,policy.searchForbidden]);
       addSupplement(chat.id,'不要再使用任何工具。');
@@ -108,7 +110,7 @@ await test('lead loop fixes through the graph stay inside their fixture home', a
     const { requests, result } = await turn('full-review', goal, 'legacy', (request, step, chat) => {
       if (reviewer(request)) return PASS;
       if (step === 1) for (const part of additions) assert.ok(addSupplement(chat.id, part));
-      return step <= 3 ? text(tool, { page: step }, 'read-' + step) : answer;
+      return step <= 3 ? text(tool, { page: step }, 'read-' + step) : risky(answer);
     }, { history });
     assert.deepEqual(requests.map(row => row.purpose).slice(-2), ['loop', 'independent-review']);
     const input = JSON.parse(JSON.parse(requests.at(-1).messages)[0].content.replace(/^[^{]*/, ''));
@@ -257,7 +259,7 @@ await test('lead loop fixes through the graph stay inside their fixture home', a
         else { assert.match(input, /I live in Victoria/); assert.match(input, /28 days/); assert.doesNotMatch(input, /OLD-ANSWER/); }
         return PASS;
       }
-      return step === 1 ? 'OLD-ANSWER: usually with written notice.' : 'In Victoria, usually with 28 days of notice.';
+      return risky(step === 1 ? 'OLD-ANSWER: usually with written notice.' : 'In Victoria, usually with 28 days of notice.');
     });
     assert.deepEqual(requests.map(row => row.purpose), ['loop', 'independent-review', 'loop', 'independent-review']);
     assert.equal(result.normalizedReply.content, 'In Victoria, usually with 28 days of notice.');
@@ -324,7 +326,7 @@ await test('lead loop fixes through the graph stay inside their fixture home', a
     const objection = 'A notice period applies.', draft = 'You can always leave at once.';
     const { result, requests } = await turn('limit-returned', RISKY, 'legacy', (request, step) => {
       if (reviewer(request)) return JSON.stringify({ decision: 'revise', problems: [{ statement: draft, problem: objection, basis: 'Tenancy law' }] });
-      if (step === 1) return draft;
+      if (step === 1) return risky(draft);
       // The allowance for work ends here (the delivery reserve remains): no new answer is ever written.
       request.onProviderResponse?.({ usage: { input_tokens: 380000 } });
       return text(tool, { page: 1 }, 'read-1');

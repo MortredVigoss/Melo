@@ -1,5 +1,6 @@
 import { goalText, withRecord } from './goal.js';
 import { deliveryEvidence } from './evidence.js';
+import { settleOpenClaim } from './openClaim.js';
 import { runtimeMessage } from './runtimeMessages.js';
 
 // The turn ran out of rounds, time or tokens. An answer that is already written is delivered as it is. Only
@@ -16,8 +17,9 @@ export function deliveryCandidate(state, reply, reason = 'ROUND_LIMIT', written 
   const { openClaim, doneClaim, ...unsaid } = state, said = written ? { ...(openClaim ? { openClaim } : {}), ...(doneClaim ? { doneClaim } : {}) } : {};
   const { feedback, reviewReused, independentReview, ...current } = observations ? withRecord({ ...unsaid, ...said }, observations) : { ...unsaid, ...said };
   // There is no time left for a reviewer. One that already decided about this very answer keeps its verdict.
-  const review = independentReview && (independentReview.status === 'done' ? independentReview : written && independentReview.status === 'returned' ? { status: 'done', doubts: independentReview.doubts } : { status: 'unavailable' });
-  return { ...current, ...(review ? { independentReview: review } : {}), candidate: String(reply || ''), phase: 'finished', decision: 'deliver', reason: 'LIMIT_DELIVERED',
+  const risk = settleOpenClaim(reply).risk || state.highRisk;
+  const review = (independentReview || risk) && (independentReview?.status === 'done' ? independentReview : written && independentReview?.status === 'returned' ? { status: 'done', doubts: independentReview.doubts } : { status: 'unavailable' });
+  return { ...current, ...(risk ? { highRisk: risk } : {}), ...(review ? { independentReview: review } : {}), candidate: String(reply || ''), phase: 'finished', decision: 'deliver', reason: 'LIMIT_DELIVERED',
     requirements: [], explanation: '', limitDelivery: true, limitReason: reason, answerWritten: written };
 }
 /** Nothing could be written: the host's own message says why. Raw tool output is never shown in its place. */

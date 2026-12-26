@@ -300,14 +300,16 @@ test('malformed team membership or stale self-assignment cannot trigger member w
 test('a running team observes network revocation in the current actor and the next member',async()=>{
   const {createRequestContext}=await import('../runtime/requestContext.js');
   const {currentRequestContext,runWithRequestContext}=await import('../runtime/requestScope.js');
-  const {getRequestNetworkPolicy,requestAllowsTool}=await import('../../shared/agent/retrieval/requestPolicy.js');
-  const {beginSupplements,addSupplement,supplementPolicy,endSupplements}=await import('../services/chat/supplements.js');
+  const {requestAllowsTool}=await import('../../shared/agent/retrieval/requestPolicy.js');
+  const {beginSupplements,addSupplement,supplementPolicy,endSupplements,readSupplements}=await import('../services/chat/supplements.js');
+  const {limitsReader}=await import('../testSupport/messageReading.js');
   const chatId='live-policy';
   const context=createRequestContext({chatId,requestId:'live-team'});
   const run=beginSupplements(chatId,context,'search');
+  readSupplements(chatId,context,limitsReader({'不要联网':['noNetwork']}));
   const seen=[];
   try {
-    const policy=supplementPolicy(chatId,getRequestNetworkPolicy('search'),context);
+    const policy=supplementPolicy(chatId,{},context);
     await runWithRequestContext({...context,requestToolPolicy:policy},()=>runAgentTeam({
       chatId,plan:{roles:['research','scout'],concurrency:1},task:'fixture',config:{model:'fixture'},
       allowedToolIds:['web_search','file_read'],run:async({allowedToolIds})=>{
@@ -315,6 +317,7 @@ test('a running team observes network revocation in the current actor and the ne
         seen.push([canSearch(),allowedToolIds.includes('web_search')]);
         if(seen.length===1){
           assert.ok(addSupplement(chatId,'不要联网',{requestId:'live-team',supplementId:'stop'}));
+          await Promise.all(run.readings.values());
           seen.push([canSearch(),requestAllowsTool('native_web_search',policy)]);
         }
         return {ok:true,output:'recorded'};

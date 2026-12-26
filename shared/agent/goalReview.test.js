@@ -11,7 +11,7 @@ import { executionScene } from './execution.js';
 import { GOAL_REVIEW_LIMITS, normalizeGoalReview, goalReviewOf, goalReviewTally } from './goalReview.js';
 
 const goal = '这个药一天要吃几次';
-const candidate = (state = startGoal(goal), reply = '一天两次。') => goalCandidate(state, { reply, tools: ['route_task'] });
+const candidate = (state = startGoal(goal, '', [], { modes: { intent: 'model' }, ok: true, value: { risk: 'high' } }), reply = '一天两次。') => goalCandidate(state, { reply, tools: ['route_task'] });
 const verdict = (...problems) => JSON.stringify({ decision: problems.length ? 'revise' : 'pass', problems });
 const PROBLEM = { statement: '一天两次', problem: '说明书写的是一天三次', basis: '说明书' };
 

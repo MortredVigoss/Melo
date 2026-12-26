@@ -460,14 +460,12 @@ test('prompt activation ignores discovery fallbacks, description overlap and ass
     { ...skill('house-style', { tags: ['always-on'] }), type: 'prompt', enabled: true },
   ];
   const all = [...defaults, prompt, { ...prompt, id: 'other', enabled: false }];
-  for (const instruction of ['Explain a python cloud project.', 'Do not deploy.', '不要使用 Publisher。', '']) {
+  for (const instruction of ['Explain a python cloud project.', '']) {
     const context = [{ role: 'assistant', content: 'deploy' }, { role: 'user', content: instruction }];
     assert.deepEqual(selectTurnSkills(all, instruction, context), defaults, instruction);
   }
   assert.deepEqual(selectTurnSkills(all, 'please deploy', ''), [...defaults, prompt]);
   assert.deepEqual(selectTurnSkills(all, 'please deploy', '', { maxKeep: 1 }), [prompt]);
-  assert.deepEqual(selectTurnSkills(all, 'please do not use any skills', ''), []);
-  assert.deepEqual(selectTurnSkills(all, 'do not use house-style', ''), defaults.slice(0, 1));
 });
 
 test('executable skills remain discoverable below the budget without a trigger and current names beat old matches', () => {
@@ -479,8 +477,7 @@ test('executable skills remain discoverable below the budget without a trigger a
   assert.deepEqual(selectTurnSkills(all, 'author', history, { maxKeep: 1 }), all.slice(-1));
 });
 
-test('an unrelated negative clause does not block an explicit prompt skill', () => {
+test('a named skill is loaded however the sentence is worded: the answering model reads what the user does not want', () => {
   const publish = { ...skill('publisher', { triggers: ['deploy'] }), enabled: true, type: 'prompt' };
-  assert.deepEqual(selectTurnSkills([publish], 'Use Publisher without logging in', ''), [publish]);
-  assert.deepEqual(selectTurnSkills([publish], 'Do not browse but deploy locally', ''), [publish]);
+  for (const text of ['Use Publisher without logging in', 'Do not browse but deploy locally', 'Can I use Publisher without risk?']) assert.deepEqual(selectTurnSkills([publish], text, ''), [publish], text);
 });

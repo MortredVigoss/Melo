@@ -41,7 +41,7 @@ enum ImageNetwork {
             try Task.checkCancellation()
             observation.returnedModel = object["model"] as? String
             observation.stage("image:generate",name:task.action.title,status:"completed",output:"已收到 \(images.count) 张完整图片",model:task.model);await onObservation?(observation)
-            return ModelReply(text:task.action == .edit ? "图片已修改。" : "图片已生成。",images:images)
+            return ModelReply(text:"",images:images)
         } catch {
             observation.stage("image:generate",name:task.action.title,status:(error is CancellationError || (error as? URLError)?.code == .cancelled) ? "cancelled" : "failed",output:String(error.localizedDescription.prefix(1000)));await onObservation?(observation);throw error
         }

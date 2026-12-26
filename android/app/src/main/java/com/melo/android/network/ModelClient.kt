@@ -147,7 +147,7 @@ class ModelClient(private val debug: Boolean, val http: OkHttpClient = OkHttpCli
             require(value["error"] == null || value["error"] == JsonNull) { "模型返回错误，未保存为完整回答。" }
             val text = when (protocol) {
                 "anthropic" -> { require(value.text("stop_reason") in setOf("end_turn", "stop_sequence")) { "模型未完成回复。" }; value["content"]?.jsonArray.orEmpty().filter { it.jsonObject.text("type") == "text" }.joinToString("") { it.jsonObject.text("text") } }
-                "responses" -> { require(value.text("status") == "completed") { "模型回复尚未完成。" }; value["output"]?.jsonArray.orEmpty().flatMap { it.jsonObject["content"]?.jsonArray.orEmpty() }.filter { it.jsonObject.text("type") == "output_text" }.joinToString("") { it.jsonObject.text("text") } }
+                "responses" -> { require(value.text("status") == "completed") { "模型回复尚未完成。" }; answerItems(value["output"]?.jsonArray.orEmpty().map { it.jsonObject }).flatMap { it["content"]?.jsonArray.orEmpty() }.filter { it.jsonObject.text("type") == "output_text" }.joinToString("") { it.jsonObject.text("text") } }
                 else -> {
                     val choice = value["choices"]?.jsonArray?.firstOrNull()?.jsonObject ?: error("模型没有返回回答。")
                     require(choice.text("finish_reason") == "stop") { "模型回复被截断或缺少完成回执。" }
@@ -161,6 +161,12 @@ class ModelClient(private val debug: Boolean, val http: OkHttpClient = OkHttpCli
         }
     }
 }
+
+/** The service labels what the model says on the way, before it searches, `commentary`. It is no part of the answer (hostedSearch.js answerMessages). */
+internal fun answerItems(output: List<JsonObject>): List<JsonObject> =
+    if (output.any { it.text("phase") == "final_answer" }) output.filter { it.text("phase") != "commentary" } else output
+/** While a reply arrives: its answer begins, and what was said on the way makes room for it. */
+internal fun beginsAnswer(event: JsonObject) = (event["item"] as? JsonObject)?.text("phase") == "final_answer"
 
 /**
  * The items a Responses stream sent one by one. After a hosted search the service closes with an empty list
@@ -194,6 +200,7 @@ class StreamDecoder(private val protocol: String) {
         value.text("model").takeIf(String::isNotBlank)?.let { model = it }
         when (protocol) {
             "responses" -> when (value.text("type")) {
+                "response.output_item.added" -> if (beginsAnswer(value)) text = ""
                 "response.output_text.delta" -> text += value.text("delta")
                 "response.output_item.done" -> received.accept(value)
                 "response.completed" -> {

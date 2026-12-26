@@ -274,7 +274,6 @@ async function runSkillLoop({
       systemPrompt,
       messages: request.messages,
       nativeWebSearchEnabled: nativeFeaturesForScope(currentRequestContext().capabilityScope,currentRequestContext().requestToolPolicy).nativeWebSearchEnabled,
-      nativeImageGenerationEnabled: !coreTurn.repairing && nativeFeaturesForScope(currentRequestContext().capabilityScope,currentRequestContext().requestToolPolicy).nativeImageGenerationEnabled,
       onExecutionEvent: event => { if (coreTurn.observeNative(event)) recordUsage(runBudget, { toolCalls: 1 }); },
       signal,
     }); }

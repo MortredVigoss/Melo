@@ -16,7 +16,8 @@ import { resolvePermission } from '../../tools/permissions.js';
 import { resolveFileSafety } from '../../safety/fileSafetyGate.js';
 import { stopLiveCommand } from '../../tools/liveCommand.js';
 import { bashTool } from '../../tools/builtins/bashTool.js';
-import { beginSupplements, addSupplement, usedSupplements, endSupplements } from './supplements.js';
+import { beginSupplements, addSupplement, usedSupplements, endSupplements, readSupplements } from './supplements.js';
+import { limitsReader } from '../../testSupport/messageReading.js';
 
 const fn = (id, query, name = 'fixture_lookup') => ({ type: 'function_call', id: `item-${id}`,
   call_id: id, name, arguments: JSON.stringify({ query }), status: 'completed' });
@@ -156,7 +157,7 @@ for (const hasBody of [true, false]) test(hasBody
   assert.equal(searches, 1, JSON.stringify(h.requests.at(-1)?.body.input));
   assert.ok(lead[0].tools.some(tool => tool.name === 'route_task') && lead[0].tools.some(tool => tool.name === 'web_search'), 'the lead keeps its authorized search tool alongside optional routing');
   assert.ok(member[0].tools.some(tool => tool.name === 'web_search'), 'the research member searches');
-  assert.match(JSON.stringify(lead[0]), /retrieve public evidence/);
+  assert.match(JSON.stringify(lead[0]), /## Search Routing/);
   assert.match(JSON.stringify(member[1].input), /https:\/\/example.com\/venue/);
   assert.match(JSON.stringify(lead[1].input), /https:\/\/example.com\/venue/, 'the source reaches the lead through the handoff');
   assert.match(result.normalizedReply.content, /https:\/\/example.com\/venue/, 'what was found is delivered either way');
@@ -164,12 +165,12 @@ for (const hasBody of [true, false]) test(hasBody
   assert.equal(result.normalizedReply.completion.goalState, hasBody ? 'supported' : 'unverified');
 });
 
-test('network-disabled Agent gets an honest unavailable plan for a natural recommendation', async t => {
+test('an Agent without network access is told that nothing can search here, whatever is asked', async t => {
   const h = await harness(t, () => done([message]), { text: 'Surry Hills 有什么好吃的饭店？', profiles: {
     main: { id: 'main', name: 'Offline', capabilities: emptyCapabilities(), tools: [], skills: [] },
   } });
   await h.run();
-  assert.match(JSON.stringify(h.requests[0].body), /search-unavailable/);
+  assert.match(JSON.stringify(h.requests[0].body), /Nothing can search the web here/);
   assert.ok(!h.requests[0].body.tools?.some(tool => tool.name === 'web_search'));
 });
 
@@ -510,6 +511,7 @@ test('a queued network ban reaches an explicit team before its first HTTP call',
     {text:'查一下公开价格',profiles,toolCapability:'network',teamPlan:{members:['scout'],mode:'sequential'}});
   const run=beginSupplements('fixture-chat');
   t.after(()=>endSupplements('fixture-chat',run));
+  readSupplements('fixture-chat',{},limitsReader({'不要联网':['noNetwork']}));
   assert.ok(addSupplement('fixture-chat','不要联网'));
   await h.run();
   const members=h.requests.filter(r=>r.body.model==='research-model');

@@ -121,6 +121,17 @@ class DeviceAgent(private val context: Context, private val repository: Reposito
         catch (error: Exception) { DeviceToolResult.error(error.message ?: "无法开始或继续设备操作。", "device_unavailable") }
     }
 
+    /** Asks the user, on the card over the app in front, whether this reply may go on to the phone. Null: it may. */
+    internal suspend fun confirmUse(question: String, binding: ChatDeviceContext, owner: Job, executor: DeviceExecutor? = DeviceAccess.service): DeviceToolResult? = withContext(Dispatchers.Main.immediate) {
+        val session = session(binding, owner, executor) ?: return@withContext DeviceToolResult.error(mutable.value.error ?: "设备不可用。", "device_unavailable")
+        try {
+            session.begin()
+            if ((executor as? MeloAccessibilityService)?.confirmStep(question, "use") == true) null
+            else DeviceToolResult.error("用户没有同意，本轮不再操作手机。", "user_declined")
+        } catch (error: CancellationException) { throw error }
+        catch (error: Exception) { DeviceToolResult.error(error.message ?: "无法询问用户，未操作手机。", "device_unavailable") }
+    }
+
     private suspend fun session(binding: ChatDeviceContext, owner: Job, executor: DeviceExecutor?): DeviceActionSession? {
         val state = repository.data.value
         val current = state.chats.find { it.id == binding.chat.id }
@@ -145,7 +156,6 @@ class DeviceAgent(private val context: Context, private val repository: Reposito
             finally { actionOwner = null; job = null; mutable.update { it.copy(running = false, runId = null, error = "设备租约建立失败。") } }
             throw error
         }
-        val playbackRequired = SharedCoreRuntime.open(context).use { it.value("mediaGoal", buildJsonObject { put("goal", run.goal) }).jsonObject["requiresPlayback"]?.jsonPrimitive?.booleanOrNull == true }
         val valid = {
             val live = repository.data.value
             owner.isActive && engine.runtime.value.turns[current.id]?.runId == binding.parentRunId &&
@@ -153,7 +163,7 @@ class DeviceAgent(private val context: Context, private val repository: Reposito
                 (executor !is MeloAccessibilityService || executor === DeviceAccess.service)
         }
         val routed = if (executor is MeloAccessibilityService) com.melo.android.device.background.RoutedDeviceExecutor(context, executor, allowed = valid) else executor
-        actionSession = DeviceActionSession(routed, cacheScope, run, playbackRequired = playbackRequired, screenshots = false, persist = { updated ->
+        actionSession = DeviceActionSession(routed, cacheScope, run, screenshots = false, persist = { updated ->
             val learned = repository.data.value.deviceRuns.find { it.id == updated.id }?.learnedScriptIds.orEmpty()
             save(updated.copy(learnedScriptIds = (updated.learnedScriptIds + learned).distinct()))
         },
@@ -206,9 +216,10 @@ class DeviceAgent(private val context: Context, private val repository: Reposito
     fun confirmApproval(id: String, allow: Boolean) {
         if (mutable.value.approval?.id == id) approvalReply?.complete(allow)
     }
-    suspend fun requestApproval(action: String): Boolean {
+    /** [kind] "use": the question is about the rest of the reply, not about one step. */
+    suspend fun requestApproval(action: String, kind: String = "confirm"): Boolean {
         check(job?.isActive == true && approvalReply == null) { "没有可确认的设备任务。" }
-        val pending = DeviceApproval(action = action)
+        val pending = DeviceApproval(action = action, kind = kind)
         val reply = CompletableDeferred<Boolean>(); approvalReply = reply
         mutable.update { it.copy(approval = pending, phase = "等待本步操作确认…") }
         return try { withTimeout(120_000) { reply.await() } }
@@ -423,10 +434,6 @@ class DeviceAgent(private val context: Context, private val repository: Reposito
                     )
                 }
                 mutable.update { it.copy(running = true, runId = started.id, phase = "正在启动统一 Agent…", chatId = chatId) }
-
-                val playbackRequired = SharedCoreRuntime.open(context).use {
-                    it.value("mediaGoal", buildJsonObject { put("goal", trimmed) }).jsonObject["requiresPlayback"]?.jsonPrimitive?.booleanOrNull == true
-                }
                 val session = DeviceActionSession(
                     executor = device,
                     scope = cacheScope,
@@ -446,7 +453,6 @@ class DeviceAgent(private val context: Context, private val repository: Reposito
                     validateCurrent = valid,
                     scriptCurrent = { recipe -> repository.data.value.deviceScripts.any { it.id == recipe.id && it.revision == recipe.revision && it.enabled && it.verified && !it.invalidated } },
                     onReplay = { recipe, replay -> recordReplay(recipe, replay) },
-                    playbackRequired = playbackRequired,
                     displayId = displayId,
                     screenshots = screenshots,
                     credentialCurrent = { repository.credential(selected.id) == key },

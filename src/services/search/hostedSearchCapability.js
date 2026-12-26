@@ -28,7 +28,7 @@ export async function probeHostedSearch(config, { reply, signal, accountId } = {
   if (config.authMode !== 'codex' && config.apiProtocol !== 'responses') throw new Error('此连接的 Adapter 没有 Hosted Search 编码；请使用 Responses 连接或 HTTP Search Backend。');
   const fingerprint = await hostedConnectionFingerprint(config, { accountId });
   let metadata = {};
-  const response = await reply({ ...config, signal, nativeWebSearchEnabled: true, nativeImageGenerationEnabled: false, functionTools: [], workspacePath: null,
+  const response = await reply({ ...config, signal, nativeWebSearchEnabled: true, functionTools: [],
     systemPrompt: 'Run web_search once to verify the configured tool and cite a returned official source. Do not claim a search happened without using the tool.',
     messages: [{ role: 'user', content: 'Search the official Android JavaScriptEngine documentation and cite its URL.' }],
     onProviderResponse: value => { metadata = value; },

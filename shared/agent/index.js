@@ -3,18 +3,15 @@ import { taskEvaluationOperation } from './taskEvaluation.js';
 import { calculateNumber } from './arithmetic.js';
 import { internalRouting } from './internalRouting.js';
 import { deliveryOperation } from './limitDelivery.js';
-import { mediaGoal } from './media/playback.js';
 import { pagePassages } from './pageWindow.js';
-import { getRequestNetworkPolicy, requestAllowsTool, requestUrls } from './retrieval/requestPolicy.js';
-import { intentOperation } from './retrieval/intentRouter.js';
-import { affirmativeImageText, imageDiscussion, multilingualImageAction } from './imageLanguage.js';
+import { extractTextUrls } from './media/textUrls.js';
 import { localeOperation } from './locale.js';
 import { familyReading } from './interpretation/reading.js';
 import { modelCapabilityOperation } from './modelCapabilities.js';
 import { PROVIDER_DEFAULTS } from './providerDefaults.js';
 import { runTaskReplay } from './taskReplay.js';
 import { CORE_VERSION, startTurn, advanceTurn, turnStopReply } from './turn.js';
-import { planRequest, actionEvidence, resolvedRequestGoal } from './search.js';
+import { planRequest } from './search.js';
 import { toolCatalog, validateCommonTool, normalizeRuntimeConfig, normalizeSearchResponse, normalizeFetchedPage, searchRequest, boardSkillsRequest, normalizeBoardSkillsResponse } from './tools.js';
 import { connectionIdentity, hostedCapability, hostedSearchReceipt, hostedSearchProof } from './hostedSearch.js';
 import { executionScene, executionContext, publicReasoning } from './execution.js';
@@ -29,13 +26,12 @@ import { resolveLoopLimits } from './loopLimits.js';
 import { goalOperation } from './goal.js';
 import { toolEffect } from './toolEffects.js';
 import { PHONE_POLICY, phonePolicy } from './phonePolicy.js';
-import { mediaAppLink, mediaHandoffAction } from './media/appLinks.js';
+import { mediaAppLink } from './media/appLinks.js';
 import { organizerCommand, ORGANIZER_TOOLS } from './organizer.js';
 import { workflowCatalog, prepareWorkflowCall, formatWorkflowCatalog } from './workflows.js';
 import { traceOperation, tracedStart, tracedAdvance } from './trace.js';
 import { contextCost, contextPlan, contextWirePlan, historyPage } from './context.js';
 import { turnLifecycle } from './turnLifecycle.js';
-import { initialTurnPolicy, needsConfirmation, turnAccess } from './turnAccess.js';
 import { interpretationOperation } from './interpretation/operation.js';
 
 // A reading holds for the message it was made of. For any other it counts as
@@ -45,7 +41,6 @@ function ownReading(interpretation, text) {
   if (interpretation.ok !== true || String(interpretation.text ?? '').trim() === String(text ?? '').trim()) return interpretation;
   return { modes: interpretation.modes, ok: false, reason: 'OTHER_MESSAGE' };
 }
-const requestLimits = ({ text, messages, interpretation }) => interpretation ? initialTurnPolicy(text, messages, interpretation) : getRequestNetworkPolicy(resolvedRequestGoal(text, messages));
 
 export function evaluate(input) {
   try {
@@ -56,33 +51,15 @@ export function evaluate(input) {
     switch (input.op) {
       case 'taskReplay': value = runTaskReplay(input.dataset); break;
       case 'turnLifecycle': value = turnLifecycle(input); break;
-      case 'turnAccess': value = turnAccess(input); break;
-      case 'requestUrls': value = requestUrls(input.text); break;
-      case 'requestPolicy': value = requestLimits(input); break;
+      case 'textUrls': value = extractTextUrls(input.text); break;
       case 'interpretation': value = interpretationOperation(input); break;
-      case 'requestToolAllowed': {
-        const policy = requestLimits(input), allowed = id => requestAllowsTool(id, policy) && !needsConfirmation(id, policy);
-        if (!Object.hasOwn(input, 'tools')) {
-          value = allowed(input.tool);
-        } else {
-          if (Object.hasOwn(input,'tool') || !Array.isArray(input.tools) ||
-              input.tools.some(id => typeof id !== 'string' || !id.trim() || id.trim() !== id)) {
-            throw Object.assign(new Error('Expected a list of tool identifiers.'), {code:'INVALID_TOOL_ARGUMENTS'});
-          }
-          value = [...new Set(input.tools)].filter(allowed);
-        }
-        break;
-      }
-      case 'intent': value = intentOperation(input); break;
       case 'organizerNames': value = ORGANIZER_TOOLS.map(tool => tool.name); break;
       case 'organizer': value = organizerCommand(input.command); break;
       case 'trace': value = traceOperation(input); break;
       case 'tracedStart': value = tracedStart(input.turn); break;
       case 'tracedAdvance': value = tracedAdvance(input.state, input.event, input.now); break;
       case 'hello': value = { version: CORE_VERSION, runtime: 'melo-local-core', portable: true }; break;
-      case 'mediaGoal': value = mediaGoal(input.goal); break;
       case 'mediaLink': value = mediaAppLink(input.url, { sources: input.sources, requireSource: input.requireSource === true }); break;
-      case 'mediaHandoff': value = mediaHandoffAction(input); break;
       case 'contextCost': value = contextCost(input.text); break;
       case 'contextPlan': value = contextPlan(input.context); break;
       case 'contextWirePlan': value = contextWirePlan(input.context); break;
@@ -93,9 +70,6 @@ export function evaluate(input) {
       case 'repeat': value = repeatOperation(input); break;
       case 'completion': value = completionResult(input.completion); break;
       case 'teamCompletion': value = teamCompletion(input.team); break;
-      case 'affirmativeImageText': value = affirmativeImageText(input.text); break;
-      case 'imageDiscussion': value = imageDiscussion(input.text); break;
-      case 'imageLanguage': value = multilingualImageAction(input.text, input.hasInputImage); break;
       case 'locale': value = localeOperation({ ...input, readLanguage: familyReading(input.interpretation, 'intent')?.replyLanguage }); break;
       case 'providerDefaults': value = PROVIDER_DEFAULTS; break;
       case 'modelCapabilities': value = modelCapabilityOperation(input); break;
@@ -103,13 +77,12 @@ export function evaluate(input) {
       case 'delivery': value = deliveryOperation(input); break;
       case 'goal': value = goalOperation(input); break;
       case 'toolEffect': value = toolEffect(input.name, input.arguments, input.declaration); break;
-      case 'phonePolicy': value = (typeof input.background === 'boolean' || typeof input.mediaHandoff === 'boolean') ? phonePolicy({ background: input.background === true, mediaHandoff: input.mediaHandoff === true }) : PHONE_POLICY; break;
+      case 'phonePolicy': value = typeof input.background === 'boolean' ? phonePolicy({ background: input.background }) : PHONE_POLICY; break;
       case 'completionObservation': value = completionObservation(input.observation); break;
       case 'calculate': value = calculateNumber(input.arguments); break;
       case 'taskEvaluation': value = taskEvaluationOperation(input); break;
       case 'internalRouting': value = internalRouting(input); break;
       case 'plan': value = planRequest(input.request); break;
-      case 'actionEvidence': value = actionEvidence(input.plan, input.urls, input.mediaVerified); break;
       case 'workflowCatalog': value = workflowCatalog(input.catalog); break;
       case 'workflowCatalogText': value = formatWorkflowCatalog(input.entries); break;
       case 'workflowCall': value = prepareWorkflowCall(input.call); break;

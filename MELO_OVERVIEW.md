@@ -34,11 +34,11 @@
 
 - **抓网页与内网** 抓网页、PDF 链接、浏览器和截图共用 `src/web/networkGuard.js`：先解析地址，每次跳转再查。元数据地址始终拒绝，本机和局域网要用户授权。未在真实 Mac 上运行。[规则与边界](docs/network-address-guard-20261224.md)。
 
-- **风险升级** 12-25 起同一话题里风险只升不降，任务中途也能升成高风险，换话题重新算。当前风险只在 `src/services/chat/execution/turnRisk.js`，话题规则在 `shared/agent/riskLevel.js`。它不影响任何批准。手机按关键词和话题判断，不能中途升级，手机上的真实模型未试。记录见 [PROGRESS.md](PROGRESS.md)。
+- **谁来判断用户的意思** 12-26 起，按词句猜意思的规则已全部删除：禁令、要不要联网、要不要操作手机、画图、续做、高风险都不再用词表。由回答的模型自己理解并标明（末尾的 `[HIGH RISK: …]`、`[DONE: …]`、`[UNCERTAIN: …]`，第一行的 `[URGENT]`，见 `shared/agent/openClaim.js`），程序只核对工具、设备和账目里的事实。电脑上的 ChatGPT 连接还会在回答前单独读一遍，见“回合解读”。Android 读过外部内容后，第一次操作手机前问一次。[替换前后对照和故意留下的规则](docs/agent-simplify-20261226.md#按词句猜意思的规则)
 
 - **检查只做一遍** 12-26 起，程序只检查它从工具回执里真能知道的事，检查没跑成或比不了就算没有结论，回答照样交付。多项查找的进度表只比数字和日期，读网页可以带上要找的词。回答说动过手，就由 Agent 在末尾声明，程序拿它对执行记录，没有记录就退回一次或注明。规则在 `shared/agent/goal.js`、`openClaim.js`、`taskEvaluation.js`、`pageWindow.js`。[说明](docs/agent-simplify-20261226.md)
 
-- **高风险回答的独立复核** 12-26 起，当前风险为高时，回答交付前由一个只读成员复核，它自己能打开网页，必须指出具体哪句和什么矛盾。最多退回一次，第二次只看被指出的那几条，之后照样交付，疑问写在回答后面。复核没跑成时在回答末尾写“审核未完成”。可能有紧急危险时先显示求助提醒。规则在 `shared/agent/independentReview.js`，执行在 `src/services/chat/execution/independentReview.js`。它不影响任何批准。iPhone 和 Android 也已接上，但手机上的复核员没有工具，风险只按关键词和话题判断。[说明](docs/answer-delivery-20261226.md)
+- **高风险回答的独立复核** 12-26 起，回答的模型标出高风险时，回答交付前由一个只读成员复核，它自己能打开网页，必须指出具体哪句和什么矛盾。最多退回一次，第二次只看被指出的那几条，之后照样交付，疑问写在回答后面。复核没跑成时在回答末尾写“审核未完成”。可能有紧急危险时先显示求助提醒。规则在 `shared/agent/independentReview.js`，执行在 `src/services/chat/execution/independentReview.js`。它不影响任何批准。模型没标就不复核。iPhone 和 Android 也已接上，但手机上的复核员没有工具。[说明](docs/answer-delivery-20261226.md)
 
 - **iPhone 后台回复** 12-25 起，收到数据、步骤和工具有进展就向系统报进度。被系统停掉后，回到 Melo 自动接着写。几段回复共用一个系统任务和灵动岛，设置里可以关掉。入口 `ios/Melo/ReplyBackgroundLifetime.swift`、`ios/Melo/ChatStore.swift`，通知入口 `ios/Melo/ReplyNotices.swift`。没有编译，真机未试。[规则](docs/iphone-background-continuation-20261104.md)。
 
@@ -73,7 +73,7 @@
 
 - **端到端测试** 12-22 #34 至 #40 已合入 master。桌面三条、iPhone 一条和 Android 13 条核心流程由 CI 运行，共用底座在 `src/testSupport/e2e/`。真实模型和实体手机未验。[流程、时间与未覆盖](docs/e2e-journeys-20261222.md)。
 
-- **回合解读** 12-25 起，检索、限制、授权、续做、交付五类默认由模型判断，任务类型、技能、记忆未达标，仍用旧规则。默认只对评测过的读取模型生效（ChatGPT 连接上的 `gpt-6-luna`），其他连接要用户自己选。模型没答复时改回旧规则，限制和授权没读出来时，联网、操作手机或生图前再问。设了用量上限的连接和回复中途补充的话也由模型读。可在自定义 → 高级 → 意图判断里逐类选回旧规则。手机端未接入。[开关、链路与边界](docs/interpretation-20261222.md)。
+- **回合解读** 回答前先用一个小请求读一遍用户的话。检索、限制、授权、续做、交付五类默认这样做，只对评测过的读取模型生效（ChatGPT 连接上的 `gpt-6-luna`）。其他连接和手机不单独读，由回答的模型自己理解，也可以在自定义 → 高级 → 意图判断里逐类选择。12-26 起没有“旧规则”可退：没读出来时同样由回答的模型理解，限制和授权没读出来时，联网或生图前先问。设了用量上限的连接和回复中途补充的话也这样读。[开关、链路与边界](docs/interpretation-20261222.md)。
 
 - **Android 手机任务与工作流** #20 已合入 #19，设备权限与任务空间焦点修复均通过本地集成。 [四项 PR 整合](docs/phone-integration-20261216.md)。
 

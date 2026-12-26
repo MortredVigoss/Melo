@@ -2,7 +2,6 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { evaluate } from './index.js';
 import { startTurn, advanceTurn } from './turn.js';
-import { mediaHandoffAction } from './media/appLinks.js';
 import { toolEffect } from './toolEffects.js';
 import { goalCandidate, startGoal, amendGoal } from './goal.js';
 import { completionObservation, completionResult } from './completion.js';
@@ -63,13 +62,6 @@ test('a new step that moves the screen clears earlier device errors and one that
     observe(action, true, 'next-screen', 2);
     assert.equal(state.deviceProgress.unresolvedErrors, resolved ? 0 : 1, action);
   }
-});
-
-test('after a content link is opened a scoped media task may look further or hand over, and still not search in the app', () => {
-  const goal = '在网页搜索 B站视频，之后打开，不要在 App 内搜索';
-  for (const action of ['scroll', 'handoff']) assert.equal(mediaHandoffAction({ goal, arguments: { action }, opened: true }).ok, true, action);
-  for (const action of ['scroll', 'handoff', 'collect', 'intent']) assert.equal(mediaHandoffAction({ goal, arguments: { action } }).code, 'MEDIA_LINK_REQUIRED', action);
-  for (const action of ['type_text', 'collect', 'intent', 'open_app']) assert.equal(mediaHandoffAction({ goal, arguments: { action }, opened: true }).code, 'MEDIA_LINK_REQUIRED', action);
 });
 
 test('the catalog still offers one phone_action, which a host presents as its phone tools', () => {

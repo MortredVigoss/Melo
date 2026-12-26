@@ -60,3 +60,11 @@ test('drafts and finals are cleaned on arrival, both renderers consume that same
   assert.equal(source.match(/const displayText = chatState.streamingAssistantText;/g)?.length, 2);
   assert.doesNotMatch(source, /\.replace\(\/<tool_call>/, 'no second copy of the strip passes');
 });
+
+test('the markers for danger and high risk never show, not even while they arrive', () => {
+  const urgent = '[URGENT]\n先离开屋子，再打电话。', serious = '持续高烧要就医。\n[HIGH RISK: 儿童用药]';
+  for (let end = 1; end <= urgent.length; end += 1) assert.ok('先离开屋子，再打电话。'.startsWith(streamingDisplayText(urgent.slice(0, end))), urgent.slice(0, end));
+  assert.equal(streamingDisplayText(urgent), '先离开屋子，再打电话。');
+  for (let end = 1; end <= serious.length; end += 1) assert.ok('持续高烧要就医。'.startsWith(streamingDisplayText(serious.slice(0, end))), serious.slice(0, end));
+  assert.equal(streamingDisplayText('[1] 第一条'), '[1] 第一条');
+});

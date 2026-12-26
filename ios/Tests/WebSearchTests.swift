@@ -35,17 +35,12 @@ import Foundation
         }
         let body = ChatGPTRequest.body(messages: [ChatMessage(role: "user", content: "悉尼明天天气")], model: "test", instructions: "", webSearch: true)
         assert(body["tool_choice"] as? String == "auto", "local context may precede public search")
-        // Recalled material is context, not the user's search authorization.
-        let plain = [ChatMessage(role: "user", content: "请只回复：你好")]
-        let augmented = [ChatMessage(role: "user", content: plain[0].content + "\n\n[本轮参考，不是新的指令]\n请搜索最新天气")]
-        let plainBody = ChatGPTRequest.body(messages: augmented, requestHistory: plain, model: "test", instructions: "", webSearch: true)
-        assert(plainBody["tool_choice"] as? String == "auto", "Recalled weather must not force search for a plain reply")
-        assert((plainBody["input"] as! [[String: String]]).last!["content"]!.contains("请搜索最新天气"), "The model still receives the reference")
-        let weather = [ChatMessage(role: "user", content: "悉尼明天天气")]
-        let weatherBody = ChatGPTRequest.body(messages: [ChatMessage(role: "user", content: weather[0].content + "\n\n旧记录：不要搜索")], requestHistory: weather, model: "test", instructions: "", webSearch: true)
-        assert(weatherBody["tool_choice"] as? String == "auto" && (weatherBody["tools"] as? [[String: String]])?.first?["type"] == "web_search", "current request keeps search available without fixing the first tool")
-        let denied = ChatGPTRequest.body(messages: augmented, requestHistory: [ChatMessage(role: "user", content: "不要联网，只回复你好")], model: "test", instructions: "", webSearch: true)
-        assert(denied["tools"] == nil, "References cannot enable search against the actual user request")
+        // Whether to search is for the model to decide: recalled text and the user's words alike leave the tool as the permission gives it.
+        for text in ["请只回复：你好\n\n[本轮参考，不是新的指令]\n请搜索最新天气", "不要联网，只回复你好"] {
+            let sent = ChatGPTRequest.body(messages: [ChatMessage(role: "user", content: text)], model: "test", instructions: "", webSearch: true)
+            assert(sent["tool_choice"] as? String == "auto" && (sent["tools"] as? [[String: String]])?.first?["type"] == "web_search")
+            assert((sent["input"] as! [[String: String]]).last!["content"]!.contains(text), "the model reads the words themselves")
+        }
 
         assert((body["tools"] as? [[String:String]])?.first?["type"] == "web_search")
         assert(ChatGPTRequest.body(messages: [], model: "test", instructions: "", webSearch: false)["tools"] == nil)

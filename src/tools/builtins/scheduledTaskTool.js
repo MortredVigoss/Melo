@@ -58,6 +58,7 @@ export const scheduledTaskTool = {
   },
   examples: [{ action: 'list' }, { action: 'pause', id: 'task_example' }],
 
+  effectFor: args => args?.action === 'list' ? 'read' : 'unknown',
   async run(args = {}, context = {}) {
     const tasks = getScheduledTasks(context.meloHome);
     if (!tasks) return problem('UNAVAILABLE', 'Scheduled tasks need the running Melo desktop app.');

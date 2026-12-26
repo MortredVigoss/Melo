@@ -13,6 +13,9 @@ process.env.MELO_HOME = home;
 const { runChatAgentExecutionGraph } = await import('./chatExecutionRunner.js');
 const { clearRegistry, registerTool } = await import('../../tools/registry.js');
 const { enrichMessageWithMediaContext } = await import('../../media/index.js');
+const { limitsFound } = await import('../../testSupport/messageReading.js');
+const { createRequestContext } = await import('../../runtime/requestContext.js');
+const { initialTurnPolicy } = await import('../../../shared/agent/turnAccess.js');
 const { buildSkills, BUILTIN_SKILLS } = await import('../../domain/skill/skillService.js');
 clearRegistry();
 registerTool({
@@ -24,6 +27,12 @@ after(async () => {
   if (previousHome === undefined) delete process.env.MELO_HOME; else process.env.MELO_HOME = previousHome;
   await removeTraceFixtureHome(home);
 });
+
+/** The request context of a turn whose message was read and set these limits. */
+const readContext = (question, ...limits) => {
+  const interpretation = { ...limitsFound(...limits), text: question };
+  return { ...createRequestContext({ home, chatId: 'test-chat', config: {} }), interpretation, requestToolPolicy: initialTurnPolicy(interpretation) };
+};
 
 function fixture(question) {
   const chat = { id: 'test-chat', title: 'test', mode: 'chat', projectId: null, agentId: 'main', messages: [{ id: 'user-1', role: 'user', content: question }] };
@@ -122,7 +131,7 @@ test('real runner: what stays open is said after the answer, which is delivered 
   assert.equal(result.normalizedReply.completion.outcome, 'completed');
 });
 
-test('greetings avoid tool prompts; high-risk writing retains both axes', async () => {
+test('a greeting needs no tools; an answer about a serious matter is checked once and never spoken early', async () => {
   let calls = 0;
   const greeting = await runChatAgentExecutionGraph({
     ...fixture('hi'), _dependencies: { getEmbedding: async () => null, createReply: async () => { calls += 1; return 'Hello.'; } },
@@ -130,15 +139,17 @@ test('greetings avoid tool prompts; high-risk writing retains both axes', async 
   assert.equal(calls, 1);
   assert.equal(greeting.allowLiveSpeech, true);
   assert.deepEqual(greeting.visibleToolIds, []);
+  const purposes = [];
   const writing = await runChatAgentExecutionGraph({
     ...fixture('帮我写一份药物剂量说明'), _dependencies: { getEmbedding: async () => null, createReply: async request => {
+      purposes.push(request.purpose);
       if (request.purpose === 'independent-review') return '{"decision":"pass","problems":[]}';
       assert.ok(fullPromptText(request).includes(AGENT_LOOP_CONTRACT.uncertainty.rules[0]));
-      return '需要更多已核实的信息。';
+      return '需要更多已核实的信息。\n[HIGH RISK: 药物剂量]';
     } },
   });
-  assert.equal(writing.classification.taskType, 'creative');
-  assert.equal(writing.classification.riskLevel, 'high');
+  assert.deepEqual(purposes, ['loop', 'independent-review']);
+  assert.equal(writing.normalizedReply.content, '需要更多已核实的信息。');
   assert.equal(writing.allowLiveSpeech, false);
 });
 
@@ -191,7 +202,7 @@ test('negative search reaches the model, with no approval or native search', asy
   const input = fixture('水在标准大气压下的沸点是多少？不要搜索。');
   let calls = 0;
   const result = await runChatAgentExecutionGraph({
-    ...input, _dependencies: { getEmbedding: async () => null, createReply: async request => {
+    ...input, context: readContext(input.latestUserMessage, 'noSearch'), _dependencies: { getEmbedding: async () => null, createReply: async request => {
       assert.equal(request.nativeWebSearchEnabled, false);
       calls += 1;
       return '100°C。';
@@ -210,7 +221,6 @@ test('arithmetic, translation, follow-ups, files and URLs retain authorized tool
   }
   const simple = await run('17乘以19等于多少？只回答数字。');
   assert.ok(simple.visibleToolIds.includes('test_reference'));
-  assert.equal(simple.toolContextPolicy.mode, 'full');
   for (const text of ['translate hello into Spanish', '计算17乘以19并保存到文件', '请读取 https://example.com', '帮我生成一个 PDF', '现在还有哪些步骤要继续？']) {
     const result = await run(text);
     assert.ok(result.visibleToolIds.includes('test_reference'), text);
@@ -287,7 +297,7 @@ test('a calculation can execute a calculator and blanket tool refusal executes n
   try {
     for (const question of ['17*19', '不要使用工具，17*19']) {
       const start=executed; let requests=0;
-      const result=await runChatAgentExecutionGraph({...fixture(question),_dependencies:{getEmbedding:async()=>null,createReply:async request=>{
+      const result=await runChatAgentExecutionGraph({...fixture(question),context:readContext(question,...(question.startsWith('不要')?['noTools']:[])),_dependencies:{getEmbedding:async()=>null,createReply:async request=>{
         return ++requests===1 ? '<tool_call>{"id":"calc","name":"calculator","arguments":{}}</tool_call>' : '323';
       }}});
       assert.equal(executed-start,question.startsWith('不要')?0:1);
@@ -317,8 +327,8 @@ test('actual runner uses one tool-free progress report after the task round limi
   const result = await runChatAgentExecutionGraph({ ...input, _dependencies: { getEmbedding: async () => null, createReply: async request => {
     if (request.purpose === 'limit-delivery') {
       reports++;
-      assert.equal(request.nativeWebSearchEnabled, false); assert.equal(request.nativeImageGenerationEnabled, false);
-      assert.equal(request.workspacePath, null); assert.ok(!request.tools?.length);
+      assert.equal(request.nativeWebSearchEnabled, false);
+      assert.ok(!request.tools?.length);
       return 'Read two records. More records remain; continue by checking the rest.';
     }
     work++;
@@ -343,11 +353,11 @@ test('an ordinary answer is delivered without a check of its own: one request, n
   assert.deepEqual(stages, []);
 });
 
-async function preparedTurn(question, { history = [], skills = [], connectors = [] } = {}) {
+async function preparedTurn(question, { history = [], skills = [], connectors = [], context } = {}) {
   const input = fixture(question);
   input.chat.messages.unshift(...history.map(([role, content], i) => ({ role, content, id: 'past-' + i })));
   let prompt;
-  const result = await runChatAgentExecutionGraph({ ...input, skills, connectors, _dependencies: {
+  const result = await runChatAgentExecutionGraph({ ...input, skills, connectors, context, _dependencies: {
     getEmbedding: async () => null,
     createReply: async request => {
       prompt ??= fullPromptText(request);
@@ -357,24 +367,23 @@ async function preparedTurn(question, { history = [], skills = [], connectors = 
   return { prompt, result };
 }
 
-test('a blanket tool prohibition, including a retry, removes conflicting approval and connector advertisements', async () => {
+test('a blanket tool prohibition removes conflicting approval and connector advertisements', async () => {
   const connectors = [{ id: 'alpha', type: 'external-mcp', name: 'Alpha', enabled: true, prompt: 'ALPHA_PROMPT', manifest: { tools: [{ name: 'alpha_call' }] } }];
-  for (const [text, history] of [['Do not use tools. Only say OK.', []], ['retry', [['user', 'Do not use tools. Only say OK.'], ['assistant', 'OK']]]]) {
-    const { result, prompt } = await preparedTurn(text, { history, connectors });
-    assert.equal(result.toolContextPolicy.mode, 'none', text);
-    assert.deepEqual(result.visibleToolIds, []);
-    assert.match(prompt, /explicitly prohibited tools/);
-    assert.doesNotMatch(prompt, /Curated local commands are available|External connector tools are available|ALPHA_PROMPT/);
-  }
+  const text = 'Do not use tools. Only say OK.';
+  const { result, prompt } = await preparedTurn(text, { connectors, context: readContext(text, 'noTools') });
+  assert.deepEqual(result.visibleToolIds, []);
+  assert.match(prompt, /explicitly prohibited tools/);
+  assert.doesNotMatch(prompt, /Curated local commands are available|External connector tools are available|ALPHA_PROMPT/);
 });
 
-test('prompt skills only activate on the current user instruction, not fallback, quoted data or the previous topic', async () => {
+test('prompt skills only activate on words of the user, and stay for the message that follows them', async () => {
   const deploy = { id: 'publish-helper', name: 'Publisher', type: 'prompt', enabled: true, triggers: ['deploy'], systemPrompt: 'DEPLOY_INSTRUCTIONS' };
   const skills = [deploy, { ...deploy, id: 'audit-helper', name: 'Auditor', triggers: ['audit'], systemPrompt: 'AUDIT_INSTRUCTIONS' }];
   const history = [['user', 'Please deploy my package.'], ['assistant', 'I will also audit it.']];
-  for (const text of ['Calculate 17 times 19.', 'Translate "deploy" into Chinese.', 'Do not deploy. Just explain.']) {
-    const { prompt } = await preparedTurn(text, { history, skills });
-    assert.doesNotMatch(prompt, /DEPLOY_INSTRUCTIONS|AUDIT_INSTRUCTIONS/, text);
+  const context = { ...readContext('Calculate 17 times 19.'), interpretation: { ok: true, text: 'Calculate 17 times 19.', modes: { continuation: 'model' }, value: { continuation: { continuesPrevious: false } } } };
+  for (const extra of [{ history, context }, { history: [...history, ['user', 'Thanks.'], ['assistant', 'You are welcome.']] }]) {
+    const { prompt } = await preparedTurn('Calculate 17 times 19.', { ...extra, skills });
+    assert.doesNotMatch(prompt, /DEPLOY_INSTRUCTIONS|AUDIT_INSTRUCTIONS/);
   }
   for (const text of ['Please deploy the package.', 'retry']) {
     const { prompt } = await preparedTurn(text, { history, skills });

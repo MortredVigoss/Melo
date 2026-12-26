@@ -10,6 +10,7 @@
  * the runSubAgent DI seam and inspect how the sub-agent routes its calls.
  */
 
+import { limitsReader } from '../testSupport/messageReading.js';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
@@ -382,7 +383,7 @@ for (const withSources of [true, false]) test(`a member's hosted search ${withSo
   });
   const { runWithRequestContext } = await import('../runtime/requestScope.js');
   // Native features follow the inherited capability scope, as in a real member.
-  const result = await runWithRequestContext({ capabilityScope: { agentId: 'main', legacy: true } }, () => runSubAgent({ task: 'Find Example Cafe opening hours', allowedToolIds: ['web_search', 'native_web_search'], nativeWebSearch: true, nativeImageGeneration: false,
+  const result = await runWithRequestContext({ capabilityScope: { agentId: 'main', legacy: true } }, () => runSubAgent({ task: 'Find Example Cafe opening hours', allowedToolIds: ['web_search', 'native_web_search'], nativeWebSearch: true,
     config: validConfig(), replyFn: reply, maxIterations: 2, sseEmitter: (type, event) => { if (type === 'execution_event') events.push(event); } }));
   assert.equal(reply.callLog[0].nativeWebSearchEnabled, true);
   assert.ok(events.some(event => event.id === '0:ws_1' && event.name === 'native_web_search'), 'the native event reaches the caller with the round prefix');
@@ -402,7 +403,7 @@ test('a long hosted answer stays provider-reported in the member evidence and it
     { type: 'web_search_call', status: 'completed', action: { sources: [{ url: 'https://cafe.example/hours', title: 'Opening hours' }] } },
     { type: 'message', content: [{ type: 'output_text', text: answer, annotations: [] }] }] });
   const result = await runWithRequestContext({ capabilityScope: { agentId: 'main', legacy: true } }, () => runSubAgent({ task: 'Find Example Cafe opening hours', allowedToolIds: ['web_search', 'native_web_search'],
-    nativeWebSearch: true, nativeImageGeneration: false, config: validConfig(), replyFn: reply, maxIterations: 2 }));
+    nativeWebSearch: true, config: validConfig(), replyFn: reply, maxIterations: 2 }));
   const source = result.meta.observations.find(row => row.type === 'source' && row.url === 'https://cafe.example/hours');
   assert.ok(answer.length > 16000);
   assert.deepEqual([source.reading, source.truncated], ['provider', true]);
@@ -425,9 +426,8 @@ test('internal routing: roleSystem is a trusted system section, instructions sta
   assert.equal(call.nativeWebSearchEnabled !== undefined, true, 'the reply options carry the hosted-search flag');
   const hosted = makeFakeReply();
   hosted.queue.push('done');
-  await runSubAgent({ task: 'say done', allowedToolIds: ['calculator'], config: validConfig(), replyFn: hosted, nativeWebSearch: false, nativeImageGeneration: false });
+  await runSubAgent({ task: 'say done', allowedToolIds: ['calculator'], config: validConfig(), replyFn: hosted, nativeWebSearch: false });
   assert.equal(hosted.callLog[0].nativeWebSearchEnabled, false);
-  assert.equal(hosted.callLog[0].nativeImageGenerationEnabled, false);
 });
 test('condenseEachRound keeps what fits its size allowance and condenses the rest of a member context', async () => {
   // 2026-11-10 latency audit L2: keeping only the latest result made a member
@@ -601,9 +601,10 @@ test('a read-only member can correct a wrong-role tool next round but cannot era
 test('a running member drops revoked tools before dispatch and before its next model request',async t=>{
   const {createRequestContext}=await import('../runtime/requestContext.js');
   const {runWithRequestContext}=await import('../runtime/requestScope.js');
-  const {beginSupplements,addSupplement,endSupplements,supplementPolicy}=await import('../services/chat/supplements.js');
+  const {beginSupplements,addSupplement,endSupplements,supplementPolicy,readSupplements}=await import('../services/chat/supplements.js');
   const context=createRequestContext({chatId:'member',requestId:'member-policy'});
   const run=beginSupplements('member',context,'search');
+  readSupplements('member',context,limitsReader({'不要联网':['noNetwork']}));
   const {tool,calls}=makeRecordingTool('fixture_lookup');
   tool.searchDiscovery=true;
   registerTool(tool);
@@ -626,9 +627,10 @@ test('a running member drops revoked tools before dispatch and before its next m
 test('revocation during tool preparation reaches the last dispatch boundary',async t=>{
   const {executeTool}=await import('../testSupport/directAgentFixture.js');
   const {createRequestContext}=await import('../runtime/requestContext.js');
-  const {beginSupplements,addSupplement,endSupplements,supplementPolicy}=await import('../services/chat/supplements.js');
+  const {beginSupplements,addSupplement,endSupplements,supplementPolicy,readSupplements}=await import('../services/chat/supplements.js');
   const context=createRequestContext({chatId:'dispatch',requestId:'dispatch-policy'});
   const run=beginSupplements('dispatch',context,'search');
+  readSupplements('dispatch',context,limitsReader({'不要搜索':['noSearch']}));
   t.after(()=>endSupplements('dispatch',run));
   const {tool,calls}=makeRecordingTool('fixture_discovery');
   tool.searchDiscovery=true;
@@ -649,9 +651,10 @@ test('remote PDF capability is checked with the actual arguments again after pre
   const {executeTool}=await import('../testSupport/directAgentFixture.js');
   const {pdfTool}=await import('../tools/builtins/pdfTool.js');
   const {createRequestContext}=await import('../runtime/requestContext.js');
-  const {beginSupplements,addSupplement,endSupplements,supplementPolicy}=await import('../services/chat/supplements.js');
+  const {beginSupplements,addSupplement,endSupplements,supplementPolicy,readSupplements}=await import('../services/chat/supplements.js');
   const context=createRequestContext({chatId:'pdf',requestId:'pdf-policy'});
   const run=beginSupplements('pdf',context,'read');
+  readSupplements('pdf',context,limitsReader({'不要联网':['noNetwork']}));
   t.after(()=>endSupplements('pdf',run));
   const {tool,calls}=makeRecordingTool('fixture_pdf');
   tool.capability=pdfTool.capability;

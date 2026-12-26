@@ -75,11 +75,10 @@ class DeviceAgentClientTest {
         val key2 = DeviceAgentClient.payload(oai, history, "static-prefix", chatTools = true, toolSpecs = PhoneTools.specs, dynamicInstructions = "tail-b").text("prompt_cache_key")
         assertEquals(key1, key2)
 
-        // Irrelevant prior scenes are omitted; explicit reference or matching app selects at most one.
-        val unrelated = buildJsonObject { put("runId", "r1"); put("operations", buildJsonArray { add(buildJsonObject { put("result", buildJsonObject { put("package_name", "com.android.chrome") }) }) }) }
-        assertNull(com.melo.android.chat.selectRelevantScene(listOf(unrelated), "帮我设一个 5 分钟倒计时"))
-        assertEquals(unrelated, com.melo.android.chat.selectRelevantScene(listOf(unrelated), "为什么刚才没成功？"))
-        assertEquals(unrelated, com.melo.android.chat.selectRelevantScene(listOf(unrelated), "用 chrome 打开 example.com"))
+        // The model gets the last run that used a tool, whatever the words of the new message; it decides whether that matters.
+        fun scene(id: String, vararg tools: String) = buildJsonObject { put("runId", id); put("operations", buildJsonArray { tools.forEach { add(buildJsonObject { put("name", it) }) } }) }
+        assertEquals("r2", com.melo.android.chat.lastRecordedScene(listOf(scene("r1", "web_search"), scene("r2", "phone_action"), scene("r3"), null))?.text("runId"))
+        assertNull(com.melo.android.chat.lastRecordedScene(listOf(scene("r3"), null))); assertNull(com.melo.android.chat.lastRecordedScene(emptyList()))
     }
     @Test fun aServiceThatRefusesTheCacheFieldsIsSentTheSameRequestWithoutThemAndNoneAfterThat() = runBlocking {
         val reply = """{"content":[{"type":"text","text":"ok"}],"stop_reason":"end_turn","usage":{"input_tokens":1,"output_tokens":1}}"""

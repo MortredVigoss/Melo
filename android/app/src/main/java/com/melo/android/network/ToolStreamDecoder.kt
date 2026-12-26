@@ -40,6 +40,7 @@ internal class ToolStreamDecoder(private val protocol: String, private val progr
             "responses" -> when (value.text("type")) {
                 "response.incomplete" -> throw ModelRequestFailure.incomplete((value["response"] as? JsonObject)?.get("incomplete_details")?.let { it as? JsonObject }?.text("reason").orEmpty()) ?: IllegalStateException("Incomplete response stream")
                 "error", "response.failed" -> error("Incomplete response stream")
+                "response.output_item.added" -> if (beginsAnswer(value)) streamed = ""
                 "response.output_text.delta" -> { streamed += value.text("delta"); progress("模型正在返回文字…"); onText(streamed) }
                 "response.function_call_arguments.delta" -> progress("模型正在生成工具参数，尚未执行…")
                 "response.output_item.done" -> received.accept(value)

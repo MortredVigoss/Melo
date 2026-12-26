@@ -259,6 +259,7 @@ export const mediaApiTool = {
     { operation: 'lookup', query: '<artist MBID>', entity: 'artist' },
   ],
 
+  effectFor: () => 'read',
   async run({ operation, query, artist, track, entity = 'recording', backend = 'auto', limit = 5 }, { signal, config } = {}) {
     const lim = Math.max(1, Math.min(10, Math.floor(limit) || 5));
     const lastFmKey = process.env.LASTFM_API_KEY || config?.lastFmApiKey;

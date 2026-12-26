@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { deliveryEvidence, effectBinding, executionRecord, fitTexts } from './evidence.js';
 import { estimateTextTokens } from './tokenEstimate.js';
+import { completionObservation } from './completion.js';
 
 const row = (id, text, extra = {}) => ({ id, type: 'source', name: 'fetch_url', ok: true, executed: true, url: 'https://fixture.invalid/' + id, reading: 'extracted', text, ...extra });
 
@@ -42,6 +43,14 @@ test('the record of a turn comes from its receipts', () => {
   assert.ok(!failed({ ...refused, historyTruncated: true }));
   assert.deepEqual([failed(refused), failed(tool('mail', 'write', { ok: false })), failed(refused, tool('file_write', 'write'))], [true, true, false]);
   assert.deepEqual([failed(), failed(tool('file_read', 'read', { ok: false })), failed(tool('bash', 'unknown', { ok: false }))], [false, false, false], 'nothing was to be changed, or the command ran and its error is the result');
+});
+
+test('looking something up is no operation, running a command always is', () => {
+  const seen = (name, effect, extra = {}) => executionRecord(completionObservation({ id: 'c', name, ok: false, executed: false, declaration: { effect }, ...extra }), null, 'done');
+  assert.deepEqual([seen('device_location', 'read').unsuccessful, seen('reminder', 'unknown').unsuccessful], [false, true]);
+  // The user can ask for exactly this command (`ls`): it was carried out.
+  assert.equal(seen('bash', 'read', { ok: true, executed: true }).unperformed, false);
+  assert.equal(seen('file_read', 'read', { ok: true, executed: true }).unperformed, true);
 });
 
 test('a file receipt names the files a call really changed', () => {

@@ -77,8 +77,6 @@ final class PhoneGoalState {
     var checking: Bool { state["phase"] as? String == "checking" }
     /// The Agent has written an answer to the request as it stands now (an amendment clears it).
     var answered: Bool { !(state["candidate"] as? String ?? "").isEmpty }
-    /// It goes on with an answer it has already written, for a point it left open or that a reviewer sent back.
-    var repairing: Bool { answered && state["phase"] as? String == "working" }
     var snapshot: [String: Any]? { SharedLoopPolicy.value("goal", ["action": "snapshot", "state": state]) as? [String: Any] }
     @discardableResult func delivery(_ action: String, _ fields: [String: Any] = [:]) throws -> [String: Any] {
         var input = fields; input["action"] = action; input["state"] = state

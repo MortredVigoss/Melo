@@ -146,17 +146,13 @@ class MediaHandoffFlowTest {
                     return if (++lookup == 1) call("web_search", "searched", buildJsonObject { put("query", "Bilibili fixture media episode 2") })
                         else reply("Fixture media content episode 2: $url")
                 }
-                // 2026-11-14: the skill names the phone tool the model is offered (phone_open with a url), not the canonical open_link.
-                assertTrue(body.toString().contains("web-media-handoff")); assertTrue(body.toString().contains("phone_open(url="))
+                // The phone rules name the tool the model is offered (phone_open with a url), not the canonical open_link.
+                assertTrue(body.toString().contains("phone_open(url="))
                 assertTrue("route_task" in offered); assertTrue("web_search" in offered)
                 return when (++round) {
-                    1 -> call("phone_action", "forbidden-fallback", buildJsonObject { put("action", "open_app"); put("package_name", "com.android.chrome") })
-                    2 -> {
-                        assertTrue(body.toString().contains("MEDIA_LINK_REQUIRED"))
-                        call("route_task", "routed", buildJsonObject { put("role", "research"); put("task", "Find the Bilibili video Fixture media content episode 2"); put("scope", "step"); put("benefit", buildJsonObject { put("kind", "specialized_context"); put("reason", "Isolate the source-reading context for this fixture task.") }) })
-                    }
-                    3 -> call("phone_action", "opened", buildJsonObject { put("action", "open_link"); put("url", url) })
-                    4 -> {
+                    1 -> call("route_task", "routed", buildJsonObject { put("role", "research"); put("task", "Find the Bilibili video Fixture media content episode 2"); put("scope", "step"); put("benefit", buildJsonObject { put("kind", "specialized_context"); put("reason", "Isolate the source-reading context for this fixture task.") }) })
+                    2 -> call("phone_action", "opened", buildJsonObject { put("action", "open_link"); put("url", url) })
+                    3 -> {
                         val tool = body["messages"]!!.jsonArray.map { it.jsonObject }.last { it.text("role") == "tool" }
                         val screen = ModelScreen.parse(tool.text("content"))
                         assertEquals(url, screen.text("opened_url")); assertEquals("tv.danmaku.bili", screen.text("package_name"))
@@ -169,8 +165,8 @@ class MediaHandoffFlowTest {
             withContext(Dispatchers.Main) { assertTrue(app.engine.send(id, "在网页搜索 B站 Fixture media content 第2集，再打开具体视频，不要在 App 内搜索，暂不返回导航")) }; complete(id)
             val state = app.repository.data.value; val run = state.deviceRuns.single { it.taskContext?.chatId == id }
             assertEquals(listOf("open_link", "finish"), run.steps.map { it.action }); assertEquals("achieved", run.status); assertEquals(0, run.modelRequests)
-            // Five lead rounds, two of the research member, one completion check.
-            assertEquals(1, backend.requestCount); assertEquals(7, model.requestCount)
+            // Four lead rounds and two of the research member. A video at an address this turn has seen opens without a question.
+            assertEquals(1, backend.requestCount); assertEquals(6, model.requestCount)
             assertEquals("completed", state.runs.last { it.chatId == id }.status)
             assertEquals("tv.danmaku.bili", automation.rootInActiveWindow.packageName.toString())
             val nav = app.getSharedPreferences("navigation-fixture", 0); assertTrue(nav.getBoolean("active", false)); assertEquals(0, nav.getInt("unexpected", -1))

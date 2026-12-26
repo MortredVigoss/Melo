@@ -399,21 +399,15 @@ export function matchSkillsForMessage(skills, messageOrMessages, options = {}) {
 // Tool discovery is not activation. A disabled skill never competes for a
 // slot, and neither a fallback nor the assistant's own words should insert
 // an unrelated workflow into the current prompt. The caller supplies the
-// current user instruction with quoted data masked and explicit retries
-// resolved. Recent conversation is used solely to rank a crowded catalog.
-const NEGATED_SKILL = /(?:不要|不用|别|禁止|无需|不必)\s*(?:再)?(?:使用|用|调用|运行|执行)?\s*|\b(?:do not|don['’]t|never|without|skip)\s+(?:(?:use|using|run|call|invoke)\s+)?(?:the\s+)?/giu;
-
+// user's words. Recent conversation is used solely to rank a crowded catalog.
+// A skill adds instructions and nothing else, so its name or a trigger is
+// enough: when the user says not to use it, the answering model reads that.
 export function selectTurnSkills(skills, instruction, history, options = {}) {
   const maxKeep = options.maxKeep ?? DEFAULT_MAX_KEEP;
   // Related by meaning (skillRecall.js). With `byMeaning` that replaces the trigger
   // words, so nothing is loaded by itself when the comparison gives no answer.
   // Naming a skill is a request for it either way.
   const recalled = new Set(options.recalled || []);
-  // Scope opt-outs to their direct object. "Use Publisher without logging
-  // in" still asks for Publisher. This does not revoke callable tools.
-  const lower = instruction.toLowerCase();
-  const optOuts = Array.from(lower.matchAll(NEGATED_SKILL), match => match.index + match[0].length);
-  const skipPrompts = optOuts.some(offset => /^(?:(?:any )?skills(?=\s|$|[.!?,])|(?:任何)?技能)/u.test(lower.slice(offset)));
   const names = skill => [skill.name, skill.id].filter(Boolean);
   const matches = (values, text) => values.some(value => hasWordMatch(text, value));
   const prompts = [], executable = [];
@@ -423,14 +417,11 @@ export function selectTurnSkills(skills, instruction, history, options = {}) {
       executable.push(skill);
       continue;
     }
-    if (skipPrompts) continue;
     const triggers = skill.triggers || [];
     const tags = skill.tags || [];
     const signals = [...names(skill), ...triggers];
     const byDefault = tags.includes('always-on') || (!triggers.length && !tags.length);
     if (!byDefault && !recalled.has(skill.id) && !matches(options.byMeaning ? names(skill) : signals, instruction)) continue;
-    if (optOuts.some(offset => signals.some(value =>
-      lower.startsWith(value.toLowerCase(), offset) && hasWordMatch(lower.slice(offset, offset + value.length + 1), value)))) continue;
     prompts.push(skill);
   }
 

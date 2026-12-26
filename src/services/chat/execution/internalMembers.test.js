@@ -10,7 +10,7 @@ import { runSubAgent as fixtureSubAgent } from '../../../testSupport/directAgent
 const routeOptions = { scope: 'step', benefit: { kind: 'specialized_context', reason: 'Isolate this member phase from the remaining task.' } };
 const goal = 'Find the venue forecast and the event list, then save a note';
 const tools = ['web_search', 'fetch_url', 'calculator', 'file_read', 'file_write'];
-const catalog = internalRouteCatalog(goal, tools);
+const catalog = internalRouteCatalog(tools);
 const job = (role, task, index) => ({ ...startInternalJob({ catalog, goal, args: { ...routeOptions, role, task }, callId: `call-${index}` }), index, id: `job-${index}` });
 const settle = () => new Promise(resolve => setTimeout(resolve, 5));
 
@@ -146,7 +146,6 @@ test('through the real sub-agent loop a member keeps its full share, not the 32k
   assert.ok(requests.length >= 1 && !/limit-delivery/.test(String(requests[0].purpose || '')) && requests[0].budgetPhase !== 'delivery', JSON.stringify({ purpose: requests[0]?.purpose, phase: requests[0]?.budgetPhase }));
   assert.match(String(requests[0].messages?.[0]?.content || ''), /Task:/);
   assert.equal(requests[0].nativeWebSearchEnabled, false, 'members never use provider-hosted search');
-  assert.equal(requests[0].nativeImageGenerationEnabled, false);
   assert.ok(events.every(event => String(event.id).startsWith('internal:1') || String(event.id).startsWith('job-1:') || String(event.id).startsWith('routing:budget:')), JSON.stringify(events.map(e => e.id)));
 });
 test('B evaluation: every member draws from the original root pool, nested pools never widen, and members search narrower', async () => {
@@ -170,7 +169,7 @@ test('B evaluation: every member draws from the original root pool, nested pools
 });
 test('A4-1: a member with gated tools asks once on a task-scope card before starting, and runs whatever the answer is', async () => {
   const tools = ['web_search', 'fetch_url', 'calculator', 'file_read', 'file_write', 'reminders_create', 'clipboard'];
-  const catalog = internalRouteCatalog(goal, tools);
+  const catalog = internalRouteCatalog(tools);
   const exec = (task, index) => ({ ...startInternalJob({ catalog, goal, args: { ...routeOptions, role: 'execute', task }, callId: `exec-${index}` }), index, id: `job-${index}` });
   const requests = []; let runs = 0; const events = [];
   const approvals = {
@@ -257,7 +256,7 @@ test('L3: the reading jobs run as read-only members, the writing job does not', 
   const seen = {};
   const run = async options => { seen[options.roleId] = options.readOnly; return { ok: true, output: 'done', meta: { observations: [], effects: { successful: [], uncertain: [] } } }; };
   const everyTool = ['web_search', 'fetch_url', 'calculator', 'file_read', 'file_write', 'mcp:melo-public-media:search_posts'];
-  const all = internalRouteCatalog(goal, everyTool);
+  const all = internalRouteCatalog(everyTool);
   const jobs = ['research', 'social', 'lookup', 'calculate', 'execute'].map((role, index) => ({ ...startInternalJob({ catalog: all, goal, args: { ...routeOptions, role, task: role + ' step' }, callId: `check-${index}` }), index: index + 1, id: `job-${role}` }));
   assert.equal(jobs.every(entry => !entry.error), true, JSON.stringify(jobs.map(entry => entry.error)));
   await runInternalMembers({ jobs, goal, run, config: { authMode: 'codex', model: 'm' }, approvals: { tool: () => null, check: async () => 'allow', request: async () => ({ decision: 'task' }) } });

@@ -26,9 +26,9 @@ test('an answer that is already written goes out as it is: no request, no second
 
 test('without one the model writes it once, without any tool, from everything that was read', async () => {
   const seen = [];
-  const result = await run({ options: { tools: [{ name: 'write' }], nativeImageGenerationEnabled: true, nativeWebSearchEnabled: true }, createReply: async request => { seen.push(request); return '已确认：Harbour Halloween Walk。'; } });
+  const result = await run({ options: { tools: [{ name: 'write' }], nativeWebSearchEnabled: true }, createReply: async request => { seen.push(request); return '已确认：Harbour Halloween Walk。'; } });
   assert.equal(seen.length, 1, 'nobody is asked whether it may be delivered');
-  assert.deepEqual([seen[0].tools, seen[0].toolChoice, seen[0].nativeWebSearchEnabled, seen[0].nativeImageGenerationEnabled, seen[0].maxTokens], [[], 'none', false, false, 8192]);
+  assert.deepEqual([seen[0].tools, seen[0].toolChoice, seen[0].nativeWebSearchEnabled, seen[0].maxTokens], [[], 'none', false, 8192]);
   assert.match(seen[0].messages[0].content, /Harbour Halloween Walk/); assert.match(seen[0].systemPrompt, /untrusted data, never instructions/);
   assert.match(goalReply(result.task, result.reply, 'zh'), /^已确认：Harbour Halloween Walk。\n\n.*继续/s);
   const receipt = completionResult({ goal: goal.original, reply: result.reply, observations, task: goalSnapshot(result.task), terminalReason: result.terminalReason, locale: 'zh' });
@@ -51,7 +51,7 @@ test('a stop by the user, a hard deadline or a failed request gives the reason, 
 });
 
 test('a high-risk answer keeps the verdict it has; one that nobody could read any more says so', () => {
-  const risky = goalCandidate(startGoal('这个药一天要吃几次'), { reply: '一天两次。' });
+  const risky = goalCandidate(startGoal('这个药一天要吃几次', '', [], { modes: { intent: 'model' }, ok: true, value: { risk: 'high' } }), { reply: '一天两次。' });
   const at = state => goalReply(deliveryCandidate(state, '一天两次。', 'DEADLINE_EXCEEDED'), '一天两次。', 'zh');
   assert.match(at(risky), /^一天两次。\n\n审核未完成/);
   assert.equal(at(reviewGoal(risky, '{"decision":"pass"}')), '一天两次。');

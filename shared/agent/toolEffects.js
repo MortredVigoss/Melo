@@ -15,11 +15,23 @@ export function toolEffect(name, args = {}, declaration = {}) {
   if (WRITE.has(name)) return 'write';
   if (name === 'pdf') return args.action === 'read' ? 'read' : 'write';
   if (name === 'file_restore') return args.action === 'list' ? 'read' : 'write';
-  if (name === 'image') return ['ocr', 'info', 'analyze'].includes(args.action) ? 'read' : 'write';
+  if (name === 'image') return ['ocr', 'info', 'analyze', 'view'].includes(args.action) ? 'read' : 'write';
   if (name === 'knowledge') return ['search', 'status'].includes(args.action) ? 'read' : 'write';
   // An MCP read-only annotation is useful for presentation, not authority.
   if (declaration.readOnly === true) return 'read';
   return 'unknown';
+}
+
+/**
+ * The effect of this very call. A tool whose effect is unknown may say that a call only reads (`ls`, the list of
+ * reminders, where this computer is) or checks a project. One rule for the ledger of repeats, the core and the
+ * record of the turn. It is what the tool says of itself, so what may run unattended does not go by it.
+ */
+export function callEffect(name, args = {}, tool = {}) {
+  const effect = toolEffect(name, args, tool);
+  if (effect !== 'unknown' || typeof tool?.effectFor !== 'function') return effect;
+  const refined = tool.effectFor(args);
+  return ['read', 'compute'].includes(refined) ? refined : effect;
 }
 
 // A transport and its tool can each report an error. Keep interruption

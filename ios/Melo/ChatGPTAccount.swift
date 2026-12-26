@@ -175,9 +175,9 @@ struct ImageSizeRejected: Error {}
             if !revoked { error="已退出此手机，但未确认远端撤销。可在 ChatGPT 的安全设置中检查授权。" }
         } catch { self.error=error.localizedDescription }
     }
-    func reply(messages: [ChatMessage], requestHistory: [ChatMessage]? = nil, model: String, instructions: String, imageInputs: [ImageInput] = [], imageTask: ImageTaskPlan? = nil, deviceTools: DeviceToolContext? = nil, allowWebSearch: Bool = true, allowImageTool: Bool = false, statusKey: String? = nil, cacheKey: String? = nil, budget: PhoneRunBudget? = nil, hooks: AgentLoopHooks = AgentLoopHooks(), onObservation: ((ExecutionObservation) -> Void)? = nil, onReceiving: (() -> Void)? = nil) async throws -> ModelReply {
+    func reply(messages: [ChatMessage], requestHistory: [ChatMessage]? = nil, model: String, instructions: String, imageInputs: [ImageInput] = [], imageTask: ImageTaskPlan? = nil, deviceTools: DeviceToolContext? = nil, allowWebSearch: Bool = true, statusKey: String? = nil, cacheKey: String? = nil, budget: PhoneRunBudget? = nil, hooks: AgentLoopHooks = AgentLoopHooks(), onObservation: ((ExecutionObservation) -> Void)? = nil, onReceiving: (() -> Void)? = nil) async throws -> ModelReply {
         if !imageInputs.isEmpty, let inputs = models.first(where: { $0.slug == model })?.input_modalities, !inputs.contains("image") { throw MeloError.message("此模型已设为不支持图片输入，请选择视觉模型或修改能力设置。") }
-        if imageTask?.makesImage != true { try ConversationHistory.validateCurrentInput(messages.last(where: { $0.role == "user" })?.content ?? "", instructions: instructions) }
+        try ConversationHistory.validateCurrentInput(messages.last(where: { $0.role == "user" })?.content ?? "", instructions: instructions)
         let expectedEpoch = epoch
         func setStatus(_ value: String) {
             if let statusKey, replyStatuses[statusKey] != value { replyStatuses[statusKey] = value }
@@ -189,27 +189,14 @@ struct ImageSizeRejected: Error {}
         guard !model.isEmpty else { throw MeloError.message("请先在设置中刷新并选择 Codex 模型。") }
         let sessionID = UUID().uuidString
         // The device-wide switch and this Agent's phone permission must both allow search.
-        let webSearch = allowWebSearch && imageTask?.makesImage != true && (defaults.object(forKey: "webSearchEnabled") as? Bool ?? true)
-        var body = ChatGPTRequest.body(messages: messages, requestHistory: requestHistory, model: model, instructions: instructions, webSearch: webSearch, reasoningSummary: models.first(where: { $0.slug == model })?.supports_reasoning_summaries == true, cacheKey: cacheKey)
-        if !imageInputs.isEmpty || imageTask?.makesImage == true {
-            // Analysis replaces the text-only input; retain the per-turn clock too.
-            let imageMessages = imageTask?.makesImage == true ? messages : ChatGPTRequest.withCurrentTime(messages)
-            let imageBody = ImageRequestBody.responses(messages: imageMessages, inputs: imageInputs, task: imageTask ?? ImageTaskPlan(action: .analyze), model: model, instructions: instructions)
-            body["input"] = imageBody["input"]
-            if imageTask?.makesImage == true { body = CodexRequest.imageBody(messages: messages, inputs: imageInputs, task: imageTask!, model: model, instructions: instructions) }
+        let webSearch = allowWebSearch && (defaults.object(forKey: "webSearchEnabled") as? Bool ?? true)
+        var body = ChatGPTRequest.body(messages: messages, model: model, instructions: instructions, webSearch: webSearch, reasoningSummary: models.first(where: { $0.slug == model })?.supports_reasoning_summaries == true, cacheKey: cacheKey)
+        if !imageInputs.isEmpty {
+            // The pictures replace the text-only input; retain the per-turn clock too.
+            body["input"] = ImageRequestBody.responses(messages: ChatGPTRequest.withCurrentTime(messages), inputs: imageInputs, task: imageTask ?? ImageTaskPlan(), model: model, instructions: instructions)["input"]
         }
-        // Ordinary replies may still make or edit an image when the wording was not
-        // recognised up front: the model decides, instead of saying the tool is missing.
-        let offersImageTool = allowImageTool && imageTask?.makesImage != true && imageInputs.isEmpty && ChatGPTRequest.allowsTool("image_generation", messages: requestHistory ?? messages)
-        if offersImageTool {
-            let plan = imageTask ?? ImageTaskPlan()
-            body["tools"] = ((body["tools"] as? [[String: Any]]) ?? []) + [["type": "image_generation", "model": plan.model].merging(plan.size == "auto" ? [:] : ["size": plan.size]) { _, new in new }]
-            if body["tool_choice"] == nil { body["tool_choice"] = "auto" }
-            body["instructions"] = ((body["instructions"] as? String) ?? "") + ChatGPTRequest.imageCapability
-        }
-        let imageMode = imageTask?.makesImage == true || offersImageTool
-        // Phone tools (device data + web pages + read_history) are offered only for ordinary replies, never image generation.
-        let phoneTools = imageTask?.makesImage == true ? [] : (deviceTools?.definitions ?? []).filter { ChatGPTRequest.allowsTool($0.name, messages: requestHistory ?? messages) }
+        // Phone tools: device data, web pages, read_history and the picture tool.
+        let phoneTools = deviceTools?.definitions ?? []
         var loopTools: AgentLoopTools?
         if !phoneTools.isEmpty, let deviceTools {
             let tools = AgentLoopTools(definitions: phoneTools, instructions: deviceTools.instructions, perform: deviceTools.perform, statusText: deviceTools.statusText)
@@ -222,31 +209,34 @@ struct ImageSizeRejected: Error {}
             body["instructions"] = ((body["instructions"] as? String) ?? "") + "\n" + tools.instructionsWithContract
         }
         let updates = StreamUpdates(onObservation: onObservation, onReceiving: onReceiving, setStatus: setStatus)
-        let transport = CodexResponsesTransport(account: account, session: session, sessionID: sessionID, model: model, base: body, offersTools: loopTools != nil, imageMode: imageMode, updates: updates,
+        let transport = CodexResponsesTransport(account: account, session: session, sessionID: sessionID, model: model, base: body, offersTools: loopTools != nil, imageMode: false, updates: updates,
                                                 isCurrent: { [weak self] in self?.epoch == expectedEpoch })
         var loopHooks = hooks
         if loopHooks.onStatus == nil { loopHooks.onStatus = { setStatus($0) } }
         let loop = AgentLoop(transport: transport, tools: loopTools, budget: budget ?? PhoneRunBudget(), latestUserMessage: (requestHistory ?? messages).last(where: { $0.role == "user" })?.content ?? "", hooks: loopHooks)
-        let makesImage = imageTask?.makesImage == true
         loop.nativeSearchAvailable = webSearch
         loop.goalHistory = requestHistory ?? messages
-        loop.validate = { outcome in
-            guard outcome.stop == .answered else { return }
-            if makesImage && (outcome.finalRound?.images.isEmpty ?? true) { throw MeloError.message("服务未返回完整图片，请确认当前账号或模型支持图片生成。要求和参考图已保留。") }
-            // Missing search evidence is handled by the shared goal check;
-            // preserve the candidate and expose its incomplete receipt.
-        }
         let outcome = try await loop.run()
         try Task.checkCancellation()
         guard epoch == expectedEpoch else { throw CancellationError() }
-        let images = outcome.stop == .answered ? (outcome.finalRound?.images ?? []) : []
-        if !images.isEmpty {
-            defaults.set(true, forKey: "codexImageVerified:" + account.id)
-            imageVerified = true
-        }
         let sources = WebReplyFormatter.references(in: "", annotations: outcome.sources)
-        let note = transport.sizeFallback ? "服务未接受所选尺寸 \(imageTask?.size ?? "")，已按服务默认尺寸生成；需要 2K/4K 可改用支持该尺寸的图像 API 连接。" : ""
-        return ModelReply(text: [outcome.text, note].filter { !$0.isEmpty }.joined(separator: "\n\n"), sources: sources, searched: outcome.searched, images: images, completion: outcome.completion)
+        return ModelReply(text: outcome.text, sources: sources, searched: outcome.searched, completion: outcome.completion)
+    }
+    /// One picture request (PictureTool): the service makes or changes a picture and nothing else. `allowed` is asked
+    /// again before each request that goes out.
+    func picture(_ plan: ImageTaskPlan, prompt: String, inputs: [ImageInput], model: String, timeout: TimeInterval = 180, allowed: @escaping @MainActor () -> Bool = { true }) async throws -> ModelReply {
+        if !inputs.isEmpty, let accepted = models.first(where: { $0.slug == model })?.input_modalities, !accepted.contains("image") { throw MeloError.message("此模型已设为不支持图片输入，请选择视觉模型或修改能力设置。") }
+        let expectedEpoch = epoch
+        let account = try await credentials()
+        guard !model.isEmpty else { throw MeloError.message("请先在设置中刷新并选择 Codex 模型。") }
+        let body = CodexRequest.imageBody(messages: [ChatMessage(role: "user", content: prompt)], inputs: inputs, task: plan, model: model, instructions: "")
+        let transport = CodexResponsesTransport(account: account, session: session, sessionID: UUID().uuidString, model: model, base: body, offersTools: false, imageMode: true,
+                                                updates: StreamUpdates(onObservation: nil, onReceiving: nil, setStatus: { _ in }), isCurrent: { [weak self] in self?.epoch == expectedEpoch })
+        let stream = try await PhoneExecutionScope.$dispatch.withValue(PhoneExecutionScope.dispatch.narrowed { _ in allowed() }) { try await transport.picture(timeout: timeout) }
+        guard !stream.images.isEmpty else { throw MeloError.message("服务未返回完整图片，请确认当前账号或模型支持图片生成。") }
+        defaults.set(true, forKey: "codexImageVerified:" + account.id)
+        imageVerified = true
+        return ModelReply(text: transport.sizeFallback ? "服务未接受所选尺寸 \(plan.size)，已按服务默认尺寸生成；需要 2K/4K 可改用支持该尺寸的图像 API 连接。" : "", images: stream.images)
     }
     /// Hands parser progress to the main actor at most every 150 ms (and always for the first text and the end).
     final class StreamUpdates: @unchecked Sendable {
@@ -413,6 +403,22 @@ final class CodexResponsesTransport: AgentModelTransport, @unchecked Sendable {
         try await checkCurrent()
         return (stream, RequestSizeEstimate.tokens(payload))
     }
+    /// The one request of a picture. A size the service does not take is left out once; the caller says so.
+    func picture(timeout: TimeInterval) async throws -> ChatGPTStream {
+        func send() async throws -> ChatGPTStream {
+            var meter = try PhoneModelMeter(estimate: RequestSizeEstimate.tokens(try JSONSerialization.data(withJSONObject: base)), outputLimit: nil); defer { meter.finish() }
+            let (result, estimate) = try await stream(base, timeout: timeout, observe: false)
+            meter.inputTokens = Self.inputTokens(result) ?? estimate
+            meter.outputTokens = Self.inputTokens(result, key: "output") ?? 0
+            return result
+        }
+        do { return try await send() }
+        catch is ImageSizeRejected {
+            base["tools"] = ((base["tools"] as? [[String: Any]]) ?? []).map { var tool = $0; tool["size"] = nil; return tool }
+            sizeFallback = true
+            return try await send()
+        }
+    }
     /// Input tokens the service reported for this response, when it did.
     static func inputTokens(_ stream: ChatGPTStream, key: String = "input") -> Int? {
         guard let usage = stream.observation.pipeline.first(where: { $0.id == stream.observation.modelStageID })?.api?["usage"], case .number(let value) = usage[key], value.isFinite, value >= 0, value < Double(Int.max) else { return nil }
@@ -427,33 +433,17 @@ final class CodexResponsesTransport: AgentModelTransport, @unchecked Sendable {
             body["input"] = Self.rendered(body["input"] as? [Any] ?? [], transcript: input.transcript)
             if body["tool_choice"] != nil { body["tool_choice"] = "auto" }
         }
-        if input.repairing { body["tools"] = (body["tools"] as? [[String: Any]])?.filter { $0["type"] as? String != "image_generation" } }
         _ = try PhoneMemberLimits.outputAllowance(body: body, remaining: input.remainingTokens)
         let requestEstimate = RequestSizeEstimate.tokens(try JSONSerialization.data(withJSONObject: body))
         let allowance = PhoneExecutionScope.budget?.outputLimit(inputTokens: requestEstimate, cap: input.outputLimit, phase: PhoneExecutionScope.phase)
         var meter = try PhoneModelMeter(estimate: requestEstimate, outputLimit: allowance); defer { meter.finish() }
-        var result: (ChatGPTStream, Int)
-        do { result = try await stream(body, timeout: input.timeout, observe: input.goalReview == nil, iteration: input.iteration, continuation: input.continuation, onDraft: input.onDraft) }
-        catch is ImageSizeRejected where input.goalReview == nil && input.internalJob == nil && !input.repairing {
-            // Retry once at the service's default size; the reply says so.
-            base["tools"] = ((base["tools"] as? [[String: Any]]) ?? []).map { var tool = $0; if tool["type"] as? String == "image_generation" { tool["size"] = nil }; return tool }
-            body["tools"] = (body["tools"] as? [[String:Any]] ?? []).map { spec in
-                var tool = spec
-                if tool["type"] as? String == "image_generation" { tool.removeValue(forKey:"size") }
-                return tool
-            }
-            sizeFallback = true
-            meter.finish()
-            meter = try PhoneModelMeter(estimate: RequestSizeEstimate.tokens(try JSONSerialization.data(withJSONObject: body)), outputLimit: allowance)
-            result = try await stream(body, timeout: input.timeout, observe: true, iteration: input.iteration, continuation: input.continuation, onDraft: input.onDraft)
-        }
-        let (stream, estimate) = result
+        let (stream, estimate) = try await stream(body, timeout: input.timeout, observe: input.goalReview == nil, iteration: input.iteration, continuation: input.continuation, onDraft: input.onDraft)
         meter.inputTokens = Self.inputTokens(stream) ?? estimate
         meter.outputTokens = Self.inputTokens(stream, key: "output") ?? PhoneTokenEstimate.text(stream.text + stream.functionCalls.map(\.arguments).joined())
         if input.goalReview != nil && !stream.functionCalls.isEmpty { throw MeloError.message("Tool calls are not permitted in a delivery or goal check.") }
         let calls = input.goalReview == nil && (offersTools || input.internalDefinition != nil || input.internalJob != nil) ? stream.functionCalls : []
         let text = calls.isEmpty ? try stream.result() : stream.text
-        return AgentRound(text: text, calls: calls, echo: .responses(stream.outputItems), sources: stream.sources, searched: stream.searched, images: stream.images,
+        return AgentRound(text: text, calls: calls, echo: .responses(stream.outputItems), sources: stream.sources, searched: stream.searched,
                           inputTokens: Self.inputTokens(stream), estimatedInputTokens: estimate, outputTokens: Self.inputTokens(stream, key: "output"), budgetAccounted: meter.accounted)
     }
 }

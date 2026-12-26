@@ -10,7 +10,6 @@ import { archiveSceneImages } from '../../media/imageRecords.js';
 import { sessionContext } from '../../shared/sessionEvents.js';
 import { readToolInvocationRecords } from '../../tools/toolInvocationRecord.js';
 import { completionResult } from '../../../shared/agent/completion.js';
-import { planRequest } from '../../../shared/agent/search.js';
 
 const live = new Map();
 const keyFor = (home, runId) => `${home}\0${runId}`;
@@ -20,8 +19,9 @@ const fileFor = (home, runId) => {
   return join(home, 'desktop', 'execution-scenes', `${runId}.json`);
 };
 const copy = value => structuredClone(value);
+/** What a short message can refer to. It only helps to tell which sources belong to the question. */
 export function executionSearchContext(messages = [], query = '') {
-  if (query.length > 40 || !/^(再|继续|还是|那|这|重试|往下|多查|多搜)/.test(query)) return '';
+  if (query.length > 40) return '';
   return messages.filter(m => m.role === 'user').slice(-4).map(m => m.content).join('\n').slice(-2000);
 }
 function refreshArtifactUrls(scene) {
@@ -50,9 +50,6 @@ function citationSources(message, scene) {
 
 // Read-only migration of old saved observations. Never run a tool to fill a
 // history gap. Preserve timestamps, terminal status, selection and event log.
-const NETWORK_TOOLS = ['web_search', 'fetch_url', 'phone_use'];
-const asksForLookup = query => !!planRequest({ text: query, capabilities: { executors: NETWORK_TOOLS, grants: NETWORK_TOOLS }, config: {} }).research;
-
 export function recoverSceneObservations(scene, { message, searchContext = '' } = {}) {
   if (!sceneFinished(scene)) return scene;
   const copyScene = copy(scene), terminalStatus = scene.status, events = copyScene.events;
@@ -79,9 +76,10 @@ export function recoverSceneObservations(scene, { message, searchContext = '' } 
   mergeSceneSources(copyScene, citations);
   const cited = new Set(citations.map(s => sceneSourceUrl(s.url)));
   if (message) copyScene.sources.forEach(s => { s.cited = cited.has(sceneSourceUrl(s.url)); });
-  // Older routing treated the 查 in 检查 as a research request. Correct only
-  // that class of evidence-free, successfully delivered answer on projection;
-  // never rewrite history, retry tools, or certify a recorded external action.
+  // Until 2026-12-26 words such as 查 made a research request of a message, and
+  // an answer without a source was then recorded as blocked. Such an answer was
+  // delivered; it is shown as one. Never rewrite history, retry tools, or
+  // certify a recorded external action.
   const receipt = scene.completion;
   if (terminalStatus === 'completed' && receipt?.kind === 'research' && receipt.outcome === 'blocked' &&
       receipt.reason === 'RELEVANT_READ_SOURCE_MISSING' && receipt.completedSteps === 0 &&
@@ -90,7 +88,7 @@ export function recoverSceneObservations(scene, { message, searchContext = '' } 
       // createExecutionScene truncates at 4000; a hidden task suffix is unknown.
       typeof scene.query === 'string' && scene.query.length < 4000 && scene.query.trim() &&
       !copyScene.sources.length && message?.role === 'assistant' && message.id === scene.messageId &&
-      typeof message.content === 'string' && message.content.trim() && !asksForLookup(scene.query)) {
+      typeof message.content === 'string' && message.content.trim()) {
     const corrected = completionResult({ goal: scene.query, reply: message.content });
     if (corrected.kind === 'answer' && corrected.outcome === 'completed') {
       copyScene.completion = corrected;

@@ -6,8 +6,7 @@
 // path (server.js route + desktop-ui SSE handler) was missing — the gate
 // fired prompts that nothing was listening for. Phase 3a wired it up.
 // Since 2026-12-25 real flows guard the route, the chat stream, the dialog, the
-// allowlist endpoints and the image-intent gate (desktop-ui/e2e/approval.browser.test.js,
-// src/http/backgroundRun.http.test.js, src/services/chat/imageIntentGate.integration.test.js).
+// allowlist endpoints (desktop-ui/e2e/approval.browser.test.js, src/http/backgroundRun.http.test.js).
 // What is left here reads source text because no flow notices when it breaks.
 
 import test from 'node:test';
@@ -85,25 +84,6 @@ test('server.js GET endpoint omits cookie values from the response shape', () =>
   assert.ok(
     !/sendJson\(response, 200, \{ cookies:/.test(block),
     'GET endpoint must NOT return raw cookies map',
-  );
-});
-
-test('openai.js Phase 4 gate uses latestUserMessageHasImage (not history-wide)', () => {
-  // Codex review follow-up (Phase 4 🔴 2026-05-04): the broad
-  // messagesHaveInputImages would let an old uploaded image re-enable
-  // image_generation for unrelated CSS/theming follow-ups. Pin that
-  // (a) the latest-turn-only helper exists, (b) it's the one feeding
-  // the intent gate.
-  const openaiSrc = readFileSync(join(repoRoot, 'src', 'openai.js'), 'utf8');
-  assert.ok(
-    /export function latestUserMessageHasImage\(/.test(openaiSrc),
-    'latestUserMessageHasImage helper must exist as a named export',
-  );
-  // The intent gate must NOT use the history-wide flag — it has to
-  // pull from the latest-turn helper.
-  assert.ok(
-    /\bdetectImageIntent\([^)]*hasInputImage:\s*latestUserHasImage/.test(openaiSrc),
-    'image-intent gate must consume latestUserHasImage, not the history-wide hasInputImage',
   );
 });
 

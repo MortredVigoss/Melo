@@ -119,6 +119,17 @@ export function extractUrlsFromText(content = '') {
   return results;
 }
 
+/**
+ * The links of a message that are opened before the turn: those a reading of it found are to be read. When
+ * nobody has read it, a message of nothing but links asks for them. Any other link the Agent opens itself
+ * with fetch_url, once it has understood what is wanted.
+ */
+export function linksToFetch(text = '', read = null) {
+  if (read) return read;
+  const urls = extractTextUrls(text), rest = urls.toSorted((a, b) => b.length - a.length).reduce((left, url) => left.replaceAll(url, ''), String(text));
+  return /[\p{L}\p{N}]/u.test(rest) ? [] : urls;
+}
+
 export function promoteTextUrlsToAttachments(content, existingAttachments = []) {
   const existingUrls = new Set(
     (existingAttachments || [])

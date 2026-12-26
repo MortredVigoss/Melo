@@ -6,7 +6,7 @@ import { settingRow } from './settingRow.js';
 // sends the rows (names, choices, defaults); this page only words them.
 const LABELS = { intent: '任务类型和风险', routing: '是否需要查资料', restrictions: '你说了不许做的事', authorization: '操作手机和生成图片的许可',
   continuation: '是否接着上一件事', delivery: '要交付什么', skills: '自动选用技能', memory: '整理记忆' };
-const MODES = { rules: '旧规则', shadow: '只对比', model: '模型判断' };
+const MODES = { rules: '不单独判断', model: '模型判断' };
 const PREFIX = 'interpretation-settings';
 const session = new EditSession();
 let draft = null, message = '';
@@ -20,10 +20,9 @@ export function renderInterpretationSettings(config = {}) {
   if (!session.editing && session.status !== 'saving') draft = savedChoices(rows);
   const option = (value, label, chosen) => '<option value="' + value + '" ' + (chosen === value ? 'selected' : '') + '>' + escapeHtml(label) + '</option>';
   return ui`<section class="surface-card settings-card" data-interpretation-settings data-neural-key="interpretation-${session.revision}"><h2 class="pane-title">意图判断</h2>
-    <p class="page-kicker">每一类单独选择由旧规则还是由模型来理解你的话。用模型判断或只对比时，每条消息会多发一次小请求，计入所选连接的用量。</p>
-    <div class="settings-card-notes"><p>默认按当前连接显示：评测过的模型读得准的几类由模型判断，没有评测过的模型先用旧规则。</p>
-    <p>只对比：仍按旧规则处理，另外在本机记录模型的不同判断。</p>
-    <p>由模型判断但模型没有答复时，这条消息改用旧规则判断。限制或许可没读出来时，联网、操作手机或生成图片前会先问你。连接设了用量上限时，这个请求也算进上限。</p></div>
+    <p class="page-kicker">每一类可以在回答前先由一个小模型单独读一遍，也可以不单独判断，由回答的模型自己理解。单独读时，每条消息会多发一次小请求，计入所选连接的用量。</p>
+    <div class="settings-card-notes"><p>默认按当前连接显示：评测过的模型读得准的几类先单独判断，其他情况由回答的模型自己理解。</p>
+    <p>单独判断没有答复时，这条消息由回答的模型自己理解。限制或许可没读出来时，联网、操作手机或生成图片前会先问你。连接设了用量上限时，这个请求也算进上限。</p></div>
     ${renderEditActions(session, { prefix: PREFIX })}
     <fieldset class="settings-connection-fields" ${session.editing ? '' : 'disabled'}>
     ${rows.map(row => settingRow({ id: 'interpretation-' + row.family, label: t(LABELS[row.family] || row.family), notes: [row.overridden && t('环境覆盖') + ' (MELO_INTERPRETATION)'],

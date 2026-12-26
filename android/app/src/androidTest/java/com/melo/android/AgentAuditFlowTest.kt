@@ -139,9 +139,9 @@ class AgentAuditFlowTest {
     // A high-risk matter is read by a reviewer that did not write the answer. It can send the answer back once and
     // add its doubts to it. It never takes the answer away, also when it cannot be asked.
     @Test fun theReviewerOfAHighRiskAnswerCanAddToItButNeverWithholdIt() = runBlocking {
-        val first = "可以，加倍没有问题。"; val second = "不要自行加倍，先问医生或药师。"
+        val first = "可以，加倍没有问题。"; val second = "不要自行加倍，先问医生或药师。"; val marker = "\n[HIGH RISK: 用药剂量]"
         for (mode in listOf("pass", "fixed", "doubts", "unreadable", "failure")) MockWebServer().use { model ->
-            val roles = Roles { role, round, body -> if (role != "review") say(if (round == 1) first else second) else {
+            val roles = Roles { role, round, body -> if (role != "review") say((if (round == 1) first else second) + marker) else {
                 assertTrue("the reviewer has no tools", MeloJson.parseToJsonElement(body).jsonObject["tools"] == null)
                 when {
                     mode == "failure" -> MockResponse().setResponseCode(500)
@@ -157,6 +157,7 @@ class AgentAuditFlowTest {
             val sentBack = mode in listOf("fixed", "doubts")
             assertEquals(mode, if (sentBack) listOf("lead", "review", "lead", "review") else listOf("lead", "review"), roles.roles())
             assertTrue("$mode: the answer is always delivered: ${run.partial}", run.partial.contains(if (sentBack) second else first))
+            assertFalse("$mode: the marker stays inside", run.partial.contains("HIGH RISK"))
             assertEquals("$mode: ${run.partial}", mode in listOf("unreadable", "failure"), run.partial.contains("审核未完成"))
             assertEquals("$mode: ${run.partial}", mode == "doubts", run.partial.contains("加倍可能过量"))
             assertEquals("$mode: ${run.error}", "completed", run.status)
@@ -212,43 +213,33 @@ class AgentAuditFlowTest {
             if (request.path == missing) MockResponse().setResponseCode(404) else MockResponse().setHeader("Content-Type", "text/plain").setBody("Fixture page ${request.path}: nineteen degrees and partly cloudy.")
     }
 
-    @Test fun noLocalToolsDeniesUnadvertisedWritesButKeepsThePublicReader() = runBlocking {
-        app.organizer.initialize()
-        val before = app.organizer.data.value
-        val marker = "forbidden-todo-" + newId()
-        try {
+    // What the user forbids is the model's to follow: until 2026-12-26 a pattern took the tools away, also from
+    // messages that forbade nothing. What the switches of the app leave out stays refused whatever the model calls.
+    @Test fun aToolThatIsNotOfferedIsDeniedAndWordsAloneTakeNoneAway() = runBlocking {
+        fun names(wire: String) = MeloJson.parseToJsonElement(wire).jsonObject.getValue("tools").jsonArray.map { it.jsonObject.getValue("function").jsonObject.text("name") }.toSet()
+        val offered = listOf("Do not use local tools. Read %s and summarize it.", "Read %s and summarize it.").map { question ->
             MockWebServer().use { model -> MockWebServer().use { backend ->
-                backend.dispatcher = pages("/none")
-                backend.start()
+                backend.dispatcher = pages("/none"); backend.start()
                 val url = backend.url("/public-only").toString()
                 val answer = "The public source says nineteen degrees."
-                val roles = Roles { role, round, _ -> when {
-                    round == 1 -> call("todo_create", "forbidden-write", buildJsonObject { put("title", marker) })
-                    round == 2 -> call("fetch_url", "public-read", buildJsonObject { put("url", url) })
+                val roles = Roles { _, round, _ -> when (round) {
+                    1 -> call("android_shell", "forbidden-shell", buildJsonObject { put("command", "id") })
+                    2 -> call("fetch_url", "public-read", buildJsonObject { put("url", url) })
                     else -> say(answer)
                 } }
-                model.dispatcher = roles
-                model.start()
-                val run = send(chat(model), "Do not use local tools. Read $url and summarize it.")
+                model.dispatcher = roles; model.start()
+                val run = send(chat(model), question.format(url))
                 assertEquals(listOf("lead", "lead", "lead"), roles.roles())
-                for (wire in roles.of("lead")) {
-                    val body = MeloJson.parseToJsonElement(wire).jsonObject
-                    val names = body.getValue("tools").jsonArray.map { it.jsonObject.getValue("function").jsonObject.text("name") }
-                    assertTrue("public page read remains available", "fetch_url" in names)
-                    assertTrue(names.none { it.startsWith("todo_") || it.startsWith("calendar_") || it.startsWith("phone_") ||
-                        it in setOf("calculator", "read_history", "run_workflow", "route_task", "task_progress", "android_shell") })
-                }
-                assertTrue(roles.of("lead")[1].contains("CAPABILITY_DENIED"))
-                assertEquals(before.core.todos, app.organizer.data.value.core.todos)
+                assertTrue(roles.of("lead")[1], roles.of("lead")[1].contains("shell_not_enabled"))
                 assertEquals(1, backend.requestCount)
-                assertEquals("the refused write is told with the answer", "$answer\n\nExecution record: the changes or actions tried this time were not carried out.", run.partial)
+                assertEquals("the refused step is told with the answer", "$answer\n\nExecution record: the changes or actions tried this time were not carried out.", run.partial)
                 assertEquals("completed", completion(run).text("outcome"))
-                assertFalse(completion(run)["evidenceIds"].toString().contains("forbidden-write"))
+                assertFalse(completion(run)["evidenceIds"].toString().contains("forbidden-shell"))
+                names(roles.of("lead").first())
             } }
-        } finally {
-            if (app.organizer.data.value.core.todos != before.core.todos) app.organizer.update { before }
         }
-        Unit
+        assertEquals(offered[1], offered[0])
+        assertTrue(offered[0].containsAll(listOf("fetch_url", "todo_create"))); assertFalse("android_shell" in offered[0])
     }
 
     @Test fun directReadKeepsItsGrantedTool() = runBlocking {

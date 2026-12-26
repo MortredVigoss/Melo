@@ -7,7 +7,7 @@ import { traceEvent, currentLoopTrace } from './loopTrace.js';
 import { completionObservation, completionResult } from '../../shared/agent/completion.js';
 import { startGoal, amendGoal, goalText, goalSnapshot, goalCandidate, goalReviewRequest, reviewGoal, stopGoal, goalOperation } from '../../shared/agent/goal.js';
 import { isDeliveryLimit } from '../../shared/agent/limitDelivery.js';
-import { interruptionCode, toolEffect } from '../../shared/agent/toolEffects.js';
+import { callEffect, interruptionCode } from '../../shared/agent/toolEffects.js';
 import { reducerClock } from './userWait.js';
 import { currentRequestContext } from './requestScope.js';
 
@@ -55,10 +55,7 @@ export function createCoreTurn({ runId = currentLoopTrace()?.context.runId || ra
   // A project check (tests, build, lint: checkCommand.js) refines to `compute`: running it again after
   // an edit is expected and repeats nothing outside the project (coding plan 2026-11-28, P0-3).
   const effectOf = call => {
-    const tool = declaration(call.name), effect = toolEffect(call.name, call.arguments, tool);
-    if (effect !== 'unknown' || typeof tool.effectFor !== 'function') return effect;
-    const refined = tool.effectFor(call.arguments);
-    return refined === 'read' || refined === 'compute' ? refined : effect;
+    return callEffect(call.name, call.arguments, declaration(call.name));
   };
   // The repeat-failure guard refuses a call that failed twice with the same arguments. A check that
   // failed twice was refused a third time even after the code had been changed in between, which ends
@@ -101,11 +98,11 @@ export function createCoreTurn({ runId = currentLoopTrace()?.context.runId || ra
     get pendingCandidate() { return task && task.revision === candidateRevision ? candidateReply : ''; },
     get task() { return goalSnapshot(task); },
     amend(text, reading) { if (task) task = amendGoal(task, text, reading); traceEvent('goal.updated', {}, goalSnapshot(task)); },
-    candidate(reply, { nativeSearch = false, context = {}, offeredTools = [], excludedTools = [], independentReview = false, memberClaim = '' } = {}) {
+    candidate(reply, { nativeSearch = false, context = {}, offeredTools = [], excludedTools = [], reviewer = false, member = null } = {}) {
       candidateReply = reply; candidateRevision = task?.revision || 0;
       if (!task) return false;
       const excluded = new Set(excludedTools);
-      task = goalCandidate(task, { reply, observations, independentReview, memberClaim, context,
+      task = goalCandidate(task, { reply, observations, reviewer, member, context,
         tools: [...allowedTools, ...offeredTools, ...(nativeSearch ? ['native_web_search'] : [])].filter(id => !excluded.has(id)) });
       if (task.reviewReused) traceEvent('goal.check', { reused: true }, goalSnapshot(task));
       return task.phase === 'checking';

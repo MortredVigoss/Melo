@@ -1,4 +1,4 @@
-import { resolvedModelCapabilities } from '../../shared/agent/modelCapabilities.js';
+import { connectionForModel, resolvedModelCapabilities } from '../../shared/agent/modelCapabilities.js';
 import { DEFAULT_CHAT_MODEL, PROVIDER_DEFAULTS } from '../shared/modelCatalog.js';
 
 // Output sizes offered on both clients. gpt-image-2 accepts edges that are
@@ -47,6 +47,13 @@ export function visionConnection(config, fallback = {}) {
   const profile = config.llmProfiles?.[id];
   if (!profile) throw new Error('选择的视觉模型连接已不存在，请重新选择。');
   return { ...config, ...profile, activeLlmProfileId: id };
+}
+/** Whether the connection that would look at pictures takes them. Unknown counts as yes, as for a picture just supplied. */
+export function seesPictures(config, model) {
+  try {
+    const connection = visionConnection(config, model ? { model } : {});
+    return resolvedModelCapabilities(connectionForModel(connection), connection.model).vision !== false;
+  } catch { return false; }
 }
 export function validateImageTask(value) {
   if (value == null) return null;

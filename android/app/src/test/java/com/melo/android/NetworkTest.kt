@@ -1,6 +1,7 @@
 package com.melo.android
 
 import com.melo.android.data.*
+import com.melo.android.device.DeviceAgentClient
 import com.melo.android.network.*
 import kotlinx.coroutines.*
 import kotlinx.serialization.json.jsonObject
@@ -94,6 +95,23 @@ class NetworkTest {
         assertTrue(runCatching { anthropic.finish() }.isFailure)
         anthropic.accept("""{"type":"message_stop"}""")
         assertEquals("OK", anthropic.finish().text)
+    }
+    @Test fun whatIsSaidBeforeTheSearchIsNoPartOfTheAnswer() {
+        fun said(phase: String, text: String) = """{"type":"message","role":"assistant","phase":"$phase","content":[{"type":"output_text","text":"$text"}]}"""
+        val frames = listOf("""{"type":"response.output_item.added","output_index":0,"item":{"type":"message","phase":"commentary","content":[]}}""", """{"type":"response.output_text.delta","delta":"先查一下。"}""",
+            """{"type":"response.output_item.added","output_index":1,"item":{"type":"message","phase":"final_answer","content":[]}}""", """{"type":"response.output_text.delta","delta":"九点开门。"}""")
+        val output = "[" + said("commentary", "先查一下。") + "," + said("final_answer", "九点开门。") + "]"
+        val completed = """{"type":"response.completed","response":{"status":"completed","model":"chosen","output":$output}}"""
+        val plain = StreamDecoder("responses"); val shown = mutableListOf<String>()
+        frames.forEach { plain.accept(it); shown += plain.text }
+        assertEquals(listOf("", "先查一下。", "", "九点开门。"), shown)
+        plain.accept(completed); assertEquals("九点开门。", plain.finish().text)
+        val streamed = mutableListOf<String>(); val tools = ToolStreamDecoder("responses", onText = { streamed += it })
+        (frames + completed).forEach(tools::accept)
+        assertEquals(listOf("先查一下。", "九点开门。"), streamed)
+        val turn = DeviceAgentClient.decode(tools.finish(), "responses")
+        assertEquals("九点开门。", turn.text); assertEquals(2, turn.wire.size)
+        assertEquals("先查一下。", ModelClient.decodeResponse(MeloJson.parseToJsonElement("""{"status":"completed","output":[${said("commentary", "先查一下。")}]}""").jsonObject, "responses").text)
     }
     @Test fun responseTerminalOutputReconcilesMissingOrRevisedDeltas() {
         val stream = StreamDecoder("responses")

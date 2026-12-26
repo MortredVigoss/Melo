@@ -123,7 +123,8 @@ export function toolCapabilityAllowed(id, capabilities, args, tool) {
     return (read?c.readFiles:c.writeFiles) && (!remote||c.network) && (read||['write','structured','from_spec'].includes(args.action)||c.readFiles);
   }
   if (id==='image') {
-    if (!args) return c.readFiles||c.generateMedia;
+    if (!args) return true;
+    if (args.action==='view') return !args.path||c.readFiles;
     return ['info','ocr'].includes(args.action)?c.readFiles: c.generateMedia && (!args.output||c.writeFiles) && (args.action!=='process'||c.readFiles&&c.writeFiles);
   }
   return false; // New/plugin tool identifiers need an explicit mapping, never trust self-declared permissions.

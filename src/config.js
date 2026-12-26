@@ -6,7 +6,6 @@ import { dirname, join } from 'node:path';
 import { chmod, mkdir, readFile, stat } from 'node:fs/promises';
 import { getCodexAuthState } from './codexAuth.js';
 import { atomicWriteJson } from './storage.js';
-import { registerSearchTriggers as registerWebSearchTriggers } from './retrieval/searchRouter.js';
 import { resolveRuntimePaths } from './runtime/paths.js';
 import { parseVariableNames } from './runtime/childEnvironment.js';
 import { DEFAULT_MODEL_CATALOGS, DEFAULT_MODELS_BY_AUTH_MODE, PROVIDER_DEFAULTS } from './shared/modelCatalog.js';
@@ -93,17 +92,11 @@ export const DEFAULT_CONFIG = Object.freeze({
   enableMermaidMcp:      true,  // local Mermaid → PNG
   // Compatibility marker for old clients. No startup consent dialog remains.
   productivityMcpsConsented: true,
-  // Extra web-search triggers (additive to built-in heuristics). Each item:
-  //   { pattern: "regex source", flags?: "iu", weight: 2 }
-  // Example:
-  //   [{ pattern: "(港股|美股)行情", flags: "u", weight: 3 }]
-  // User entries can only raise the search score; they cannot disable the
-  // built-in triggers. Invalid regex strings are dropped silently.
-  webSearchTriggers: [],
-  // Who reads the user's intent, per family: `rules`, `shadow` (rules decide,
-  // the interpretation is only compared and logged) or `model`. A family that
-  // is not listed follows its default in shared/protocol/agent-loop.json →
-  // interpretation.defaultModes. Customize → Advanced edits this.
+  // Who reads what the user means, per family: `model` (a small request of its
+  // own, before the turn) or `rules` (not read separately; the answering model
+  // understands it). A family that is not listed follows its default in
+  // shared/protocol/agent-loop.json → interpretation.defaultModes. Customize →
+  // Advanced edits this.
   interpretation: {},
   // Names of environment variables that commands may read although they look like
   // secrets (src/runtime/childEnvironment.js). Values are never stored here.
@@ -224,30 +217,6 @@ function resolveModelForAuthMode({ authMode, requestedModel, modelCatalogs }) {
   return normalizedRequestedModel;
 }
 
-function normalizeWebSearchTriggers(raw) {
-  if (!Array.isArray(raw)) return [];
-  return raw
-    .map(entry => {
-      if (!entry || typeof entry !== 'object') return null;
-      const patternStr = typeof entry.pattern === 'string' ? entry.pattern.trim() : '';
-      if (!patternStr) return null;
-      // Validate that the pattern compiles — drop invalid entries here so the
-      // runtime `registerWebSearchTriggers` only ever sees good shapes.
-      try {
-        new RegExp(patternStr, typeof entry.flags === 'string' ? entry.flags : 'iu');
-      } catch {
-        return null;
-      }
-      const weight = Number.isFinite(Number(entry.weight)) ? Number(entry.weight) : 1;
-      return {
-        pattern: patternStr,
-        flags: typeof entry.flags === 'string' ? entry.flags : 'iu',
-        weight,
-      };
-    })
-    .filter(Boolean);
-}
-
 // Only the old unanswered productivity prompt is migrated. Completed choices,
 // later manual disables, browser choices and custom server configs are preserved.
 function normalizeMcpStartup(config) {
@@ -298,7 +267,6 @@ function normalizeConfigShape(config = {}, { skipModelNormalize = false } = {}) 
     whisperApiKey: String(config.whisperApiKey || ''),
     whisperBaseUrl: String(config.whisperBaseUrl || ''),
     modelCatalogs,
-    webSearchTriggers: normalizeWebSearchTriggers(config.webSearchTriggers),
     interpretation: normalizeInterpretation(config.interpretation),
     childEnvironmentAllow: parseVariableNames(config.childEnvironmentAllow || []).names,
     proxyAddressRanges: normalizeAddressRanges(config.proxyAddressRanges),
@@ -465,11 +433,6 @@ export async function getResolvedConfig({ skipModelNormalize = false } = {}) {
     modelCatalogs,
     codexAuth,
   };
-
-  // Push user-defined web-search triggers into the openai.js module so that
-  // `shouldEnableCodexNativeWebSearch` picks them up without threading config
-  // through every call site. Called on every resolve — idempotent, cheap.
-  if (!currentRequestContext()) registerWebSearchTriggers(resolved.webSearchTriggers);
 
   return resolved;
 }

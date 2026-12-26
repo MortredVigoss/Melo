@@ -1,10 +1,6 @@
 package com.melo.android
 
-import com.melo.android.chat.citedObservations
-import com.melo.android.chat.progressKey
-import com.melo.android.chat.refusedCall
-import com.melo.android.chat.trimObservations
-import com.melo.android.chat.dispatchWithActionEvidence
+import com.melo.android.chat.*
 import kotlinx.coroutines.runBlocking
 import com.melo.android.core.coreRefusal
 import com.melo.android.data.*
@@ -133,31 +129,44 @@ class AgentLoopRulesTest {
         assertTrue(JsonArray(huge).toString().length <= 1_200_000)
     }
 
-    @Test fun phoneAdaptersCannotSubstituteForRequestEvidence() = runBlocking {
-        for (name in listOf("phone_use","phone_action","phone_workflow")) {
-            var attempts = 0
-            var checks = 0
-            suspend fun invoke(verdict: JsonObject) =
-                dispatchWithActionEvidence(name, evidence = { checks++; verdict }) {
-                    attempts++
-                    DeviceToolResult(buildJsonObject { put("ok", true) })
-                }
-            for (code in listOf("PHONE_NOT_REQUESTED", "DESTINATION_UNVERIFIED")) {
-                val refused = invoke(buildJsonObject { put("ok", false); put("code", code) })
-                assertFalse(refused.ok)
-                assertEquals(code, refused.data.text("code"))
-                assertEquals(0, attempts)
-            }
-            assertFalse(invoke(buildJsonObject {}).ok)
-            assertFalse(invoke(buildJsonObject { put("ok", "true") }).ok)
-            assertEquals(0, attempts)
-            assertTrue(invoke(buildJsonObject { put("ok", true) }).ok)
-            assertEquals(5, checks)
-            assertEquals(1, attempts)
+    // 2026-12-26: the words of a request decide nothing about the phone any more. What the host asks about
+    // is a fact: this turn has read text that somebody else wrote.
+    @Test fun aPhoneStepIsAskedAboutOnceAndOnlyAfterOutsideTextWasRead() = runBlocking {
+        for (agrees in listOf(true, false)) for (name in ChatPhoneUse.actionTools) {
+            var asked = 0; var effects = 0
+            val evidence = PhoneDispatchEvidence(emptyList(), shellOffered = false) { asked++; if (agrees) null else DeviceToolResult.error("no", "user_declined") }
+            suspend fun step() = dispatchAdmitted(name, admission = { evidence.consent() }) { effects++; DeviceToolResult(buildJsonObject { put("ok", true) }) }
+            assertTrue("nothing was read: the user's own request is enough", step().ok)
+            assertEquals(0, asked)
+            evidence.readOutside()
+            val answers = List(3) { step() }
+            assertEquals("one question for the whole turn", 1, asked)
+            assertEquals(if (agrees) 4 else 1, effects)
+            assertTrue(answers.all { it.ok == agrees && (agrees || it.data.text("code") == "user_declined") })
         }
-        val lookup = dispatchWithActionEvidence("web_search", evidence = { error("unexpected phone check") }) {
-            DeviceToolResult(buildJsonObject { put("ok",true) })
-        }
+    }
+
+    @Test fun whereNobodyCanBeAskedThePhoneWaitsAndADeviceErrorIsNoAnswer() = runBlocking {
+        val silent = PhoneDispatchEvidence(emptyList(), shellOffered = false)
+        assertNull(silent.consent())
+        silent.readOutside()
+        assertEquals("PHONE_NEEDS_CONSENT", silent.consent()!!.data.text("code"))
+        var asked = 0
+        val busy = PhoneDispatchEvidence(emptyList(), shellOffered = false) { if (asked++ == 0) DeviceToolResult.error("busy", "device_unavailable") else null }
+        busy.readOutside()
+        assertEquals("device_unavailable", busy.consent()!!.data.text("code"))
+        assertNull("the user had not answered yet, so the next step asks", busy.consent())
+        assertNull(busy.consent()); assertEquals(2, asked)
+        val lookup = dispatchAdmitted("web_search", admission = { error("a search is no phone step") }) { DeviceToolResult(buildJsonObject { put("ok", true) }) }
         assertTrue(lookup.ok)
+    }
+
+    @Test fun anAnswerIsShownWithoutItsNotesWhileItIsWritten() {
+        assertEquals("Fact. ", draftText("Fact. [UNCERTAIN: claim]")); assertEquals("Fact. ", draftText("Fact. [uncertain: cla"))
+        assertEquals("Saved.\n", draftText("Saved.\n[DONE: notes.txt]\n[UNCERTAIN: the enc")); assertEquals("Take one.\n", draftText("Take one.\n[HIGH RISK: dose]"))
+        for (partial in listOf("[", "[DO", "[HIGH RI", "[uncer")) assertEquals("Text\n", draftText("Text\n$partial"))
+        for (partial in listOf("[", "[URG", "[URGENT]", "[urgent] ")) assertEquals("", draftText(partial))
+        assertEquals("Call 120 now.", draftText("[URGENT]\nCall 120 now.")); assertEquals("", draftText("[URGENT]\n"))
+        for (plain in listOf("", "No note here.", "See [UNCERTAIN: x] in the text, then more.", "[1] first source", "- [link](https://example.org)")) assertEquals(plain, draftText(plain))
     }
 }

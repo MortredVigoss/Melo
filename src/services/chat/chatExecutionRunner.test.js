@@ -199,7 +199,7 @@ test('runChatAgentExecutionGraph imports + prepare phase resolve cleanly (planCo
     workspace: fixtureWorkspace(),
     connectors: [],
     skills: [],
-    latestUserMessage: 'git status',
+    latestUserMessage: '/git-status',
     agentId: 'main',
   });
 
@@ -312,36 +312,8 @@ test('runChatAgentExecutionGraph: prepare phase smoke — non-approval message m
 
 // ─── Search routing → tool dispatch (Codex B-grade follow-up to f04248e) ────
 //
-// The searchRouter (src/retrieval/searchRouter.js) classifies each turn into
-// one of {codex-native, melo-web, fetch-url, social-link, none} and the
-// runner translates that route into BOTH (a) the prompt content
-// (`buildSearchRoutingPrompt`) and (b) the dispatchable tool whitelist
-// (`filterToolsForSearchPlan` → `visibleToolIds`). searchRouter.test.js
-// already covers (a) via buildSearchPlan unit assertions; this block fills
-// the runner-level gap for (b) flagged by Codex pre-push review.
-//
-// Strategy:
-//   1. MELO_MOCK_RESPONSE shorts the model call so the graph reaches END
-//      without leaving the process (createOpenAICompatibleReply line 1929
-//      bypasses every provider branch when the env var is set).
-//   2. After the graph completes, runStateGraph returns the merged final
-//      state — which includes the `searchPlan` and `visibleToolIds`
-//      written by the prepare node. We assert directly on those.
-//
-// What each test pins:
-//   • searchPlan.route                 → which branch of buildSearchPlan fired
-//   • searchPlan.nativeWebSearchEnabled → flag the runner forwards to
-//                                         createCodexResponsesReply at line 450
-//   • searchPlan.exposedNetworkTools   → output of buildSearchPlan
-//   • visibleToolIds                   → what filterToolsForSearchPlan + the
-//                                         tools-prompt branch ACTUALLY kept
-//
-// Regression coverage: a future change to DEEP_RESEARCH_PATTERN /
-// EXPLICIT_LOCAL_SEARCH_PATTERN / LINK_READ_PATTERN, the trigger weights,
-// the SEARCH_NETWORK_TOOL_IDS set, or the wire-up at lines 199 / 312 /
-// 376 / 450 of chatExecutionRunner.js will turn at least one of these
-// red. The test messages match the canonical fixtures in
-// searchRouter.test.js so a changed regex flips both files in lockstep.
+// The plan says what can look things up in this turn (shared/agent/search.js). MELO_MOCK_RESPONSE answers the
+// model call in this process; the final state of the graph carries the `searchPlan` and the `visibleToolIds`.
 
 const ORIGINAL_MOCK_RESPONSE = process.env.MELO_MOCK_RESPONSE;
 // Plain text, no `<tool_call>` blocks, so parseModelResponse returns
@@ -383,156 +355,27 @@ async function runForRouteFixture({ latestUserMessage, config, searchCapability 
   });
 }
 
-test('search routing — codex-native: hosted search with optional source reading', async () => {
-  // Same canonical message as searchRouter.test.js:18 — score ≥ 3 from the
-  // weather + "查一下" triggers, no URL, no DEEP_RESEARCH/EXPLICIT_LOCAL/
-  // LINK_READ pattern hit, codex auth → codex-native branch.
-  const result = await runForRouteFixture({
-    latestUserMessage: '帮我查一下今天墨尔本天气',
-    config: fixtureCodexConfig(),
-    searchCapability: { status: 'verified' },
-  });
+const NATURAL_QUESTIONS = ['帮我查一下今天墨尔本天气', '帮我做一个多来源深度调研，比较这几个产品', '帮我打开链接读一下里面写了啥', '帮我写一段温柔一点的回复'];
+const HTTP_SEARCH = { agentRuntime: { search: { backend: 'http', endpoint: 'https://fixture.invalid/search' } } };
 
-  assert.equal(result.searchPlan?.route, 'codex-native');
-  assert.equal(result.searchPlan?.nativeWebSearchEnabled, true);
-  assert.deepEqual(result.searchPlan?.exposedNetworkTools, ['fetch_url']);
-  // visibleToolIds is the FINAL whitelist consulted by invoke-model when
-  // resolving tool calls (chatExecutionRunner.js:499). Codex Responses
-  // owns web_search server-side on this route; pushing a local web_search
-  // tool remains Host-owned; fetch_url can read a relevant returned source.
-  const visible = new Set(result.visibleToolIds || []);
-  // Design audit A2 (2026-10-17): the function set is stable per chat; the
-  // route is expressed in the routing prompt, not by hiding definitions.
-  assert.equal(visible.has('web_search'), true, 'web_search stays in the stable set on codex-native route');
-  assert.equal(visible.has('fetch_url'), true, 'fetch_url stays in the stable set on codex-native route');
+test('search: what can look things up follows from the connection and the settings, never from the wording', async () => {
+  for (const [name, config, searchCapability, backend] of [
+    ['hosted', fixtureCodexConfig(), { status: 'verified' }, 'hosted'],
+    ['configured HTTP', { ...fixtureCodexConfig(), ...HTTP_SEARCH }, undefined, 'http'],
+    ['HTTP on another connection', { ...fixtureNonCodexConfig(), ...HTTP_SEARCH }, undefined, 'http'],
+  ]) for (const latestUserMessage of NATURAL_QUESTIONS) {
+    const { searchPlan, visibleToolIds } = await runForRouteFixture({ latestUserMessage, config, searchCapability });
+    assert.deepEqual([searchPlan.backend, searchPlan.nativeSearchAvailable, searchPlan.reason], [backend, name === 'hosted', undefined], `${name}: ${latestUserMessage}`);
+    for (const id of ['web_search', 'fetch_url']) assert.ok(visibleToolIds.includes(id), `${name}: ${id} stays offered for ${latestUserMessage}`);
+  }
 });
 
-test('search routing — configured HTTP backend handles deep research without browser fallback', async () => {
-  // Same canonical message as searchRouter.test.js:60 — DEEP_RESEARCH_PATTERN
-  // hits ("深度" / "多来源"), so the route forces local Melo web_search even
-  // under codex auth.
-  const result = await runForRouteFixture({
-    latestUserMessage: '帮我做一个多来源深度调研，比较这几个产品',
-    config: { ...fixtureCodexConfig(), agentRuntime: { search: { backend: 'http', endpoint: 'https://fixture.invalid/search' } } },
-  });
-
-  assert.equal(result.searchPlan?.route, 'melo-web');
-  assert.equal(result.searchPlan?.nativeWebSearchEnabled, false);
-  assert.deepEqual(
-    [...(result.searchPlan?.exposedNetworkTools || [])].sort(),
-    ['fetch_url', 'web_search'],
-  );
-  const visible = new Set(result.visibleToolIds || []);
-  assert.equal(visible.has('web_search'), true, 'web_search must be dispatched on melo-web route');
-  assert.equal(visible.has('fetch_url'), true, 'source reading is available after Search');
-});
-
-test('search routing — fetch-url: LINK_READ_PATTERN routes to fetch_url, web_search hidden', async () => {
-  // No URL in the text, but LINK_READ_PATTERN matches "打开链接" — buildSearchPlan
-  // takes the link-read-intent branch (route='fetch-url', reason='link-read-intent').
-  // Pinning this here matters because LINK_READ_PATTERN was added in f04248e
-  // specifically to catch user requests like "open this link / 打开链接 …" that
-  // arrive without a pasted URL (e.g. when the user is referring to a link
-  // already discussed earlier in the chat).
-  const result = await runForRouteFixture({
-    latestUserMessage: '帮我打开链接读一下里面写了啥',
-    config: fixtureCodexConfig(),
-  });
-
-  assert.equal(result.searchPlan?.route, 'unavailable');
-  assert.equal(result.searchPlan?.reason, 'MISSING_URL');
-  assert.equal(result.searchPlan?.nativeWebSearchEnabled, false);
-  assert.deepEqual(result.searchPlan?.exposedNetworkTools, []);
-  const visible = new Set(result.visibleToolIds || []);
-  assert.equal(visible.has('fetch_url'), true, 'fetch_url must be dispatched on fetch-url route');
-  assert.equal(visible.has('web_search'), true, 'web_search stays visible (A2 stable set); the routing prompt prefers fetch_url');
-});
-
-test('search routing — social-link: 抖音 / xiaohongshu URL routes to fetch_url with web_search hidden (Codex 83cf5d4 B 建议闭环)', async () => {
-  // searchRouter.js:148 isSocialLinkUrl checks SOCIAL_HOST_PATTERN matching
-  // (xiaohongshu|xhslink|douyin|iesdouyin|tiktok)\.com — these have a
-  // dedicated social-preview reader path inside fetch_url, so the runner
-  // must hide web_search to keep the model from issuing a parallel
-  // generic search query that bypasses the social-link extractor.
-  //
-  // Codex pre-pp on 83cf5d4 flagged that the runner-level routing tests
-  // covered codex-native / melo-web / fetch-url / none / non-codex but
-  // NOT social-link — a regex regression on SOCIAL_HOST_PATTERN, the
-  // hasSocialUrl gate, or the SEARCH_NETWORK_TOOL_IDS filter would let
-  // web_search leak back into visibleToolIds for social URLs and the
-  // unit-level searchRouter.test.js wouldn't catch it.
-  //
-  // Same canonical fixture as searchRouter.test.js:50 so a regex change
-  // flips both files in lockstep.
-  const result = await runForRouteFixture({
-    latestUserMessage: '看看这个抖音 https://v.douyin.com/abc123/',
-    config: fixtureCodexConfig(),
-  });
-
-  assert.equal(result.searchPlan?.route, 'social-link');
-  assert.equal(result.searchPlan?.reason, 'social-url');
-  assert.equal(result.searchPlan?.nativeWebSearchEnabled, false);
-  assert.deepEqual(result.searchPlan?.exposedNetworkTools, ['fetch_url']);
-  const visible = new Set(result.visibleToolIds || []);
-  assert.equal(visible.has('fetch_url'), true, 'fetch_url must be dispatched on social-link route');
-  assert.equal(visible.has('web_search'), true, 'web_search stays visible (A2 stable set); the routing prompt points at the social-link reader');
-});
-
-test('search routing — social-link: xiaohongshu URL also routes to fetch_url (different host in SOCIAL_HOST_PATTERN)', async () => {
-  // Cross-check the second canonical social host besides douyin — if
-  // someone narrows SOCIAL_HOST_PATTERN to just douyin, this red-flags
-  // the regression at the runner layer.
-  const result = await runForRouteFixture({
-    latestUserMessage: '帮我看下这条小红书 http://xhslink.com/a/foo123',
-    config: fixtureCodexConfig(),
-  });
-
-  assert.equal(result.searchPlan?.route, 'social-link');
-  assert.equal(result.searchPlan?.reason, 'social-url');
-  assert.deepEqual(result.searchPlan?.exposedNetworkTools, ['fetch_url']);
-  const visible = new Set(result.visibleToolIds || []);
-  assert.equal(visible.has('fetch_url'), true);
-  assert.equal(visible.has('web_search'), true);
-});
-
-test('search routing — none: no web intent, tools stay in the stable set and the prompt says not to search', async () => {
-  // Same canonical message as searchRouter.test.js:82 — score is 0 and no
-  // pattern hits, so the runner must offer neither network tool. This is
-  // the "ordinary chat" baseline; if a future trigger weight bump makes
-  // this message accidentally crosss the score≥3 threshold, the runner
-  // would silently start exposing network tools to plain conversations.
-  const result = await runForRouteFixture({
-    latestUserMessage: '帮我写一段温柔一点的回复',
-    config: fixtureCodexConfig(),
-  });
-
-  assert.equal(result.searchPlan?.route, 'none');
-  assert.equal(result.searchPlan?.nativeWebSearchEnabled, false);
-  assert.deepEqual(result.searchPlan?.exposedNetworkTools, []);
-  const visible = new Set(result.visibleToolIds || []);
-  assert.equal(visible.has('web_search'), true, 'A2: definitions are stable; no-web-intent is a prompt-level instruction');
-  assert.equal(visible.has('fetch_url'), true);
-});
-
-test('search routing — a non-codex connection uses its explicitly configured HTTP backend', async () => {
-  // Cross-check that `authMode !== 'codex'` correctly disables native search
-  // even when scoreWebSearchIntent ≥ 3. Mirrors searchRouter.test.js:70 but
-  // pinned at the runner level so a future provider-profile refactor that
-  // forgets to pass authMode through to buildSearchPlan trips here.
-  const result = await runForRouteFixture({
-    latestUserMessage: '帮我查一下今天新加坡天气',
-    config: { ...fixtureNonCodexConfig(), agentRuntime: { search: { backend: 'http', endpoint: 'https://fixture.invalid/search' } } },
-  });
-
-  assert.equal(result.searchPlan?.route, 'melo-web');
-  assert.equal(result.searchPlan?.nativeWebSearchEnabled, false);
-  assert.deepEqual(
-    [...(result.searchPlan?.exposedNetworkTools || [])].sort(),
-    ['fetch_url', 'web_search'],
-  );
-  const visible = new Set(result.visibleToolIds || []);
-  assert.equal(visible.has('web_search'), true);
-  assert.equal(visible.has('fetch_url'), true, 'definitions retain the upstream stable set; Core authorizes effects separately');
+test('search: links in the message reach the plan as they were written', async () => {
+  for (const url of ['https://v.douyin.com/abc123/', 'http://xhslink.com/a/foo123']) {
+    const { searchPlan, visibleToolIds } = await runForRouteFixture({ latestUserMessage: `帮我看下这条 ${url}`, config: fixtureCodexConfig() });
+    assert.deepEqual(searchPlan.urls, [url]);
+    assert.ok(visibleToolIds.includes('fetch_url'));
+  }
 });
 
 test('main tool dispatch carries its MCP whitelist and resolved role model into a nested skill', async () => {
@@ -1100,7 +943,7 @@ test('concert → another city → same-day activities: six tool rounds deliver 
       assert.equal(receipt.outcome,rounds===6?'partial':'completed');
       if(rounds===6){assert.equal(receipt.reason,'LIMIT_DELIVERED');assert.match(result.normalizedReply.content,/完整开放时间/);assert.match(result.normalizedReply.content,/继续/);}
       else assert.match(result.normalizedReply.content,/18:00–21:00/);
-      assert.ok(seen.filter(r=>r.budgetPhase).every(r=>Array.isArray(r.tools)&&!r.tools.length&&!r.functionTools?.length&&!r.nativeWebSearchEnabled&&!r.nativeImageGenerationEnabled));
+      assert.ok(seen.filter(r=>r.budgetPhase).every(r=>Array.isArray(r.tools)&&!r.tools.length&&!r.functionTools?.length&&!r.nativeWebSearchEnabled));
     }
   } finally {for(const id of names)unregisterTool(id); registerTool(originalReader);}
 });
@@ -1133,11 +976,10 @@ test('ordinary persona routes research then calculation, rejects a cross-role ca
       _dependencies:{getEmbedding:async()=>null,createReply:async options=>{
         const messages=JSON.stringify(options.messages);
         if(options.systemPrompt.includes('You are the internal research specialist')) {
-          assert.equal(options.nativeImageGenerationEnabled,false);
           return ++researchTurns===1?call('fetch_url',{url:'https://example.org/forecast'},'forecast'):'The venue forecast is 20 °C.';
         }
         if(options.systemPrompt.includes('You are the internal calculate specialist')) {
-          assert.equal(options.nativeWebSearchEnabled,false);assert.equal(options.nativeImageGenerationEnabled,false);
+          assert.equal(options.nativeWebSearchEnabled,false);
           calcTurns++;if(calcTurns===1)return call('fetch_url',{url:'https://example.org/private'},'forbidden');
           if(calcTurns===2)return call('calculator',{action:'convert',value:20,from:'celsius',to:'fahrenheit'},'calc');
           assert.match(messages,/68/);return '20 °C equals 68 °F.';
@@ -1343,7 +1185,8 @@ test('direct lookup keeps rich conversation context without creating members or 
 
 test('a mid-turn network prohibition revokes direct reads and hosted search before another operation can run', async () => {
   const { registerTool, unregisterTool, getTool } = await import('../../tools/registry.js');
-  const { beginSupplements, addSupplement, endSupplements } = await import('./supplements.js');
+  const { beginSupplements, addSupplement, endSupplements, readSupplements } = await import('./supplements.js');
+  const { limitsReader } = await import('../../testSupport/messageReading.js');
   const original = getTool('fetch_url'), before = 'https://fixture.invalid/before', after = 'https://fixture.invalid/after';
   const calls = [];
   unregisterTool('fetch_url');
@@ -1358,6 +1201,7 @@ test('a mid-turn network prohibition revokes direct reads and hosted search befo
       const state = fixtureState(), chat = fixtureChat({ messages: [{ id: 'revoke-user', role: 'user', content: question }] });
       state.chats = [chat]; await saveState(state);
       beginSupplements(chat.id);
+      readSupplements(chat.id, {}, limitsReader({ '不要联网': ['noNetwork'], 'Do not use any tools.': ['noTools'] }));
       let work = 0, initialArguments;
       try {
         const result = await runChatAgentExecutionGraph({ config: { ...fixtureCodexConfig(), agentRuntime: { search: { backend: 'none', browserFallback: false } } }, state, chat,

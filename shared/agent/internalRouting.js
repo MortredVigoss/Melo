@@ -2,9 +2,8 @@ import { TASK_EVALUATION_POLICY } from './taskEvaluation.js';
 import { AGENT_LOOP_CONTRACT } from './loopContract.js';
 // Internal jobs run under the current chat identity. Only the host supplies
 // available tool IDs and observations. Model text never selects another profile.
-import { getRequestNetworkPolicy, requestAllowsTool } from './retrieval/requestPolicy.js';
 import { POST_READER_TOOLS } from './media/connectorTraits.js';
-import { isStandaloneGreeting } from './retrieval/intentRouter.js';
+import { isStandaloneGreeting } from './greeting.js';
 
 const jobs = {
   research: { label: '检索成员', tools: ['web_search','native_web_search','fetch_url','open_url','web_screenshot'],
@@ -51,13 +50,11 @@ export function memberCandidate(job, answer, status) {
   return answer.trim();
 }
 
-export function internalRouteCatalog(goal, tools = [], suggestions = null) {
-  const policy = getRequestNetworkPolicy(goal);
-  if (!goal?.trim() || policy.toolsForbidden || policy.contextOnly || isStandaloneGreeting({ text: goal })) return null;
+/** `tools`: what the host allows in this turn, after the limits of the user. A member never gets anything else. */
+export function internalRouteCatalog(tools = [], suggestions = null) {
   const roles = {};
   for (const [name, job] of Object.entries(jobs)) {
-    const ids = [...job.tools, ...suggestedTools(name, suggestions, tools)].filter(id => tools.includes(id) && requestAllowsTool(id,policy) && !(['research','social'].includes(name) && (policy.contextOnly || policy.localSearch ||
-      (['web_search','native_web_search'].includes(id) ? policy.searchForbidden : policy.fetchForbidden))));
+    const ids = [...job.tools, ...suggestedTools(name, suggestions, tools)].filter(id => tools.includes(id));
     if (ids.length) roles[name] = ids;
   }
   if (!Object.keys(roles).length) return null;
@@ -81,15 +78,15 @@ export function internalRouteCatalog(goal, tools = [], suggestions = null) {
     }, required: ['role', 'task', 'scope', 'benefit'] } } };
 }
 
-// Rebuild only from the roles and tools that were already granted. A later message
-// can narrow the current snapshot, but can never restore a tool to the lead.
-export function amendInternalCatalog(catalog, amendment, restrictedToolIds = null) {
+// Rebuild only from the roles and tools that were already granted. A limit of a later
+// message can narrow the current snapshot, but can never restore a tool to the lead.
+export function amendInternalCatalog(catalog, restrictedToolIds = null) {
   if (!catalog) return null;
   const previous = Object.entries(catalog.roles);
   // The host can see metadata which an opaque tool ID cannot encode.
   const ids = [...new Set(previous.flatMap(([, tools]) => tools))].filter(id => !restrictedToolIds?.has(id));
   const suggestions = Object.fromEntries(previous.flatMap(([role, tools]) => tools.map(id => [id, role])));
-  return internalRouteCatalog(amendment, ids, suggestions);
+  return internalRouteCatalog(ids, suggestions);
 }
 
 export function startInternalJob({ catalog, args, assignments = [], goal, callId, review, restore = false, savedDeliver = false }) {
@@ -187,11 +184,11 @@ export function internalRouting(input) {
   switch (input.action) {
     case 'instructions': return ADAPTIVE_ROUTING_INSTRUCTIONS;
     case 'candidate': return memberCandidate(input.job, input.answer, input.status);
-    case 'catalog': return internalRouteCatalog(input.goal, input.tools, input.suggestions);
+    // A greeting needs no members; the desktop offers no tools for it at all.
+    case 'catalog': return isStandaloneGreeting({ text: input.goal }) ? null : internalRouteCatalog(input.tools, input.suggestions);
     case 'start': return startInternalJob(input);
     case 'handoff': return internalHandoff(input);
     case 'limits': return { assignments: MAX_ASSIGNMENTS, rounds: MAX_MEMBER_ROUNDS };
-    case 'amend': return amendInternalCatalog(input.catalog, input.amendment);
     default: throw new Error('Unknown internal routing operation');
   }
 }

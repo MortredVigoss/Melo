@@ -1,9 +1,10 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { getRequestNetworkPolicy } from '../../../../shared/agent/retrieval/requestPolicy.js';
+import { initialTurnPolicy } from '../../../../shared/agent/turnAccess.js';
 import { MAX_ASSIGNMENTS } from '../../../../shared/agent/internalRouting.js';
 import { runWithRequestContext } from '../../../runtime/requestScope.js';
-import { productSearchPlan } from '../../../testSupport/searchPlanFixture.js';
+import { buildSharedSearchPlan } from '../../../retrieval/sharedSearchPlan.js';
+import { limitsFound, limitsReader } from '../../../testSupport/messageReading.js';
 import { createTurnToolPolicy } from './turnToolPolicy.js';
 
 const goal = '查一下公开价格';
@@ -16,12 +17,10 @@ function fixture() {
     graphState: {
       promptTools: tools, visibleToolIds: tools.map(t => t.id), mcpTools: tools.slice(2),
       promptSections: [{ id: 'tools', text: 'old' }, { id: 'coding', text: 'coding' }],
-      searchPlan: { nativeWebSearchEnabled: true, sharedPlan: {
-        availableTools: ['web_search'], instructions: 'Look up prices', research: true,
-      } },
+      searchPlan: { backend: 'hosted', nativeSearchAvailable: true, availableTools: ['web_search'], instructions: 'Look up prices', network: {} },
     },
     config: { toolCalling: 'legacy' }, delegatedModelConfig: { model: 'opaque' },
-    assignments: [], env: {}, latestUserMessage: goal, context: { requestToolPolicy: getRequestNetworkPolicy(goal) },
+    assignments: [], env: {}, latestUserMessage: goal, context: { requestToolPolicy: initialTurnPolicy() },
   };
 }
 
@@ -33,7 +32,7 @@ test('replaying a prepared graph never inserts duplicate routing tools', () => {
   assert.equal(one.declaredTools.filter(t => t.id === 'route_task').length, 1);
   assert.deepEqual(one.initialToolIds, two.initialToolIds);
   assert.equal(input.graphState.promptTools.length, 3);
-  one.amend([{text: '不要联网'}]);
+  one.amend([{ text: '不要联网', reading: limitsFound('noNetwork') }]);
   assert.equal(two.round().leadNativeSearch, true);
 });
 
@@ -60,9 +59,9 @@ test('the closed phase has one presentation, a shared protocol and no router', (
 test('supplements narrow the same snapshot for visibility, execution and evidence', () => {
   const owner = createTurnToolPolicy(fixture());
   const start = owner.round();
-  owner.amend([{text: '不要在 App 里搜索'}]);
+  owner.amend([{ text: '价格用澳元' }]);
   assert.ok(owner.round().leadNativeSearch);
-  owner.amend([{text:'不要联网'}, {text:'价格用澳元'}]);
+  owner.amend([{ text: '不要联网', reading: limitsFound('noNetwork') }, { text: '按地区列出' }]);
   const next = owner.round();
   assert.deepEqual(next.allowedToolIdList, ['calculator']);
   assert.equal(next.isVisible('web_search'), false);
@@ -72,7 +71,7 @@ test('supplements narrow the same snapshot for visibility, execution and evidenc
   assert.deepEqual(next.extraTools, []);
   assert.ok(start.isVisible('web_search'));
   assert.ok(!JSON.stringify(next.sections).includes('Look up prices'));
-  owner.amend([{text: '不要使用工具'}]);
+  owner.amend([{ text: '不要使用工具', reading: limitsFound('noTools') }]);
   assert.deepEqual(owner.round().allowedToolIdList, []);
   assert.ok(!owner.round().catalog && !owner.round().ledgerOffered);
   assert.ok(!owner.round().sections.some(s => s.id === 'coding'));
@@ -80,39 +79,32 @@ test('supplements narrow the same snapshot for visibility, execution and evidenc
 
 test('an explicit restriction survives a less restrictive ambient request', () => {
   const input = fixture();
-  input.context.requestToolPolicy = getRequestNetworkPolicy('不要使用工具');
-  const ambient = { requestToolPolicy: getRequestNetworkPolicy(goal), requestId:'example' };
+  input.context.requestToolPolicy = initialTurnPolicy(limitsFound('noTools'));
+  const ambient = { requestToolPolicy: initialTurnPolicy(), requestId:'example' };
   const owner = runWithRequestContext(ambient, () => createTurnToolPolicy(input));
   const round = owner.round();
   assert.deepEqual(round.allowedToolIdList, []);
   assert.deepEqual(owner.declaredTools, []);
   assert.equal(round.leadNativeSearch, false);
   assert.equal(round.dispatchContext.requestId, 'example');
-  assert.equal(ambient.requestToolPolicy.toolsForbidden, false);
+  assert.equal(ambient.requestToolPolicy.toolsForbidden, undefined);
 });
 
-for (const [message, instruction] of [
-  ['不要搜索，直接读取 https://example.org/report 的正文', 'Read the requested URL with fetch_url'],
-  ['不要登录，帮我查小红书的公开帖子', 'No account requested'],
-]) {
-  test('a scoped restriction preserves the planned alternative: ' + message, () => {
-    const input = fixture();
-    input.latestUserMessage = message;
-    input.context.requestToolPolicy = getRequestNetworkPolicy(message);
-    input.graphState.searchPlan = productSearchPlan(message, { search: 'http' });
-    input.graphState.promptTools.push({id:'fetch_url', name:'fetch_url', description:'fetch_url'});
-    input.graphState.visibleToolIds.push('fetch_url');
-    const owner = createTurnToolPolicy(input);
-    const hasGuidance = () => owner.round().sections.find(s => s.id === 'tools').text.includes(instruction);
-    assert.ok(hasGuidance());
-    owner.amend([{text:'用中文回答'}]);
-    assert.ok(hasGuidance());
-    assert.ok(owner.round().isVisible('fetch_url'));
-    owner.amend([{text:'不要联网'}]);
-    assert.ok(!hasGuidance());
-    assert.ok(!owner.round().isVisible('fetch_url'));
-  });
-}
+test('guidance made for the limits of the start is dropped with the first new limit, not with every addition', () => {
+  const input = fixture(), reading = limitsFound('noSearch'), message = '不要搜索，直接读取 https://example.org/report 的正文';
+  input.latestUserMessage = message;
+  input.context.requestToolPolicy = initialTurnPolicy(reading);
+  input.graphState.searchPlan = buildSharedSearchPlan({ latestUserMessage: message, interpretation: reading, capabilities: { executors: ['fetch_url', 'web_search'], grants: ['fetch_url', 'web_search'] } });
+  input.graphState.promptTools.push({id:'fetch_url', name:'fetch_url', description:'fetch_url'});
+  input.graphState.visibleToolIds.push('fetch_url');
+  const owner = createTurnToolPolicy(input);
+  const guided = () => owner.round().sections.find(s => s.id === 'tools').text.includes(input.graphState.searchPlan.instructions);
+  assert.deepEqual([guided(), owner.round().isVisible('fetch_url'), owner.round().isVisible('web_search')], [true, true, false]);
+  owner.amend([{ text: '用中文回答' }]);
+  assert.deepEqual([guided(), owner.round().isVisible('fetch_url')], [true, true]);
+  owner.amend([{ text: '不要联网', reading: limitsFound('noNetwork') }]);
+  assert.deepEqual([guided(), owner.round().isVisible('fetch_url')], [false, false]);
+});
 
 for (const [amendment,early] of [
   ['不要联网',{}],
@@ -122,14 +114,15 @@ for (const [amendment,early] of [
   const {createInvokeModelNode} = await import('./invokeModelNode.js');
   const {createRunBudget} = await import('../../../runtime/runBudget.js');
   const {resolveContextBudget} = await import('../contextBudget.js');
-  const {beginSupplements,addSupplement,endSupplements} = await import('../supplements.js');
+  const {beginSupplements,addSupplement,endSupplements,readSupplements} = await import('../supplements.js');
   const input = fixture(), id = 'amended-before-first', modelMessages = [{role:'user',content:goal,id:'u'}];
   const run = beginSupplements(id,{requestId:'early'});
+  readSupplements(id,{requestId:'early'},limitsReader({'不要联网':['noNetwork'],'不要使用工具':['noTools']}));
   t.after(()=>endSupplements(id,run));
   addSupplement(id,amendment,{requestId:'early',supplementId:'s'});
   const requests = [];
-  let resolvedImages = 0;
-  const turn = {...input,...early,onImageTaskResolved:()=>{resolvedImages++;},context:{...input.context,requestId:'early',capabilityScope:{legacy:true,allowedToolIds:['web_search','image']}},
+  const resolvedImages = [];
+  const turn = {...input,...early,onImageTaskResolved:task=>{resolvedImages.push(task.action);},context:{...input.context,requestId:'early',capabilityScope:{legacy:true,allowedToolIds:['web_search','image']}},
     agentId:'main',budget:createRunBudget(),chat:{id,messages:modelMessages},config:{model:'opaque',toolCalling:'legacy'},
     modelOverrides:{},modelResponses:[],state:{tasks:[]},contextBudget:resolveContextBudget({}),home:process.env.MELO_HOME,
     createReply:async req=>{requests.push(req);throw new Error('observed dispatch');}};
@@ -137,9 +130,8 @@ for (const [amendment,early] of [
   await assert.rejects(runWithRequestContext(turn.context,()=>createInvokeModelNode(turn)(graph)), /observed dispatch/);
   assert.equal(requests.length,1);
   assert.equal(requests[0].nativeWebSearchEnabled,false);
-  assert.equal(resolvedImages,0);
+  assert.deepEqual(resolvedImages.filter(action=>action!=='none'),[]);
   assert.ok(JSON.stringify(requests[0].messages).includes(amendment));
-  assert.equal(requests[0].nativeImageGenerationEnabled,false);
   assert.equal(run.queued.length,0);
   assert.deepEqual(run.used.map(row=>row.id),['s']);
 });
@@ -156,7 +148,7 @@ test('image permission refusal is an explicit blocked result before any paid req
   assert.equal(result.completionForReply?.(result.reply)?.outcome,'blocked');
 });
 
-test('photo description and OCR reach vision without offering paid image tools', async t => {
+test('a question about a photo reaches a model that sees pictures, and starts no paid work by itself', async t => {
   const {createInvokeModelNode}=await import('./invokeModelNode.js');
   const {createRunBudget}=await import('../../../runtime/runBudget.js');
   const {resolveContextBudget}=await import('../contextBudget.js');
@@ -165,21 +157,20 @@ test('photo description and OCR reach vision without offering paid image tools',
   const url='data:image/png;base64,'+bytes.toString('base64');
   let paid=0, network=0;
   t.mock.method(globalThis,'fetch',async()=>{network++;throw Error('no network');});
-  for(const prompt of ['能帮我描述一下这张照片吗？','请把图片中的文字提取出来','这张图片修改过吗？','这张图的对比度是不是有点高？','能帮我判断这张图是不是修改过吗？']){
+  for(const prompt of ['能帮我描述一下这张照片吗？','这张图的对比度是不是有点高？']){
     const input=fixture(),requests=[],actions=[];
     const modelMessages=[{role:'user',id:'u',content:[{type:'text',text:prompt},{type:'image_url',image_url:{url}}]}];
     const turn={...input,latestUserMessage:prompt,context:{...input.context,requestId:'vision-only',capabilityScope:{legacy:true,allowedToolIds:['image']}},
       chat:{id:'vision-only',messages:[{role:'user',content:prompt,attachments:[{id:'photo',kind:'image',url}]}]},agentId:'main',
       config:{model:'opaque',toolCalling:'legacy'},budget:createRunBudget(),modelOverrides:{},modelResponses:[],state:{tasks:[]},
       contextBudget:resolveContextBudget({}),home:process.env.MELO_HOME,
-      onImageTaskResolved(task){actions.push(task.action);if(task.action!=='analyze'){paid++;throw Error('unexpected paid task');}},
+      onImageTaskResolved(task){actions.push(task.action);paid++;},
       createReply:async req=>{requests.push(req);throw Error('vision observed');}};
     const graph={...input.graphState,activeAgentProfile:{id:'main',model:'opaque'},modelMessages};
     await assert.rejects(runWithRequestContext(turn.context,()=>createInvokeModelNode(turn)(graph)),/vision observed/);
-    assert.deepEqual(actions,['analyze']);
+    assert.deepEqual(actions,[]);
     assert.equal(requests.length,1);
-    assert.equal(requests[0].nativeImageGenerationEnabled,false);
-    assert.equal(requests[0].workspacePath,null);
+    assert.ok(JSON.stringify(requests[0].messages).includes(url),'the picture itself is in the request');
   }
   assert.equal(paid,0);
   assert.equal(network,0);

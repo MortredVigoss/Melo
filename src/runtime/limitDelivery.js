@@ -24,8 +24,8 @@ export async function runLimitDelivery({ task, observations, reason, fallback, c
   const transport = parser.native ? { functionTools: [], toolProtocol: parser.protocol } : { functionTools: undefined, toolProtocol: undefined };
   try {
     const parsed = parser.parse(await createReply({ ...options, ...deliveryRequest(task, observations, reason), signal,
-      budgetPhase: 'delivery', purpose: 'limit-delivery', maxTokens: 8192, timeoutMs: requestTimeoutMs(budget, { phase: 'delivery' }), kind: 'delivery', workspacePath: null, toolChoice: 'none', tools: [], functions: [], ...transport,
-      nativeWebSearchEnabled: false, nativeImageGenerationEnabled: false, onDelta: undefined, onReasoningDelta: undefined, onNativeToolEvent: undefined, onExecutionEvent: undefined }));
+      budgetPhase: 'delivery', purpose: 'limit-delivery', maxTokens: 8192, timeoutMs: requestTimeoutMs(budget, { phase: 'delivery' }), kind: 'delivery', toolChoice: 'none', tools: [], functions: [], ...transport,
+      nativeWebSearchEnabled: false, onDelta: undefined, onReasoningDelta: undefined, onNativeToolEvent: undefined, onExecutionEvent: undefined }));
     return parsed.text.trim() && !parsed.toolCalls.length ? deliver(parsed.text, false) : stopped();
   } catch {
     return stopped();

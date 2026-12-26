@@ -228,8 +228,6 @@ export async function readCodexSseResponse(
   {
     onDelta,
     onReasoningDelta,
-    onInlineImage,
-    onInlineImagePreview,
     onNativeSearch,
     onExecutionEvent,
     onModelMetadata,
@@ -241,28 +239,6 @@ export async function readCodexSseResponse(
   const summaries = createReasoningSummaryCollector();
   let completedResponse = null;
   const responseItems = createResponseItemCollector();
-  // attemptedImageIds — dedup so we don't re-invoke onInlineImage for a
-  // single image_generation_call that the stream surfaces twice (once
-  // via response.output_item.done, again inside response.completed).
-  // A failed callback still gets recorded here — same item, same crash,
-  // no point retrying within one response.
-  const attemptedImageIds = new Set();
-  // injectedImageSnippets — the markdown URL strings we actually appended
-  // into deltaText. The final-text branch uses this list to verify that
-  // whichever text we end up returning (deltaText or canonical
-  // completedText) carries every image we generated. Codex review round 2
-  // (2026-04-29) caught two failure modes a Set-of-ids couldn't pin:
-  //   • SET-only: completed-only path produced deltaText="<image markdown
-  //     only>", emittedImageIds.size > 0 → returned deltaText, dropping
-  //     the canonical text the model emitted in the response.completed
-  //     payload.
-  //   • SET-only: a save failure flipped emittedImageIds.size to 0 even
-  //     though we'd already streamed the markdown to onDelta — but UI
-  //     can't take it back.
-  // Tracking the snippets themselves lets us implement the contract
-  // verbatim: the returned text must contain (a) all canonical prose AND
-  // (b) every image markdown we successfully injected.
-  const injectedImageSnippets = [];
   const observedSearchIds = new Set();
   const observedItems = new Set();
   const observeItem = (item, status) => {
@@ -271,8 +247,6 @@ export async function readCodexSseResponse(
     const key = `${event.id}:${status}:${JSON.stringify(item.action || {})}`;
     if (observedItems.has(key)) return;
     observedItems.add(key);
-    // A completed generation is only successful after its bytes are saved.
-    if (item.type === 'image_generation_call' && status === 'completed') return;
     try { onExecutionEvent?.(event); } catch {}
   };
   const observeSearch = async item => {
@@ -281,34 +255,6 @@ export async function readCodexSseResponse(
     if (observedSearchIds.has(id)) return;
     observedSearchIds.add(id);
     try { await onNativeSearch(); } catch {}
-  };
-
-  // When an inline image lands, emit it as a markdown URL into the
-  // streamed reply text. The snippet is appended to deltaText so the URL
-  // survives the final return path AND streamed via onDelta so the
-  // desktop UI can render it inline before completion.
-  const emitInlineImage = async item => {
-    if (typeof onInlineImage !== 'function') return;
-    if (!item || typeof item !== 'object') return;
-    const id = String(item.id || `${Date.now()}-${attemptedImageIds.size}`);
-    if (attemptedImageIds.has(id)) return;
-    attemptedImageIds.add(id);
-    let snippet;
-    try {
-      snippet = await onInlineImage(item);
-    } catch {
-      // Save / sign failures must never break the chat reply — we just
-      // skip the image. The model's prose still streams normally, and
-      // injectedImageSnippets stays untouched so the final-text branch
-      // does not append a markdown URL we never wrote.
-      return;
-    }
-    if (typeof snippet !== 'string' || !snippet) return;
-    injectedImageSnippets.push(snippet);
-    deltaText += snippet;
-    if (typeof onDelta === 'function') {
-      await onDelta({ delta: snippet, text: deltaText });
-    }
   };
 
   const processEventBlock = async block => {
@@ -325,8 +271,11 @@ export async function readCodexSseResponse(
       finishReason: event.response.incomplete_details?.reason || event.response.error?.code,
     });
     responseItems.accept(event);
-    if(event.type === 'response.image_generation_call.partial_image') await onInlineImagePreview?.(event);
-    if (event.type === 'response.output_item.added') observeItem(event.item, 'running');
+    if (event.type === 'response.output_item.added') {
+      observeItem(event.item, 'running');
+      // What the model said on the way makes room for its answer (answerMessages).
+      if (event.item?.type === 'message' && event.item.phase === 'final_answer') deltaText = '';
+    }
     if (event.type === 'response.output_item.done') {
       observeItem(event.item, event.item?.status === 'failed' ? 'failed' : event.item?.status === 'cancelled' ? 'cancelled' : event.item?.status === 'incomplete' ? 'interrupted' : 'completed');
       await observeSearch(event.item);
@@ -346,41 +295,18 @@ export async function readCodexSseResponse(
       return;
     }
 
-    // Streaming-path success signal for the built-in image_generation tool.
-    // Same shape as codexImageEngine (which uses this endpoint standalone).
-    if (
-      event.type === 'response.output_item.done' &&
-      event.item?.type === 'image_generation_call' &&
-      typeof event.item.result === 'string' &&
-      event.item.result
-    ) {
-      await emitInlineImage(event.item);
-      return;
-    }
-
     if (
       event.type === CODEX_EVENT_TYPES.COMPLETED ||
       event.type === CODEX_EVENT_TYPES.DONE ||
       event.type === CODEX_EVENT_TYPES.INCOMPLETE
     ) {
       completedResponse = responseItems.closing(event.response) || completedResponse;
-      // Fallback: under heavy load, some output_item.done events arrive
-      // out-of-order or are merged into the terminal response payload.
-      // Walk the completed output once for any image_generation_call we
-      // haven't emitted yet so the user still sees the image.
+      // Under heavy load an item can arrive only inside the terminal payload.
       const output = completedResponse?.output;
       if (Array.isArray(output)) {
         for (const item of output) {
           observeItem(item, item.status === 'failed' ? 'failed' : item.status === 'cancelled' ? 'cancelled' : item.status === 'incomplete' ? 'interrupted' : 'completed');
           await observeSearch(item);
-          if (
-            item &&
-            item.type === 'image_generation_call' &&
-            typeof item.result === 'string' &&
-            item.result
-          ) {
-            await emitInlineImage(item);
-          }
         }
       }
       return;
@@ -403,29 +329,8 @@ export async function readCodexSseResponse(
   const outputItems = returnToolResponse ? responseItems.complete() : null;
   const finish = text => returnToolResponse ? { protocol: 'responses', text, responseItems: outputItems } : text;
 
-  // Final-text contract (Codex review round 2, 2026-04-29):
-  //
-  //   1. Canonical text — `extractResponsesText(completedResponse)` is
-  //      authoritative when present; it's the model's own final
-  //      answer assembled by the server from all output_text items.
-  //      `deltaText` is just our running concatenation of streamed
-  //      delta chunks plus any image markdown we appended.
-  //
-  //   2. Image markdown — every successfully injected snippet must
-  //      appear in the returned text. Otherwise downstream
-  //      `extractUrlAttachmentsFromText` won't see the .png URL and
-  //      every generated image silently disappears from the assistant
-  //      message.
-  //
-  // Failure modes we MUST NOT regress (each pinned by a test):
-  //   • Pure text reply → return canonical completedText; no behaviour
-  //     change vs pre-image-feature path.
-  //   • Streamed text + image → completedText alone misses the image;
-  //     deltaText already contains both, so return deltaText.
-  //   • Completed-only payload (no text deltas) + image → completedText
-  //     has the prose, deltaText has only the image markdown. Combine.
-  //   • Save failure for one of N images → injectedImageSnippets only
-  //     lists the ones that landed; we don't re-inject failed ones.
+  // The text the server assembled from all output items is authoritative; the
+  // running concatenation of the streamed chunks stands in when it is missing.
   let completedText = extractResponsesText(completedResponse);
   const annotations = (completedResponse?.output || []).flatMap(item => item.type === 'message' ? (item.content || []).flatMap(c => c.annotations || []) : [])
     .filter(a => a.type === 'url_citation' && /^https?:\/\//.test(a.url || ''));
@@ -436,42 +341,8 @@ export async function readCodexSseResponse(
     if (missing.length) completedText += '\n\n' + missing.map(a => `[source: ${a.url}]`).join(' ');
   }
   onModelMetadata?.({ reportedModel: completedResponse?.model || '', responseId: completedResponse?.id || '', usage: completedResponse?.usage, responseStatus: completedResponse?.status || (completedResponse ? 'completed' : 'interrupted'), finishReason: completedResponse?.incomplete_details?.reason });
-  const trimmedDelta = deltaText.trim();
-  const baseText = completedText || trimmedDelta;
-
-  if (!injectedImageSnippets.length) {
-    if (baseText || outputItems?.some(item => item.type === 'function_call')) return finish(baseText);
-    throw new Error('Codex OAuth request completed without returning a final reply.');
-  }
-
-  // Pick whichever base text already contains every image snippet —
-  // that's the version that actually flowed through onDelta to the UI
-  // in real time (so the user has already seen it inline). When neither
-  // contains them all, append the missing snippets to the canonical
-  // text so the final return matches the streamed UI state.
-  const allInDelta = injectedImageSnippets.every(s => deltaText.includes(s));
-  if (allInDelta && trimmedDelta) {
-    // deltaText already has prose + images interleaved in the stream
-    // order the user saw. Prefer it when completedText is absent OR
-    // its prose is already a substring of deltaText.
-    if (!completedText || deltaText.includes(completedText)) {
-      return finish(trimmedDelta);
-    }
-    // completedText carries prose deltaText didn't catch (e.g. a chunk
-    // arrived as part of the terminal payload, not as an output_text
-    // delta). Append images to canonical text — see contract case 3.
-  }
-
-  if (completedText) {
-    const missing = injectedImageSnippets.filter(s => !completedText.includes(s));
-    if (!missing.length) return finish(completedText);
-    // Snippets are wrapped with leading+trailing blank lines so a
-    // simple concat keeps the markdown URL parseable by
-    // extractUrlAttachmentsFromText without further glue.
-    return finish([completedText, ...missing].join('').trimEnd());
-  }
-
-  if (trimmedDelta) return finish(trimmedDelta);
+  const text = completedText || deltaText.trim();
+  if (text || outputItems?.some(item => item.type === 'function_call')) return finish(text);
   throw new Error('Codex OAuth request completed without returning a final reply.');
 }
 

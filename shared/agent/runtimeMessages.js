@@ -802,6 +802,7 @@ export const RUNTIME_MESSAGES = {
     "ko": "도구 호출 제한",
     "es": "Límite de llamadas a herramientas"
   },
+  // Only in the saved records of versions before 2026-12-26.
   "stage.risk": {
     "zh": "按高风险处理",
     "en": "Handled as high risk",
@@ -837,7 +838,6 @@ export const RUNTIME_MESSAGES = {
     "ko": "추가한 내용으로 고위험이 되었습니다",
     "es": "Lo que añadiste hace que esta tarea sea de alto riesgo"
   },
-  // Only in the saved records of versions before 2026-12-26.
   "output.riskCheck": {
     "zh": "交付前核对时发现，答错的后果会比较严重",
     "en": "The check before delivery found that a wrong answer could have serious consequences",

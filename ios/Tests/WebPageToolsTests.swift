@@ -215,9 +215,11 @@ func json(_ text: String) -> [String: Any] {
         let longTitle = json(WebPageText.openResult(url: "u", finalURL: "u", title: String(repeating: "标", count: 30_000), description: String(repeating: "d", count: 30_000), text: "body", page: 1))
         assert(longTitle["ok"] as? Bool == true && (longTitle["title"] as? String)?.count == WebPageText.maxTitleCharacters && (longTitle["description"] as? String)?.count == WebPageText.maxDescriptionCharacters && longTitle["text"] as? String == "body")
 
-        // Screenshots go under a reply only when the user asked to see a page.
-        for asked in ["帮我截图看看这个网页", "截个图", "send me a screenshot of the page", "这个页面长什么样"] { assert(WebPageText.userWantsScreenshot(asked), asked) }
-        for plain in ["查一下墨尔本的咖啡节有什么咖啡", "打开这个链接读一下", "what is on this page"] { assert(!WebPageText.userWantsScreenshot(plain), plain) }
+        // Screenshots go under a reply when the model says that the user wants to see the page.
+        func capture(_ arguments: String) -> ResponsesFunctionCall { ResponsesFunctionCall(callID: "s", name: WebPageToolSpec.screenshot, arguments: arguments) }
+        assert(WebPageText.showsUser(capture(#"{"url":"https://a.example","show":true}"#)) && !WebPageText.showsUser(capture(#"{"url":"https://a.example"}"#)) && !WebPageText.showsUser(capture("broken")))
+        // A picture of the conversation goes back under its number and is later reduced to that line, as a screenshot is.
+        assert(WebPageText.caption(url: "图2") == "[picture 图2]" && WebPageText.isScreenshotCaption(WebPageText.caption(url: "图2")) && WebPageText.isScreenshotCaption(WebPageText.caption(url: "https://a.example")))
         // A blank capture is never shown; a page with thin text or lines is.
         func syntheticJPEG(width: Int, height: Int, draw: (CGContext) -> Void) -> Data {
             let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)!
@@ -238,7 +240,7 @@ func json(_ text: String) -> [String: Any] {
         let kept = json(WebPageText.screenshotResult(url: "u", finalURL: "u", title: "t", shownToUser: false))
         assert(kept["screenshot"] as? String == "not-shown-to-user" && (kept["note"] as? String)?.contains("not shown to the user") == true && kept["ok"] as? Bool == true)
         assert(json(WebPageText.screenshotResult(url: "u", finalURL: "u", title: "t"))["note"] == nil, "an attached, fully loaded screenshot needs no note")
-        assert(WebPageToolSpec.named(WebPageToolSpec.screenshot)?.description.contains("only when the user asked to see the page") == true && WebPageToolSpec.instructions.contains("没有附上时不要说已经附上"))
+        assert(WebPageToolSpec.named(WebPageToolSpec.screenshot)?.definition.parameters["properties"].flatMap { ($0 as? [String: Any])?["show"] } != nil && WebPageToolSpec.instructions.contains("没有附上时不要说已经附上"))
         // A screenshot captured at the soft deadline says so, like a page read then.
         let earlyShot = json(WebPageText.screenshotResult(url: "u", finalURL: "u", title: "t", stoppedEarly: true))
         assert(earlyShot["loading"] as? String == "stopped-early" && earlyShot["screenshot"] as? String == "attached" && (earlyShot["note"] as? String)?.contains("still loading") == true)

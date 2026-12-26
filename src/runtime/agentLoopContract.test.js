@@ -13,7 +13,6 @@ import { createFunctionCallingSession, MAX_FUNCTION_CALLS_PER_RESPONSE } from '.
 import { supplementMessage } from '../services/chat/supplements.js';
 import { buildToolTraceText, TOOL_TRACE_PREFIX, TOOL_TRACE_MAX_CHARS } from '../services/chat/toolTraceReplay.js';
 import { settleOpenClaim } from '../../shared/agent/openClaim.js';
-import { classifyByRules, classifyRequest, classifyRisk } from '../retrieval/intentRouter.js';
 import { redactSecretsInText } from '../tools/secretRedaction.js';
 import { hashToolArgs, redactToolArgs, toolArgsDigest, MAX_MODEL_FACING_OUTPUT_CHARS } from '../tools/toolInvocationRecord.js';
 import { sliceHistory, READ_HISTORY_MAX_TOKENS } from '../tools/builtins/readHistoryTool.js';
@@ -85,16 +84,6 @@ test('supplement wrapper and tool-limit reply match the fixtures', () => {
 
 test('the marker of an open point matches the fixtures', () => {
   for (const row of F.uncertainty) assert.deepEqual(settleOpenClaim(row.text), row.expected, row.text);
-});
-
-test('intent rules, contextual replies and risk match the fixtures', async () => {
-  for (const row of F.intentRules) assert.equal(classifyByRules(row.text), row.expected, row.text);
-  for (const row of F.intentContext) {
-    const contextMessages = row.previous ? [{ role: 'user', content: row.previous }, { role: 'assistant', content: 'x' }, { role: 'user', content: row.text }] : [{ role: 'user', content: row.text }];
-    const result = await classifyRequest(row.text, { config: {}, contextMessages });
-    assert.deepEqual({ taskType: result.taskType, riskLevel: result.riskLevel }, row.expected, row.text);
-  }
-  for (const row of F.riskLevel) assert.equal(classifyRisk(row.text), row.expected);
 });
 
 test('secret redaction, args hash and digest match the fixtures', () => {

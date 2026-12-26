@@ -26,8 +26,8 @@ for (const member of [true, false]) for (const limit of ['rounds', 'calls', 'tim
   registerTool(tool); t.after(() => unregisterTool(tool.id));
   const replyFn = async request => {
     if (request.purpose === 'limit-delivery') {
-      deliveries++; assert.equal(request.maxTokens, 8192); assert.equal(request.workspacePath, null);
-      assert.equal(request.nativeWebSearchEnabled, false); assert.equal(request.nativeImageGenerationEnabled, false);
+      deliveries++; assert.equal(request.maxTokens, 8192);
+      assert.equal(request.nativeWebSearchEnabled, false);
       assert.deepEqual(request.tools, []); assert.match(JSON.stringify(request.messages), /Harbour Halloween/);
       return `${confirmed}\n\n${open}`;
     }

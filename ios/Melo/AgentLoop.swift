@@ -26,7 +26,6 @@ struct AgentRound: @unchecked Sendable {
     var echo: AgentEcho = .none
     var sources: [WebSource] = []
     var searched = false
-    var images: [ImagePayload] = []
     /// Provider-reported input tokens; nil when the response had no usage.
     var inputTokens: Int? = nil
     /// Request size estimate (body bytes without base64 images / 4) for the budget when usage is missing.
@@ -58,8 +57,6 @@ struct AgentLoopRequest: @unchecked Sendable {
     var remainingTokens: Int? = nil
     var outputLimit: Int? = nil
     var goalReview: [String: Any]? = nil
-    /// The turn goes on with an answer whose image is already made: it is not made, or paid for, a second time.
-    var repairing = false
     var progressDefinition: PhoneToolDefinition? = nil
     var internalDefinition: PhoneToolDefinition? = nil
     var leadCalculator = false
@@ -67,7 +64,7 @@ struct AgentLoopRequest: @unchecked Sendable {
     /// Set for a reply that was continued after a pause (a few characters, the same for the whole
     /// continuation). Only the run record uses it: ExecutionObservation.requestKey.
     var continuation = ""
-    /// Grants removed by current user restrictions, including later amendments.
+    /// Grants that are switched off now (hooks.liveToolAllowed), read again before every request.
     var leadWithheld: Set<String> = []
     /// The answer text of this request while it is being written: the lead's own requests only, never a
     /// member's report, a check's verdict or tool arguments. The text is a draft until the reply is saved.
@@ -166,7 +163,6 @@ struct AgentLoopRequest: @unchecked Sendable {
     /// A restriction never instructs the lead to recreate the denied work through a member.
     static func restrictedLeadInstructions(_ text: String, withheld: Set<String>) -> String {
         var text = text
-        if withheld.contains("image_generation") { text = text.replacingOccurrences(of: ChatGPTRequest.imageCapability, with: "") }
         if withheld.contains("native_web_search") && withheld.contains("web_search") { text = text.replacingOccurrences(of: ChatGPTRequest.searchCapability, with: "") }
         if withheld.contains("open_url") && withheld.contains("web_screenshot") { text = text.replacingOccurrences(of: WebPageToolSpec.instructions, with: "") }
         return text
@@ -340,15 +336,14 @@ final class AgentLoop: @unchecked Sendable {
     let budget: PhoneRunBudget
     let hooks: AgentLoopHooks
     let latestUserMessage: String
-    /// Protocol-specific checks on the answer before finalize (e.g. a required web search).
-    var validate: ((AgentLoopOutcome) throws -> Void)? = nil
     var maxIterations = AgentLoopContract.shared.maxIterations
     var maxCallsPerResponse = AgentLoopContract.shared.maxCallsPerResponse
     /// Page reads of one batch that may load at the same time (one hidden web view each).
     static let parallelPageReads = 3
     /// Failure codes a tool returns before it starts: declined, switched off, unknown, or arguments
     /// it refused. Nothing was written, so a write call that ends with one is not left "in flight".
-    static let refusedBeforeStart: Set<String> = ["PERMISSION_DENIED", "DENIED", "NOT_ALLOWED", "INVALID_ARGS", "CAPABILITY_DENIED", "UNKNOWN_TOOL"]
+    /// A picture that could not be made changes nothing of the user's either.
+    static let nothingWritten: Set<String> = ["PERMISSION_DENIED", "DENIED", "NOT_ALLOWED", "INVALID_ARGS", "CAPABILITY_DENIED", "UNKNOWN_TOOL", PictureTool.failed]
     /// Observations cross the JS bridge with every goal, completion and delivery call, and one call
     /// accepts 2 000 000 bytes (SharedAgentCore.evaluateSync). Their number and their total size are
     /// bounded, oldest rows first, as on Android; the result is how many leading rows to drop.
@@ -415,18 +410,24 @@ final class AgentLoop: @unchecked Sendable {
         return incoming
     }
 
-    /// An answer as it is shown while it is written: without the `[UNCERTAIN: …]` and `[DONE: …]` notes the
-    /// model may put at its end for the check, whether the last of them is complete or still arriving.
+    private static let urgentNote = "[URGENT]", answerNotes = ["[UNCERTAIN:", "[DONE:", "[HIGH RISK:"]
+    /// An answer as it is shown while it is written: without the notes the model writes about it for the loop
+    /// (shared openClaim.js), whether the last of them is complete or still arriving.
     static func draftText(_ text: String) -> String {
-        guard let notes = text.range(of: #"(?i)(?:\[(?:UNCERTAIN|DONE):[^\]\n]*(?:\]\s*|\z))+\z"#, options: .regularExpression) else { return text }
-        return String(text[..<notes.lowerBound])
+        let start = text.drop(while: \.isWhitespace), first = start.prefix(while: { !$0.isNewline })
+        let note = first.trimmingCharacters(in: .whitespaces).uppercased()
+        var shown = text
+        if !note.isEmpty, first.endIndex == start.endIndex, urgentNote.hasPrefix(note) { return "" }
+        if note == urgentNote { shown = String(start[first.endIndex...].drop(while: \.isWhitespace)) }
+        if let notes = shown.range(of: #"(?i)(?:\[(?:UNCERTAIN|DONE|HIGH RISK):[^\]\n]*(?:\]\s*|\z))+\z"#, options: .regularExpression) { shown = String(shown[..<notes.lowerBound]) }
+        let last = shown.split(separator: "\n", omittingEmptySubsequences: false).last ?? ""
+        return last.hasPrefix("[") && answerNotes.contains { $0.hasPrefix(last.uppercased()) } ? String(shown.dropLast(last.count)) : shown
     }
     private func runWithTrace() async throws -> AgentLoopOutcome {
         if let value = hooks.maxTaskIterations { maxIterations = min(contract.maxRounds, max(1, value)) }
         if let limits = PhoneMemberLimits.current { maxIterations = limits.iterations; budget.setMemberTokens(limits.tokens) }
         budget.arm(); budget.reserveDelivery()
         var outcome = try await invokeModel()
-        if outcome.stop == .answered, let validate { try validate(outcome) }
         let locale = PhoneReplyLanguage.current ?? PhoneReplyLanguage.resolve(latestUserMessage)
         // The answer goes out as it was written, with what the loop knows about it.
         if let goalState { outcome.text = try goalState.safeReply(outcome.text, locale: locale, observations: completionObservations) }
@@ -464,7 +465,7 @@ final class AgentLoop: @unchecked Sendable {
         return await tools.perform(call)
     }
 
-    // Apply the latest restrictions after draft/status/trace awaits, just
+    // Apply the latest permissions after draft/status/trace awaits, just
     // before the provider receives its catalog (including hosted search).
     @MainActor private func currentRequest(_ input: AgentLoopRequest, names: Set<String>) -> AgentLoopRequest {
         guard let allowed = hooks.liveToolAllowed else { return input }
@@ -497,10 +498,7 @@ final class AgentLoop: @unchecked Sendable {
         var records: [ExecutionToolCall] = []
 
         var screenshots = hooks.resumeCursor?.screenshots ?? 0
-        let userHistory = goalHistory.isEmpty ? [ChatMessage(role: "user", content: latestUserMessage)] : goalHistory
-        var access = PhoneTurnAccess(history: userHistory)
-        let declared = Set((tools?.definitions ?? []).map(\.name))
-        var offered = access.allowed(declared)
+        var offered = Set((tools?.definitions ?? []).map(\.name))
         if let exhausted = budget.exhausted(), exhausted.reason == "policy-unavailable" {
             return AgentLoopOutcome(text: await exhaustedStop(exhausted), stop: .budget, finalRound: nil, sources: sources, searched: searched, calls: records)
         }
@@ -509,21 +507,7 @@ final class AgentLoop: @unchecked Sendable {
         var catalog = hooks.internalRouting ? SharedLoopPolicy.value("internalRouting", ["action":"catalog", "goal":goal.original,
             "tools":Array(offered) + ["calculator"] + (nativeSearchAvailable ? ["native_web_search"] : [])]) as? [String:Any] : nil
         let progressDefinition = AgentLoopRequest.definition(SharedLoopPolicy.value("taskEvaluation", ["action":"definition"]) as? [String:Any])
-        var initialWithheld = Set<String>()
         var routeGoal = goal.original
-        func narrowCapabilities(_ instruction: String) {
-            access.narrow([instruction])
-            let all = declared.union(["calculator", "native_web_search", "image_generation"])
-            initialWithheld.formUnion(all.subtracting(access.allowed(all)))
-        }
-        narrowCapabilities(routeGoal)
-        func narrowRouting(_ amendment: String) {
-            narrowCapabilities(amendment)
-            if let previous = catalog {
-                catalog = SharedLoopPolicy.value("internalRouting", ["action":"amend", "catalog":previous, "amendment":amendment]) as? [String:Any]
-            }
-            routeGoal += "\n" + amendment
-        }
         if catalog != nil { offered.insert("calculator") }
         let routeLimits = catalog == nil ? nil : SharedLoopPolicy.value("internalRouting", ["action":"limits"]) as? [String:Int]
         var member = hooks.resumeCursor?.member ?? PhoneMemberCursor()
@@ -621,10 +605,6 @@ final class AgentLoop: @unchecked Sendable {
             try core.event("inherit-effects", leadCore.effects)
         }
         var candidateRound: AgentRound?
-        // Images the model made in responses that were not the final answer (a response that also asked
-        // for tools, an answer the check sent back). They belong to the reply: only the last response's
-        // images used to be returned, so such an image was dropped without a word (2026-11-10).
-        var carriedImages: [ImagePayload] = []
         var writtenDelivered = false
         defer { if completionTerminalReason.isEmpty { completionTerminalReason = core.completed || writtenDelivered ? "" : core.reason } }
         // A resumed provider conversation can reuse wire IDs. Keep admission,
@@ -648,7 +628,7 @@ final class AgentLoop: @unchecked Sendable {
             guard cursor.inFlightEffect == nil else { throw MeloError.message("请先核对上一步操作的结果。") }
             try leadCore.resume(cursor.core)
             try goal.resume(cursor.goal)
-            for amendment in goal.snapshot?["amendments"] as? [String] ?? [] { narrowRouting(amendment) }
+            for amendment in goal.snapshot?["amendments"] as? [String] ?? [] { routeGoal += "\n" + amendment }
             if let data = cursor.observations {
                 guard let rows = try JSONSerialization.jsonObject(with: data) as? [[String: Any]] else {
                     throw MeloError.message("恢复前请核对原对话的连接、Agent 和权限。")
@@ -702,7 +682,7 @@ final class AgentLoop: @unchecked Sendable {
                 member.assignments[index].removeValue(forKey: "submitted")
             }
             for supplement in supplements {
-                narrowRouting(supplement)
+                routeGoal += "\n" + supplement
                 try goal.update("amend", ["amendment": supplement])
             }
             member.disabled = catalog == nil
@@ -713,7 +693,6 @@ final class AgentLoop: @unchecked Sendable {
         func recordHosted(_ round: inout AgentRound) throws {
             // Provider-side work may already have happened while an amendment was arriving.
             // Record its actual receipt under the grant used for that request; never undo history.
-            if job == nil && initialWithheld.contains("native_web_search") { round.searched = false; round.sources = [] }
             if let job, !(job["tools"] as? [String] ?? []).contains("native_web_search") { round.searched = false; round.sources = [] }
             sources += round.sources
             if round.searched {
@@ -772,7 +751,7 @@ final class AgentLoop: @unchecked Sendable {
             var condensed = false
             while true {
                 let review = checkingGoal ? try goal.update("request", ["observations": completionObservations]) : nil
-                var request = AgentLoopRequest(iteration: iteration, transcript: transcript, timeout: budget.requestTimeout(cap: transport.timeoutCap), remainingTokens: nil, goalReview: review, repairing: goal.repairing && !carriedImages.isEmpty, progressDefinition: catalog != nil && job == nil ? progressDefinition : nil, internalDefinition: catalog != nil && job == nil && assignments.count < (routeLimits?["assignments"] ?? 0) ? AgentLoopRequest.definition(catalog?["definition"] as? [String:Any]) : nil, leadCalculator: job == nil && offered.contains("calculator") && !initialWithheld.contains("calculator"), internalJob: job, continuation: continuationID.map { String($0.prefix(6)).lowercased() } ?? "", leadWithheld: job == nil ? initialWithheld : [])
+                var request = AgentLoopRequest(iteration: iteration, transcript: transcript, timeout: budget.requestTimeout(cap: transport.timeoutCap), remainingTokens: nil, goalReview: review, progressDefinition: catalog != nil && job == nil ? progressDefinition : nil, internalDefinition: catalog != nil && job == nil && assignments.count < (routeLimits?["assignments"] ?? 0) ? AgentLoopRequest.definition(catalog?["definition"] as? [String:Any]) : nil, leadCalculator: job == nil && offered.contains("calculator"), internalJob: job, continuation: continuationID.map { String($0.prefix(6)).lowercased() } ?? "")
                 // The lead's own answer is shown while it is written. A new request starts with no draft;
                 // while its answer is being checked, the answer that was offered stays on screen.
                 if job == nil && !checkingGoal {
@@ -857,7 +836,6 @@ final class AgentLoop: @unchecked Sendable {
                 let review = (try? goal.update("reviewSnapshot")).flatMap { try? SyncValue.from($0) }
                 await stage(AgentStageEvent(id: "goal-check:\(iteration)", name: "核对任务交付", status: "completed", output: decision["explanation"] as? String ?? decision["reason"] as? String ?? "", goalReview: review))
                 if decision["decision"] as? String == "continue" {
-                    carriedImages = candidate.images
                     try core.event("feedback", ["repair": true])
                     transcript.append(.userText(decision["feedback"] as? String ?? ""))
                     iteration += 1
@@ -868,7 +846,6 @@ final class AgentLoop: @unchecked Sendable {
             }
             let calls = (transport.offersTools && tools != nil || catalog != nil) ? round.calls : []
             if job == nil, !checkingGoal { await hooks.onDraft?(calls.isEmpty ? Self.draftText(round.text) : "", true) }
-            if job == nil, !calls.isEmpty { carriedImages += round.images }
             if job == nil, catalog != nil, calls.count == 1, let call = calls.first, call.name == "task_progress" {
                 let args = (try? JSONSerialization.jsonObject(with: Data(call.arguments.utf8))) as? [String:Any] ?? [:]
                 try goal.update("progress", ["progress":args, "observations":completionObservations, "evaluationMode":hooks.evaluationMode,
@@ -923,11 +900,10 @@ final class AgentLoop: @unchecked Sendable {
             }
             if job != nil { jobRounds += 1 }
             if calls.isEmpty {
-                if !carriedImages.isEmpty { round.images = carriedImages + round.images }
                 candidateRound = round
                 // The Agent that did the work says that it is finished (shared goal.js). Only a high-risk matter
                 // goes to a reviewer; only something the Agent itself left open sends it on, once.
-                let currentTools = Array(offered.subtracting(initialWithheld)) + (nativeSearchAvailable && !initialWithheld.contains("native_web_search") ? ["native_web_search"] : [])
+                let currentTools = Array(offered) + (nativeSearchAvailable ? ["native_web_search"] : [])
                 try goal.update("candidate", ["observations": completionObservations, "candidate": ["context": ["messages": goalHistory.suffix(8).map { ["role": $0.role, "content": $0.content] }], "reply": round.text, "tools": currentTools + (catalog != nil && job == nil ? ["task_progress"] : [])]])
                 if goal.checking {
                     if !memberCandidate { try core.event("feedback") }
@@ -936,7 +912,6 @@ final class AgentLoop: @unchecked Sendable {
                 if goal.repairPending {
                     let review = (try? goal.update("reviewSnapshot")).flatMap { try? SyncValue.from($0) }
                     await stage(AgentStageEvent(id: "goal-check:\(iteration)", name: "核对任务交付", status: "completed", output: goal.reasonText, goalReview: review))
-                    carriedImages = round.images
                     if !memberCandidate { try core.event("feedback", ["repair": true]) }
                     transcript.append(.userText(goal.repairFeedback))
                     iteration += 1
@@ -974,7 +949,6 @@ final class AgentLoop: @unchecked Sendable {
                 let call = localCall(wire)
                 guard call.name == WebPageToolSpec.openURL, PhoneCoreTurn.effect(call.name, arguments: call.arguments) == "read", core.permits(call.callID) else { return false }
                 if let job, !(job["tools"] as? [String] ?? []).contains(call.name) { return false }
-                if job == nil, initialWithheld.contains(call.name) { return false }
                 return !(offered.contains(call.name) && hooks.resumeCursor?.receipts[PhoneCoreTurn.fingerprint(call.name + OrderedJSON.arguments(call.arguments).canonicalJSON)] != nil)
             }
             func startPageReads(before end: Int) {
@@ -1017,8 +991,6 @@ final class AgentLoop: @unchecked Sendable {
                     outcome = Self.supersededOutcome()
                 } else if let job, !(job["tools"] as? [String] ?? []).contains(call.name) {
                     outcome = PhoneToolEnvelope.finalize(ok:false, error:"CAPABILITY_DENIED", output:"Tool outside the internal job scope.")
-                } else if job == nil, initialWithheld.contains(call.name) {
-                    outcome = PhoneToolEnvelope.finalize(ok:false, error:"CAPABILITY_DENIED", output:"The current user constraints prohibit this tool. Continue only with still-authorized capabilities.")
                 } else if job == nil, catalog != nil, ["route_task", "task_progress"].contains(call.name) {
                     // The router's own reason, or the one-call rule. Both came back as "This function is
                     // not available in the current role and turn", which told the lead nothing to act on.
@@ -1064,7 +1036,7 @@ final class AgentLoop: @unchecked Sendable {
                             capability = result.capability
                             try PhoneExecutionScope.check(deadline: budget)
                             outcome = PhoneToolEnvelope.parse(result.output)
-                            if let jpeg = result.imageJPEG { image = (jpeg, result.imageURL); screenshots += 1 }
+                            if let jpeg = result.imageJPEG { image = (jpeg, result.imageURL); if call.name == WebPageToolSpec.screenshot { screenshots += 1 } }
                         } catch is SupersededCall {
                             withheldBeforeStart = true
                             outcome = Self.supersededOutcome()
@@ -1093,7 +1065,7 @@ final class AgentLoop: @unchecked Sendable {
                 // A write call the tool refused before starting is not "in flight". Left so, a create
                 // call with a missing field ended the whole reply with "请先核对上一步操作的结果" and
                 // blocked its resume, instead of letting the model correct the call (2026-11-10).
-                if outcome.ok || !executed || capability?.allowed == false || (!cancelled && Self.refusedBeforeStart.contains(outcome.code ?? "")) {
+                if outcome.ok || !executed || capability?.allowed == false || (!cancelled && Self.nothingWritten.contains(outcome.code ?? "")) {
                     cursor.inFlightEffect = nil
                 }
                 try await saveBoundary()
@@ -1326,32 +1298,6 @@ enum PhoneTurnLifecycle {
     }
 }
 
-/// The shared policy owns the vocabulary and the merge rules. Keep only
-/// restrictions. A bridge error cannot restore a grant on a later amendment.
-struct PhoneTurnAccess {
-    private var policy: [String:Bool]?
-    var restricted: Bool { policy?.isEmpty != true }
-
-    init(history: [ChatMessage]) {
-        policy = Self.resolve([
-            "text": history.last(where: { $0.role == "user" })?.content ?? "",
-            "messages": history.map { ["role": $0.role, "content": $0.content] }
-        ])?["policy"] as? [String:Bool]
-    }
-    private static func resolve(_ input: [String:Any]) -> [String:Any]? {
-        SharedLoopPolicy.value("turnAccess", input) as? [String:Any]
-    }
-    mutating func narrow(_ texts: [String]) {
-        guard let current = policy, !texts.isEmpty else { return }
-        policy = Self.resolve(["policy":current, "texts":texts])?["policy"] as? [String:Bool]
-    }
-    func allowed(_ names: Set<String>) -> Set<String> {
-        guard let policy, !names.isEmpty,
-              let allowed = Self.resolve(["policy":policy, "tools":Array(names)])?["allowed"] as? [String] else { return [] }
-        return names.intersection(allowed)
-    }
-}
-
 /// Supplements typed while a reply runs (src/services/chat/supplements.js).
 /// The loop takes them before its next model call; whatever is left when the
 /// reply ends is handed back so it can be sent as the next message.
@@ -1361,59 +1307,24 @@ struct PhoneTurnAccess {
     private let history: [ChatMessage]
     private let resumeGoal: Data?
     private var admission: PhoneGoalState?
-    private var access: PhoneTurnAccess
-    private var decisions: [String: Bool] = [:]
     private var invalidResume = false
-    // This decision changes while a model call or a permission dialog is pending.
-    // Only the shared user policy below may be memoized.
+    // This decision changes while a model call or a permission dialog is pending: never memoized.
     var hostAllows: (@MainActor (String) -> Bool)?
-    var requiresReview: Bool { invalidResume || access.restricted }
+    var requiresReview: Bool { invalidResume }
 
-    private func restrict(_ text: String) {
-        access.narrow([text])
-        decisions.removeAll()
-    }
-    // Run the admission check on the main actor at each individual start.
-    // Keep in-flight results even if the user revokes subsequent requests.
-    func imageBatch<Value>(_ indices: Range<Int>, operation: @escaping @MainActor (Int) async throws -> Value) async -> [(Int, Result<Value, Error>)] {
-        await withTaskGroup(of: (Int, Result<Value, Error>).self) { group in
-            for index in indices {
-                group.addTask { @MainActor in
-                    do {
-                        try Task.checkCancellation()
-                        guard self.allows("image_generation") else { throw MeloError.message("已按要求停止后续图片请求。") }
-                        return (index, .success(try await operation(index)))
-                    } catch { return (index, .failure(error)) }
-                }
-            }
-            var results: [(Int, Result<Value, Error>)] = []
-            for await result in group { results.append(result) }
-            return results
-        }
-    }
-
-    func allows(_ name: String) -> Bool {
-        guard !invalidResume, hostAllows?(name) != false else { return false }
-        if let decision = decisions[name] { return decision }
-        let allowed = access.allowed([name]).contains(name)
-        decisions[name] = allowed
-        return allowed
-    }
+    func allows(_ name: String) -> Bool { !invalidResume && hostAllows?(name) != false }
     init(history: [ChatMessage] = [], resumeGoal: Data? = nil) {
         self.history = history
         self.resumeGoal = resumeGoal
-        self.access = PhoneTurnAccess(history: history)
         // Adopted notes live in the goal. Only not-yet-consumed notes are
-        // restored to the queue below. Read restrictions without re-enqueuing
-        // the message, spending capacity twice, or replaying any of its work.
+        // restored to the queue below, without re-enqueuing the message or
+        // spending capacity twice. A goal that cannot be read needs a review.
         if let resumeGoal {
             guard let saved = try? JSONSerialization.jsonObject(with: resumeGoal) as? [String: Any],
-                  saved["version"] as? Int == 1, let source = saved["original"] as? String,
-                  let adopted = saved["amendments"] as? [String] else {
+                  saved["version"] as? Int == 1, saved["original"] is String, saved["amendments"] is [String] else {
                 invalidResume = true
                 return
             }
-            access.narrow([source] + adopted)
         }
     }
 
@@ -1426,7 +1337,6 @@ struct PhoneTurnAccess {
         try persist(clean)
         admission = trial.admission
         queued.append(clean)
-        restrict(clean)
         return true
     }
 
@@ -1443,7 +1353,7 @@ struct PhoneTurnAccess {
             } catch { return false }
         }
         guard admission?.reserveSupplement(clean) == true else { return false }
-        queued.append(clean); restrict(clean); return true
+        queued.append(clean); return true
     }
     /// A crash between persisting a draft and closing its run can retry here.
     /// Preserve whitespace and repeated entries inside the checkpoint.
@@ -1462,8 +1372,6 @@ struct PhoneTurnAccess {
         }
         admission = trial.admission
         queued = trial.queued
-        access = trial.access
-        decisions.removeAll()
         return nil
     }
     func take() -> [String] { let taken = queued; queued = []; used += taken; return taken }

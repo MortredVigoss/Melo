@@ -1,7 +1,6 @@
 import { updateTaskEvaluation, countMissed, taskProgressResult, taskEvaluationSummary, taskEvaluationSnapshot } from './taskEvaluation.js';
 import { executionRecord } from './evidence.js';
-import { classifyLocalRequest, classifyRisk, isStandaloneGreeting } from './retrieval/intentRouter.js';
-import { readingDecides } from './interpretation/reading.js';
+import { familyReading } from './interpretation/reading.js';
 import { requestedDelivery } from './interpretation/delivery.js';
 import { playbackGoalReceipt } from './media/playback.js';
 import { resolvedRequestGoal } from './search.js';
@@ -21,8 +20,9 @@ import { runtimeMessage } from './runtimeMessages.js';
 //
 // Before an answer is delivered the host asks the Agent to go on, at most once for each reason, when the
 // Agent itself says that something is open, when its own ledger has gaps, or when something was to be done
-// and no tool tried it. An answer to a high-risk matter also goes to an independent reviewer. Whatever
-// comes of either, the written answer is delivered; what is unsettled is added to it, never put in its place.
+// and no tool tried it. An answer whose own last line says that a mistake in it could do serious harm
+// ([HIGH RISK: ...], openClaim.js) also goes to an independent reviewer. Whatever comes of either, the
+// written answer is delivered; what is unsettled is added to it, never put in its place.
 export const GOAL_LIMITS = Object.freeze({ corrections: 1, goalChars: 12000, answerChars: 24000 });
 const text = (value, max = 1200) => typeof value === 'string' ? value.slice(0, max) : '';
 
@@ -51,23 +51,22 @@ export function startGoal(goal, id = '', messages = [], interpretation = null) {
   goal = resolvedRequestGoal(goal, messages, interpretation);
   const delivery = requestedDelivery(interpretation, goal);
   const complete = fullSource(messages, goal);
-  const greeting = readingDecides(interpretation, 'intent') ? isStandaloneGreeting({ text: goal, messages, interpretation }) : null;
-  // The topic of the conversation or a reading can show a risk that the words of this message do not.
-  const highRisk = classifyLocalRequest(goal, { contextMessages: messages, interpretation }).riskLevel === 'high';
+  // A reading that is asked about the risk may see it before the Agent has written anything.
+  const highRisk = familyReading(interpretation, 'intent')?.risk === 'high';
   const limit = complete ? FULL_REVIEW_CHARS : GOAL_LIMITS.goalChars;
-  return { version: 1, ...(highRisk ? { highRisk } : {}), ...(delivery ? { delivery } : {}), ...(greeting === null ? {} : { greeting }), fullSource: complete, goalLimit: limit, id: text(id, 256), original: text(goal, limit), goalTruncated: String(goal || '').length > limit, amendments: [], revision: 1, phase: 'working', corrections: 0, requirements: [], decision: null, reason: '', candidate: '' };
+  return { version: 1, ...(highRisk ? { highRisk } : {}), ...(delivery ? { delivery } : {}), fullSource: complete, goalLimit: limit, id: text(id, 256), original: text(goal, limit), goalTruncated: String(goal || '').length > limit, amendments: [], revision: 1, phase: 'working', corrections: 0, requirements: [], decision: null, reason: '', candidate: '' };
 }
 
-// An amendment was not part of the interpreted message. Until it is read as well, the rules read the whole goal again.
+// An amendment was not part of the interpreted message. Until it is read as well, what was read no longer covers the goal.
 const isRead = state => state.revision === (state.readRevision ?? 1);
 export const goalDelivery = state => state && isRead(state) && state.delivery || null;
 /** What the turn did, held against what was asked for and what its answer says was done. */
 export const goalRecord = (state, observations) => executionRecord(observations, goalDelivery(state), state?.doneClaim);
 
-/** The state after an amendment that was read too: what either message asks for. A part that one of them left to the rules is dropped. */
+/** The state after an amendment that was read too: what either message asks for. A part that was read for only one of them is dropped. */
 function amendedReading(state, amendment, interpretation) {
   if (interpretation?.ok !== true || interpretation.text !== amendment.trim()) return state;
-  const { delivery, greeting, ...rest } = state;
+  const { delivery, ...rest } = state;
   const next = { ...rest, readRevision: state.revision + 1 };
   const added = isRead(state) && delivery ? requestedDelivery(interpretation, interpretation.text) : null;
   return added ? { ...next, delivery: { requested: [...new Set([...delivery.requested, ...added.requested])] } } : next;
@@ -158,20 +157,23 @@ export function withRecord({ unperformed, ...state }, observations) {
 /**
  * The Agent has written an answer and calls no more tools. The state that comes back says what the host
  * does next: `working` gives `feedback` to the Agent, `checking` asks the independent reviewer, `finished`
- * delivers the answer. A host that does not say whether a reviewer is needed leaves it to the goal's risk.
- * `memberClaim`: what the member that wrote this answer could not settle, after it had gone on about it itself.
+ * delivers the answer. `reviewer: false`: a member hands its answer over, and whoever delivers it decides.
+ * `member`: the goal state of the member that wrote this answer. What it could not settle, after it had gone
+ * on about it itself, and the risk it named hold for the answer.
  */
-export function goalCandidate(state, { reply = '', observations = [], tools = [], context = state.context || {}, independentReview, urgent = false, memberClaim = '' } = {}) {
+export function goalCandidate(state, { reply = '', observations = [], tools = [], context = state.context || {}, reviewer = true, member = null } = {}) {
   const { feedback, reviewReused, openClaim, doneClaim, nativeProof, unperformed, context: earlierContext, ...current } = state;
   const previous = state.candidate, answer = String(reply || ''), goal = goalText(state);
-  const said = settleOpenClaim(answer), claim = said.claim || text(memberClaim, 600);
-  const next = { ...current, ...(urgent === true ? { urgent: true } : {}), ...(memberClaim ? { asked: { ...state.asked, claim: true } } : {}), ...(claim ? { openClaim: claim } : {}), ...(said.done ? { doneClaim: said.done } : {}), decision: null, reason: '', explanation: '', requirements: [],
+  const said = settleOpenClaim(answer), memberClaim = text(member?.openClaim, 600), claim = said.claim || memberClaim;
+  // Once an answer of this turn named a serious matter, leaving the line out of the next one does not end it.
+  const risk = said.risk || member?.highRisk || state.highRisk;
+  const next = { ...current, ...(said.urgent || member?.urgent ? { urgent: true } : {}), ...(risk ? { highRisk: risk } : {}), ...(memberClaim ? { asked: { ...state.asked, claim: true } } : {}), ...(claim ? { openClaim: claim } : {}), ...(said.done ? { doneClaim: said.done } : {}), decision: null, reason: '', explanation: '', requirements: [],
     candidate: text(answer, state.fullSource ? FULL_REVIEW_CHARS : GOAL_LIMITS.answerChars),
     context: { messages: (Array.isArray(context?.messages) ? context.messages : []).slice(-8).map(row => ({ role: text(row.role, 32), content: text(row.content, 1200) })) },
     availableTools: [...new Set((Array.isArray(tools) ? tools : []).filter(name => typeof name === 'string'))].slice(0, 256) };
   const finish = (written, fields) => ({ ...written, phase: 'finished', decision: 'deliver', reason: 'ANSWER_DELIVERED', ...fields });
   const proof = deviceProof(goal, observations);
-  const review = state.independentReview, wanted = independentReview ?? ((state.highRisk === true || classifyRisk(goal) === 'high') && !(state.greeting === true && isRead(state)) && !isStandaloneGreeting({ text: goal, messages: context?.messages }));
+  const review = state.independentReview, wanted = reviewer && Boolean(risk || next.urgent);
   if (proof && !wanted && !review) return finish(next, { decision: 'complete', reason: 'GOAL_DELIVERY_SUPPORTED', requirements: [proof.requirement], nativeProof: proof.nativeProof, explanation: proof.explanation });
   const gap = proof ? null : unfinished(next, goalRecord(next, observations));
   if (gap) return { ...next, phase: 'working', decision: 'continue', reason: 'GOAL_INCOMPLETE', reviewReused: true, asked: { ...next.asked, [gap.asked]: true }, explanation: gap.explanation, feedback: sentBack(gap.feedback) };

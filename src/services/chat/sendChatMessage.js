@@ -20,7 +20,6 @@ import { requireOpenTurn } from './turnState.js';
 import { beginChatRun, completeChatRun, interruptChatRun } from './turnLedger.js';
 import { recordFailure } from '../../runtime/failureCounters.js';
 import { precompactIfNeeded } from './compactScheduler.js';
-import { runShadowInterpretation } from './interpretation/shadowRun.js';
 import { readingConnection, persistResumedTask, readTurn, turnModes } from './interpretation/turnReading.js';
 import { imageFollowUpAttachments, restoreImageRetry, persistResolvedImageTask, persistImageProgress } from './imageTurnState.js';
 import { persistToolTrace, readToolTraceText, buildToolTraceMessage } from './toolTraceReplay.js';
@@ -81,11 +80,12 @@ import {
 import { extractArtifacts } from '../../domain/artifact/artifactService.js';
 import { summarizeMessagePreview } from '../../state/conversation.js';
 import { normalizePromptHistory } from '../../domain/activity/activityLog.js';
-import { promoteTextUrlsToAttachments } from '../../media/urlDetector.js';
+import { extractTextUrls } from '../../../shared/agent/media/textUrls.js';
+import { linksToFetch, promoteTextUrlsToAttachments } from '../../media/urlDetector.js';
 import { hasNewLimits, initialTurnPolicy, narrowTurnPolicy } from '../../../shared/agent/turnAccess.js';
 import { continuedRequest } from '../../../shared/agent/retrieval/continuation.js';
 import { restrictTurn } from '../../runtime/turnAccess.js';
-import { requestAllowsTool, requestUrls } from '../../retrieval/requestPolicy.js';
+import { requestAllowsTool } from '../../../shared/agent/retrieval/requestPolicy.js';
 import { modelSupportsVision } from '../../media/visionCapability.js';
 import { enrichMessageWithMediaContext } from '../../media/index.js';
 import { externalizeMessageAttachments, hydrateAttachments, migrateInlineAttachments, applyAttachmentMigration } from '../../media/attachments.js';
@@ -289,18 +289,18 @@ async function executeChatTurn({
   attachments = await imageFollowUpAttachments({chat, content, attachments, imageTask, home, reading: early});
   const pendingReading = early || startReading();
   // What may be downloaded ahead of the turn depends on the limits in the message.
-  const downloads = Boolean(trimmed) && (attachments?.length > 0 || requestUrls(trimmed).length > 0) &&
-    ['restrictions', 'continuation'].some(readingDecidesOn);
+  const downloads = Boolean(trimmed) && (attachments?.length > 0 || extractTextUrls(trimmed).length > 0) &&
+    ['restrictions', 'routing', 'continuation'].some(readingDecidesOn);
   const readBeforeDownload = downloads ? await pendingReading : null;
   // Stopped while it was read: the message is still saved as it was written, and the turn ends after that.
   const stoppedReading = !stoppedBefore && (early || downloads) && signal?.aborted === true;
   const stopUnlessSaving = () => { if (!stoppedReading) signal?.throwIfAborted(); };
   // Resolve inherited constraints before prefetch, not after the attachment
   // has been enriched. Pass exactly the same live view on to the graph.
-  const networkPolicy = supplementPolicy(chatId, initialTurnPolicy(trimmed, chat.messages, readBeforeDownload), context);
+  const networkPolicy = supplementPolicy(chatId, initialTurnPolicy(readBeforeDownload), context);
   context = Object.freeze({...context,requestToolPolicy:networkPolicy});
   const textDerivedAttachments = trimmed && requestAllowsTool('fetch_url', networkPolicy)
-    ? promoteTextUrlsToAttachments(requestUrls(trimmed).join('\n'), attachments)
+    ? promoteTextUrlsToAttachments(linksToFetch(trimmed, familyReading(readBeforeDownload, 'routing')?.urlsToRead).join('\n'), attachments)
     : [];
   const normalizedAttachments = normalizeMessageAttachments([
     ...(attachments || []),
@@ -435,7 +435,7 @@ async function executeChatTurn({
   const reading = await pendingReading;
   signal?.throwIfAborted();
   // The same live policy, narrowed by the limits the interpretation found.
-  const readPolicy = initialTurnPolicy(trimmed, chat.messages, reading);
+  const readPolicy = initialTurnPolicy(reading);
   context = Object.freeze({ ...context, interpretation: reading,
     ...(hasNewLimits(networkPolicy, readPolicy) ? { requestToolPolicy: restrictTurn(networkPolicy, narrowTurnPolicy(networkPolicy, readPolicy)) } : {}) });
   if (familyReading(reading, 'continuation') && continuedRequest(trimmed, chat.messages, reading)) await persistResumedTask(context, userMessage.id, chat);
@@ -666,11 +666,6 @@ async function executeChatTurn({
   // once pending history passes 70% of the window, so the next turn does not
   // stall on a synchronous summarising request.
   spendAfterTurn(() => precompactIfNeeded(latestChat, { config, home, historyWindowTokens: normalizedReply.promptDiagnostics?.historyWindowTokens || 0 }), { label: 'precompact' });
-
-  // Compare the structured reading of this message with the rules that decided
-  // it (config.interpretation). Does nothing while every family uses its rules.
-  spendAfterTurn(() => runShadowInterpretation({ chat: latestChat, message: userMessage, text: trimmed, config, env: context.env,
-    agentModel: activeAgentProfile.model, home, identity: requestIdentity(context), reading, otherConnection: visualConnection !== config && visualConnection.activeLlmProfileId !== config.activeLlmProfileId }), { label: 'interpretation-shadow' });
 
   // Session memory extraction (async, non-blocking — fire and forget).
   // Runs after saveState so it doesn't slow down the response. Previously

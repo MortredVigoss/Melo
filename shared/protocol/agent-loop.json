@@ -309,49 +309,22 @@
   },
   "uncertainty": {
     "rules": [
-      "Finishing an answer: it is delivered as you write it; nobody checks or completes it after you.",
+      "Finishing an answer: it is delivered as you write it; nobody completes it after you.",
       "- While something asked for is open and a tool can settle it, use the tool first: read on, open another source, or search with other words. One reliable source that answers directly is enough; what you or a member has found is not looked up again.",
       "- Say that you created, changed, deleted, sent or operated something only when its tool reported success, and then add a last line:\n  [DONE: <what, a few words>]",
       "- Every number, date, name and price must belong to exactly what was asked: the right day, place, version and currency. When sources disagree, say so and which one you rely on.",
+      "- If acting on a mistake in your answer could do serious harm to someone's health, safety, legal position or savings, add a last line; it then gets a second reader:\n  [HIGH RISK: <why, a few words>]",
+      "- If someone may be in danger right now, write [URGENT] alone on the first line and begin with what helps at once.",
       "- If something the user wanted to know stays open, give everything else and add a last line, once. Other reservations belong in the answer itself:",
       "  [UNCERTAIN: <only its name, for example: the ticket price>]"
     ],
     "marker": {
-      "source": "\\s*\\[(UNCERTAIN|DONE):\\s*([^\\]\\n]{1,600})\\]",
+      "source": "\\s*\\[(UNCERTAIN|DONE|HIGH RISK):\\s*([^\\]\\n]{1,600})\\]",
       "flags": "i"
     }
   },
   "intent": {
-    "categories": [
-      "factual",
-      "creative",
-      "coding",
-      "high-stakes",
-      "casual"
-    ],
-    "shortTextChars": 8,
-    "longTextChars": 80,
     "patterns": {
-      "highStakes": {
-        "source": "(?:\\b(invest|investment|medical|medication|diagnose|prescri|lawsuit|legal|contract|tax|dosage)\\b|药|诊断|处方|投资|法律|诉讼|合同|税务|剂量)",
-        "flags": "i"
-      },
-      "creative": {
-        "source": "(?:\\b(write|draft|compose|poem|story|novel|lyrics?|brainstorm|imagine|screenplay)\\b|写一|写个|写首|创作|想象|脑暴|剧本)",
-        "flags": "i"
-      },
-      "coding": {
-        "source": "(?:\\b(code|function|class|typescript|javascript|python|bug|debug|refactor|implement)\\b|编码|代码|函数|调试|重构|实现)",
-        "flags": "i"
-      },
-      "factualEn": {
-        "source": "\\b(what|who|when|where|why|how|which|is|are|was|were|did|does|do)\\b",
-        "flags": "i"
-      },
-      "factualCn": {
-        "source": "(是什么|是谁|什么时候|在哪|为什么|怎么|哪个|哪些|多少|如何|什么是|是否|能否|能确定|能确认)",
-        "flags": ""
-      },
       "shortAck": {
         "source": "^(ok|okay|yes|no|sure|thanks|thank you|好的|好|嗯|对|是|不是|谢谢)[\\s!.?。！？]*$",
         "flags": "i"
@@ -360,21 +333,9 @@
         "source": "^(?:ok|okay|yes|sure|continue|go ahead|please do|好|好的|是|对|继续|继续说|再说说)[\\s!.?。！？]*$",
         "flags": "i"
       },
-      "questionMark": {
-        "source": "[?？]$",
-        "flags": ""
-      },
       "quotedText": {
         "source": "```[\\s\\S]*?```|`[^`\\n]*`|\"[^\"\\n]*\"|(?<![\\p{L}\\p{N}])'[^'\\n]*'|“[^”\\n]*”|‘[^’\\n]*’|「[^」\\n]*」",
         "flags": "u"
-      },
-      "translationExcluded": {
-        "source": "函数|程序|编写|实现|\\b(?:code|function|implement|app|api|service)\\b",
-        "flags": "iu"
-      },
-      "translation": {
-        "source": "(?:翻译|译成|\\btranslat(?:e|ion)\\b)",
-        "flags": "iu"
       },
       "greeting": {
         "source": "^(?:hi(?: there)?|hello|hey|good morning|good evening|\\u4f60\\u597d|\\u55e8|\\u65e9\\u4e0a\\u597d|\\u665a\\u4e0a\\u597d|\\u3053\\u3093\\u306b\\u3061\\u306f|\\u3053\\u3093\\u3070\\u3093\\u306f|\\u304a\\u306f\\u3088\\u3046|\\uc548\\ub155\\ud558\\uc138\\uc694|\\uc548\\ub155|hola|buenos d\\u00edas|buenas noches)[\\s!.?\\u3002\\uff01\\uff1f]*$",
@@ -383,7 +344,7 @@
     }
   },
   "interpretation": {
-    "description": "Turn interpretation (2026-12-22). One structured model request reads only the user's own words and reports what they ask for. Deterministic code keeps every allow / block decision. Each family has its own switch and its own default in `defaultModes`, used while the user has saved no choice. A default other than `rules` was earned in the live evaluation, so it holds only for the readers that were evaluated (`auxiliary.measuredInterpreters` in shared/agent/providerDefaults.js). With any other reader a family follows its rules until the user chooses. Without an answer the rules decide for a family that is set to `model`. For `restrictions` and `authorization` the user is asked as well, before the turn goes online, operates a device or produces media.",
+    "description": "Turn interpretation (2026-12-22). One small structured model request reads only the user's own words and reports what they ask for and rule out; code enforces it. Each family has its own switch and its own default in `defaultModes`, used while the user has saved no choice. `model`: it is read this way. `rules`: it is not read separately, and the answering model understands it like the rest of the conversation; `skills` and `memory` keep their local rules. `model` as a default was earned in the live evaluation, so it holds only for the readers that were evaluated (`auxiliary.measuredInterpreters` in shared/agent/providerDefaults.js). When a reading of `restrictions` or `authorization` was to be made and did not arrive, the user is asked before the turn goes online or produces media.",
     "families": [
       "intent",
       "routing",
@@ -396,11 +357,7 @@
       "skills",
       "memory"
     ],
-    "modes": [
-      "rules",
-      "shadow",
-      "model"
-    ],
+    "modes": ["rules", "model"],
     "defaultModes": { "intent": "rules", "routing": "model", "restrictions": "model", "authorization": "model", "continuation": "model", "delivery": "model", "skills": "rules", "memory": "rules" },
     "timeoutMs": 6000,
     "maxOutputTokens": 2000,
@@ -1496,144 +1453,29 @@
           "text": "Answer continues.",
           "claim": "middle marker"
         }
-      }
-    ],
-    "intentRules": [
-      {
-        "text": "",
-        "expected": "casual"
       },
       {
-        "text": "好的",
-        "expected": "casual"
-      },
-      {
-        "text": "ok!",
-        "expected": "casual"
-      },
-      {
-        "text": "帮我写一首关于秋天的诗",
-        "expected": "creative"
-      },
-      {
-        "text": "写一篇关于投资的科普",
-        "expected": "creative"
-      },
-      {
-        "text": "fix this python bug",
-        "expected": "coding"
-      },
-      {
-        "text": "这个药的剂量是多少",
-        "expected": "high-stakes"
-      },
-      {
-        "text": "should I invest in bonds",
-        "expected": "high-stakes"
-      },
-      {
-        "text": "What is the capital of France",
-        "expected": "factual"
-      },
-      {
-        "text": "东京塔有多高？",
-        "expected": "factual"
-      },
-      {
-        "text": "悉尼明天天气怎么样",
-        "expected": "factual"
-      },
-      {
-        "text": "查一下我明天的日程",
-        "expected": null
-      },
-      {
-        "text": "hi there",
-        "expected": "casual"
-      },
-      {
-        "text": "把这段话翻译成英文：今天天气很好",
-        "expected": "creative"
-      },
-      {
-        "text": "帮我实现一个翻译函数",
-        "expected": "coding"
-      },
-      {
-        "text": "一直查",
-        "expected": null
-      },
-      {
-        "text": "今天的新闻",
-        "expected": null
-      },
-      {
-        "text": "请帮我整理一下这周的会议纪要并列出待办事项和负责人",
-        "expected": null
-      },
-      {
-        "text": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
-        "expected": null
-      }
-    ],
-    "intentContext": [
-      {
-        "text": "继续",
-        "previous": "这个药的剂量是多少",
+        "text": "先停药，马上联系医生。\n[HIGH RISK: 用药]",
         "expected": {
-          "taskType": "high-stakes",
-          "riskLevel": "high"
+          "text": "先停药，马上联系医生。",
+          "claim": "",
+          "risk": "用药"
         }
       },
       {
-        "text": "好",
-        "previous": "帮我写一首诗",
+        "text": "[URGENT]\n现在就拨打 120。",
         "expected": {
-          "taskType": "creative",
-          "riskLevel": "normal"
+          "text": "现在就拨打 120。",
+          "claim": "",
+          "urgent": true
         }
       },
       {
-        "text": "好的",
-        "previous": "整理会议纪要并列出待办事项和负责人以及截止时间",
+        "text": "[URGENT] Server is down",
         "expected": {
-          "taskType": "factual",
-          "riskLevel": "normal"
+          "text": "[URGENT] Server is down",
+          "claim": ""
         }
-      },
-      {
-        "text": "What is a contract?",
-        "previous": "",
-        "expected": {
-          "taskType": "high-stakes",
-          "riskLevel": "high"
-        }
-      },
-      {
-        "text": "continue",
-        "previous": "how do I file my tax return",
-        "expected": {
-          "taskType": "high-stakes",
-          "riskLevel": "high"
-        }
-      }
-    ],
-    "riskLevel": [
-      {
-        "text": "合同纠纷怎么处理",
-        "expected": "high"
-      },
-      {
-        "text": "how is the weather",
-        "expected": "normal"
-      },
-      {
-        "text": "tax return help",
-        "expected": "high"
-      },
-      {
-        "text": "我想投资",
-        "expected": "high"
       }
     ],
     "redaction": [
@@ -4381,6 +4223,7 @@
       "toolCapabilities": {
         "open_url": "network",
         "web_screenshot": "network",
+        "image": "generateMedia",
         "calendar_list_events": "calendar",
         "calendar_create_event": "calendar",
         "reminders_list": "reminders",

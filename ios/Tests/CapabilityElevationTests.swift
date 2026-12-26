@@ -59,15 +59,14 @@ func code(_ envelope: String?) -> String? { envelope.map { PhoneToolEnvelope.par
 @main struct CapabilityElevationTests {
     @MainActor static func main() async throws {
         do {
-            var own: Set<String> = ["generateMedia"]
-            var parent: Set<String> = ["generateMedia"]
+            var own: Set<String> = ["network"]
+            var parent: Set<String> = ["network"]
             let hosted = binding("creator", "Creator", own: { own }, parent: ("lead", "Lead", { parent }))
-            assert(hosted.allowsHostedTool("image_generation"))
-            assert(!hosted.allowsHostedTool("native_web_search"))
+            assert(hosted.allowsHostedTool("native_web_search"))
             parent.removeAll()
-            assert(!hosted.allowsHostedTool("image_generation"))
-            parent.insert("generateMedia"); own.removeAll()
-            assert(!hosted.allowsHostedTool("image_generation"))
+            assert(!hosted.allowsHostedTool("native_web_search"))
+            parent.insert("network"); own.removeAll()
+            assert(!hosted.allowsHostedTool("native_web_search"))
         }
 
         let c = CapabilityElevation.contract

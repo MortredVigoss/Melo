@@ -1,15 +1,13 @@
 // What the streaming bubble shows of the text received so far. Directives
 // meant for the host never reach the screen: tool-call blocks, the viz
 // trailer, and the markers the model puts on lines of their own at the end
-// (`[UNCERTAIN: …]`, `[DONE: …]`, shared/protocol/agent-loop.json `uncertainty.marker`).
+// (`[UNCERTAIN: …]`, `[DONE: …]`, `[HIGH RISK: …]`, shared/protocol/agent-loop.json `uncertainty.marker`).
 // The finished reply never contains a marker, but while the reply streamed
 // it stayed on screen until the final text replaced the bubble (agent audit
 // 2026-11-10). One function for the first paint and the in-place update, so
 // the two can never strip differently.
 import { inlineSpans, parseReplyDocument } from '../../../shared/replyDocument.js';
-import { settleOpenClaim } from '../../../shared/agent/openClaim.js';
-
-const MARKER_STARTS = ['[UNCERTAIN:', '[DONE:'];
+import { MARKER_STARTS, readUrgentMarker, settleOpenClaim } from '../../../shared/agent/openClaim.js';
 
 export function streamingDisplayText(text) {
   let shown = String(text || '')
@@ -23,7 +21,10 @@ export function streamingDisplayText(text) {
   if (tail.startsWith('<') && ['<tool_call>', '<viz-spec>'].some(tag => tag.startsWith(tail))) {
     shown = shown.slice(0, shown.length - tail.length).trimEnd();
   }
-  shown = settleOpenClaim(shown).text.trimEnd();
+  // `[URGENT]` opens an answer that cannot wait; while its first characters arrive nothing is shown.
+  const opening = readUrgentMarker(shown);
+  if (opening.pending && shown) return '';
+  shown = settleOpenClaim(opening.text).text.trimEnd();
   // A marker while it is still being written: a last line that begins one and is not closed yet.
   const lastLine = shown.slice(shown.lastIndexOf('\n') + 1), upper = lastLine.toUpperCase();
   if (upper.startsWith('[') && MARKER_STARTS.some(start => start.startsWith(upper) || upper.startsWith(start) && !lastLine.includes(']'))) {

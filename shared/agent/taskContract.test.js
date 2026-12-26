@@ -5,7 +5,6 @@ import { startGoal, goalReviewRequest } from './goal.js';
 import { completionObservation } from './completion.js';
 import { evaluate } from './index.js';
 import { executionScene, executionContext } from './execution.js';
-import { getRequestNetworkPolicy, requestUrls } from './retrieval/requestPolicy.js';
 
 const reviewed = (goal, rows) => JSON.parse(goalReviewRequest(startGoal(goal), rows).messages[0].content).evidence[0].text;
 
@@ -27,36 +26,6 @@ test('large UI trees cannot truncate the native proof out of the evidence', () =
   const body = reviewed('Navigate Home', rows);
   assert.match(body, /visible_facts/);
   assert.match(body, /Navigation active/);
-});
-
-test('prohibiting a specific UI action does not revoke unrelated capabilities', () => {
-  const capabilities = { grants: ['phone_action', 'web_search', 'fetch_url'], executors: ['phone_action', 'web_search', 'fetch_url'] };
-  const config = { search: { backend: 'http', endpoint: 'https://search.fixture.invalid' } };
-  for (const text of [
-    '在当前测试页面导航到 Home，确认开始后停止；不要打开路线详情，也不要关闭导航。',
-    'Open the music app and find the song. Do not open an advertisement or play the song.',
-    '搜索 brunch 的资料，不要打开 Google Maps。',
-  ]) {
-    const plan = planRequest({ text, capabilities, config });
-    for (const name of ['phone_action', 'web_search', 'fetch_url']) assert.ok(plan.availableTools.includes(name), `${text}: ${name}`);
-  }
-  const denied = planRequest({ text: '搜索 brunch，不要操作手机', capabilities, config });
-  assert.ok(!denied.availableTools.includes('phone_action'));
-  assert.ok(denied.availableTools.includes('web_search'));
-});
-
-test('explicit URL access prohibitions remain enforced independently of app-action restrictions', () => {
-  for (const text of [
-    '不要打开 https://example.com ，只解释结构',
-    'Do not open https://example.com; explain the URL.',
-    '不要访问这个网址 https://example.com',
-  ]) {
-    assert.equal(getRequestNetworkPolicy(text).fetchForbidden, true, text);
-    assert.deepEqual(requestUrls(text), [], text);
-  }
-  for (const text of ['搜索 brunch，不要打开 Google Maps。', 'Do not open an advertisement. Search for brunch online.']) {
-    assert.equal(getRequestNetworkPolicy(text).fetchForbidden, false, text);
-  }
 });
 
 test('UI fact projection preserves page query after verbose Chrome node metadata', () => {

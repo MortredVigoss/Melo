@@ -6,15 +6,13 @@ import { evaluate } from './index.js';
 const tools = ['calculator','web_search','open_url','file_write','calendar_list_events','unknown_tool'];
 const benefit = {kind:'specialized_context',reason:'Isolate the assigned evidence and pass verified inputs to the dependent work.'};
 const goal = 'Find the concert temperature, then convert it to Fahrenheit';
-const catalog = internalRouteCatalog(goal, tools);
-test('routing derives only from host capabilities and user policy; simple greeting has no control', () => {
-  assert.equal(internalRouteCatalog('Hello',tools), null);
-  assert.equal(internalRouteCatalog('No tools. Use only the supplied text.',[]), null);
+const catalog = internalRouteCatalog(tools);
+test('routing derives only from the tools the host offers', () => {
   assert.deepEqual(catalog.roles.calculate,['calculator']);
   assert.ok(!Object.values(catalog.roles).flat().includes('unknown_tool'));
-  assert.equal(internalRouteCatalog('不要联网，读取日历并计算差值',tools).roles.research,undefined);
-  assert.equal(internalRouteCatalog(goal,[]),null);
-  assert.equal(internalRouteCatalog('只依据提供的正文回答',tools),null);
+  // The limits of the user are applied by the host, which offers only the tools that are left.
+  assert.equal(internalRouteCatalog(['calculator','calendar_list_events']).roles.research,undefined);
+  assert.equal(internalRouteCatalog([]),null);
   assert.ok(startInternalJob({catalog,goal,args:{role:'__proto__',task:'read'}}).error);
 });
 test('bounded, scoped member handoff requires real receipts; isolated child facts do not certify the goal', () => {
@@ -28,7 +26,7 @@ test('bounded, scoped member handoff requires real receipts; isolated child fact
   const observed = [{name:'calculator',type:'tool',ok:true,executed:true,id:'calc',output:'68 °F'}];
   assert.match(internalHandoff({job,observations:observed}),/68 °F/);
   assert.equal(JSON.parse(internalHandoff({job,observations:observed,limited:true})).status,'partial');
-  assert.deepEqual(evaluate({version:1,op:'internalRouting',action:'catalog',goal,tools}).value,catalog);
+  assert.deepEqual(evaluate({version:1,op:'internalRouting',action:'catalog',tools}).value,catalog);
 });
 test('portable math and conversions do not execute JavaScript', () => {
   assert.equal(calculateNumber({action:'convert',value:20,from:'celsius',to:'fahrenheit'}).result,68);
@@ -50,21 +48,20 @@ test('handoff transitions never reapply completed or uncertain external writes',
     effects+=state.permitted.length;assert.equal(effects,1);
   }
 });
-test('host suggestions extend jobs from declarations but never override static lists, the deny list or policy', () => {
+test('host suggestions extend jobs from declarations but never override static lists or the deny list', () => {
   const extra = ['bash','media_info','translate','mcp:s:read','delegate','skill:foo','route_task','development_job'];
   const suggestions = {bash:'execute', media_info:'lookup', translate:'calculate', 'mcp:s:read':'research', delegate:'execute', 'skill:foo':'execute',
     route_task:'execute', development_job:'execute', web_search:'calculate', ghost:'lookup', bogus:'nope'};
   const all = [...tools, ...extra];
-  const extended = internalRouteCatalog(goal, all, suggestions);
+  const extended = internalRouteCatalog(all, suggestions);
   assert.deepEqual(extended.roles.execute, ['file_write','bash']);
   assert.deepEqual(extended.roles.calculate, ['calculator','translate']);
   assert.ok(extended.roles.lookup.includes('media_info') && extended.roles.research.includes('mcp:s:read'));
   assert.ok(extended.roles.research.includes('web_search') && !extended.roles.calculate.includes('web_search'));
   assert.ok(!Object.values(extended.roles).flat().some(id => ['delegate','skill:foo','route_task','development_job','ghost','bogus'].includes(id)));
-  assert.equal(internalRouteCatalog('不要联网，读取日历并计算差值', all, suggestions).roles.research, undefined);
-  assert.deepEqual(internalRouteCatalog(goal, all), internalRouteCatalog(goal, all, null));
-  assert.deepEqual(internalRouteCatalog(goal, all, 'bash'), internalRouteCatalog(goal, all));
-  assert.deepEqual(evaluate({version:1,op:'internalRouting',action:'catalog',goal,tools:all,suggestions}).value, extended);
+  assert.deepEqual(internalRouteCatalog(all), internalRouteCatalog(all, null));
+  assert.deepEqual(internalRouteCatalog(all, 'bash'), internalRouteCatalog(all));
+  assert.deepEqual(evaluate({version:1,op:'internalRouting',action:'catalog',tools:all,suggestions}).value, extended);
 });
 test('feedback may import member effect fingerprints so the lead never repeats a completed or uncertain write', async () => {
   const { startTurn, advanceTurn } = await import('./turn.js');
@@ -81,7 +78,7 @@ test('members are offered the retrieval tools of the turn', async () => {
   const { internalRouteCatalog, internalRouting } = await import('./internalRouting.js');
   const { TASK_EVALUATION_POLICY } = await import('./taskEvaluation.js');
   const tools = ['web_search', 'native_web_search', 'fetch_url', 'mcp:melo-xiaohongshu:search_feeds', 'mcp:melo-public-media:read_post', 'calculator', 'file_read'];
-  const catalog = internalRouteCatalog('查一下墨尔本咖啡节有哪些咖啡', tools);
+  const catalog = internalRouteCatalog(tools);
   assert.deepEqual(catalog.roles.research, ['web_search', 'native_web_search', 'fetch_url']);
   assert.deepEqual(catalog.roles.social, ['mcp:melo-xiaohongshu:search_feeds', 'mcp:melo-public-media:read_post', 'web_search', 'native_web_search', 'fetch_url']);
   assert.match(catalog.definition.description, /Handle work directly/);
@@ -93,11 +90,8 @@ test('members are offered the retrieval tools of the turn', async () => {
   assert.equal(m.initialRounds, 6); assert.equal(m.calls, 16);
   assert.equal(internalRouting({ action: 'limits' }).rounds, 6);
   // On the phone (no platform readers) the social member searches public permalinks.
-  const phone = internalRouteCatalog('小红书上大家怎么评价这家店', ['native_web_search', 'open_url', 'web_screenshot', 'calculator']);
+  const phone = internalRouteCatalog(['native_web_search', 'open_url', 'web_screenshot', 'calculator']);
   assert.deepEqual(phone.roles.social, ['native_web_search', 'open_url']);
-  // Network-free requests have neither member, and the lead hears nothing about retrieval.
-  const offline = internalRouteCatalog('不要联网，把 3 和 4 相加', [...tools]);
-  assert.equal(offline.roles.research, undefined); assert.equal(offline.roles.social, undefined);
 });
 
 test('a handoff fits the lead\'s tool-result limit: the oldest evidence gives way, the newest and the instruction stay', async () => {
@@ -135,7 +129,7 @@ test('a handoff fits the lead\'s tool-result limit: the oldest evidence gives wa
 test('a read role has one root even when the model paraphrases the original assignment', async () => {
   const { memberCandidate, amendInternalCatalog } = await import('./internalRouting.js');
   const goal = '查墨尔本明天的天气';
-  const catalog = internalRouteCatalog(goal, ['web_search','fetch_url','calculator']);
+  const catalog = internalRouteCatalog(['web_search','fetch_url','calculator']);
   const first = startInternalJob({catalog,goal,args:{role:'research',task:goal,scope:'goal',benefit},callId:'a'});
   const again = (task, resume) => startInternalJob({catalog,goal,args:{role:'research',task,resume,scope:'goal',benefit},callId:'b',assignments:[first]});
   assert.match(again('查明日墨尔本预报').error, /resume/);
@@ -144,7 +138,7 @@ test('a read role has one root even when the model paraphrases the original assi
   assert.equal(memberCandidate(first,'Forecast with source.','observed'),'Forecast with source.');
   for (const status of ['partial','unverified']) assert.equal(memberCandidate(first,'claim',status),'');
   assert.equal(memberCandidate({...first,role:'execute'},'sent','observed'),'');
-  assert.equal(amendInternalCatalog(catalog,'不要联网，只计算').roles.research,undefined);
+  assert.equal(amendInternalCatalog(catalog,new Set(['web_search','fetch_url'])).roles.research,undefined);
 });
 
 test('a whole answer is opened again only for the point it left open or the reviewer objects to', () => {
@@ -170,7 +164,7 @@ test('semantic scope, not task equality, admits contextual whole-goal candidates
   const original = 'Check the opening time.';
   const expanded = 'Read the source for the venue we discussed, using its local date.';
   const context = 'The venue and planned arrival were specified earlier in the conversation.';
-  const c = internalRouteCatalog(original, ['fetch_url']);
+  const c = internalRouteCatalog(['fetch_url']);
   const whole = startInternalJob({catalog:c,goal:original,callId:'root',args:{role:'research',task:expanded,scope:'goal',context,benefit}});
   assert.equal(whole.error,undefined);
   assert.equal(whole.deliver,true);
@@ -196,15 +190,11 @@ test('new delegation needs a bounded concrete benefit; host-only restore preserv
   for (const saved of [false,undefined,'false','true']) { assert.equal(legacy(saved).scope,'step'); assert.equal(legacy(saved).deliver,undefined); }
 });
 
-test('delegation is offered the same way whatever the length, language or topic of a task', async () => {
+test('delegation asks for a scope and a benefit, and names the risk policy', async () => {
   const {ADAPTIVE_ROUTING_INSTRUCTIONS} = await import('./internalRouting.js');
-  const inputs = ['Delete it.', '把它发出去', '이 내용을 정리해 주세요.', 'この日付の情報を確認して', 'Explain the supplied passage. ' + 'Long context. '.repeat(600), 'Verify the current price.', 'Summarize my confidential medical note.'];
-  for (const text of inputs) {
-    const c = internalRouteCatalog(text,tools);
-    assert.match(ADAPTIVE_ROUTING_INSTRUCTIONS,/full conversation/);
-    assert.match(c.definition.description,/task.risk policy/);
-    assert.deepEqual(c.definition.parameters.required,['role','task','scope','benefit']);
-  }
+  assert.match(ADAPTIVE_ROUTING_INSTRUCTIONS,/full conversation/);
+  assert.match(catalog.definition.description,/task.risk policy/);
+  assert.deepEqual(catalog.definition.parameters.required,['role','task','scope','benefit']);
 });
 
 test('continuations keep significant input differences, and a recorded review gap wins over the dispatcher wording', () => {
@@ -234,7 +224,7 @@ test('new continuation inputs survive a full earlier context without growing the
 });
 
 test('a computation job does not require an unavailable calculator or forbid requested cross-checks', () => {
-  const c = internalRouteCatalog('Translate the supplied text', ['translate'], {translate:'calculate'});
+  const c = internalRouteCatalog(['translate'], {translate:'calculate'});
   const job = startInternalJob({catalog:c,goal:'Translate',args:{role:'calculate',task:'Translate',scope:'goal',benefit}});
   assert.deepEqual(job.tools,['translate']);
   assert.doesNotMatch(job.system,/Use the calculator on supplied|do not read further sources/);
@@ -254,28 +244,20 @@ test('the handoff bound covers escaped task, answer and ID even without evidence
 
 test('amendments also narrow opaque tools from the host declaration, and cannot restore them later', async()=>{
   const {amendInternalCatalog}=await import('./internalRouting.js');
-  const {getRequestNetworkPolicy,requestAllowsTool}=await import('./retrieval/requestPolicy.js');
+  const {requestAllowsTool}=await import('./retrieval/requestPolicy.js');
   const extra={id:'mcp:custom:lookup_data',capability:'network'};
-  const original=internalRouteCatalog('Read the latest data and calculate',[extra.id,'calculator'],{[extra.id]:'execute'});
-  const amendment='不要联网，继续计算。';
-  const policy=getRequestNetworkPolicy(amendment);
-  const restricted=new Set([extra].filter(tool=>!requestAllowsTool(tool,policy)).map(tool=>tool.id));
-  assert.ok(restricted.has(extra.id));
+  const original=internalRouteCatalog([extra.id,'calculator'],{[extra.id]:'execute'});
+  assert.equal(requestAllowsTool(extra,{fetchForbidden:true}),false);
   assert.deepEqual(original.roles.execute,[extra.id]);
-  const amended=amendInternalCatalog(original,amendment,restricted);
+  const amended=amendInternalCatalog(original,new Set([extra.id]));
   assert.deepEqual(amended.roles,{calculate:['calculator']});
-  assert.deepEqual(amendInternalCatalog(amended,'Now read it').roles,amended.roles);
-  assert.equal(amendInternalCatalog(original,amendment,new Set([extra.id,'calculator'])),null);
+  assert.deepEqual(amendInternalCatalog(amended,new Set()).roles,amended.roles);
+  assert.equal(amendInternalCatalog(original,new Set([extra.id,'calculator'])),null);
 });
 
-test('the router distinguishes quoted restrictions from real instructions and keeps planning separate from execution',()=>{
-  const available=['file_read','web_search','fetch_url','todo_create'];
-  const quote=internalRouteCatalog('请检索“不要联网”一词的含义。',available);
-  assert.ok(quote.roles.research.includes('web_search'));
-  assert.equal(internalRouteCatalog('不要联网，只读本地文件。',available).roles.research,undefined);
-  assert.equal(internalRouteCatalog('不要使用任何工具。',available),null);
+test('a member keeps the whole original request and plans without acting',()=>{
   const plan='只拟一个计划，不要创建待办。';
-  const assigned=startInternalJob({catalog:internalRouteCatalog(plan,available),goal:plan,callId:'plan',
+  const assigned=startInternalJob({catalog:internalRouteCatalog(['file_read','todo_create']),goal:plan,callId:'plan',
     args:{role:'execute',task:'Consider the requested plan.',scope:'goal',benefit}});
   assert.equal(assigned.deliver,undefined);
   assert.equal(JSON.parse(assigned.input).originalUserGoal,plan);

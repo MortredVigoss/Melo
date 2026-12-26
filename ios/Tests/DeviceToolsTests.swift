@@ -141,12 +141,12 @@ func call(_ name: String, _ args: String, id: String = "c1") -> ResponsesFunctio
         var enabled = true
         out = await DeviceToolRunner.run(create, policy: all, source: source, approve: { _ in enabled = false; return true }, isAllowed: { enabled })
         assert(json(out)["code"] as? String == "CAPABILITY_DENIED" && source.writes == 0)
-        // An affirmative tap cannot override a turn restriction received during the prompt.
-        let queue = PhoneSupplements()
-        let liveGate = PhoneDispatchGate().narrowed { queue.allows($0) }
+        // An affirmative tap cannot override a permission switched off during the prompt.
+        var live = true
+        let liveGate = PhoneDispatchGate().narrowed { _ in live }
         let revokedAfterTap = await PhoneExecutionScope.$dispatch.withValue(liveGate) {
             await DeviceToolRunner.run(create, policy: all, source: source, approve: { _ in
-                await MainActor.run { assert(queue.add("不要再使用任何工具")) }
+                await MainActor.run { live = false }
                 return true
             }, isAllowed: { true })
         }

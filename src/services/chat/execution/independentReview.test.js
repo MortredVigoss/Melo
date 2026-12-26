@@ -7,7 +7,8 @@ import { createRunBudget } from '../../../runtime/runBudget.js';
 import { createTurnEffects } from '../../../runtime/turnEffects.js';
 import { startGoal, goalCandidate, goalReviewRequest, reviewGoal, amendGoal, stopGoal, goalReply } from '../../../../shared/agent/goal.js';
 import { deliveryCandidate } from '../../../../shared/agent/limitDelivery.js';
-import { INDEPENDENT_REVIEW_RULES, URGENT_MARKER, readUrgentMarker } from '../../../../shared/agent/independentReview.js';
+import { INDEPENDENT_REVIEW_RULES } from '../../../../shared/agent/independentReview.js';
+import { readUrgentMarker, settleOpenClaim } from '../../../../shared/agent/openClaim.js';
 import { runtimeMessage } from '../../../../shared/agent/runtimeMessages.js';
 
 const config = { replyLanguage: 'en', authMode: 'unset', apiKey: '', baseUrl: '', model: 'opaque', toolCalling: 'legacy' };
@@ -45,7 +46,7 @@ test('a failed request and a tool call instead of a verdict are never repeated',
 });
 
 const goal = 'Which clause applies?';
-const candidate = (state, extra = {}) => goalCandidate(state, { reply: 'Clause four applies.', context: { messages: [{ role: 'user', content: goal }] }, independentReview: true, ...extra });
+const candidate = (state, extra = {}) => goalCandidate(state, { reply: 'Clause four applies.\n[HIGH RISK: legal position]', context: { messages: [{ role: 'user', content: goal }] }, ...extra });
 const isIndependent = state => goalReviewRequest(state).systemPrompt.includes(INDEPENDENT_REVIEW_RULES);
 
 test('the shared rules: pending, returned, unavailable', () => {
@@ -68,8 +69,21 @@ test('an answer delivered at a limit was not reviewed independently, and says so
   assert.ok(goalReply(done, 'Clause four applies.', 'en').includes(runtimeMessage('answerNotReviewed', 'en')));
 });
 
-test('the marker is held back while it may still be one, and only counts as the first text', () => {
+const URGENT_MARKER = '[URGENT]';
+test('the marker is held back while it may still be one, and only counts on a line of its own', () => {
   assert.equal(readUrgentMarker('[URG').pending, true); assert.equal(readUrgentMarker('').pending, false);
   assert.deepEqual(readUrgentMarker(`\n${URGENT_MARKER}\nCall now.`), { urgent: true, pending: false, text: 'Call now.' });
   assert.equal(readUrgentMarker(`See ${URGENT_MARKER}.`).urgent, false);
+  const late = `Do not go to sleep.\n\n${URGENT_MARKER}\n\nCall an ambulance.`;
+  assert.deepEqual(readUrgentMarker(late, true), { urgent: true, pending: false, text: 'Do not go to sleep.\n\nCall an ambulance.' });
+  assert.deepEqual(settleOpenClaim(late), { text: 'Do not go to sleep.\n\nCall an ambulance.', claim: '', urgent: true });
+});
+
+test('the reviewer never gets the answer back as if a page had said it', () => {
+  const answer = 'Take both together.', read = { id: 'p:source:0', type: 'source', name: 'fetch_url', ok: true, executed: true, url: 'https://a.example/', reading: 'extracted', text: 'Never take both.' };
+  const hosted = [{ id: 'h', type: 'tool', name: 'native_web_search', ok: true, executed: true, output: `Provider-reported.\n${answer}`, reading: 'metadata' },
+    ...[1, 2].map(n => ({ id: `h:source:${n}`, type: 'source', ok: true, executed: true, url: `https://${n}.example/`, reading: 'provider', text: answer }))];
+  const waiting = goalCandidate(startGoal('Can I?'), { reply: `${answer}\n[HIGH RISK: medicine]`, reviewer: true, observations: [...hosted, read] });
+  const { evidence } = JSON.parse(goalReviewRequest(waiting, [...hosted, read]).messages[0].content);
+  assert.deepEqual(evidence.map(row => [row.url, row.text]), [[undefined, `Provider-reported.\n${answer}`], ['https://a.example/', 'Never take both.']]);
 });

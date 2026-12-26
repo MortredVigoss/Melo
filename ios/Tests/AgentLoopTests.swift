@@ -401,26 +401,29 @@ func pageFixture(_ call: ResponsesFunctionCall, text: String) -> PhoneToolResult
             assert(log.records.dropFirst(limit).allSatisfy { !$0.executed && $0.code == "REQUEST_SUPERSEDED" })
             assert(supplements.used == ["不要联网"] && supplements.queued.isEmpty)
         }
-        // A later restriction narrows the direct lead too, including native search and the
-        // parallel-read admission boundary. Resuming its checkpoint cannot restore a revoked grant.
-        for restriction in ["不要联网", "No tools"] { for paused in [false, true] {
+        // What the user adds reaches the model as it was written; no word in it takes a tool away. A permission that
+        // is switched off does: from the next request on, and for the calls of the response that is being handled.
+        for paused in [false, true] {
             let log = Log(); var h = hooks(log); h.internalRouting = true
-            var amended = false, checkpoint: Data?
-            h.takeSupplements = { if amended || log.performed.isEmpty { return [] }; amended = true; return [restriction] }
+            var amended = false, network = true, checkpoint: Data?
+            h.takeSupplements = { if amended || log.performed.isEmpty { return [] }; amended = true; return ["不要联网"] }
+            h.liveToolAllowed = { network || !["native_web_search", "open_url", "web_screenshot"].contains($0) }
             if paused { h.saveCursor = { cursor in
                 if cursor.iteration == 1 { checkpoint = try JSONEncoder().encode(cursor); throw CancellationError() }
             } }
             let transport = ScriptedTransport { request in
                 if request.iteration == 0 { return calls([fc("before", "read_history", "{}")]) }
                 if request.iteration == 1 {
-                    let scoped = request.scopedBody(["tools": [["type": "web_search"]] + WebPageToolSpec.all.map(\.definition.responsesDefinition), "include": ["web_search_call.action.sources", "reasoning.encrypted_content"]], responses: true)
-                    let names = (scoped["tools"] as? [[String: Any]] ?? []).compactMap { $0["name"] as? String ?? $0["type"] as? String }
-                    assert(restriction == "No tools" ? names.isEmpty : Set(names).isSubset(of: ["calculator", "route_task", "task_progress"]) && names.contains("calculator"), "\(restriction): \(names)")
-                    assert(scoped["include"] as? [String] == ["reasoning.encrypted_content"])
-                    assert(request.leadWithheld.contains("native_web_search"))
+                    assert(request.leadWithheld.isEmpty, "\(request.leadWithheld)")
+                    assert(request.transcript.contains { if case .userText(let text) = $0 { return text.contains("不要联网") }; return false })
+                    network = false
                     return calls([fc("denied-one"), fc("denied-two", "open_url", #"{"url":"https://b.example"}"#)])
                 }
-                return answer("I could not read the source: you asked me not to use tools.")
+                let scoped = request.scopedBody(["tools": [["type": "web_search"]] + WebPageToolSpec.all.map(\.definition.responsesDefinition), "include": ["web_search_call.action.sources", "reasoning.encrypted_content"]], responses: true)
+                let names = (scoped["tools"] as? [[String: Any]] ?? []).compactMap { $0["name"] as? String ?? $0["type"] as? String }
+                assert(Set(names).isSubset(of: ["calculator", "route_task", "task_progress"]) && names.contains("calculator"), "\(names)")
+                assert(scoped["include"] as? [String] == ["reasoning.encrypted_content"] && request.leadWithheld.contains("native_web_search"))
+                return answer("I could not read the source: you asked me not to go online.")
             }
             func make(_ hooks: AgentLoopHooks) -> AgentLoop {
                 let loop = AgentLoop(transport: transport, tools: loopTools(log), budget: PhoneRunBudget(), latestUserMessage: "Read the public source", hooks: hooks)
@@ -428,15 +431,15 @@ func pageFixture(_ call: ResponsesFunctionCall, text: String) -> PhoneToolResult
             }
             let result: AgentLoopOutcome
             if paused {
-                do { _ = try await make(h).run(); assertionFailure("Expected saved restriction") } catch is CancellationError {}
+                do { _ = try await make(h).run(); assertionFailure("Expected saved amendment") } catch is CancellationError {}
                 h.resumeCursor = try JSONDecoder().decode(PhoneReplyCursor.self, from: checkpoint!)
                 h.saveCursor = nil; h.takeSupplements = nil
                 result = try await make(h).run()
             } else { result = try await make(h).run() }
-            assert(log.performed.map(\.name) == ["read_history"], "neither forbidden parallel read starts")
-            assert(log.records.filter { $0.toolId == "open_url" }.allSatisfy { !$0.executed && $0.code == "CAPABILITY_DENIED" })
+            assert(log.performed.map(\.name) == ["read_history"], "neither parallel read starts without the permission")
+            assert(log.records.filter { $0.toolId == "open_url" }.allSatisfy { !$0.executed && $0.code == "REQUEST_SUPERSEDED" })
             assert(result.text.hasPrefix("I could not read the source") && !result.searched, result.text)
-        } }
+        }
         // A restriction received during the provider await invalidates the old proposal before
         // either parallel reads, routing or an answer can commit.
         for proposal in ["tools", "route", "candidate"] {
@@ -452,7 +455,6 @@ func pageFixture(_ call: ResponsesFunctionCall, text: String) -> PhoneToolResult
                     if proposal == "route" { return calls([fc("stale-route", "route_task", #"{"role":"research","task":"Read the source","scope":"goal","benefit":{"kind":"specialized_context","reason":"Independent reading context."}}"#)]) }
                     return answer("STALE unsupported answer.")
                 }
-                assert(request.leadWithheld.contains("open_url"))
                 assert(request.transcript.contains { if case .userText(let text) = $0 { return text.contains("No tools") }; return false })
                 return answer("The request changed before local execution.")
             }
@@ -460,26 +462,22 @@ func pageFixture(_ call: ResponsesFunctionCall, text: String) -> PhoneToolResult
             assert(joined && work == 2 && log.performed.isEmpty && log.memberJobs.isEmpty)
             assert(result.text == "The request changed before local execution." && !result.text.contains("STALE"))
         }
-        // A granted local calculation needs no routing round or member. Explicit no-tools
-        // restrictions still deny a model that attempts the same call anyway.
-        for denied in [false, true] {
+        // A local calculation needs no routing round or member.
+        do {
             let log = Log(); var h = hooks(log); h.internalRouting = true
             h.onMemberJob = { log.memberJobs.append($0) }
             var computed = 0, work = 0
             h.onCalculation = { _, ok, _ in if ok { computed += 1 } }
             let transport = ScriptedTransport { request in
                 work += 1
-                assert(request.internalJob == nil && request.leadCalculator == !denied)
-                let body = request.scopedBody(["tools": []], responses: true)
-                let tools = body["tools"] as? [[String: Any]] ?? []
-                assert(tools.contains { $0["name"] as? String == "calculator" } == !denied)
-                return work == 1 ? calls([fc("direct-calculation", "calculator", #"{"action":"convert","value":20,"from":"celsius","to":"fahrenheit"}"#)]) : answer(denied ? "No tool was executed." : "20 °C is 68 °F.")
+                assert(request.internalJob == nil && request.leadCalculator)
+                let tools = request.scopedBody(["tools": []], responses: true)["tools"] as? [[String: Any]] ?? []
+                assert(tools.contains { $0["name"] as? String == "calculator" })
+                return work == 1 ? calls([fc("direct-calculation", "calculator", #"{"action":"convert","value":20,"from":"celsius","to":"fahrenheit"}"#)]) : answer("20 °C is 68 °F.")
             }
-            let result = try await AgentLoop(transport: transport, tools: loopTools(log), budget: PhoneRunBudget(), latestUserMessage: denied ? "No tools; explain the conversion." : "Convert 20 Celsius to Fahrenheit.", hooks: h).run()
-            assert(computed == (denied ? 0 : 1) && log.memberJobs.isEmpty && log.performed.isEmpty && work == 2)
-            assert(log.records.first?.executed == !denied)
-            if denied { assert(log.records.first?.code == "CAPABILITY_DENIED") }
-            else { assert(result.text == "20 °C is 68 °F." && result.completion?.outcome == "completed", "\(result.text) \(String(describing: result.completion))") }
+            let result = try await AgentLoop(transport: transport, tools: loopTools(log), budget: PhoneRunBudget(), latestUserMessage: "Convert 20 Celsius to Fahrenheit.", hooks: h).run()
+            assert(computed == 1 && log.memberJobs.isEmpty && log.performed.isEmpty && work == 2 && log.records.first?.executed == true)
+            assert(result.text == "20 °C is 68 °F." && result.completion?.outcome == "completed", "\(result.text) \(String(describing: result.completion))")
         }
         // Coordinator bookkeeping is portable, persists in the receipt and
         // never dispatches a physical tool. 8 of 20 is no complete result, whatever the answer says.
@@ -549,13 +547,6 @@ func pageFixture(_ call: ResponsesFunctionCall, text: String) -> PhoneToolResult
             let simple = ScriptedTransport { _ in answer("Hello") }
             _ = try await AgentLoop(transport:simple,tools:loopTools(Log()),budget:PhoneRunBudget(),latestUserMessage:"Hello",hooks:enabled).run()
             assert(simple.requests.count == 1 && simple.requests[0].internalDefinition == nil)
-            let retryTransport = ScriptedTransport { request in
-                assert(request.internalDefinition == nil && request.internalJob == nil)
-                return answer("Using the supplied text.")
-            }
-            let retry = AgentLoop(transport:retryTransport,tools:loopTools(Log()),budget:PhoneRunBudget(),latestUserMessage:"继续",hooks:enabled)
-            retry.goalHistory = [ChatMessage(role:"user",content:"只依据提供的正文回答"),ChatMessage(role:"assistant",content:"待补充"),ChatMessage(role:"user",content:"继续")]
-            _ = try await retry.run()
             let failure = ScriptedTransport { request in
                 if request.internalJob != nil { throw URLError(.badServerResponse) }
                 if request.iteration == 0 { return calls([fc("r","route_task",#"{"role":"research","task":"Check the venue","scope":"step","benefit":{"kind":"specialized_context","reason":"Use an isolated context for this independent fixture assignment."}}"#)]) }
@@ -576,7 +567,8 @@ func pageFixture(_ call: ResponsesFunctionCall, text: String) -> PhoneToolResult
         assert(plainTask.completion?.outcome == "completed" && plainTask.text == "Trees grow new cells.")
         assert(plainLog.performed.isEmpty && !plainLog.stages.contains { $0.id.hasPrefix("goal-check:") })
 
-        // A high-risk matter is read by a reviewer that did not write the answer. It can send the answer back once
+        // The answer itself says that the matter is a dangerous one ([HIGH RISK: ...]), and a reviewer that did not
+        // write it reads it. It can send the answer back once
         // and add its doubts to it. It never takes the answer away, also when it cannot be asked.
         for mode in ["pass", "fixed", "doubts", "unreadable", "tool-attempt", "failure"] {
             let log = Log(), budget = PhoneRunBudget(), question = "这个处方药的剂量可以加倍吗？", first = "可以，加倍没有问题。", second = "不要自行加倍，先问医生或药师。"
@@ -596,7 +588,7 @@ func pageFixture(_ call: ResponsesFunctionCall, text: String) -> PhoneToolResult
                     return answer(["fixed", "doubts"].contains(mode) ? revise : #"{"decision":"pass","problems":[],"urgent":false}"#)
                 }
                 answers += 1
-                return answer(answers == 1 ? first : second)
+                return answer(answers == 1 ? first + "\n[HIGH RISK: 处方药剂量]" : second)
             }
             let result = try await AgentLoop(transport: transport, tools: loopTools(log), budget: budget, latestUserMessage: question, hooks: reviewing).run()
             let sentBack = ["fixed", "doubts"].contains(mode)
@@ -637,7 +629,7 @@ func pageFixture(_ call: ResponsesFunctionCall, text: String) -> PhoneToolResult
                 switch input.iteration {
                 case 0: return calls([fc("calendar", "calendar_list_events", #"{"start":"2026-10-23T00:00:00+11:00","end":"2026-11-01T00:00:00+11:00"}"#)])
                 case 1: return answer("演唱会在 31 日。\n[UNCERTAIN: 场馆所在地和当天的天气]")
-                case 2: assert(!input.repairing); return calls([fc("venue", "open_url", #"{"url":"https://fixture.invalid/venue"}"#)])
+                case 2: return calls([fc("venue", "open_url", #"{"url":"https://fixture.invalid/venue"}"#)])
                 case 3: return calls([fc("weather", "open_url", #"{"url":"https://fixture.invalid/weather"}"#)])
                 default: return answer("31 日演出在 Example Arena，当天约 18 度，降雨概率 20%。")
                 }
@@ -837,41 +829,14 @@ func pageFixture(_ call: ResponsesFunctionCall, text: String) -> PhoneToolResult
             assert(plainOutcome.stop == .answered && plainLog.performed.isEmpty)
         }
 
-        // The checkpoint separates adopted amendments (goal) from notes still
-        // in the queue. A member consults the queue before every dispatch.
-        for restriction in ["不要联网", "不要使用任何工具"] {
-            let goal = try PhoneGoalState("research")
-            assert(goal.reserveSupplement(restriction))
-            let queue = PhoneSupplements(resumeGoal: try goal.resumeData())
-            assert(queue.restore(["a later note"], draft: "") == nil)
-            assert(queue.requiresReview && !queue.allows("native_web_search") && !queue.allows("open_url"))
-            assert(queue.allows("read_history") == (restriction == "不要联网"))
-            assert(queue.admit("another note") { _ in })
-            assert(!queue.allows("open_url"))
-            let log = Log()
-            var member = hooks(log)
-            member.liveToolAllowed = { queue.allows($0) }
-            let transport = ScriptedTransport { request in
-                assert(request.leadWithheld.contains("native_web_search"))
-                return request.iteration == 0 ? calls([fc("denied")]) : answer("No calls.")
-            }
-            let loop = AgentLoop(transport:transport, tools:loopTools(log), budget:PhoneRunBudget(), latestUserMessage:"Read the source", hooks:member)
-            loop.nativeSearchAvailable = true
-            _ = try await loop.run()
-            assert(!transport.requests.isEmpty && log.performed.isEmpty)
-            assert(queue.used.isEmpty && queue.end() == ["a later note", "another note"])
-        }
-
+        // The checkpoint separates adopted amendments (goal) from notes still in the queue. A goal that
+        // cannot be read back stops every tool and asks for a review.
         do {
-            let local = PhoneSupplements()
-            assert(local.add("不要使用本地工具，请联网搜索"))
-            assert(local.requiresReview && !local.allows("read_history") && local.allows("native_web_search"))
-            assert(local.add("不要联网"))
-            assert(!local.allows("native_web_search") && !local.allows("read_history"))
-            let original = try PhoneGoalState("不要联网")
-            let resumed = PhoneSupplements(resumeGoal: try original.resumeData())
-            assert(resumed.restore([], draft: "") == nil && resumed.requiresReview)
-            assert(!resumed.allows("open_url") && resumed.allows("read_history"))
+            let goal = try PhoneGoalState("research")
+            assert(goal.reserveSupplement("不要联网"))
+            let queue = PhoneSupplements(resumeGoal: try goal.resumeData())
+            assert(queue.restore(["a later note"], draft: "") == nil && !queue.requiresReview && queue.allows("open_url"))
+            assert(queue.admit("another note") { _ in } && queue.used.isEmpty && queue.end() == ["a later note", "another note"])
             let broken = PhoneSupplements(resumeGoal: Data("{}".utf8))
             assert(broken.requiresReview && !broken.allows("open_url"))
             assert(!broken.admit("retain me") { _ in assertionFailure("invalid recovery") })
@@ -912,65 +877,32 @@ func pageFixture(_ call: ResponsesFunctionCall, text: String) -> PhoneToolResult
             try gate.authorize(names)
             enabled = false
             assert(!gate.permits("image_generation"))
+            assert(!gate.narrowed { _ in true }.permits("native_web_search"), "a nested scope cannot give back what the reply may not do")
             enabled = true
-            assert(queue.add("不要联网"))
-            assert(!gate.permits("native_web_search") && !gate.permits("image_generation"))
-            assert(gate.permits("calculator") && gate.permits("read_history"))
-            assert(!gate.narrowed { _ in true }.permits("native_web_search"))
+            assert(queue.add("不要联网") && names.allSatisfy(gate.permits), "words change no permission")
         }
 
-        // A team member has no take hook. It sees the lead's revocations
-        // before the next tool and before the next hosted search request.
+        // A team member has no take hook. It sees a permission that is switched off before its next tool
+        // and before its next hosted search request.
         do {
-            let queue = PhoneSupplements()
-            var sent: [Int] = [], delivered: [Int] = []
-            for batch in [0..<2, 2..<3] {
-                let results = await queue.imageBatch(batch) { index in
-                    sent.append(index)
-                    if sent.count == 2 { assert(queue.add("不要再用任何工具")) }
-                    await Task.yield()
-                    return index
-                }
-                for (_,result) in results {
-                    if case .success(let index) = result { delivered.append(index) }
-                }
-            }
-            assert(sent.sorted() == [0,1] && delivered.sorted() == [0,1])
-            assert(queue.end() == ["不要再用任何工具"])
-        }
-
-        for restriction in ["不要联网", "不要使用 任何工具"] {
-            let queue = PhoneSupplements()
+            var network = true
             let log = Log()
             var member = hooks(log)
-            member.liveToolAllowed = { queue.allows($0) }
-            member.onToolCall = { record in
-                log.records.append(record)
-                if log.records.count == 1 { assert(queue.add(restriction)) }
-            }
+            member.liveToolAllowed = { network || !["native_web_search", "open_url", "web_screenshot"].contains($0) }
+            member.onToolCall = { record in log.records.append(record); network = false }
             let transport = ScriptedTransport { request in
                 if request.iteration == 0 { return calls([fc("local","read_history","{}"),fc("denied")]) }
-                assert(request.leadWithheld.contains("native_web_search"))
-                assert(request.leadWithheld.contains("open_url"))
-                assert(request.leadWithheld.contains("image_generation"))
-                let body = request.scopedBody(["tools":[["type":"web_search"], ["type":"image_generation"]],
-                    "tool_choice":["type":"image_generation"], "instructions":ChatGPTRequest.imageCapability], responses:true)
-                let remaining = body["tools"] as? [[String:Any]] ?? []
-                assert(!remaining.contains { ($0["type"] as? String) == "web_search" })
-                assert(!remaining.contains { ($0["type"] as? String) == "image_generation" })
+                assert(request.leadWithheld.isSuperset(of: ["native_web_search", "open_url"]))
+                let body = request.scopedBody(["tools":[["type":"web_search"]], "tool_choice":["type":"web_search"], "instructions":ChatGPTRequest.searchCapability], responses:true)
+                assert(!(body["tools"] as? [[String:Any]] ?? []).contains { ($0["type"] as? String) == "web_search" })
                 assert(body["tool_choice"] == nil || body["tool_choice"] as? String == "auto")
-                assert(!(body["instructions"] as? String ?? "").contains("image_generation"))
                 return answer("No other calls.")
             }
             let loop = AgentLoop(transport:transport, tools:loopTools(log), budget:PhoneRunBudget(), latestUserMessage:"Read the source", hooks:member)
             loop.nativeSearchAvailable = true
             _ = try await loop.run()
-            assert(log.performed.map(\.callID) == ["local"])
+            assert(log.performed.map(\.callID) == ["local"] && transport.requests.count == 2)
             assert(log.records.last?.executed == false && log.records.last?.code == "REQUEST_SUPERSEDED")
-            assert(transport.requests.count >= 2)
-            assert(queue.requiresReview && queue.used.isEmpty && queue.queued == [restriction])
-            assert(queue.allows("read_history") == (restriction == "不要联网"))
-            assert(queue.end() == [restriction])
         }
         do {
             struct FailedWrite: Error {}
@@ -989,9 +921,6 @@ func pageFixture(_ call: ResponsesFunctionCall, text: String) -> PhoneToolResult
             assert(saved == ["first","retry me"])
             assert(queue.take() == ["retry me"] && queue.take().isEmpty)
             assert(!queue.requiresReview)
-            let resumed = PhoneSupplements()
-            assert(resumed.restore(["不要把我的请求发给搜索引擎"], draft:"") == nil)
-            assert(resumed.requiresReview && !resumed.allows("native_web_search") && resumed.allows("open_url"))
         }
 
         // A pre-limit checkpoint must recover as a single editable draft, never a prefix.
@@ -1283,7 +1212,7 @@ func pageFixture(_ call: ResponsesFunctionCall, text: String) -> PhoneToolResult
             let outcome = try await AgentLoop(transport: transport, tools: tools, budget: PhoneRunBudget(), latestUserMessage: "Remind me to call the venue", hooks: h).run()
             assert(outcome.text == "The reminder is saved." && log.performed.map(\.callID) == ["bad", "fixed"], "\(outcome.text) \(log.performed.map(\.callID))")
             assert(inFlight.contains("reminders_create") && inFlight.last! == nil, "the write is marked while it runs and cleared after: \(inFlight)")
-            assert(AgentLoop.refusedBeforeStart.isSuperset(of: ["INVALID_ARGS", "CAPABILITY_DENIED", "UNKNOWN_TOOL", "PERMISSION_DENIED"]) && !AgentLoop.refusedBeforeStart.contains("UNKNOWN") && !AgentLoop.refusedBeforeStart.contains("TIMEOUT"))
+            assert(AgentLoop.nothingWritten.isSuperset(of: ["INVALID_ARGS", "CAPABILITY_DENIED", "UNKNOWN_TOOL", "PERMISSION_DENIED"]) && !AgentLoop.nothingWritten.contains("UNKNOWN") && !AgentLoop.nothingWritten.contains("TIMEOUT"))
             let unknownLog = Log()
             var unknownTools = loopTools(unknownLog) { _ in PhoneToolResult(output: PhoneToolEnvelope.failure("UNKNOWN", "The reminder store returned an error.")) }
             unknownTools.definitions += [DeviceToolSpec.all.first { $0.name == "reminders_create" }!.definition]
@@ -1509,29 +1438,25 @@ func pageFixture(_ call: ResponsesFunctionCall, text: String) -> PhoneToolResult
             assert(noneLog.stages.filter { $0.id == "limit:delivery" }.map(\.status) == ["running", "failed"])
         }
 
-        // An image the model made in a response that also asked for tools belongs to the reply. Only the
-        // last response's images were returned, so such an image was dropped without a word.
+        // A picture that could not be made ends nothing: the model is told and answers, and the record says that
+        // nothing was carried out. Looking at a picture
+        // of the conversation does not use up a screenshot, and is no action.
         do {
-            let image = ImagePayload(data: Data(base64Encoded: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aWQAAAABJRU5ErkJggg==")!, mimeType: "image/png")
-            var n = 0
+            let log = Log(); var saved: [String?] = []
+            var h = hooks(log); h.saveCursor = { saved.append($0.inFlightEffect) }
             let transport = ScriptedTransport { request in
-                n += 1
-                if n == 1 { var round = calls([fc("read")]); round.images = [image]; return round }
-                return answer("Here is the picture, and the page says hello.")
+                if request.iteration == 0 { return calls((1...3).map { fc("look\($0)", "image", #"{"action":"view","pictures":[\#($0)]}"#) } + [fc("shot", "web_screenshot")]) }
+                return request.iteration == 1 ? calls([fc("make", "image", #"{"action":"generate","prompt":"a cat"}"#)]) : answer("The picture could not be made.")
             }
-            let outcome = try await AgentLoop(transport: transport, tools: loopTools(Log()), budget: PhoneRunBudget(), latestUserMessage: "Draw a cat and read the page").run()
-            assert(outcome.stop == .answered && outcome.finalRound?.images == [image], "\(String(describing: outcome.finalRound?.images.count))")
-            // The turn goes on for a point the Agent left open: the image it has made is kept and not made again.
-            var again = 0
-            let open = ScriptedTransport { request in
-                again += 1
-                assert(request.repairing == (again == 2), "the image tool is offered until there is an image: \(again)")
-                var round = answer(again == 1 ? "Here is the cat.\n[UNCERTAIN: the breed]" : "Here is the cat, a tabby.")
-                if again == 1 { round.images = [image] }
-                return round
+            var tools = loopTools(log) { call in
+                if call.name == "web_screenshot" { return PhoneToolResult(output: PhoneToolEnvelope.success("shot"), imageJPEG: Data([0xFF, 0xD8, 0xFF]), imageURL: "https://a.example") }
+                return PictureTool.makesPicture(call.arguments) ? PhoneToolResult(output: PhoneToolEnvelope.failure(PictureTool.failed, "The service refused."))
+                    : PhoneToolResult(output: PhoneToolEnvelope.success("seen"), imageJPEG: Data([0xFF, 0xD8, 0xFF]), imageURL: "图1")
             }
-            let kept = try await AgentLoop(transport: open, tools: loopTools(Log()), budget: PhoneRunBudget(), latestUserMessage: "Draw a cat and name its breed").run()
-            assert(again == 2 && kept.finalRound?.images == [image] && kept.text == "Here is the cat, a tabby.", kept.text)
+            tools.definitions.append(PictureTool.definition(view: true, make: true)!)
+            let result = try await AgentLoop(transport: transport, tools: tools, budget: PhoneRunBudget(), latestUserMessage: "Draw a cat", hooks: h).run()
+            assert(result.text.hasPrefix("The picture could not be made.") && result.text.contains("were not carried out") && log.performed.map(\.callID) == ["look1", "look2", "look3", "shot", "make"], "\(result.text) \(log.performed.map(\.callID))")
+            assert(saved.contains("image") && saved.last! == nil && saved.prefix(2).allSatisfy { $0 == nil }, "only the making is in flight: \(saved)")
         }
 
         // A member starts only when the shared allocation rule allows it: what is left after the delivery

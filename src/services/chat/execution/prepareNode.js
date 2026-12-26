@@ -1,11 +1,13 @@
-import { requestAllowsTool, getRequestNetworkPolicy } from '../../../../shared/agent/retrieval/requestPolicy.js';
+import { requestAllowsTool } from '../../../../shared/agent/retrieval/requestPolicy.js';
 import { readFlag } from '../../../../shared/agent/interpretation/reading.js';
 import { denialKey } from '../../../../shared/agent/retrieval/toolNeeds.js';
+import { continuedRequest, withEarlierRequest } from '../../../../shared/agent/retrieval/continuation.js';
 import { delegationTargetIds, scopeDelegationTools } from '../../../agents/delegationTargets.js';
-import { isStandaloneGreeting } from '../../../../shared/agent/retrieval/intentRouter.js';
+import { seesPictures } from '../../../images/imageSettings.js';
+import { isStandaloneGreeting } from '../../../../shared/agent/greeting.js';
 import { UNATTENDED_INSTRUCTION } from '../../../safety/unattended.js';
 import { voiceTurnInstruction } from '../../../../shared/agent/voiceTurn.js';
-import { buildSharedSearchPlan } from '../../../retrieval/sharedSearchPlan.js';
+import { buildSearchRoutingPrompt, buildSharedSearchPlan } from '../../../retrieval/sharedSearchPlan.js';
 import { resolveHostedSearchCapability } from '../../search/hostedSearchCapability.js';
 // Chat execution graph — `prepare` node (architecture B2, 2026-10-20).
 // Mechanical move out of chatExecutionRunner.js: the body below is the
@@ -60,18 +62,13 @@ import { wantedToolGroups, nextActivatedGroups, selectStableTools } from '../../
 import { buildSkillTool } from '../../../agents/skillExecutor.js';
 import { planIncrementalCompact, compactConversationDetailed, formatCompactContextBlock, buildRecentWindow } from '../../../memory/contextCompact.js';
 import { formatSessionMemoryBlock, selectSessionMemoryFacts } from '../../../memory/sessionMemory.js';
-import { classifyRequest } from '../../../retrieval/intentRouter.js';
-import { buildSearchRoutingPrompt } from '../../../retrieval/searchRouter.js';
 import { buildToolsSystemPrompt, shouldInjectToolsPrompt } from '../../../tools/systemPrompt.js';
 import { appendCompactCard, replaceCardSummary, ledgerCards, ledgerDigest, renderCompactLedger, degradedCardForUpgrade, noteCardUpgradeAttempt } from '../../../memory/compactLedger.js';
 import { buildTopicExcerpts } from '../topicExcerpts.js';
 import { buildDateChangeNote } from '../dateContext.js';
-import { RAISE_RISK_DEFINITION, RISK_BEFORE_RULES } from '../../../../shared/agent/riskLevel.js';
-import { offersRiskTool } from './turnRisk.js';
 import { getAllTools } from '../../../tools/registry.js';
 import { toolsForAgent as mcpToolsForAgent } from '../../../tools/mcpRegistry.js';
 import { fitRequestContext, requiredPromptTokens, effectiveHistoryWindow } from '../contextBudget.js';
-import { selectToolContextPolicy } from '../../../retrieval/requestPolicy.js';
 import { createFunctionCallingSession, toolProtocolFor } from '../../../tools/functionCalling.js';
 
 // `getSharedSkillIndex(skills)` — module-private factory bound to the
@@ -90,10 +87,7 @@ const getSharedSkillIndex = createSharedSkillIndexFactory({ buildSkillIndex });
 //
 // Execution order:
 //   1. Resolve the agent, channel and recent message window.
-//   2. Promise.all: classifyIntent + buildDynamicContext run concurrently
-//      – classifyIntent may make a fast API call (rule-based first, API only
-//        for ambiguous messages)
-//      – buildDynamicContext reads workspace files / connectors
+//   2. buildDynamicContext reads workspace files / connectors
 //   3. Inline: plan-actions, optional queue-approval (early exit), then
 //      recall memory only when useful, then compose the final system prompt
 export function createPrepareNode(turn) {
@@ -112,14 +106,16 @@ export function createPrepareNode(turn) {
     signal?.throwIfAborted();
     const agentConnectors = filterConnectorsForAgent(connectors, activeAgentProfile);
     const agentScopedSkills = filterSkillsForAgent(skills, activeAgentProfile);
-    const requestToolPolicy = context.requestToolPolicy || getRequestNetworkPolicy(latestUserMessage);
-    const instruction = requestToolPolicy.instruction ?? getRequestNetworkPolicy(latestUserMessage).instruction;
-    const toolContextPolicy = selectToolContextPolicy({ text: latestUserMessage, policy: requestToolPolicy });
-    const toolsProhibited = toolContextPolicy.mode === 'none';
+    const requestToolPolicy = context.requestToolPolicy || {};
+    const toolsProhibited = requestToolPolicy.toolsForbidden === true;
     const skillsByMeaning = localFamilyDecides(config.interpretation, env.MELO_INTERPRETATION, 'skills');
+    // "Try again" names no skill. The task it resumes does; when nothing says whether a message resumes one, the message before it counts too.
+    const asked = context.interpretation?.text === latestUserMessage ? context.interpretation : null;
+    const skillText = continuedRequest(latestUserMessage, chat.messages, asked)?.task
+      ?? (readFlag(asked, 'continuation', 'continuesPrevious') === false ? latestUserMessage : withEarlierRequest(latestUserMessage, chat.messages));
     const recalled = agentScopedSkills.length && skillsByMeaning
-      ? await measureStage('skills.recall', () => recallSkills(agentScopedSkills, instruction)) : [];
-    const enabledSkills = !agentScopedSkills.length ? [] : selectTurnSkills(agentScopedSkills, instruction, buildMatcherContextFromChat(chat, latestUserMessage), {
+      ? await measureStage('skills.recall', () => recallSkills(agentScopedSkills, skillText)) : [];
+    const enabledSkills = !agentScopedSkills.length ? [] : selectTurnSkills(agentScopedSkills, skillText, buildMatcherContextFromChat(chat, latestUserMessage), {
       skillIndex: getSharedSkillIndex(agentScopedSkills),
       cache: defaultSkillMatchCache,
       recencyByIdMap: getSkillLastRunMap({ windowDays: 30 }),
@@ -147,11 +143,12 @@ export function createPrepareNode(turn) {
     // `config.toolChainHistory === true`) it is rendered back into the
     // active protocol's shape so a chat continues after a provider switch.
     // Default off: history stays prose-only, as before.
-    const refersToPrevious = context.interpretation?.text === latestUserMessage ? readFlag(context.interpretation, 'continuation', 'refersToPreviousAttachment') : null;
+    const refersToPrevious = readFlag(asked, 'continuation', 'refersToPreviousAttachment');
+    const showsPictures = seesPictures(config, modelOverrides.model || activeAgentProfile.model || config.model);
     const toolChainProtocol = env.MELO_TOOL_CHAIN_HISTORY === '1'
       ? toolProtocolFor({ ...config, baseUrl: modelOverrides.baseUrl, toolCalling: env.MELO_FUNCTION_CALLING || config.toolCalling })
       : null;
-    let modelMessages = buildModelMessagesFromChat(modelChat(), { windowTokens: contextBudget.windowTokens, toolChainProtocol, refersToPrevious });
+    let modelMessages = buildModelMessagesFromChat(modelChat(), { windowTokens: contextBudget.windowTokens, toolChainProtocol, refersToPrevious, seesPictures: showsPictures });
     const searchCapability = _dependencies.searchCapability || await resolveHostedSearchCapability({ ...config,
       apiKey: modelOverrides.apiKey ?? config.apiKey, baseUrl: modelOverrides.baseUrl || config.baseUrl,
       model: modelOverrides.model || activeAgentProfile.model || config.model });
@@ -162,24 +159,10 @@ export function createPrepareNode(turn) {
         grants: planningTools,
         hostedSearch: searchCapability.status, browserSearch: true } });
 
-    // ── 2. Async fan-out ───────────────────────────────────────────────
-    // classifyIntent and buildDynamicContext are the only two operations
-    // that genuinely await I/O; run them concurrently to eliminate the
-    // sequential stall that previously added one full round-trip before
-    // invoke-model could start.
-    const [classification, dynamicContext] = await Promise.all([
-      measureStage('intent.classify', () => classifyRequest(latestUserMessage, {
-        config: { ...config, model: modelOverrides.model || activeAgentProfile.model || config.model },
-        signal, contextMessages: chat.messages, interpretation: context.interpretation,
-      })),
-      isRemoteChannel
-        ? Promise.resolve('')
-        : buildDynamicContext(state, chat, workspace, agentConnectors.filter(c=>c.id!=="artifacts"), latestUserMessage),
-    ]);
-    const intent = classification.taskType;
-    await turn.risk?.start(classification, latestUserMessage);
-    const standaloneGreeting = isStandaloneGreeting({ text: latestUserMessage, messages: chat.messages, compactSummary: chat.compactSummary, interpretation: context.interpretation });
-    const allowLiveSpeech = classification.riskLevel === 'normal' && intent === 'casual' && standaloneGreeting;
+    // ── 2. Workspace context ───────────────────────────────────────────
+    const dynamicContext = isRemoteChannel ? ''
+      : await buildDynamicContext(state, chat, workspace, agentConnectors.filter(c=>c.id!=="artifacts"), latestUserMessage);
+    const allowLiveSpeech = isStandaloneGreeting({ text: latestUserMessage, messages: chat.messages, compactSummary: chat.compactSummary });
     sseEmitter?.('speech_policy', { allowLiveSpeech });
 
     // ── 3. Plan actions (needs agentConnectors resolved above) ─────────
@@ -188,7 +171,6 @@ export function createPrepareNode(turn) {
       activeAgentProfile,
       agentConnectors,
       requestToolPolicy,
-      interpretation: context.interpretation,
       chat,
     });
 
@@ -271,7 +253,7 @@ export function createPrepareNode(turn) {
           }
           // Persist so the summary survives restarts.
           await persistCompactSnapshot(chat, compactPlan, { home });
-          modelMessages = buildModelMessagesFromChat(modelChat(), { windowTokens: historyWindowTokens, toolChainProtocol, refersToPrevious });
+          modelMessages = buildModelMessagesFromChat(modelChat(), { windowTokens: historyWindowTokens, toolChainProtocol, refersToPrevious, seesPictures: showsPictures });
           compactedThisTurn = true;
           sseEmitter?.('execution_event', { ...stage, status: 'completed', outputMessageId:'output.compactDone',outputMessageParams:{count:compactPlan.coveredCount || compactPlan.messages.length} });
           return true;
@@ -395,7 +377,6 @@ export function createPrepareNode(turn) {
       buildSearchRoutingPrompt(searchPlan),
       buildToolsSystemPrompt(promptTools, { includeExamples: false, native: functionSession.native, protocol: functionSession.protocol }),
     ].filter(Boolean).join('\n\n');
-    if (promptDebug) process.stdout.write(`[tool-context] ${JSON.stringify(toolContextPolicy)}\n`);
 
     // Standalone greetings need no retrieval or embedding. A short confirmation
     // in an ongoing task ("好" / "ok") still keeps its full context.
@@ -479,9 +460,7 @@ export function createPrepareNode(turn) {
       if (codingProject.files.length) sseEmitter?.('execution_event', { kind: 'pipeline', id: 'project:guidance', module: 'compute', messageId: 'stage.repositoryGuidance', status: 'completed',
         output: codingProject.files.map(file => `${file.path}${file.skipped ? ' (over 32 KB, not read)' : file.duplicate ? ' (same text as above)' : file.truncated ? ' (cut at 32 KB)' : ''}`).join('\n') });
     }
-    // The lead gets one more small tool in this turn (turnToolPolicy.js), which takes room as well.
-    const raisesRisk = offersRiskTool(turn) && promptTools.length > 0;
-    const toolDefinitions = raisesRisk ? [...functionSession.definitions, { type: 'function', function: RAISE_RISK_DEFINITION }] : functionSession.definitions;
+    const toolDefinitions = functionSession.definitions;
     const buildPromptSections = () => buildReActPromptSections({
       config,
       profile: activeAgentProfile,
@@ -514,7 +493,6 @@ export function createPrepareNode(turn) {
       // Live voice call (2026-11-16): this turn only, beside the user's words, in the
       // Agent's speaking style when its card sets one (shared/agent/voiceTurn.js).
       .concat(voiceTurn ? [{ id: 'voice-turn', text: voiceTurnInstruction(latestUserMessage, { style: activeAgentProfile.voicePersonality }), required: true, placement: 'turn' }] : [])
-      .concat(raisesRisk && classification.riskBefore ? [{ id: 'risk-before', text: RISK_BEFORE_RULES, required: true, placement: 'turn' }] : [])
       .concat(context.unattended ? [{ id: 'unattended', text: UNATTENDED_INSTRUCTION, required: true, placement: 'turn' }] : []);
     let promptSections = buildPromptSections();
     // Budget math (audit L4): measure what the request needs before any
@@ -527,7 +505,7 @@ export function createPrepareNode(turn) {
     // of after the loss.
     const requiredTokens = requiredPromptTokens({ sections: promptSections, toolDefinitions });
     historyWindowTokens = effectiveHistoryWindow(contextBudget, requiredTokens);
-    if (historyWindowTokens < contextBudget.windowTokens) modelMessages = buildModelMessagesFromChat(modelChat(), { windowTokens: historyWindowTokens, toolChainProtocol, refersToPrevious });
+    if (historyWindowTokens < contextBudget.windowTokens) modelMessages = buildModelMessagesFromChat(modelChat(), { windowTokens: historyWindowTokens, toolChainProtocol, refersToPrevious, seesPictures: showsPictures });
     const fit = () => fitRequestContext({ sections: promptSections, messages: modelMessages, toolDefinitions, ...contextBudget, turnContextPlacement, preserveHistory: compactedThisTurn });
     let preparedRequest = fit();
     // The fitter knows exactly what the optional recall blocks took; the
@@ -558,8 +536,6 @@ export function createPrepareNode(turn) {
     if (promptDebug) process.stdout.write(`[prompt-budget] ${JSON.stringify(preparedRequest.diagnostics)}\n`);
 
     return {
-      classification,
-      toolContextPolicy,
       allowLiveSpeech,
       promptSections: preparedRequest.sections,
       promptDiagnostics: preparedRequest.diagnostics,

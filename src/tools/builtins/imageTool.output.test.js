@@ -133,19 +133,32 @@ test('the resolved remote image engine refuses a network ban before allocating o
   }
 });
 
-test('every built-in network capability and hosted image obey the same request denial',async()=>{
-  const {getRequestNetworkPolicy:policy,requestAllowsTool}=await import('../../../shared/agent/retrieval/requestPolicy.js');
+test('every built-in network capability and a remote image engine obey the same request denial',async()=>{
+  const {requestAllowsTool}=await import('../../../shared/agent/retrieval/requestPolicy.js');
   const {legacyCapabilityRequirement}=await import('../../domain/agent/capabilities.js');
-  const {nativeFeaturesForScope}=await import('../../domain/agent/capabilityScope.js');
-  const blocked=policy('不要联网');
+  const blocked={fetchForbidden:true};
   for(const id of ['web_search','fetch_url','web_screenshot','media_api','translate','browser_open']){
     assert.equal(legacyCapabilityRequirement(id),'network');
     assert.equal(requestAllowsTool(id,blocked),false,id);
   }
-  const scope={legacy:true};
-  assert.equal(nativeFeaturesForScope(scope,blocked).nativeImageGenerationEnabled,false);
-  assert.equal(nativeFeaturesForScope(scope,policy('不要搜索')).nativeImageGenerationEnabled,true);
   assert.equal(requestAllowsTool('image',blocked,{action:'generate',engine:'minimax'}),false);
   assert.equal(requestAllowsTool('image',blocked,{action:'generate',engine:'sdcpp'}),true);
   assert.equal(requestAllowsTool('image',blocked,{action:'process'}),true);
+});
+
+test('view and edit find the picture in the conversation, and only the lead Agent can change one', async () => {
+  const sharp = (await import('sharp')).default;
+  const url = `data:image/png;base64,${(await sharp({ create: { width: 8, height: 8, channels: 3, background: '#f00' } }).png().toBuffer()).toString('base64')}`;
+  const asked = [], edits = [], held = [{ label: 'a.png', url }];
+  const pictures = { visible: true, find: async name => { asked.push(name); return name && name !== 'a.png' ? [] : held; },
+    edit: async request => { edits.push([request.prompt, request.pictures.length]); return { artifact: { path: '/x/new.png', url: '/files/new.png', engine: 'codex' }, reply: 'Done 1/1' }; } };
+  const seen = await imageTool.run({ action: 'view' }, { pictures });
+  assert.deepEqual([seen.ok, seen.meta.modelImages.length, asked], [true, 1, ['']]);
+  const changed = await imageTool.run({ action: 'edit', prompt: 'white background', path: 'a.png' }, { pictures });
+  assert.deepEqual([changed.ok, changed.meta.path, edits], [true, '/x/new.png', [['white background', 1]]]);
+  assert.equal((await imageTool.run({ action: 'edit', path: 'a.png' }, { pictures })).error, 'INVALID_PARAMS');
+  assert.equal((await imageTool.run({ action: 'edit', prompt: 'x' }, { pictures: { ...pictures, edit: undefined } })).error, 'PICTURE_EDIT_UNAVAILABLE');
+  assert.equal((await imageTool.run({ action: 'edit', prompt: 'x' }, { pictures: { ...pictures, find: async () => [] } })).error, 'NO_PICTURE');
+  assert.equal((await imageTool.run({ action: 'edit', prompt: 'x' }, { pictures: { ...pictures, edit: async () => ({ artifact: null, reply: 'quota' }) } })).error, 'EDIT_FAILED');
+  assert.equal(edits.length, 1, 'nothing is paid for without a picture and words');
 });

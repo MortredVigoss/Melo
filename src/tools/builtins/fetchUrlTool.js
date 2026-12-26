@@ -1,8 +1,7 @@
 import {readPart} from '../../services/search/pageWindow.js';
-import {mediaPlatformForHost} from '../../../shared/agent/media/publicPlatforms.js';
 import {mediaLink} from '../../services/search/mediaPermalink.js';
 import {readMediaPost} from '../../services/search/publicMediaReader.js';
-import {readPublicPost,isPublicPostHost} from '../../mcp/publicPost.js';
+import {readPublicPost} from '../../mcp/publicPost.js';
 import { captureBehavior } from '../../runtime/runtimeBehavior.js';
 import { searchLimits, scopedSearchRun, normalizeSearchLimits } from '../../services/search/searchLimits.js';
 /**
@@ -25,6 +24,7 @@ import { guardedFetch } from '../../web/guardedFetch.js';
 import { createNetworkGuard, isAddressError } from '../../web/networkGuard.js';
 import { withNetworkAccess } from '../networkAccess.js';
 import { readUrlWithExternalReaders } from '../../web/externalReaders.js';
+import { readLinkedMedia } from '../../media/linkedMedia.js';
 import { isSocialLinkUrl, readSocialLink } from '../../services/search/socialLinkReader.js';
 import { wrapWithTrailLog } from '../../services/search/trailLogger.js';
 
@@ -244,8 +244,7 @@ export const fetchUrlTool = {
   id: 'fetch_url',
   name: 'Fetch URL',
   description:
-    'Fetch and extract readable content from any URL. Supports JavaScript-rendered pages. ' +
-    'Use this to read web pages, documentation, articles, and other online resources.',
+    'Read what a URL holds: web pages (JavaScript-rendered ones too), documentation, articles, and linked picture, audio or video files.',
   category: 'web',
   isConcurrencySafe: true,
   requiresPermission: false,
@@ -264,9 +263,9 @@ export const fetchUrlTool = {
     properties: {
       url: {
         type: 'string',
-        description: 'The full URL to fetch (must start with http:// or https://).',
+        description: 'The full http:// or https:// URL.',
       },
-      offset: {type:'integer',minimum:0,description:'Character offset for the next portion of a long page. Use the returned next offset.'},
+      offset: {type:'integer',minimum:0,description:'Go on reading a long page here: the returned next offset.'},
       find: {type:'string',maxLength:200,description:'Words to look for in a long page: returns the text around every place that has them.'},
       extract_mode: {
         type: 'string',
@@ -278,8 +277,7 @@ export const fetchUrlTool = {
       cookies: {
         type: 'string',
         description:
-          'Optional Cookie header for authenticated requests (e.g. "uin=xxx; skey=yyy"). ' +
-          'Domain cookies can also be configured globally in config.domainCookies.',
+          'Optional Cookie header for a signed-in request, e.g. "uin=xxx; skey=yyy".',
       },
     },
     required: ['url'],
@@ -297,7 +295,7 @@ export const fetchUrlTool = {
   // need real production shape snapshots before G-2b round-5 push).
   run: wrapWithTrailLog('url-fetch', async function run({ url, extract_mode = 'auto', cookies, offset = 0, find = '' }, {
     signal,
-    config, requestContext, networkGuard = createNetworkGuard({ config }),
+    config, pictures, networkGuard = createNetworkGuard({ config }),
     _readPublicPost = readPublicPost, _readMediaPost = readMediaPost, _readSocialLink,
     _readExternalUrl,
     // Phase G-1a follow-up #2 (Codex 2026-05-10): test seams for the
@@ -365,12 +363,7 @@ export const fetchUrlTool = {
     // CDP branch never ran, and the schema contract ("explicit modes
     // force their tier") was silently broken.
     const media=mediaLink(normalized);
-    if(!media && requestContext?.requestToolPolicy?.publicSocialOnly) {
-      let host;
-      try{host=new URL(normalized).hostname;}catch{}
-      if(mediaPlatformForHost(host))return {ok:false,error:'PUBLIC_POST_URL_REQUIRED',output:'Supply a public post or video permalink.'};
-    }
-    if(media && (extract_mode==='auto' || requestContext?.requestToolPolicy?.publicSocialOnly)){
+    if(media && extract_mode==='auto'){
       const item=await _readMediaPost(normalized,{signal});
       if(!item)return {ok:false,error:'PUBLIC_POST_UNAVAILABLE',output:'No verifiable public content was returned for this post.'};
       const part=readPart(item.text,{offset,find},searchLimits().fetchMaxChars);
@@ -380,8 +373,25 @@ export const fetchUrlTool = {
       return {ok:true,output:mediaOutput,meta:{url:item.url,reading,kind:item.kind,truncated:part.truncated,nextOffset:part.nextOffset,windowChars:mediaOutput.length},
         evidenceTrail:[{tier:'public-media',outcome:'ok',method:media.platform.id,reason:item.kind}]};
     }
-    const guestOnly=requestContext?.requestToolPolicy?.publicSocialOnly && isPublicPostHost(normalized);
-    if (guestOnly || isSocialLinkUrl(normalized) && extract_mode !== 'playwright' && extract_mode !== 'cdp-chrome') {
+    // A link straight to a picture, a recording or a video. Whatever cannot be read as one is tried as a page.
+    if (extract_mode === 'auto' && !isSocialLinkUrl(normalized)) {
+      const started = Date.now();
+      const file = await readLinkedMedia(normalized, { config, guard: networkGuard, signal, seesPictures: pictures?.visible !== false }).catch(error => {
+        signal?.throwIfAborted();
+        recordTrail(trail, 'media-file', 'fail', { latencyMs: Date.now() - started, reason: String(error?.message || error).slice(0, 200) });
+        return null;
+      });
+      const shown = file ? [file.picture, ...(file.pictures || [])].filter(Boolean) : [];
+      if (file && (file.text || shown.length)) {
+        const part = file.text ? readPart(file.text, { offset, find }, searchLimits().fetchMaxChars) : { body: 'Shown below.', suffix: '' };
+        if (!part.body) return { ok: false, error: 'OFFSET_OUT_OF_RANGE', output: 'The requested offset exceeds this file.' };
+        recordTrail(trail, 'media-file', 'ok', { latencyMs: Date.now() - started, method: file.kind });
+        const output = `[${file.kind}] ${part.body}${part.suffix}`;
+        return { ok: true, output, meta: { url: normalized, method: 'media-file', kind: file.kind, length: file.text.length, reading: part.truncated ? 'partial' : 'extracted', truncated: part.truncated,
+          nextOffset: part.nextOffset, windowChars: output.length, ...(shown.length ? { modelImages: shown, imageDetail: 'high' } : {}) }, evidenceTrail: trail };
+      }
+    }
+    if (isSocialLinkUrl(normalized) && extract_mode !== 'playwright' && extract_mode !== 'cdp-chrome') {
       const tSocial = Date.now();
       try {
         const explicitCookies = (cookies && String(cookies).trim()) || '';
@@ -390,8 +400,7 @@ export const fetchUrlTool = {
         // assertions don't have to wrestle with the live yt-dlp binary
         // or external network. Codex Phase 6 follow-up (⚪ P2 2026-05-05).
         const reader = typeof _readSocialLink === 'function' ? _readSocialLink : readSocialLink;
-        const guest = guestOnly || reader === readSocialLink ? await _readPublicPost(normalized,{signal}) : null;
-        if(guestOnly && !guest)return {ok:false,error:'PUBLIC_POST_UNAVAILABLE',output:'This public page did not return a verifiable post. Try another public permalink; no platform session was used.',evidenceTrail:[{tier:'public-page',outcome:'fail',reason:'unavailable'}]};
+        const guest = reader === readSocialLink ? await _readPublicPost(normalized,{signal}) : null;
         const socialResult = guest ? {body:guest.text,canonicalUrl:guest.url,reading:guest.reading,via:'public-post:'+guest.kind,
           evidenceTrail:[{tier:'public-page',outcome:'ok',reason:guest.kind}]} : await reader(normalized, {
           config,

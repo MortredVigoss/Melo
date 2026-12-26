@@ -95,12 +95,10 @@ test('a backend returning too many sources cannot exceed the configured result c
  assert.equal(JSON.parse(server.requests[0].body).maxResults,2);assert.equal(JSON.parse(result.output).results.length,2);assert.equal(JSON.parse(result.output).truncated,true);
 });
 
-test('backend availability is independent of classifier hints and does not impose a required search', () => {
- const result=buildSharedSearchPlan({latestUserMessage:'17*19',capabilities:{hostedSearch:'verified',grants:['web_search'],executors:['web_search']}});
- assert.equal(result.sharedPlan.route,'none');
- assert.equal(result.nativeWebSearchEnabled,true);
- const denied=buildSharedSearchPlan({latestUserMessage:'不要联网，17*19',capabilities:{hostedSearch:'verified',grants:['web_search']}});
- assert.equal(denied.nativeWebSearchEnabled,false);
+test('what can search does not depend on the words of a message', () => {
+ const plan=(latestUserMessage,extra={})=>buildSharedSearchPlan({latestUserMessage,capabilities:{hostedSearch:'verified',grants:['web_search'],executors:['web_search'],...extra}});
+ for(const text of ['17*19','为什么澳洲没有核电站','weather tomorrow'])assert.deepEqual([plan(text).backend,plan(text).nativeSearchAvailable],['hosted',true],text);
+ assert.deepEqual([plan('weather tomorrow',{grants:[]}).reason,plan('weather tomorrow',{grants:[]}).nativeSearchAvailable],['SEARCH_NOT_GRANTED',false]);
 });
 
 test('this computer\'s own search gets every argument the model wrote; an HTTP endpoint never sees them',async t=>{

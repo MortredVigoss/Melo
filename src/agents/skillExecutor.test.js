@@ -247,7 +247,6 @@ test('runSkill: reaching maxIterations reports incomplete work without raw tool 
     assert.deepEqual(reply.callLog[2].tools, []);
     assert.equal(reply.callLog[2].functionTools, undefined);
     assert.equal(reply.callLog[2].nativeWebSearchEnabled, false);
-    assert.equal(reply.callLog[2].nativeImageGenerationEnabled, false);
     // The final output is scrubbed (no raw <tool_call>).
     assert.ok(!res.output.includes('<tool_call>'));
   } finally {

@@ -180,7 +180,7 @@ import Foundation
         assert(c.decisions == ["allowed", "elevate-beyond-parent", "enable-own", "deny-no-surface", "deny-ceiling"] && c.booleanKeys.count == 7 && c.listKeys == ["mcpServers", "skills", "connectors"])
         assert(c.allBooleans == c.booleanKeys + ["calendar", "reminders", "contacts", "location"], "phone booleans follow the contract booleans")
         // The phone table covers exactly the phone's function tools and permissions.
-        let phoneTools = Set(DeviceToolSpec.all.map(\.name) + WebPageToolSpec.all.map(\.name) + [PhoneReadHistory.name])
+        let phoneTools = Set(DeviceToolSpec.all.map(\.name) + WebPageToolSpec.all.map(\.name) + [PhoneReadHistory.name, PictureTool.name])
         assert(Set(c.phoneTools.keys) == phoneTools, "capabilityElevation.phone.toolCapabilities must list every phone tool: \(phoneTools.symmetricDifference(c.phoneTools.keys))")
         assert(Set(c.phonePermissionAtoms) == Set(PhoneCapability.allCases.map(\.rawValue)), "phone permission atoms are the PhoneCapability cases")
         for row in F["decisions"]!.items {

@@ -78,21 +78,20 @@ export function observeTool({ id, name, args = {}, status, result, tool, record 
     // An external MCP response must not mint access to an arbitrary file.
     const signedPath = verifySignedFileUrl(new URL(meta.url).searchParams);
     event.artifacts.push({ id: `artifact-${id}`, kind: name === 'image' ? 'image' : 'file',
-      url: meta.url, ...(signedPath === meta.path ? { path: meta.path } : {}), title: name === 'image' ? args.action === 'generate' ? '生成图片' : '处理后的图片' : '已保存文件', ...(name === 'image' ? {engine:meta.engine,requestedModel:meta.model,reportedModel:meta.reportedModel} : {}) });
+      url: meta.url, ...(signedPath === meta.path ? { path: meta.path } : {}), title: name === 'image' ? ({ generate: '生成图片', edit: '编辑图片' })[args.action] || '处理后的图片' : '已保存文件', ...(name === 'image' ? {engine:meta.engine,requestedModel:meta.model,reportedModel:meta.reportedModel} : {}) });
   }
   return event;
 }
 
 // Provider fields are optional. Absence means unknown, not visited/read.
 export function observeNativeItem(item, status = 'running', idPrefix = '') {
-  if (!['web_search_call', 'image_generation_call'].includes(item?.type)) return null;
-  const search = item.type === 'web_search_call';
+  if (item?.type !== 'web_search_call') return null;
   const action = item.action || {};
   const query = action.query || (action.queries || []).join(' · ');
   const event = { kind: 'operation', id: `${idPrefix}${item.id || 'unidentified-native-item'}`,
-    name: search ? 'native_web_search' : 'native_image_generation', module: search ? 'search' : 'create',
+    name: 'native_web_search', module: 'search',
     provider: 'OpenAI 原生服务', status, query: sceneText(query), input: sceneText(query || action.url || action.type || ''), sources: [] };
-  if (search && status === 'completed') {
+  if (status === 'completed') {
     event.sources = (action.sources || []).map((source, rank) => ({ url: source.url, title: source.title,
       rank, appeared: true, query, provider: event.provider, reading: 'unknown' }));
     if (['open_page', 'find_in_page'].includes(action.type) && action.url) {

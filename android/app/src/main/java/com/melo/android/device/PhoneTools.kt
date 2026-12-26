@@ -81,7 +81,8 @@ object PhoneTools {
             "delivery" to choice(listOf("read_result", "app_state"), "For background display only: read_result or transferred app_state."),
             "outcome" to choice(listOf("achieved", "blocked", "needs_user"), "Final outcome."),
             "summary" to text("Concise summary in the user's language."),
-            screen, "expected_package" to text("Expected app package."), "visible_text" to text("Visible on-screen text proving end state (matched flexibly).")),
+            screen, "expected_package" to text("Expected app package."), "visible_text" to text("Visible on-screen text proving end state (matched flexibly)."),
+            "playing" to flag("Something was to play and plays now; visible_text is its title. The player is checked.")),
     )
     val names: Set<String> = specs.map { it.text("name") }.toSet()
 
@@ -91,7 +92,7 @@ Planning & batching. On step 1 of a multi-step task, state a brief 1–2 line pl
 Reading. Each tool returns the new screen: a receipt plus elements like `[12] button "Send"`. `actions=` lists supported actions (set_text, submit, click, long_click); a missing actions field is unknown. `+` marks new items; `!` triggers user confirmation. Element ids apply only to their screen id; read another pane via `phone_screen(window_id=...)` if `related_windows` appears.
 Acting. Use the highest-level supported tool: `phone_intent` for browser URLs/alarm/timer/calendar/navigate/settings/dial/sms/share, `phone_open` by app name, `phone_type` with the complete intended value when `set_text` is offered (verify readback before submitting), `phone_collect` for long lists. Capabilities never override permissions or confirmations. Request a screenshot (`phone_screen(image=true)`) and coordinates only if the target has no element; never guess coordinates. If `phone_open` fails, search with `phone_apps` before concluding an app is missing.
 Handing over. Use `phone_handoff` for logins, passwords, OTPs, payments, captchas, or system permissions; never type into password/code fields. Confirm irreversible actions (buying, deleting, sending) not explicitly requested.
-Finishing. Check the current screen against your done criteria, then stop immediately and call `phone_finish` with the latest screen id and visible text/package. Playback tasks require `media_playback` state=playing for the target title. If blocked or waiting on user, finish `blocked` or `needs_user`.
+Finishing. Check the current screen against your done criteria, then stop immediately and call `phone_finish` with the latest screen id and visible text/package. When something was to play, finish with `playing=true` and its title: `media_playback` must say state=playing. If blocked or waiting on user, finish `blocked` or `needs_user`.
 Errors. `stale_screen`/`stale_target`: re-target on the returned screen. No visible change: inspect before acting; if a receipt says the step was applied, do not repeat the step. `user_declined`: stop. Repeated error: change approach or finish blocked."""
 
     /** Loaded on demand only when the user enabled experimental background virtual display. */

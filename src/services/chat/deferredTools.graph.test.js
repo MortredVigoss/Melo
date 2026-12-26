@@ -11,7 +11,8 @@ const oldHome=process.env.MELO_HOME, oldCalling=process.env.MELO_FUNCTION_CALLIN
 const get=p=>import(pathToFileURL(join(root,p)));
 const {runChatAgentExecutionGraph}=await get('src/services/chat/chatExecutionRunner.js');
 const {saveState}=await get('src/state/stateStore.js');
-const {beginSupplements,addSupplement,endSupplements}=await get('src/services/chat/supplements.js');
+const {beginSupplements,addSupplement,endSupplements,readSupplements}=await get('src/services/chat/supplements.js');
+const {limitsReader}=await get('src/testSupport/messageReading.js');
 const {bootstrapBuiltinTools}=await get('src/tools/registry.js');bootstrapBuiltinTools();
 const {registerMcpTools,unregisterMcpServer}=await get('src/tools/mcpRegistry.js');
 let charts=0;
@@ -67,6 +68,7 @@ await t.test('the lead loads one MCP definition on demand and then runs the tool
 });
 await t.test('a network opt-out removes names from load_tools while the remaining local tools still work',async()=>{
  const run=beginSupplements('deferred-revoke');
+ readSupplements('deferred-revoke',{},limitsReader({'不要联网，只能使用本地工具。':['noNetwork']}));
  try{
   const {requests}=await turn('revoke');
   const loaderText=o=>o.loader.function?.description||o.loader.description;

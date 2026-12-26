@@ -1,4 +1,5 @@
 import test from 'node:test';
+import { limitsFound, limitsReader } from '../testSupport/messageReading.js';
 import assert from 'node:assert/strict';
 import {resolvePermission} from './permissions.js';
 import {createRequestContext} from '../runtime/requestContext.js';
@@ -64,49 +65,54 @@ test('skill allowlist reaches ambient context; omitted nested options and native
  try {
   let count=0;
   await runWithRequestContext(context(scope(recommendedCapabilities('main'))),()=>runSkill({skill:{id:'fixture',type:'executable',name:'fixture',systemPrompt:'test',toolWhitelist:['calculator'],maxIterations:3},config:{model:'fixture'},replyFn:async request=>{seen=request;return count++===0?'<tool_call>{"name":"calculator","arguments":{}}</tool_call>':'done';}}));
-  assert.equal(seen.nativeWebSearchEnabled,false);assert.equal(seen.nativeImageGenerationEnabled,false);assert.equal(nested,0);assert.equal(permissions,0);assert.equal(skillTools,1);
+  assert.equal(seen.nativeWebSearchEnabled,false);assert.equal(nested,0);assert.equal(permissions,0);assert.equal(skillTools,1);
  } finally {unregisterTool('calculator');}
 });
 
 test('explicit user tool/network restrictions refuse execution before permissions or grants',async()=>{
- const {getRequestNetworkPolicy}=await import('../../shared/agent/retrieval/requestPolicy.js');
- for(const [text,id] of [['不要使用工具','calculator'],['不要联网','fetch_url'],['不要搜索','web_search']]) {
+ const {initialTurnPolicy}=await import('../../shared/agent/turnAccess.js');
+ const policy=limit=>initialTurnPolicy(limitsFound(limit));
+ for(const [limit,id] of [['noTools','calculator'],['noNetwork','fetch_url'],['noSearch','web_search']]) {
   let runs=0,permissions=0;
-  const ctx={...context(scope(null,true)),requestToolPolicy:getRequestNetworkPolicy(text)};
+  const ctx={...context(scope(null,true)),requestToolPolicy:policy(limit)};
   const result=await runWithRequestContext(ctx,()=>executeTool({id,requiresPermission:true,run:()=>{runs++;return {ok:true,output:'bad'};}},{},{sseEmitter:()=>permissions++}));
   assert.equal(result.error,'REQUEST_TOOL_DENIED');assert.equal(result.meta.executionStarted,false);
   assert.equal(runs,0);assert.equal(permissions,0);
  }
  const {requestAllowsTool}=await import('../../shared/agent/retrieval/requestPolicy.js');
- assert.equal(requestAllowsTool('calculator',getRequestNetworkPolicy('不要联网，算 17*19')),true);
- assert.equal(requestAllowsTool('fetch_url',getRequestNetworkPolicy('不要搜索，读取链接')),true);
+ assert.equal(requestAllowsTool('calculator',policy('noNetwork')),true);
+ assert.equal(requestAllowsTool('fetch_url',policy('noSearch')),true);
 });
 
 test('a live local-tool revocation prevents execution and permission prompts even with a prior grant',async()=>{
-  const {beginSupplements,addSupplement,supplementPolicy,endSupplements}=await import('../services/chat/supplements.js');
+  const {beginSupplements,addSupplement,supplementPolicy,endSupplements,readSupplements}=await import('../services/chat/supplements.js');
   const {requestAllowsTool}=await import('../../shared/agent/retrieval/requestPolicy.js');
   const owner={home:'fixture',requestId:'local-policy'},chatId='local-policy';
   const run=beginSupplements(chatId,owner,'check the calendar');
+  readSupplements(chatId,owner,limitsReader({'不要使用本地工具，请联网搜索':['noLocalTools'],'不要联网':['noNetwork']}));
   try {
     const policy=supplementPolicy(chatId,{},owner);
     const ctx={...context(scope(null,true)),requestToolPolicy:policy};
     assert.equal(requestAllowsTool('calculator',policy),true);
     assert.ok(addSupplement(chatId,'不要使用本地工具，请联网搜索',{...owner,supplementId:'one'}));
+    await run.readings.get('one');
     const {result,executed,permissions}=await probe(ctx);
     assert.equal(result.error,'REQUEST_TOOL_DENIED');
     assert.equal(result.meta.executionStarted,false);
     assert.equal(executed,0);assert.equal(permissions,0);
     assert.equal(requestAllowsTool('web_search',policy),true);
     assert.ok(addSupplement(chatId,'不要联网',{...owner,supplementId:'two'}));
+    await run.readings.get('two');
     assert.equal(requestAllowsTool('web_search',policy),false);
     assert.equal(requestAllowsTool('calculator',policy),false);
   } finally { endSupplements(chatId,run); }
 });
 
 test('a tool already waiting for its own approval observes a live revocation before committing',async()=>{
-  const {beginSupplements,addSupplement,supplementPolicy,endSupplements}=await import('../services/chat/supplements.js');
+  const {beginSupplements,addSupplement,supplementPolicy,endSupplements,readSupplements}=await import('../services/chat/supplements.js');
   const owner={home:'fixture',requestId:'delayed'},chatId='inner-approval';
   const run=beginSupplements(chatId,owner);
+  readSupplements(chatId,owner,limitsReader({'不要再用任何工具':['noTools']}));
   let started=0,changes=0;
   try {
     const ctx={...context(scope(null,true)),requestToolPolicy:supplementPolicy(chatId,{},owner)};
@@ -114,6 +120,7 @@ test('a tool already waiting for its own approval observes a live revocation bef
       started++;
       await Promise.resolve();
       assert.ok(addSupplement(chatId,'不要再用任何工具',{...owner,supplementId:'stop'}));
+      await run.readings.get('stop');
       call.signal.throwIfAborted();
       changes++;
       return {ok:true,output:'done'};
@@ -126,9 +133,10 @@ test('a tool already waiting for its own approval observes a live revocation bef
 });
 
 test('revocation closes the matching live approval only, suppressing unrelated late events', async () => {
-  const {beginSupplements,addSupplement,supplementPolicy,endSupplements}=await import('../services/chat/supplements.js');
+  const {beginSupplements,addSupplement,supplementPolicy,endSupplements,readSupplements}=await import('../services/chat/supplements.js');
   const {requestPermission,getPendingPermissions}=await import('./permissions.js');
   const owner={home:'fixture',requestId:'close'},chatId='inner-close', run=beginSupplements(chatId,owner);
+  readSupplements(chatId,owner,limitsReader({'不要再用任何工具':['noTools']}));
   const seen=[],opened=Promise.withResolvers(),finished=Promise.withResolvers();
   try {
     const ctx={...context(scope(null,true)),chatId,requestToolPolicy:supplementPolicy(chatId,{},owner)};
@@ -159,21 +167,19 @@ test('revocation closes the matching live approval only, suppressing unrelated l
 
 test('limits read from the message are enforced at dispatch, and an unread message asks before going online',async()=>{
  const {initialTurnPolicy}=await import('../../shared/agent/turnAccess.js');
- const call=async(tool,args,interpretation,approve=true,text='x')=>{
+ const call=async(tool,args,interpretation,approve=true)=>{
   let runs=0,prompts=0;
-  const result=await runWithRequestContext({...context(scope(null,true)),requestToolPolicy:initialTurnPolicy(text,[],interpretation)},()=>executeTool({requiresPermission:false,run:async()=>{runs++;return{ok:true,output:'done'};},...tool},args,
+  const result=await runWithRequestContext({...context(scope(null,true)),requestToolPolicy:initialTurnPolicy(interpretation)},()=>executeTool({requiresPermission:false,run:async()=>{runs++;return{ok:true,output:'done'};},...tool},args,
    {workspacePath:'/tmp/melo-capability-scope-fixture',sseEmitter:(type,payload)=>{if(type==='tool_permission'){prompts++;resolvePermission(payload.requestId,approve);}}}));
   return {error:result.error,runs,prompts};
  };
- const read=(...limits)=>({modes:{restrictions:'model'},ok:true,value:{restrictions:{sources:limits.map(limit=>({limit}))}}});
  const fetch={id:'fetch_url',capability:'network'},missing={modes:{restrictions:'model'},ok:false,reason:'TIMEOUT'};
- assert.deepEqual(await call(fetch,{url:'https://example.com'},read()),{error:undefined,runs:1,prompts:0});
- assert.deepEqual(await call(fetch,{url:'https://example.com'},read('noNetwork')),{error:'REQUEST_TOOL_DENIED',runs:0,prompts:0});
- assert.deepEqual(await call({id:'file_delete',capability:'writeFiles'},{paths:['a']},read('delete')),{error:'REQUEST_TOOL_DENIED',runs:0,prompts:0});
+ assert.deepEqual(await call(fetch,{url:'https://example.com'},limitsFound()),{error:undefined,runs:1,prompts:0});
+ assert.deepEqual(await call(fetch,{url:'https://example.com'},limitsFound('noNetwork')),{error:'REQUEST_TOOL_DENIED',runs:0,prompts:0});
+ assert.deepEqual(await call({id:'file_delete',capability:'writeFiles'},{paths:['a']},limitsFound('delete')),{error:'REQUEST_TOOL_DENIED',runs:0,prompts:0});
  assert.deepEqual(await call(fetch,{url:'https://example.com'},missing),{error:undefined,runs:1,prompts:1});
  assert.deepEqual(await call(fetch,{url:'https://example.com'},missing,false),{error:'PERMISSION_DENIED',runs:0,prompts:1});
  assert.deepEqual(await call({id:'glob',capability:'readFiles'},{pattern:'*'},missing),{error:undefined,runs:1,prompts:0},'local work does not ask');
- assert.deepEqual(await call(fetch,{url:'https://example.com'},missing,true,'do not go online'),{error:'REQUEST_TOOL_DENIED',runs:0,prompts:0},'the rules still apply');
 });
 
 test('the question about going online is asked once per turn, covers its members and leaves no rule',async()=>{
@@ -181,7 +187,7 @@ test('the question about going online is asked once per turn, covers its members
  const {createTurnEffects}=await import('../runtime/turnEffects.js');
  const {checkPermissionRule}=await import('./permissions.js');
  const missing={modes:{restrictions:'model'},ok:false,reason:'TIMEOUT'};
- const turn=()=>({...context(scope(null,true)),turnEffects:createTurnEffects(),requestToolPolicy:initialTurnPolicy('x',[],missing)});
+ const turn=()=>({...context(scope(null,true)),turnEffects:createTurnEffects(),requestToolPolicy:initialTurnPolicy(missing)});
  const cards=[];
  const call=(ctx,id,{granted=true,answer='session',surface=true,...tool}={})=>runWithRequestContext(ctx,()=>executeTool({id,capability:'network',requiresPermission:false,run:async()=>({ok:true,output:'done'}),...tool},{},{chatId:'chat',workspacePath:'/tmp/melo-capability-scope-fixture',
   ...(surface?{sseEmitter:(type,payload)=>{if(type==='tool_permission'){cards.push(payload.kind || payload.toolId);resolvePermission(payload.requestId,granted,payload.kind?answer:'once');}}}:{})}));
@@ -206,7 +212,7 @@ test('producing media that was not clearly asked for needs one answer per turn',
  const reading=(effects,extra={})=>({modes:{authorization:'model',restrictions:'model'},ok:true,value:{restrictions:{sources:[]},effects},...extra});
  const asked={kind:'generate_media',medium:'image',verified:true,denied:false,confidence:0.9};
  const picture={id:'image',capability:args=>args.action==='info'?'readFiles':'generateMedia'};
- const turn=interpretation=>({...context(scope(null,true)),turnEffects:createTurnEffects(),requestToolPolicy:initialTurnPolicy('x',[],interpretation)});
+ const turn=interpretation=>({...context(scope(null,true)),turnEffects:createTurnEffects(),requestToolPolicy:initialTurnPolicy(interpretation)});
  let cards=[];
  const call=(ctx,args,tool=picture)=>runWithRequestContext(ctx,()=>executeTool({requiresPermission:false,run:async()=>({ok:true,output:'done'}),...tool},args,{chatId:'chat',workspacePath:'/tmp/melo-capability-scope-fixture',
   sseEmitter:(type,payload)=>{if(type==='tool_permission'){cards.push(payload.confirm);resolvePermission(payload.requestId,true,'task');}}}));

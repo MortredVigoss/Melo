@@ -76,7 +76,7 @@
         }
       ],
       "expected": {
-        "route": "http-search",
+        "backend": "http",
         "outcome": "completed",
         "reason": "SOURCES_READ",
         "executedTools": [
@@ -121,7 +121,47 @@
             "role": "user",
             "content": "推荐 Surry Hills brunch，然后导航"
           }
-        ]
+        ],
+        "interpretation": {
+          "modes": {
+            "restrictions": "model",
+            "continuation": "model"
+          },
+          "text": "再试一次，不要操作手机",
+          "ok": true,
+          "value": {
+            "version": 1,
+            "truncated": false,
+            "clipped": false,
+            "taskType": "factual",
+            "risk": "normal",
+            "restrictions": {
+              "noTools": false,
+              "noLocalTools": false,
+              "noNetwork": false,
+              "noSearch": false,
+              "contextOnly": false,
+              "deniedCapabilities": [],
+              "deniedEffects": [
+                "operate_device",
+                "navigate"
+              ],
+              "sources": [
+                {
+                  "limit": "operate_device",
+                  "source": "message"
+                }
+              ]
+            },
+            "effects": [],
+            "effectsComplete": true,
+            "needsCurrentData": false,
+            "continuesPrevious": true,
+            "replyLanguage": "zh",
+            "refersToPreviousAttachment": false,
+            "urlsToRead": []
+          }
+        }
       },
       "frames": [
         {
@@ -162,7 +202,7 @@
         }
       ],
       "expected": {
-        "route": "http-search",
+        "backend": "http",
         "outcome": "completed",
         "reason": "ANSWER_DELIVERED",
         "executedTools": [
@@ -264,7 +304,7 @@
         }
       ],
       "expected": {
-        "route": "http-search",
+        "backend": "http",
         "outcome": "completed",
         "reason": "SOURCES_READ",
         "executedTools": [
@@ -342,7 +382,7 @@
         }
       ],
       "expected": {
-        "route": "http-search",
+        "backend": "http",
         "outcome": "blocked",
         "reason": "DUPLICATE_CALL_ID",
         "executedTools": [],
@@ -442,7 +482,7 @@
         }
       ],
       "expected": {
-        "route": "http-search",
+        "backend": "http",
         "outcome": "blocked",
         "reason": "REPEATED_TOOL_FAILURE",
         "executedTools": [
@@ -520,7 +560,7 @@
         }
       ],
       "expected": {
-        "route": "http-search",
+        "backend": "http",
         "outcome": "completed",
         "reason": "ANSWER_DELIVERED",
         "executedTools": [
@@ -589,7 +629,7 @@
         }
       ],
       "expected": {
-        "route": "phone",
+        "backend": "http",
         "outcome": "completed",
         "reason": "ACTIONS_RECORDED",
         "executedTools": [
@@ -650,7 +690,7 @@
         }
       ],
       "expected": {
-        "route": "http-search",
+        "backend": "http",
         "outcome": "cancelled",
         "reason": "CANCELLED",
         "executedTools": [],
@@ -711,7 +751,7 @@
         }
       ],
       "expected": {
-        "route": "http-search",
+        "backend": "http",
         "outcome": "budget_exhausted",
         "reason": "BUDGET_INPUT_TOKENS",
         "executedTools": [],
@@ -774,7 +814,7 @@
         }
       ],
       "expected": {
-        "route": "http-search",
+        "backend": "http",
         "outcome": "budget_exhausted",
         "reason": "BUDGET_DEADLINE",
         "executedTools": [],
@@ -850,7 +890,7 @@
         }
       ],
       "expected": {
-        "route": "http-search",
+        "backend": "http",
         "outcome": "budget_exhausted",
         "reason": "BUDGET_EXHAUSTED",
         "executedTools": [

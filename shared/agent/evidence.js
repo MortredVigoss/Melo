@@ -94,9 +94,9 @@ export function executionRecord(observations, delivery = null, claimed = '') {
     // The user asked for something to be done, the lead gave a member something to carry out, or the answer
     // says that it was done, and no tool has even tried. An attempt that was refused or left uncertain must
     // not be repeated because of this.
-    // Looking at a screen can be all that was asked.
+    // Looking at a screen can be all that was asked, and so can running a command that only reads.
     unperformed: !cut && (!!claimed || !!delivery?.requested.some(kind => !['operate_device', 'navigate'].includes(kind)) || rows.some(row => row.type === 'handoff' && row.role === 'execute')) &&
-      !tools.some(row => row.effect !== 'read'),
+      !tools.some(row => row.effect !== 'read' || row.name === 'bash'),
     partly: actions.some(inPart),
     // Something was tried, and no attempt is on record as carried out: refused, not started, or a change
     // that failed. A command that ran and reported an error was carried out; its result is the answer.

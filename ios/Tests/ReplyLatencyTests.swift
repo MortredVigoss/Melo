@@ -87,6 +87,8 @@ final class RefusedRouteTransport: AgentModelTransport, @unchecked Sendable {
         assert(AgentLoop.draftText("Fact. [UNCERTAIN: claim]") == "Fact. " && AgentLoop.draftText("Fact. [uncertain: cla") == "Fact. ")
         assert(AgentLoop.draftText("Saved.\n[DONE: notes.txt]\n[UNCERTAIN: the enc") == "Saved.\n" && AgentLoop.draftText("Saved.\n[DONE: notes.txt]\n") == "Saved.\n" && AgentLoop.draftText("Saved.\n[DONE: no") == "Saved.\n")
         assert(AgentLoop.draftText("See [UNCERTAIN: x] in the text, then more.") == "See [UNCERTAIN: x] in the text, then more.", "only a note at the end is a note to the loop")
+        assert(AgentLoop.draftText("Go to a doctor.\n[HIGH RISK: fever]\n[DONE: x]") == "Go to a doctor.\n" && AgentLoop.draftText("Go.\n[HIGH RI") == "Go.\n" && AgentLoop.draftText("Go.\n[") == "Go.\n")
+        assert(AgentLoop.draftText("[URG") == "" && AgentLoop.draftText("[URGENT]") == "" && AgentLoop.draftText("[urgent]\n\nCall 000 now.") == "Call 000 now." && AgentLoop.draftText("[1] First source") == "[1] First source")
         assert(AgentLoop.draftText("No note here.") == "No note here." && AgentLoop.draftText("") == "")
 
         // A response whose assignments are all refused runs nothing, and the turn ends by the ordinary

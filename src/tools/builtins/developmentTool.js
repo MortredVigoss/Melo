@@ -6,6 +6,7 @@ export const developmentTool = {
   description: 'Inspect capabilities, read compact progress, start or stop a development job created by the user in the desktop task panel. Jobs use an isolated container and fixed verification policy; they never automatically merge, push or install. Cannot create or approve a job through this tool.',
   parametersSchema: { type: 'object', properties: { action: { type: 'string', enum: ['list', 'status', 'progress', 'capabilities', 'start', 'stop'] }, id: { type: 'string' } }, required: ['action'] },
   examples: [{ action: 'list' }],
+  effectFor: args => ['list', 'status', 'progress', 'capabilities'].includes(args?.action) ? 'read' : 'unknown',
   async run({ action, id }, toolContext = {}) {
     // Only a desktop chat may touch development jobs. A standing "always
     // allow" rule must not let a Telegram / Discord message start one.

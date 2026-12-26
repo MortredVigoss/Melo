@@ -41,7 +41,6 @@ struct PhoneElevationBinding {
         case "native_web_search":
             guard UserDefaults.standard.object(forKey:"webSearchEnabled") as? Bool ?? true else { return false }
             capability = .network
-        case "image_generation": capability = .generateMedia
         default: return true
         }
         return ceiling().contains(capability.rawValue) && parent?().contains(capability.rawValue) != false

@@ -109,6 +109,10 @@ class ChatEngine(private val context: Context, val repository: Repository) {
                                 (context.applicationContext as com.melo.android.MeloApplication).deviceAgent.action(args,
                                     deviceBinding(), owner)
                             },
+                            confirmPhone = {
+                                (context.applicationContext as com.melo.android.MeloApplication).deviceAgent.confirmUse(
+                                    "这次回答读了网上的内容，接下来要操作手机。允许", deviceBinding(), owner)
+                            },
                             workflowCatalog = { workflows.catalog() },
                             invokeWorkflow = { args -> workflows.invoke(args) },
                             onPhase = { phase -> updateTurn(chatId) { it.copy(phase = phase) } },

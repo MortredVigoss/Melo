@@ -34,7 +34,7 @@ function replay(task) {
   const observations = [], verifiedActions = [], executedTools = [], rejected = [], protocolErrors = [], repeats = {};
   let modelCalls = 0, inputTokens = 0, outputTokens = 0, attemptedCalls = 0;
   const at = () => new Date(1700000000000 + now).toISOString();
-  state = startTurn({ runId, turnId: runId, now, allowedTools: plan.tools, limits: task.limits });
+  state = startTurn({ runId, turnId: runId, now, allowedTools: plan.availableTools, limits: task.limits });
   const policy = (action, fields = {}) => JSON.parse(JSON.stringify(budgetOperation({ action, budget, now, ...fields })));
   budget = policy('create', { options: task.budget || {} });
   scene = executionScene({ action: 'create', runId, chatId: task.id, query: task.request.text, at: at() });
@@ -96,7 +96,7 @@ function replay(task) {
   terminalReason ||= state.reason || (state.status === 'running' ? 'FIXTURE_INCOMPLETE' : '');
   const completion = completionResult({ goal: task.request.text, plan, reply: finalReply, observations, verifiedActions, terminalReason });
   scene = executionScene({ action: 'finish', scene, at: at(), outcome: completion.outcome, reason: completion.reason, completion });
-  const result = { id: task.id, route: plan.route, allowedTools: plan.tools, completion,
+  const result = { id: task.id, backend: plan.backend, allowedTools: plan.availableTools, completion,
     metrics: { modelCalls, attemptedCalls, executedTools, rejected, protocolErrors,
       maxRepeat: Math.max(0, ...Object.values(repeats)), fixtureInputTokens: inputTokens, fixtureOutputTokens: outputTokens,
       simulatedElapsedMs: now - start, readSources: observations.filter(row => row.type === 'source' && ['extracted', 'partial'].includes(row.reading)).length },
