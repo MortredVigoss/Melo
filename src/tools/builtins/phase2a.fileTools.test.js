@@ -42,6 +42,9 @@ import {
   _setPostProbeHookForTests as _setMovePostProbeHook,
 } from './fileMoveTool.js';
 import { fileMkdirTool } from './fileMkdirTool.js';
+import { persistPermissionRule, resolvePermission } from '../permissions.js';
+import { executeTool } from '../../testSupport/directAgentFixture.js';
+import { createRequestContext } from '../../runtime/requestContext.js';
 
 async function freshGate() {
   const grants = await import('../../safety/chatScopedGrants.js');
@@ -1208,6 +1211,40 @@ test('fileMoveTool: deny → returns DENIED, src untouched', async () => {
     assert.equal(result.error, 'DENIED');
     assert.equal(await fileExists(src), true);
     assert.equal(await fileExists(dst), false);
+  });
+});
+
+test('fileMoveTool: one call opens one card, with both paths; saved rules and channels without cards keep their say', async () => {
+  await withTempEnv(async ({ ws }) => {
+    const gate = await freshGate();
+    const [src, dst] = ['a.txt', 'b.txt'].map(name => join(ws, name));
+    await writeFile(src, 'x', 'utf8');
+    const cards = [];
+    const move = (answer, surface) => executeTool(fileMoveTool, { src, dst }, { workspacePath: ws, chatId: 'chat-A',
+      requestContext: Object.freeze({ ...createRequestContext({ chatId: 'chat-A' }), ...surface }),
+      sseEmitter: (event, payload) => {
+        if (event !== 'tool_permission') return;
+        cards.push(payload);
+        if (payload.kind === 'file_safety') answer(gate)(event, payload);
+        else queueMicrotask(() => resolvePermission(payload.requestId, true)); // A second card shows in the count.
+      } });
+
+    const silent = await move(autoApprove, { permissionSurface: 'none' }); // As a Telegram turn is marked.
+    assert.deepEqual([silent.error, silent.meta.denied], ['PERMISSION_NO_SURFACE', true]);
+
+    assert.equal((await move(autoDeny)).ok, false);
+    assert.deepEqual(cards.map(({ kind, operation, ...card }) => [kind, operation, card.src, card.dst]), [['file_safety', 'move', src, dst]]);
+
+    await persistPermissionRule('file_move', 'deny');
+    assert.equal((await move(autoApprove)).error, 'PERMISSION_DENIED');
+    assert.equal(cards.length, 1, 'a tool the user forbade does not ask');
+    assert.deepEqual([await fileExists(src), await fileExists(dst)], [true, false]);
+
+    // Agreeing to the tool once and for all never agreed to a particular move.
+    await persistPermissionRule('file_move', 'allow');
+    assert.equal((await move(autoApprove)).ok, true);
+    assert.equal(cards.length, 2);
+    assert.deepEqual([await fileExists(src), await fileExists(dst)], [false, true]);
   });
 });
 

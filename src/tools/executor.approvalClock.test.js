@@ -87,7 +87,7 @@ test('every tool that asks on a card of its own does its work when the user take
   assert.equal(await readFile(at('notes/a.txt'), 'utf8'), 'one');
   await allowLate(fileEditTool, { path: at('notes/a.txt'), old_string: 'one', new_string: 'two' });
   assert.equal(await readFile(at('notes/a.txt'), 'utf8'), 'two');
-  await allowLate(fileMoveTool, { src: at('notes/a.txt'), dst: at('notes/b.txt') }, 2); // The general card of the tool, then the one with both paths.
+  await allowLate(fileMoveTool, { src: at('notes/a.txt'), dst: at('notes/b.txt') });
   assert.equal(await readFile(at('notes/b.txt'), 'utf8'), 'two');
   const { meta } = await allowLate(fileDeleteTool, { paths: [at('notes/b.txt')] }, 2);
   await assert.rejects(stat(at('notes/b.txt')), { code: 'ENOENT' });

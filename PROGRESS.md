@@ -10,6 +10,16 @@
 验证：第一版 JS 相关测试约 3600 项，剩 2 项失败（`commandInputs`、`localSettings.launchAtLogin`），都是 master 旧问题。审核修正和外观改动后，相关的 1642 项全部通过，快查 9 项通过；iPhone 相关 3 个测试组、安卓相关单元测试通过；安卓模拟器 `AndroidFlowTest.fixtureChatCancellationRetryAndActivityRecreation` 仍失败，是旧问题。真实流程用假模型走通：电脑浏览器里提问、点选、接着做、开关，定时任务停下和恢复；iPhone 模拟器和安卓模拟器都是做一步、提问、关掉应用再打开、点选、接着做，草稿还在，已做的不重做；三端都走通了出方案、点 ＋ 加条件、执行，手机上的假模型故意漏标 `plans`。审核指出的两种情况各有一条浏览器流程（`choicePlans.browser.test.js`），点了直接写文件，“不要联网”仍然有效。iPhone 连发 13 句长对话不卡，同样的内容用 master 的页面第 6 句后卡死。
 未覆盖：真实模型问得多不多、出方案时会不会每次都给选项、建议准不准（会花额度，等用户单独同意）；手机真机；真实的 Telegram、Discord 账号；电脑语音里念选项。没有安装到电脑和手机。
 
+## 2026-12-26 — 移动文件只问一次 · claude/file-move-one-card-20261226
+
+用户要求 `file_move` 改成一张卡。
+以前：移动一次要点两张卡，先是只写工具名的通用卡，再是写明两个路径的文件卡。
+现在：只有写明两个路径的文件卡，和写入、修改、删除、新建文件夹一样。每次移动仍然都问，以前对这个工具选过“始终允许”也照样问。
+链路：`fileMoveTool.js` 声明 `permissionGate: 'file-safety'` → `executor.js:runObservedTool` 只查明确的拒绝规则 → `fileSafetyGate.js:requestMove`。成员开工前的任务卡（`internalMembers.js:prescreenApprovals`）也不再列出它。
+边界：保存过的“拒绝”照样直接拦下，不弹卡。Telegram 这类没有卡的渠道仍返回 `PERMISSION_NO_SURFACE`，不写成 `GATE_ERROR`。以后不能再从卡上对整个工具选“始终允许”或“始终拒绝”，和其他文件工具一致。手机没有这个工具，`shared/` 没改。
+测试：`phase2a.fileTools.test.js` 新增一项，`executor.approvalClock.test.js` 改成一张卡。两处修改分别撤掉都会失败。快速档通过（run-Qer3m5），其中 `journey.http.test.js` 首轮因负载超时，隔离复测通过。
+未覆盖：真实模型、真机 Mac 应用。
+
 ## 2026-12-26 — 工具调用剩下的 5 个问题 · claude/tool-followups-20261226
 
 用户要求“剩下 5 个也修”，从根上改，不写死具体场景，做完只推送和开 PR。
@@ -52,7 +62,7 @@
 链路：`executor.js:runObservedTool`（`holdToolClock` 随请求上下文传给工具和成员）→ `fileSafetyGate.js:_prompt`、`permissions.js`、`capabilityElevation.js` → `waitForAnswer`。同意和拒绝不发关闭事件，所以不能靠监听事件来恢复计时。
 边界：整轮的期限在没有登记的运行里照常走，卡自己的 120 秒期限不变。七个工具都已有 `observesOwnLifecycle`，不用改。`shared/` 没改，手机没有这个通用时限。
 测试：`executor.approvalClock.test.js` 用假时钟跑 10 项，撤掉修复有 9 项失败，剩下一项是本来就停钟的登记运行。快速档通过（run-d11HHZ）：Swift 通过，JS 429 项中 428 项首轮通过，1 项超时后隔离复测通过。
-发现未改：`file_move` 没有声明 `permissionGate`，移动一次要点两张卡。上面超时的那项是 `backgroundRun.browser.test.js` 第 78 行，从列表停止任务后列表偶尔不消失；同样负载下未改的 master 8 次失败 2 次，改后 8 次全过，另一轮单独跑 6 次失败 1 次，是原有问题。
+发现：`file_move` 没有声明 `permissionGate`，移动一次要点两张卡，已由 claude/file-move-one-card-20261226 改掉。上面超时的那项是 `backgroundRun.browser.test.js` 第 78 行，从列表停止任务后列表偶尔不消失；同样负载下未改的 master 8 次失败 2 次，改后 8 次全过，另一轮单独跑 6 次失败 1 次，是原有问题。
 对齐 master `5a7b5a22` 后复测通过（run-RVJDzC）。#95 让工具连续被拒后多一次写回答的请求，iPhone `ReplyLatencyTests` 没跟着改，在 master 上一直是红的，这里只改了它的预期。
 未覆盖：真实模型、真机 Mac 应用。
 
