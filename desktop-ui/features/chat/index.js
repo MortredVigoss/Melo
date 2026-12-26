@@ -32,6 +32,7 @@ import {
   followRuns,
   settledHere,
   endedHere,
+  savedReply,
   takeComposerDraft,
   restoreComposerDraft,
   retryMissingImages,
@@ -109,6 +110,7 @@ export function installChatFeature(context) {
     followRuns,
     settledHere,
   endedHere,
+    savedReply,
     takeComposerDraft,
     restoreComposerDraft,
     // syncExecutionPanel's image retry.

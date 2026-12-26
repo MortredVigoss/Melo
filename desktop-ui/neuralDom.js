@@ -37,8 +37,13 @@ function morph(el,next){
 }
 function reconcile(parent,nextNodes){
  const old=[...parent.childNodes],used=new Set();let cursor=parent.firstChild;
- const keyed=new Map(old.filter(n=>key(n)).map(n=>[`${n.nodeName}:${key(n)}`,n]));
+ const kind=n=>`${n.nodeName}:${key(n)}`,keyed=new Map(old.filter(n=>key(n)).map(n=>[kind(n),n]));
+ const wanted=new Map();for(const n of nextNodes)wanted.set(kind(n),(wanted.get(kind(n))||0)+1);
  for(const next of nextNodes){
+   // A node that nothing from here on matches only waits to be removed. Step over it: moving
+   // everything behind it to its front takes the focus, and the words being typed, away.
+   while(cursor&&!wanted.get(kind(cursor)))cursor=cursor.nextSibling;
+   wanted.set(kind(next),wanted.get(kind(next))-1);
    const k=key(next);
    let match=k?keyed.get(`${next.nodeName}:${k}`):null;
    if(used.has(match))match=null;

@@ -27,7 +27,8 @@ export function renderMcpProblem(problem) {
     ? ui`<details><summary>原始信息</summary><pre class="mcp-problem-detail">${escapeHtml(said)}</pre></details>` : ''}</div>`;
 }
 
-const agentBoxes = (agents, checked, needsNetwork) => agents.map(agent => `<label class="mcp-agent"><input type="checkbox" name="agentIds" value="${escapeHtml(agent.id)}" ${checked(agent) ? 'checked' : ''}><span>${escapeHtml(agentLabel(agent))}${
+// Keyed by Agent: a tick that is not saved yet stays with its Agent when the list around it changes (neuralDom.js).
+const agentBoxes = (agents, checked, needsNetwork) => agents.map(agent => `<label class="mcp-agent" data-neural-key="agent-${escapeHtml(agent.id)}"><input type="checkbox" name="agentIds" value="${escapeHtml(agent.id)}" ${checked(agent) ? 'checked' : ''}><span>${escapeHtml(agentLabel(agent))}${
   needsNetwork && agent.offline ? ` <small>${t('没有开联网，开了才能用')}</small>` : ''}</span></label>`).join('');
 
 /** In the form for a new service. New Agents get every service, so the ones there are start out ticked too. */
@@ -42,7 +43,9 @@ export function renderMcpServerSettings(server, agents = []) {
   const usable = allowed.filter(agent => !(server.needsNetwork && agent.offline));
   const seconds = server.timeoutSeconds;
   const times = !seconds || TIMES.some(([value]) => value === seconds) ? TIMES : [...TIMES, [seconds, null]];
-  return ui`<div data-mcp-agents="${usable.length}"><div class="list-row-meta">${usable.length
+  // Keyed, as what stands above it in the row comes and goes with the connection. Without it a dropped connection
+  // closed these settings and lost what was not saved.
+  return ui`<div data-mcp-agents="${usable.length}" data-neural-key="mcp-agents"><div class="list-row-meta">${usable.length
     ? t('可以用它的 Agent：{names}', { names: escapeHtml(usable.map(agentLabel).join('、')) })
     : t('还没有 Agent 可以用它，所以对话里用不了。')}</div>
     <details data-mcp-settings><summary>${usable.length ? t('更改设置') : t('选择可以用它的 Agent')}</summary>

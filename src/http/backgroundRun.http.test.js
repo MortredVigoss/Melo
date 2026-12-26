@@ -45,6 +45,7 @@ test('a run goes on without its window, waits for the user, and ends only when s
     for (const window of [again, resent]) assert.match((await window.see('done')).assistantMessage.content, /^The first half and the rest\./);
     assert.equal(model.turns().filter(request => request.userText === LONG).length, 1);
     assert.deepEqual((await melo.get(`/api/runs?notice=${start.notice}`)).notices.map(row => [row.kind, row.chatId]), [['done', long.chatId]], 'and the end is told once');
+    assert.deepEqual((await melo.get('/api/runs')).unread.map(row => [row.kind, row.chatId, row.requestId]), [['done', long.chatId, 'long-task']], 'with the message it answers');
     const other = openWindow(melo, '/api/chat/send/stream', { ...long.body, requestId: 'long-task', content: 'Something else' });
     assert.equal((await other.see('error')).code, 'REQUEST_ID_CONFLICT');
 

@@ -1182,6 +1182,11 @@ function leaveRun() {
 /** This window received the end of this run, so an older list that still holds it is out of date. */
 const endedHere = requestId => chatState.settledRuns.has(requestId) && !chatState.stoppedRuns.has(requestId);
 const settledHere = requestId => chatState.settledRuns.has(requestId) || chatState.activeTurn?.requestId === requestId;
+/** The request that the newest reply of the open chat answers. Null while that reply is only a picture on its way (see `saved` above). */
+const savedReply = () => {
+  const metadata = activeChat()?.messages?.findLast(row => row.role === 'assistant')?.metadata;
+  return Array.isArray(metadata?.usedSupplementIds) && metadata.turnRequestId || null;
+};
 
 /** The runs of the service, whenever they are read and whenever the page changes: the chat in view shows its own run. */
 function followRuns(runs) {
@@ -2035,4 +2040,4 @@ export function isSending() {
 // Tests and diagnostics.
 export const getState = () => chatState;
 
-export { prepareThreadNavigation, stopVoiceCaptureIfNeeded, handleVoiceBridgeEvent, handleVoiceCallBridgeEvent, handleCreateChat, handleSendMessage, followRuns, settledHere, endedHere, _positionAgentDropdown, updateThreadAutoFollow, syncThreadViewport, retryMissingImages };
+export { prepareThreadNavigation, stopVoiceCaptureIfNeeded, handleVoiceBridgeEvent, handleVoiceCallBridgeEvent, handleCreateChat, handleSendMessage, followRuns, settledHere, endedHere, savedReply, _positionAgentDropdown, updateThreadAutoFollow, syncThreadViewport, retryMissingImages };

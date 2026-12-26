@@ -32,7 +32,7 @@ Mac 壳 ─── GET /api/runs?wait=1 ─→ RunMonitor.swift（通知、关窗
 
 - `src/runtime/liveRuns.js`：每个数据目录一份登记，只在内存里。管同时运行的数量、停止、退出、通知和长轮询。停止比消息先到时，消息到达后直接作废。
 - 提醒走同一份登记：`scheduler.js` → `delivery.js`（写进对话）→ `liveRuns.js:announce`。消息第一次写进对话时才发，所以重试和重启不会再发一次。
-- 没看过的对话是 `/api/runs` 里的 `unread`，每段对话一条。对话在屏幕上并且窗口有焦点时，页面用 `POST /api/runs/seen` 清掉。没带 `notice` 的第一次读取只会得到还没看过的提醒。
+- 没看过的对话是 `/api/runs` 里的 `unread`，每段对话一条。对话在屏幕上并且窗口有焦点时，页面用 `POST /api/runs/seen` 清掉。已经在屏幕上看完的回复，即使列表在用户切走以后才读到，也算看过：未读带着 `requestId`，页面拿它和自己显示过的回复核对。没带 `notice` 的第一次读取只会得到还没看过的提醒。
 - 页面和 Mac 壳一样用 `wait=1` 等变化。窗口隐藏时收到的结果不算看过，回来重新读。
 - `src/runtime/runReplay.js`：只保留每样东西的最后状态，长任务的内存不会一直涨。
 - `src/runtime/userWait.js`：等用户时暂停这一轮的时钟。运行截止、工具时限、成员时限、团队时限和共享的 AgentCore 都看它，校正系统时间不影响它。睡眠由 `src/runtime/sleepWatch.js` 判断：单独一个线程每 2 秒记一次，隔了 10 秒以上才记到就当作睡眠，主线程算得久不算。没有登记的入口（命令行、一次性的 `/api/chat/send`）仍是 120 秒过期。

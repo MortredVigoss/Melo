@@ -83,7 +83,7 @@ Styles: `approvals.css` holds the rules of the approval cards, Customize → Saf
 
 Everything the background service is running (2026-12-25, `docs/background-runs-20261225.md`): the button in the top bar, its list, stopping a run, and a line when a run ended out of sight.
 
-- Context: `getBootstrap` (chat titles), `api`, `render`, `bgRender`, `notify`, `refreshBootstrap`, `chatInView`, `followRuns` / `settledHere` / `endedHere` / `sendingHere` (from the chat handle), `pageIdle` (hidden or suspended page: no polling), `escapeHtml`.
+- Context: `getBootstrap` (chat titles), `api`, `render`, `bgRender`, `notify`, `refreshBootstrap`, `chatInView`, `followRuns` / `settledHere` / `endedHere` / `sendingHere` (from the chat handle), `pageIdle` (hidden or suspended page: no polling), `userHere` and `replyInView` (the user is at this window, and the request the finished reply on screen answers: such a reply is seen, also when the list names it after the user went on), `escapeHtml`.
 - Handle: `actions` (toggle-live-runs, stop-live-run), `renderLiveRuns()` (in the top bar), `refresh()` (after the first page data and when the window comes back), `followAfterRender()` (the last render() hook), `closeOnOutsideClick(event)`, `getState()`.
 - The list opens a chat with app.js's `open-chat`. The chat feature shows the run itself: `followRuns(runs)` joins the run of the chat in view (`attachRun`) and leaves another one that can go on alone (`leaveRun`).
 

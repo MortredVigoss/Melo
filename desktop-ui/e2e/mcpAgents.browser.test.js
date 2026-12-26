@@ -35,9 +35,10 @@ test('a new service is given to the Agents the user ticks, and the page says who
   const page = await openPage({ viewport: { width: 1100, height: 1000 } });
   const form = page.locator('[data-mcp-setup]');
   await page.locator('.page-customize').waitFor();
-  const unfold = selector => page.evaluate(target => { for (let at = document.querySelector(target); at; at = at.parentElement) if (at.tagName === 'DETAILS') at.open = true; }, selector);
+  // Waits for the element it is given. Built-in services have the same blocks, and stand first until the states are read.
+  const unfold = target => target.evaluate(node => { for (let at = node; at; at = at.parentElement) if (at.tagName === 'DETAILS') at.open = true; });
   const add = async (name, address) => {
-    await unfold('[data-mcp-setup]');
+    await unfold(form);
     await form.locator('[name=name]').fill(name);
     await form.locator('[name=url]').fill(address);
   };
@@ -61,7 +62,7 @@ test('a new service is given to the Agents the user ticks, and the page says who
   await form.screenshot({ path: `${PICTURES}add.png` });
   await form.locator('[data-action=manage-add-http-mcp]').click();
   await row('notes').locator('[data-mcp-agents]').waitFor({ state: 'attached' });
-  await unfold('[data-mcp-agents]');
+  await unfold(row('notes').locator('[data-mcp-agents]'));
   await row('notes').getByText('已连接').waitFor();
   const who = await row('notes').locator('[data-mcp-agents] > .list-row-meta').innerText();
   assert.ok(who.includes(names[0].trim()), who);
@@ -69,8 +70,8 @@ test('a new service is given to the Agents the user ticks, and the page says who
   assert.deepEqual(await known(), [true], 'the main Agent is offered the tool in its next conversation');
 
   // The same block changes it later, and how long one call may take.
-  await unfold('[data-mcp-settings]');
   const settings = row('notes').locator('[data-mcp-settings]');
+  await unfold(settings);
   for (const box of await settings.locator('[name=agentIds]').all()) await box.uncheck();
   await settings.locator('[name=timeoutSeconds]').selectOption('900');
   await row('notes').screenshot({ path: `${PICTURES}row.png` });
@@ -84,7 +85,7 @@ test('a new service is given to the Agents the user ticks, and the page says who
   await form.locator('[data-action=manage-add-http-mcp]').click();
   await page.locator('.notice,[role=status],[role=alert]').getByText('那个地址上没有程序在运行').first().waitFor();
   await row('absent').locator('[data-mcp-problem=not-running]').waitFor({ state: 'attached' });
-  await unfold('[data-mcp-problem]');
+  await unfold(row('absent').locator('[data-mcp-problem]'));
   await row('absent').screenshot({ path: `${PICTURES}problem.png` });
 })(t));
 

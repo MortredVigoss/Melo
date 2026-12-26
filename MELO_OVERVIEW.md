@@ -18,7 +18,7 @@
 
 - **模型服务临时出错** 12-26 起，三端自动重发同一个请求，最多两次，由共用核心 `shared/agent/modelRetry.js` 按状态码和错误码决定，额度用完、密钥不对这类不重试。额度用完按错误码里的词判断（`spentWords`）。只重发没有得到回答的那次请求，做过的操作不会再做。服务拒绝或没送到的请求不扣这一轮的用量（`shared/agent/runBudget.js:settleModel`）。仍失败时，桌面对话里列出这一轮已经做过什么。一次要求超过 32 个工具调用时，先做前 32 个，其余请模型下一批再发。生成图片的请求不重发。
 
-- **MCP 服务的授权、时限和失败原因** 12-26 起，添加时可勾选给哪些现有 Agent 用，之后随时改（`src/services/agent/mcpAccess.js`）。一次调用默认 5 分钟没有动静才停，有进度就重新计时，每个服务可单独改（`src/mcp/callTime.js`），远程请求走自己的连接池，不受 Node 300 秒静默限制（`src/mcp/serverFetch.js`）。连不上时写明原因，先遮掉 Melo 给过它的值再截短（`src/mcp/connectionProblem.js`）。[规则](docs/mcp-connections-20261226.md)。
+- **MCP 服务的授权、时限和失败原因** 12-26 起，添加时可勾选给哪些现有 Agent 用，之后随时改（`src/services/agent/mcpAccess.js`）。一次调用默认 5 分钟没有动静才停，有进度就重新计时，每个服务可单独改（`src/mcp/callTime.js`），远程请求走自己的连接池，不受 Node 300 秒静默限制（`src/mcp/serverFetch.js`）。连不上时写明原因，先遮掉 Melo 给过它的值再截短（`src/mcp/connectionProblem.js`）。设置页会自己重绘，正在编辑的设置靠 `data-neural-key` 认出原来的那一块，一行里会增减的内容要带上它（`desktop-ui/neuralDom.js`）。[规则](docs/mcp-connections-20261226.md)。
 
 - **远程外部工具的登录** 12-26 起，要网页登录的远程服务在「自定义 → 高级 → MCP 服务」里点登录，标准 OAuth 流程，不分哪一家。令牌在 Mac 上加密，密钥在系统钥匙串，自动续期。谷歌、GitHub、Slack 要用户自己注册应用，Adobe 现在不能接。入口 `src/mcp/login/serverSignIn.js`。真实账号还没登录过。[规则和各家情况](docs/mcp-connections-20261226.md)。
 
@@ -40,7 +40,7 @@
 
 - **对话区** 12-25 起设置里的对话字号决定正文、列表、表格和代码的大小，规则只在 `desktop-ui/localSettings.css`。已完成的回复自己显示用时，输入框上方不再重复。句子里的链接悬停时才显示“复制链接”。回答里的标题和加粗是真的标题和 `<strong>`，屏幕、复制和预览的文字都来自 `src/shared/replyDocument.js:emphasisSpans`。对话标题、对话文件和更多操作在顶部栏。正文和输入框同一列，人物在右边自己的位置，尺寸和列宽在 `desktop-ui/readingShell.css`。真机 Mac 未看。记录见 [PROGRESS.md](PROGRESS.md)。
 
-- **提醒和通知** 12-25 起“提醒我”到点和任务结束走同一份通知（`src/runtime/liveRuns.js`），开着的页面立刻显示，几件事一起发生时逐条提示，没看过的对话留在顶栏。Mac 上的系统通知未在真机验证。[规则](docs/background-runs-20261225.md)，记录见 [PROGRESS.md](PROGRESS.md)。
+- **提醒和通知** 12-25 起“提醒我”到点和任务结束走同一份通知（`src/runtime/liveRuns.js`），开着的页面立刻显示，几件事一起发生时逐条提示，没看过的对话留在顶栏。12-26 起，看完回复马上切走也算看过，未读按 `requestId` 核对。Mac 上的系统通知未在真机验证。[规则](docs/background-runs-20261225.md)，记录见 [PROGRESS.md](PROGRESS.md)。
 
 - **抓网页与内网** 抓网页、PDF 链接、浏览器和截图共用 `src/web/networkGuard.js`：先解析地址，每次跳转再查。元数据地址始终拒绝，本机和局域网要用户授权。未在真实 Mac 上运行。[规则与边界](docs/network-address-guard-20261224.md)。
 
@@ -60,7 +60,7 @@
 
 - **四档 Avatar** 12-25 起，低、中、高、最高档分别有零到三颗星球，背后的光逐档变强。低档的画眼睛更圆、装饰更少，最高档的胳膊肘落在输入框上沿，头的大小和高度与其他档一致，只有举起的剑可以高出画框。高档和最高档有金屑从肩臂和金线上升起（`portraitShaders.js:flakeVS`），静态图里没有。换姿势时旧画面留到新图解码完再淡出。裁切表在 `desktop-ui/features/chat/portraitRenderer.js:fits`，静态图在 `chat.css` 里用同样的裁切，改一处要改另一处，`portraitScene.test.js` 会比对。`desktop-ui/e2e/portraitTiers.browser.test.js` 会检查。真机 Mac 和 iPhone 未看，记录见 [PROGRESS.md](PROGRESS.md)。
 
-- **批准卡片** 12-25 起，卡片显示要执行的完整命令和要写入的完整内容，写明长度，不截短。拒绝在同一次任务里对主 Agent 和所有成员有效，批准不共用，补充新的话或发新消息后可以再问。入口 `src/safety/fileSafetyGate.js`、`desktop-ui/app.js:_fileSafetyBody`、`desktop-pet/dialog/dialog.js`。
+- **批准卡片** 12-25 起，卡片显示要执行的完整命令和要写入的完整内容，写明长度，不截短。拒绝在同一次任务里对主 Agent 和所有成员有效，批准不共用，补充新的话或发新消息后可以再问。12-26 起移动文件也只弹写明两个路径的这一张。入口 `src/safety/fileSafetyGate.js`、`desktop-ui/app.js:_fileSafetyBody`、`desktop-pet/dialog/dialog.js`。
 - **安卓叫法和长标题** 12-25 起，安卓用和 Mac 相同的叫法（总览、Agent、项目与知识、知识），单行文字放不下时以省略号结尾，`scripts/android-interface-copy.test.js` 会检查。没有构建过，真机未试。记录见 [PROGRESS.md](PROGRESS.md)。
 
 - **安卓提醒和通知** 12-25 起，晚到的提醒照发一次并写明原定时间，普通回复在后台完成或失败也通知，打开那段对话就收走它的通知，常驻通知不计入桌面数字。入口 `ReminderEngine.kt:schedule`、`ChatEngine.kt:announce`、`PhoneResult.kt`、`OngoingNotice.kt`。没有构建过，模拟器和真机未验，记录见 [PROGRESS.md](PROGRESS.md)。

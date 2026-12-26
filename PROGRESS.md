@@ -10,6 +10,37 @@
 验证：第一版 JS 相关测试约 3600 项，剩 2 项失败（`commandInputs`、`localSettings.launchAtLogin`），都是 master 旧问题。审核修正和外观改动后，相关的 1642 项全部通过，快查 9 项通过；iPhone 相关 3 个测试组、安卓相关单元测试通过；安卓模拟器 `AndroidFlowTest.fixtureChatCancellationRetryAndActivityRecreation` 仍失败，是旧问题。真实流程用假模型走通：电脑浏览器里提问、点选、接着做、开关，定时任务停下和恢复；iPhone 模拟器和安卓模拟器都是做一步、提问、关掉应用再打开、点选、接着做，草稿还在，已做的不重做；三端都走通了出方案、点 ＋ 加条件、执行，手机上的假模型故意漏标 `plans`。审核指出的两种情况各有一条浏览器流程（`choicePlans.browser.test.js`），点了直接写文件，“不要联网”仍然有效。iPhone 连发 13 句长对话不卡，同样的内容用 master 的页面第 6 句后卡死。
 未覆盖：真实模型问得多不多、出方案时会不会每次都给选项、建议准不准（会花额度，等用户单独同意）；手机真机；真实的 Telegram、Discord 账号；电脑语音里念选项。没有安装到电脑和手机。
 
+## 2026-12-26 — 移动文件只问一次 · claude/file-move-one-card-20261226
+
+用户要求 `file_move` 改成一张卡。
+以前：移动一次要点两张卡，先是只写工具名的通用卡，再是写明两个路径的文件卡。
+现在：只有写明两个路径的文件卡，和写入、修改、删除、新建文件夹一样。每次移动仍然都问，以前对这个工具选过“始终允许”也照样问。
+链路：`fileMoveTool.js` 声明 `permissionGate: 'file-safety'` → `executor.js:runObservedTool` 只查明确的拒绝规则 → `fileSafetyGate.js:requestMove`。成员开工前的任务卡（`internalMembers.js:prescreenApprovals`）也不再列出它。
+边界：保存过的“拒绝”照样直接拦下，不弹卡。Telegram 这类没有卡的渠道仍返回 `PERMISSION_NO_SURFACE`，不写成 `GATE_ERROR`。以后不能再从卡上对整个工具选“始终允许”或“始终拒绝”，和其他文件工具一致。手机没有这个工具，`shared/` 没改。
+测试：`phase2a.fileTools.test.js` 新增一项，`executor.approvalClock.test.js` 改成一张卡。两处修改分别撤掉都会失败。快速档通过（run-Qer3m5），其中 `journey.http.test.js` 首轮因负载超时，隔离复测通过。
+未覆盖：真实模型、真机 Mac 应用。
+
+## 2026-12-26 — 看完回复马上切走，不再被标成“新消息” · claude/stop-run-flake-20261226
+
+任务：查清 `backgroundRun.browser.test.js` 偶发停在第 78 行（点了停止，顶栏按钮不消失）。结论是产品问题，与停止无关。
+证据：给原测试加埋点，两路并行 16 次失败 4 次。4 次里 `/api/runs/stop` 都返回 `{"stopped":true}`，服务的 `runs` 随即为空，长轮询也收到新版本。留在顶栏的是第二段对话的“1 段对话有新消息”，它用同一个按钮。
+根因：回复一结束，页面会停约 0.3 秒再去读列表（`runs/controller.js:followAfterRender`）。用户在这之前切到别的对话，页面读到未读时那段对话已不在屏幕上，就一直算没看过。通过的 12 次最晚在切走后 3 毫秒读到，失败的 4 次都在 415 毫秒以后。
+现在：服务在未读和通知里带上 `requestId`，页面记下用户在窗口前时屏幕上出现过的最终回复，读到对应的未读就标为看过。中途离开、人不在窗口前、之后又来的提醒和下一条回复，照样算没看过。
+链路：`liveRuns.js:tell` → `runRoutes.js` → `runs/controller.js:rememberReply`、`markSeen` → `POST /api/runs/seen`；屏幕上的回复由 `chat/controller.js:savedReply` 给出。`RunMonitor.swift` 只按名字取字段，多一个字段不影响它，没有改。手机没有这份列表。[规则](docs/background-runs-20261225.md)
+测试：浏览器旅程把列表扣到切走之后才放行，原有断言和时限都没动。旧产品代码跑它 8 次失败 8 次。修后两路并行，原测试 16 次、新测试 16 次全部通过，原测试里有 5 次真的遇到列表晚到。另补控制器、登记和接口的单测。
+验证：快速档选中 196 个 JS 测试文件，1164 项里 2 项失败、1 项跳过。`localSettings.launchAtLogin` 把产品代码还原成 master 后同样失败。`mcpAgents.browser.test.js` 是原有的偶发失败：同一负载下 master 24 次失败 8 次，修后 24 次失败 6 次，与这次改动无关，已在 `claude/mcp-agents-flake-20261226`（a8ea69ba）查清并修好。门禁因此没有全绿。没轮到的设置浏览器验收单独补跑通过，快查 9 项通过。运行目录 `.tmp/test-runs/run-LXZ1GU`，埋点日志在 `.tmp/stop-run-flake-20261226/`。
+未覆盖：出错且没有保存回复的一轮，在 0.3 秒内切走时仍会留下“没有完成”的标记。没有在安装的 Mac 应用里试，没有推送和安装。
+
+## 2026-12-26 — 服务设置编辑到一半不再被重绘打断，附带修好 mcpAgents 偶发失败 · claude/mcp-agents-flake-20261226
+
+任务：`desktop-ui/e2e/mcpAgents.browser.test.js` 有负载时偶发失败，多数停在第 74 行，另有第 63、85 行。要求先证实原因再修，不加长超时、不跳过、不削弱断言。
+第 74 行是测试的问题，但和原先的猜测不同：元素找到了，只是找错了行。`unfold` 取整页第一个 `[data-mcp-settings]`。`/api/mcp/servers` 等状态读完前，内置服务排在前面，打开的是 `playwright` 的设置，`notes` 的一直收着。现在 `unfold` 只在指定的那一行里等元素出现再展开。
+第 63、85 行是产品问题：首次读完状态后重绘，`neuralDom.js:reconcile` 把一个已经没用的旧节点后面的内容整块搬到它前面，输入框失去焦点，正在填的 ID 或网址丢失，服务端回“Choose a new MCP server ID.”。真人打字也会丢。现在跳过没用的节点，后面的内容不搬动；新旧节点怎么配对没有变。
+顺带核实到的产品问题：打开“更改设置”后，连接断开、恢复或要求登录时，重绘会把它收起，没保存的勾选和时限都丢；Agent 列表变化时，没保存的勾选会落到别的 Agent 上。原因是一行里的几块内容只按先后顺序配对。现在设置块、登录块和每个 Agent 的勾选框都有自己的标识。
+链路：`controller.js:watchMcpStates`（每 3 秒）、`refreshAdvancedStatus` → `app.js:render` → `advancedPage.js`、`mcpServerSettings.js` → `neuralDom.js:reconcile`。只有桌面页面用到，手机不受影响。
+验证：同一负载下两路并行、每路 12 次，修前修后交替跑：修前 24 次失败 8 次（第 74 行 6 次，第 63 行 2 次），修后 24 次全过。新增 7 条回归测试，在旧代码上全部失败。真实 Chrome 加真实本机服务：编辑时结束服务进程，修前设置收起、勾选和时限复原，修后都还在；首次读取时打字，修前后半截丢失，修后完整。1500 组随机页面变化，新旧两版的结果和节点归属完全一致，搬动次数减半。相关测试 917 项里 2 项失败，单独复测都通过：`composerCommand` 在回复落盘前就去读服务端，是原有的偶发问题；`checkInstalledApp` 是 Chrome 启动时被系统中止。快查和设置页浏览器验收通过（`run-yjFroG`）。
+未覆盖：第 85 行没有再自然出现，按同一段填表代码和同一种丢字推断。没有在安装版的 WebKit 窗口里试，没有安装。服务断开后那一行仍会排到列表后面，没有改。
+
 ## 2026-12-26 — 工具调用剩下的 5 个问题 · claude/tool-followups-20261226
 
 用户要求“剩下 5 个也修”，从根上改，不写死具体场景，做完只推送和开 PR。
@@ -52,7 +83,7 @@
 链路：`executor.js:runObservedTool`（`holdToolClock` 随请求上下文传给工具和成员）→ `fileSafetyGate.js:_prompt`、`permissions.js`、`capabilityElevation.js` → `waitForAnswer`。同意和拒绝不发关闭事件，所以不能靠监听事件来恢复计时。
 边界：整轮的期限在没有登记的运行里照常走，卡自己的 120 秒期限不变。七个工具都已有 `observesOwnLifecycle`，不用改。`shared/` 没改，手机没有这个通用时限。
 测试：`executor.approvalClock.test.js` 用假时钟跑 10 项，撤掉修复有 9 项失败，剩下一项是本来就停钟的登记运行。快速档通过（run-d11HHZ）：Swift 通过，JS 429 项中 428 项首轮通过，1 项超时后隔离复测通过。
-发现未改：`file_move` 没有声明 `permissionGate`，移动一次要点两张卡。上面超时的那项是 `backgroundRun.browser.test.js` 第 78 行，从列表停止任务后列表偶尔不消失；同样负载下未改的 master 8 次失败 2 次，改后 8 次全过，另一轮单独跑 6 次失败 1 次，是原有问题。
+发现：`file_move` 没有声明 `permissionGate`，移动一次要点两张卡，已由 claude/file-move-one-card-20261226 改掉。上面超时的那项是 `backgroundRun.browser.test.js` 第 78 行，从列表停止任务后列表偶尔不消失；同样负载下未改的 master 8 次失败 2 次，改后 8 次全过，另一轮单独跑 6 次失败 1 次，是原有问题。
 对齐 master `5a7b5a22` 后复测通过（run-RVJDzC）。#95 让工具连续被拒后多一次写回答的请求，iPhone `ReplyLatencyTests` 没跟着改，在 master 上一直是红的，这里只改了它的预期。
 未覆盖：真实模型、真机 Mac 应用。
 

@@ -3106,6 +3106,7 @@
           "desktop-ui/connectorDraft.test.js",
           "desktop-ui/connectorDraftDispatch.test.js",
           "desktop-ui/features/customize/controller.test.js",
+          "desktop-ui/features/customize/mcpServerSettings.test.js",
           "desktop-ui/mcpStartup.browser.test.js",
           "desktop-ui/viz/citationRenderer.test.js",
           "desktop-ui/viz/renderers/storedShapes.test.js",

@@ -18,6 +18,16 @@ test('form values accept explicit state changes while retaining element identity
 test('keyed nodes reorder without replacing listeners and removed pages are released',()=>{
  const {app}=mount();updateNeuralWorkspace(app,'<button data-neural-key="a">a</button><button data-neural-key="b">b</button>');const a=app.firstChild,b=app.lastChild;let clicked=0;b.addEventListener('click',()=>clicked++);updateNeuralWorkspace(app,'<button data-neural-key="b">changed</button><button data-neural-key="a">a</button>');assert.equal(app.firstChild,b);b.click();assert.equal(clicked,1);updateNeuralWorkspace(app,'<button data-neural-key="b">changed</button>');assert.equal(a.isConnected,false);assert.equal(app.children.length,1);
 });
+test('a block that is replaced leaves the focus and the typing behind it alone',()=>{
+ const {dom,app}=mount();const form='<details open><input name="name"></details><details>more</details>';
+ updateNeuralWorkspace(app,`<div><p>loading</p>${form}</div>`);
+ const input=app.querySelector('input');input.focus();input.value='half a na';
+ updateNeuralWorkspace(app,`<div><div>status</div><section>files</section>${form}</div>`);
+ assert.equal(dom.window.document.activeElement,input);assert.equal(input.value,'half a na');
+ assert.deepEqual([...app.firstChild.children].map(n=>n.nodeName),['DIV','SECTION','DETAILS','DETAILS']);
+ updateNeuralWorkspace(app,`<div>${form}</div>`);
+ assert.equal(dom.window.document.activeElement,input);assert.equal(app.firstChild.children.length,2);
+});
 test('hydrated content survives unrelated updates but real declarative changes apply',()=>{
  const {app}=mount();const html=n=>`<div><section id="viz">chart</section><span>${n}</span></div>`;updateNeuralWorkspace(app,html(1));const chart=app.querySelector('#viz');chart.innerHTML='<canvas></canvas>';updateNeuralWorkspace(app,html(2));assert.ok(chart.querySelector('canvas'));updateNeuralWorkspace(app,'<div><section id="new">new page</section></div>');assert.equal(chart.isConnected,false);
 });
