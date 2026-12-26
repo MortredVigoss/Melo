@@ -1,5 +1,11 @@
 {
   "Browserless": "https://mcp.browserless.io/mcp",
   "Tavily": "https://mcp.tavily.com/mcp",
-  "Firecrawl": "https://mcp.firecrawl.dev/v2/mcp"
+  "Firecrawl": "https://mcp.firecrawl.dev/v2/mcp",
+  "Notion": "https://mcp.notion.com/mcp",
+  "Canva": "https://mcp.canva.com/mcp",
+  "Linear": "https://mcp.linear.app/mcp",
+  "Gmail": "https://gmailmcp.googleapis.com/mcp/v1",
+  "Google Calendar": "https://calendarmcp.googleapis.com/mcp/v1",
+  "Google Drive": "https://drivemcp.googleapis.com/mcp/v1"
 }

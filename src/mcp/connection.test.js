@@ -36,7 +36,7 @@ async function httpServer(t, id, act = () => 'ok', list = () => {}) {
       seen.calls.push(message.params.name);
       const outcome = await act(message.params.name, seen.calls.length);
       if (outcome === 'cut') return request.socket.destroy();
-      if (outcome === 'refuse') return response.writeHead(401).end();
+      if (outcome === 'refuse') return response.writeHead(403).end();
       answer(text(outcome));
     });
     await new Promise(resolve => server.listen(port, '127.0.0.1', resolve));

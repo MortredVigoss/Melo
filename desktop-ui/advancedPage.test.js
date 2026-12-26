@@ -234,6 +234,31 @@ test('tools left out for a faulty definition are named with the reason, escaped'
   assert.match(html, /<code>未命名<\/code> name: empty/);
 });
 
+test('a remote service shows the step of its sign-in, the reason when it failed, and never a saved secret', () => {
+  const signIn = (more = {}) => ({ status: 'needed', clientId: '', hasSecret: false, scope: '', callbackUrl: 'http://127.0.0.1:47683/mcp/callback', ...more });
+  const page = (state, more = {}) => renderAdvancedPage(freshState({
+    data: { customize: { mcpAuthSurface: [{ id: 'far', enabled: true }] } },
+    adv: { cliServers: state.status === 'signed-in' ? ['far'] : [], mcpStates: { far: { status: 'unavailable', signIn: state } }, ...more },
+  }));
+  const steps = html => [...html.matchAll(/data-sign-in-action="([a-z-]+)"/g)].map(match => match[1]);
+  assert.match(page(signIn()), /data-mcp-status="unavailable">需要登录</);
+  assert.deepEqual(steps(page(signIn())), ['start', 'app']);
+  assert.deepEqual(steps(page(signIn({ status: 'none' }))), ['app']);
+  const pending = page(signIn({ status: 'pending' }), { signInPages: { far: 'https://a.example/authorize?x=1&y="' } });
+  assert.deepEqual(steps(pending), ['cancel', 'app']);
+  assert.match(pending, /href="https:\/\/a\.example\/authorize\?x=1&amp;y=&quot;"/);
+  assert.deepEqual(steps(page(signIn({ status: 'signed-in' }))), ['sign-out', 'app']);
+  const more = page(signIn({ status: 'more', signedIn: true }));
+  assert.deepEqual(steps(more), ['start', 'sign-out', 'app']);
+  assert.match(more, /还需要更多权限/);
+  assert.deepEqual(steps(page(signIn({ signedIn: true }))), ['start', 'sign-out', 'app'], 'a sign-in that is there can be left');
+  const own = page(signIn({ problem: 'own-app', hasSecret: true, clientId: '"id' }));
+  assert.match(own, /data-mcp-app open/);
+  assert.match(own, /不让 Melo 自动登记/);
+  assert.match(own, /name="clientId"[^>]* value="&quot;id"/);
+  assert.match(own, /name="clientSecret" type="password"[^>]* placeholder="已保存"/);
+});
+
 // ─── Loading + error transitions ────────────────────────────────────────────
 
 test('loading state flips Refresh button label to "Refreshing…"', () => {

@@ -406,7 +406,7 @@ const customizeFeature = installCustomizeFeature({
   agentsFeature, approvalsFeature, memoryFeature, schedulesFeature, allChatAgentProfiles, api, applyBootstrap, applyBootstrapPreservingDrafts, bgRender, render, notify, escapeHtml,
   patchSettings, minimaxTtsConfigPatchForVoice, effectiveModelSetupDraft, resolveActiveMinimaxVoiceId, renderApprovalPanel, renderProjectArtifactShelf, renderTaskPanel,
   getBootstrap: () => uiState.bootstrap,
-  modelSetupDraft: () => uiState.modelSetupDraft,
+  modelSetupDraft: () => uiState.modelSetupDraft, openExternalUrl,
   refreshBootstrap: () => loadBootstrap(uiState.searchQuery, { quiet: true }),
   setError: message => { uiState.error = message; },
   ttsVoice: () => ({ customVoiceId: uiState.ttsCustomVoiceId, engine: uiState.ttsEngine }),

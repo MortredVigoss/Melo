@@ -26,6 +26,7 @@ function neverSent(error) {
  * `lost`      the connection has to be opened again before the next call
  */
 export function callFailure(error) {
+  if (error?.executionStarted === false) return { answered: false, started: false, lost: false }; // refused before it was sent on
   if (error instanceof ProtocolError) return { answered: true, started: true, lost: false };
   const status = error instanceof SdkHttpError ? error.status : undefined;
   // A refusal comes before the tool runs. 404 (and 400 from older servers) is how a server says it no longer

@@ -97,11 +97,31 @@ export function renderAdvancedPage({
     const src=state.time>Date.now()-180000 && typeof state.image==='string' && /^data:image\/png;base64,iVBORw0KGgo[A-Za-z0-9+/]*={0,2}$/.test(state.image)?state.image:null;
     return escapeHtml(t(label||'未连接'))+(src?`<div><img width="200" height="200" alt="${escapeHtml(t('登录二维码'))}" src="${escapeHtml(src)}"></div>`:'');
   };
+  // A remote service that wants the user's own sign-in (src/mcp/login). The page is the service's; Melo never sees the password.
+  const signInProblems = { denied: '你在登录页面上没有同意授权。', expired: '登录超时了，请再试一次。', refused: '这个服务没有接受这次登录，请再试一次。', 'own-app': '这个服务不让 Melo 自动登记。请先在它的开发者网站注册一个应用，再填到下面。',
+    'no-sign-in': '这个服务没有提供网页登录。如果它给了你 token，请换一个 ID 重新添加，并填上 token。', port: '本机的登录回调端口被别的程序占用，请关掉它再试。', address: '这个服务给出的登录地址不安全，已经停止。', unreachable: '连不上这个服务的登录地址，请稍后再试。', storage: '系统钥匙串没有响应，登录信息读不出来或存不进去。' };
+  const signInBlock = name => {
+    const signIn = adv.mcpStates?.[name]?.signIn;
+    if (!signIn) return '';
+    const button = (action, label) => `<button type="button" class="small-button" data-action="manage-mcp-sign-in" data-server-name="${escapeHtml(name)}" data-sign-in-action="${action}">${t(label)}</button>`;
+    const actions = buttons => `<div class="inline-actions">${buttons}</div>`, page = adv.signInPages?.[name], leave = signIn.signedIn ? button('sign-out', '退出登录') : '';
+    const now = { pending: () => ui`<div class="list-row-meta">请在浏览器里完成登录。</div>${page ? ui`<div class="list-row-meta"><a href="${escapeHtml(page)}" target="_blank" rel="noopener noreferrer">打开登录页面</a></div>` : ''}${actions(button('cancel', '取消登录'))}`,
+      needed: () => actions(button('start', '登录') + leave), more: () => ui`<div class="list-row-meta">已登录。有的操作还需要更多权限，再登录一次并同意就能用。</div>${actions(button('start', '登录') + leave)}`,
+      'signed-in': () => ui`<div class="list-row-meta">已登录</div>${actions(button('sign-out', '退出登录'))}` }[signIn.status]?.() || '';
+    return `<div data-mcp-sign-in="${escapeHtml(signIn.status)}"><div aria-live="polite">${signIn.problem ? ui`<div class="list-row-meta">${t(signInProblems[signIn.problem] || signInProblems.unreachable)}</div>` : ''}${now}</div>
+      ${signIn.callbackUrl ? ui`<details data-mcp-app ${signIn.problem === 'own-app' ? 'open' : ''}><summary>用自己注册的应用登录</summary>
+        <div class="list-row-meta">有的服务要求先注册应用。注册时把回调地址填成：<code>${escapeHtml(signIn.callbackUrl)}</code></div>
+        <label class="label"><span>应用 ID（Client ID）</span><input name="clientId" autocomplete="off" value="${escapeHtml(signIn.clientId)}" class="input"></label>
+        <label class="label"><span>应用密钥（Client Secret）</span><input name="clientSecret" type="password" autocomplete="off" placeholder="${signIn.hasSecret ? escapeHtml(t('已保存')) : ''}" class="input"></label>
+        <label class="label"><span>权限范围（可不填）</span><input name="scope" autocomplete="off" value="${escapeHtml(signIn.scope)}" class="input"></label>
+        ${actions(button('app', '保存'))}</details>` : ''}</div>`;
+  };
   const socialName = name=>['melo-xiaohongshu','melo-douyin'].includes(name);
   // The server reports five states (src/mcp/manager.js). A service that failed
   // to start used to read "未连接", the same as one the user had disconnected.
   const mcpStatusText = name => adv.cliServers.includes(name)
     ? t('已连接')
+    : adv.mcpStates?.[name]?.signIn?.status === 'needed' ? t('需要登录')
     : t(({ connecting: '正在连接', reconnecting: '正在重新连接', unavailable: '连接失败' })[adv.mcpStates?.[name]?.status] || '未连接');
   const configuredNames=[...new Set([...adv.cliServers,...(data.customize?.mcpAuthSurface || []).filter(s=>s.enabled).map(s=>s.id)])];
   const cliServerRows = configuredNames.length === 0
@@ -114,6 +134,7 @@ export function renderAdvancedPage({
             <button type="button" class="small-button" data-action="manage-platform-login" data-server-name="${escapeHtml(name)}" data-login-action="status">检查登录状态</button>
             <div aria-live="polite" data-platform-status>${loginBlock(name)}</div></div>` : ''}
           <div class="list-row-meta" data-mcp-status="${escapeHtml(adv.cliServers.includes(name)?'connected':(adv.mcpStates?.[name]?.status||'disconnected'))}">${mcpStatusText(name)}</div>
+          ${signInBlock(name)}
           ${adv.mcpStates?.[name]?.missingVariables?.length ? ui`<div class="list-row-meta" data-mcp-missing>没有传给它的环境变量：<code>${escapeHtml(adv.mcpStates[name].missingVariables.join(', '))}</code></div><div class="list-row-meta">需要的话，在 config.json 中这个服务的 inheritEnv 里加上名字。</div>` : ''}
           ${adv.mcpStates?.[name]?.skippedTools?.length ? ui`<details data-mcp-skipped><summary>有 ${adv.mcpStates[name].skippedTools.length} 个工具的定义写错了，没有载入。其他工具照常可用。</summary>${adv.mcpStates[name].skippedTools.map(tool => `<div class="list-row-meta"><code>${escapeHtml(tool.name || t('未命名'))}</code> ${escapeHtml(tool.reason)}</div>`).join('')}</details>` : ''}
           ${adv.mcpStates?.[name]?.tools?.length?`<details><summary>${t('工具')} (${adv.mcpStates[name].tools.length})</summary><code>${adv.mcpStates[name].tools.map(escapeHtml).join(', ')}</code></details>`:''}

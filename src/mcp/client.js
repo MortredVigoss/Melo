@@ -21,7 +21,8 @@ const ANY_LIST = { '~standard': { version: 1, vendor: 'melo',
 
 // The official SDK owns framing, negotiation, cancellation, and cursor traversal.
 export class McpStdioClient {
-  constructor({ command, args = [], env = {}, inheritEnv = [], cwd, name = 'mcp-server', url, headers, onClose, onToolsChanged, localTransport, managed = false }) {
+  constructor({ command, args = [], env = {}, inheritEnv = [], cwd, name = 'mcp-server', url, headers, onClose, onToolsChanged, localTransport, signIn = null, managed = false }) {
+    this.signIn = signIn;
     this.transportKind = localTransport ? 'in-process' : url ? 'http' : 'stdio';
     // A cold npx server installs its pinned package before reading initialize.
     this.connectTimeout = this.transportKind === 'stdio' && ['npx', 'npx.cmd'].includes(command) ? 90000 : 15000;
@@ -35,6 +36,7 @@ export class McpStdioClient {
     } else if (url) {
       this.transport = new StreamableHTTPClientTransport(httpEndpoint(url), {
         requestInit: { headers, redirect: 'error' },
+        ...signIn?.transport,
       });
     } else {
       this.environment = serverEnvironment({ env, inheritEnv });
@@ -51,13 +53,15 @@ export class McpStdioClient {
   missingVariables(text = '') {
     return this.environment ? withheldVariablesIn(`${this.stderrTail}\n${text}`, this.environment) : [];
   }
+  // Whatever the SDK calls a refused sign-in, the rest of Melo sees one error for it.
+  async #explained(work) { try { return await work; } catch (error) { throw this.signIn ? this.signIn.explain(error) : error; } }
   async connect() {
-    await this.client.connect(this.transport, { timeout: this.connectTimeout });
+    await this.#explained(this.client.connect(this.transport, { timeout: this.connectTimeout }));
     return this.client.getServerCapabilities();
   }
   /** Every definition the server offers. One it got wrong is included as it came; the manager leaves it out. */
   async listTools({ timeout = 15000 } = {}) {
-    try { return (await this.client.listTools(undefined, { timeout, cache: 'refresh' })).tools; }
+    try { return (await this.#explained(this.client.listTools(undefined, { timeout, cache: 'refresh' }))).tools; }
     catch (error) { if (error?.code !== SdkErrorCode.InvalidResult) throw error; }
     // The SDK refuses the whole page for one malformed entry.
     const tools = [], seen = new Set();
@@ -69,9 +73,11 @@ export class McpStdioClient {
     }
     return tools;
   }
-  callTool(name, args = {}, signal) {
+  async callTool(name, args = {}, signal) {
     signal?.throwIfAborted();
-    return this.client.callTool({ name, arguments: args }, { signal, timeout: 60000 });
+    const result = await this.#explained(this.client.callTool({ name, arguments: args }, { signal, timeout: 60000 }));
+    this.signIn?.accepted();
+    return result;
   }
   async disconnect() {
     let timer;

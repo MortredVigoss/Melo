@@ -25,7 +25,7 @@ const page = () => ({
 });
 
 function harness({ bootstrap = page(), responses = {} } = {}) {
-  const calls = [], applied = [], errors = [], settings = [];
+  const calls = [], applied = [], errors = [], settings = [], opened = [];
   let renders = 0, bgRenders = 0, refreshes = 0, topError = null, tts = { customVoiceId: '', engine: 'edge' };
   const state = { bootstrap };
   const context = {
@@ -36,13 +36,13 @@ function harness({ bootstrap = page(), responses = {} } = {}) {
     bgRender: () => { bgRenders++; }, render: () => { renders++; }, notify: ({text}) => errors.push(text), escapeHtml: v => String(v ?? ''),
     patchSettings: async patch => { settings.push(patch); }, minimaxTtsConfigPatchForVoice: id => ({ minimaxVoiceId: id }), effectiveModelSetupDraft: () => ({}),
     renderApprovalPanel: () => '', renderCommandRunner: () => '', renderProjectArtifactShelf: () => '', renderSelectedFilePreview: () => '', renderTaskPanel: () => '',
-    getBootstrap: () => state.bootstrap, modelSetupDraft: () => null, refreshBootstrap: async () => { refreshes++; }, resolveActiveMinimaxVoiceId: () => ({ voiceId: '' }),
+    getBootstrap: () => state.bootstrap, modelSetupDraft: () => null, openExternalUrl: url => { opened.push(url); return true; }, refreshBootstrap: async () => { refreshes++; }, resolveActiveMinimaxVoiceId: () => ({ voiceId: '' }),
     setError: m => { topError = m; }, ttsVoice: () => tts, setTtsVoice: patch => { tts = { ...tts, ...patch }; },
   };
   const feature = installCustomizeFeature(context);
   const actions = createActionRegistry('action'); actions.register(feature.actions, 'customize');
   const forms = createActionRegistry('form'); forms.register(feature.forms, 'customize');
-  return { feature, actions, forms, context, state, calls, applied, errors, settings, renders: () => renders, bgRenders: () => bgRenders, refreshes: () => refreshes, topError: () => topError, tts: () => tts };
+  return { feature, actions, forms, context, state, calls, responses, opened, applied, errors, settings, renders: () => renders, bgRenders: () => bgRenders, refreshes: () => refreshes, topError: () => topError, tts: () => tts };
 }
 const el = html => { const host = document.createElement('div'); host.innerHTML = html; document.body.replaceChildren(host); return host.firstElementChild; };
 const click = (h, action, html) => h.actions.dispatch(action, { action, trigger: html ? el(html) : null, event: null });
@@ -135,6 +135,19 @@ test('while the services are on screen their states follow the server, and the w
   const asked = h.calls.length;
   await tick(30000);
   assert.equal(h.calls.length, asked);
+});
+
+test('signing in to a service opens its page, keeps the link while it is pending, and sends the own application once', async () => {
+  const h = harness({ responses: { '/api/mcp/sign-in': { ok: true, url: 'https://a.example/authorize' }, '/api/mcp/servers': { servers: [], states: { far: { status: 'unavailable', signIn: { status: 'pending' } } } } } });
+  const adv = h.feature.getState().advanced, act = trigger => h.feature.actions['manage-mcp-sign-in']({ trigger });
+  await act(el('<button data-server-name="far" data-sign-in-action="start"></button>'));
+  assert.deepEqual(h.opened, ['https://a.example/authorize']);
+  assert.deepEqual([adv.signInPages.far, adv.mcpStates.far.signIn.status], ['https://a.example/authorize', 'pending']);
+  h.responses['/api/mcp/sign-in'] = { ok: true };
+  const form = el('<details data-mcp-app><input name="clientId" value=" id "><input name="clientSecret" value="s"><input name="scope" value=""><button data-server-name="far" data-sign-in-action="app"></button></details>');
+  await act(form.querySelector('button'));
+  assert.deepEqual(h.calls.filter(([path]) => path === '/api/mcp/sign-in').at(-1)[2], { name: 'far', action: 'app', clientId: 'id', clientSecret: 's', scope: '' });
+  assert.deepEqual([h.opened.length, adv.signInPages.far], [1, undefined]);
 });
 
 test('skill detail tab and the SKILL.md cache are feature state; the markdown tab fetches once per skill', async () => {

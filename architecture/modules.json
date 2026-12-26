@@ -24,8 +24,8 @@
       "tooling"
     ],
     "graph": {
-      "modules": 791,
-      "edges": 2746,
+      "modules": 796,
+      "edges": 2754,
       "roots": [
         "src",
         "desktop-ui",
@@ -34,7 +34,7 @@
       ],
       "note": "静态 import/re-export，含 desktop-ui 对 /shared/*.js 的服务映射；不含动态 import 与外部包"
     },
-    "routes": 206,
+    "routes": 207,
     "unassignedRoutes": [],
     "unownedFiles": [],
     "sourceReadingTests": {
@@ -2585,7 +2585,7 @@
       "modules": {
         "desktop-ui": 28,
         "shared": 1,
-        "src": 122
+        "src": 126
       },
       "entryModules": [
         {
@@ -2963,7 +2963,7 @@
         "knowledge": 3,
         "media": 3,
         "memory": 7,
-        "platform": 81,
+        "platform": 83,
         "projects": 5,
         "settings": 11
       },
@@ -2996,6 +2996,7 @@
         "POST /api/mcp/preset-toggle ← src/server.js",
         "POST /api/mcp/reload ← src/server.js",
         "GET /api/mcp/servers ← src/server.js",
+        "POST /api/mcp/sign-in ← src/server.js",
         "GET /api/search/files ← src/server.js",
         "GET /api/settings/domain-cookies ← src/server.js",
         "POST /api/settings/domain-cookies/remove ← src/server.js",
@@ -3075,6 +3076,7 @@
           "src/mcp/catalogSubscription.test.js",
           "src/mcp/connection.test.js",
           "src/mcp/init.test.js",
+          "src/mcp/login/serverSignIn.test.js",
           "src/mcp/manager.test.js",
           "src/mcp/markdownPdfHost.test.js",
           "src/mcp/offline.test.js",
@@ -4370,6 +4372,7 @@
           "desktop-ui/e2e/commandSandbox.browser.test.js",
           "desktop-ui/e2e/homeLevelAndNext.browser.test.js",
           "desktop-ui/e2e/localAddress.browser.test.js",
+          "desktop-ui/e2e/mcpSignIn.browser.test.js",
           "desktop-ui/e2e/menusAndNotices.browser.test.js",
           "desktop-ui/e2e/pageLayout.browser.test.js",
           "desktop-ui/e2e/portraitTiers.browser.test.js",
@@ -4570,7 +4573,7 @@
         "src/**"
       ],
       "modules": {
-        "src": 82
+        "src": 83
       },
       "entryModules": [
         {
@@ -5015,7 +5018,7 @@
         "projects": 25,
         "settings": 30,
         "sync": 7,
-        "tools": 81,
+        "tools": 83,
         "voice": 9
       },
       "httpRoutes": [],

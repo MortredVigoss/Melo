@@ -137,6 +137,27 @@ export const SERVER_TEXT = {
     "ko": "작업을 완료하지 못했습니다. 열어서 원인을 확인하세요.",
     "es": "Una tarea no terminó. Abre para ver por qué."
   },
+  "mcpSignInDone": {
+    "zh": "登录完成。可以关闭这个页面，回到 Melo。",
+    "en": "You are signed in. You can close this page and return to Melo.",
+    "ja": "ログインしました。このページを閉じて Melo に戻ってください。",
+    "ko": "로그인했습니다. 이 페이지를 닫고 Melo로 돌아가세요.",
+    "es": "Has iniciado sesión. Puedes cerrar esta página y volver a Melo."
+  },
+  "mcpSignInFailed": {
+    "zh": "没有登录成功。请回到 Melo 查看原因，再试一次。",
+    "en": "The sign-in did not work. Return to Melo to see why, then try again.",
+    "ja": "ログインできませんでした。Melo に戻って理由を確認し、もう一度お試しください。",
+    "ko": "로그인하지 못했습니다. Melo로 돌아가 이유를 확인하고 다시 시도해 주세요.",
+    "es": "No se pudo iniciar sesión. Vuelve a Melo para ver el motivo e inténtalo de nuevo."
+  },
+  "mcpSignInUnknown": {
+    "zh": "这个页面不属于正在进行的登录。请回到 Melo 重新开始。",
+    "en": "This page does not belong to a sign-in in progress. Return to Melo and start again.",
+    "ja": "このページは進行中のログインのものではありません。Melo に戻ってやり直してください。",
+    "ko": "이 페이지는 진행 중인 로그인의 것이 아닙니다. Melo로 돌아가 다시 시작해 주세요.",
+    "es": "Esta página no pertenece a un inicio de sesión en curso. Vuelve a Melo y empieza de nuevo."
+  },
   "oauthNotSaved": {
     "zh": "授权未保存，连接可能已变更或授权服务不可用。请返回 Melo 重试。",
     "en": "Authorization was not saved. The connection may have changed or the authorization service may be unavailable. Return to Melo and retry.",
