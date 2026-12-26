@@ -58,7 +58,7 @@
 
 - **四档 Avatar** 12-25 起，低、中、高、最高档分别有零到三颗星球，背后的光逐档变强。低档的画眼睛更圆、装饰更少，最高档的胳膊肘落在输入框上沿，头的大小和高度与其他档一致，只有举起的剑可以高出画框。高档和最高档有金屑从肩臂和金线上升起（`portraitShaders.js:flakeVS`），静态图里没有。换姿势时旧画面留到新图解码完再淡出。裁切表在 `desktop-ui/features/chat/portraitRenderer.js:fits`，静态图在 `chat.css` 里用同样的裁切，改一处要改另一处，`portraitScene.test.js` 会比对。`desktop-ui/e2e/portraitTiers.browser.test.js` 会检查。真机 Mac 和 iPhone 未看，记录见 [PROGRESS.md](PROGRESS.md)。
 
-- **批准卡片** 12-25 起，卡片显示要执行的完整命令和要写入的完整内容，写明长度，不截短。拒绝在同一次任务里对主 Agent 和所有成员有效，批准不共用，补充新的话或发新消息后可以再问。入口 `src/safety/fileSafetyGate.js`、`desktop-ui/app.js:_fileSafetyBody`、`desktop-pet/dialog/dialog.js`。
+- **批准卡片** 12-25 起，卡片显示要执行的完整命令和要写入的完整内容，写明长度，不截短。拒绝在同一次任务里对主 Agent 和所有成员有效，批准不共用，补充新的话或发新消息后可以再问。12-26 起移动文件也只弹写明两个路径的这一张。入口 `src/safety/fileSafetyGate.js`、`desktop-ui/app.js:_fileSafetyBody`、`desktop-pet/dialog/dialog.js`。
 - **安卓叫法和长标题** 12-25 起，安卓用和 Mac 相同的叫法（总览、Agent、项目与知识、知识），单行文字放不下时以省略号结尾，`scripts/android-interface-copy.test.js` 会检查。没有构建过，真机未试。记录见 [PROGRESS.md](PROGRESS.md)。
 
 - **安卓提醒和通知** 12-25 起，晚到的提醒照发一次并写明原定时间，普通回复在后台完成或失败也通知，打开那段对话就收走它的通知，常驻通知不计入桌面数字。入口 `ReminderEngine.kt:schedule`、`ChatEngine.kt:announce`、`PhoneResult.kt`、`OngoingNotice.kt`。没有构建过，模拟器和真机未验，记录见 [PROGRESS.md](PROGRESS.md)。

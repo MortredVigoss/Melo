@@ -95,6 +95,7 @@ export const fileMoveTool = {
     'symlink at dst is refused (use file_delete first).',
   category: 'filesystem',
   requiresPermission: true,
+  permissionGate: 'file-safety', // One operation-specific prompt; executor still enforces explicit deny rules.
   isConcurrencySafe: false,
   observesOwnLifecycle: true, // Nothing has run until the card is answered.
   // Self-description (tools/tool.js); see that file for the fallback tables.
@@ -160,8 +161,8 @@ export const fileMoveTool = {
         return {
           ok: false,
           output: err.message,
-          error: err.code === 'FILE_SAFETY_DENIED' ? 'DENIED' : 'GATE_ERROR',
-          meta: { denied: err.code === 'FILE_SAFETY_DENIED' },
+          error: err.code === 'FILE_SAFETY_DENIED' ? 'DENIED' : err.code === 'PERMISSION_NO_SURFACE' ? err.code : 'GATE_ERROR',
+          meta: { denied: ['FILE_SAFETY_DENIED', 'PERMISSION_NO_SURFACE'].includes(err.code) },
         };
       }
 
