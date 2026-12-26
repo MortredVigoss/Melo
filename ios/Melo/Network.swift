@@ -303,7 +303,7 @@ enum Network {
                 transport.observation.stage(transport.observation.modelStageID, name: "模型请求", status: "completed", output: outcome.stop == .deliveredLimit ? "已到本轮上限，现有结果已整理成回答" : outcome.stop == .toolLimit ? "执行已停止，未继续请求模型" : "运行预算已用完，本轮停止")
                 await onObservation?(transport.observation)
             }
-            return ModelReply(text: outcome.text, sources: outcome.sources, searched: outcome.searched, completion: outcome.completion)
+            return ModelReply(text: outcome.text, sources: outcome.sources, searched: outcome.searched, completion: outcome.completion, choices: outcome.choices, work: outcome.work)
         } catch {
             let cancelled = error is CancellationError || (error as? URLError)?.code == .cancelled
             transport.observation.stage(transport.observation.modelStageID, name: "模型请求", status: cancelled ? "cancelled" : "failed", output: cancelled ? "请求已取消" : "未取得完整响应")

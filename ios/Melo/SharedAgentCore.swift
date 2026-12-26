@@ -48,7 +48,7 @@ struct AgentGoalSnapshot: Codable, Equatable, Sendable {
 
 final class PhoneGoalState {
     private var state: [String: Any]
-    init(_ goal: String, history: [[String: String]] = []) throws {
+    init(_ goal: String, history: [[String: Any]] = []) throws {
         guard let initial = SharedLoopPolicy.value("goal", ["action": "start", "goal": goal, "messages": history, "id": UUID().uuidString]) as? [String: Any] else { throw SharedAgentCoreError.unavailable }
         state = initial
     }
@@ -87,6 +87,10 @@ final class PhoneGoalState {
     func safeReply(_ reply: String, locale: String, observations: [[String: Any]]) throws -> String {
         guard let value = SharedLoopPolicy.value("goal", ["action": "reply", "state": state, "reply": reply, "locale": locale, "observations": observations]) as? String else { throw SharedAgentCoreError.invalidReply }
         return value
+    }
+    /// Messages the user may want to send next, from the last line of the answer as the Agent wrote it.
+    func suggestions(_ reply: String, outcome: String) -> Any? {
+        SharedLoopPolicy.value("askUser", ["action": "suggest", "reply": reply, "state": state, "outcome": outcome])
     }
     @discardableResult func update(_ action: String, _ fields: [String: Any] = [:]) throws -> [String: Any] {
         var input = fields; input["action"] = action; input["state"] = state

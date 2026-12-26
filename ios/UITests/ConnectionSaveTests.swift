@@ -481,6 +481,56 @@ final class ConnectionSaveTests: XCTestCase {
         field.typeText(text)
     }
 
+    /// Melo does a step, asks, and is closed. Opened again, the answers can still be tapped, and the tapped one
+    /// goes on from the step before the question (shared/agent/askUser.js).
+    func testAQuestionOutlivesARestartAndATappedAnswerGoesOn() throws {
+        guard let fixture = ProcessInfo.processInfo.environment["MELO_CONNECTION_QA_URL"] else { throw XCTSkip("Needs the mock service of test-connection-save-ui.py.") }
+        continueAfterFailure = false
+        openSettings()
+        let methods = app.segmentedControls["connection.method"]
+        XCTAssertTrue(methods.waitForExistence(timeout: stepTimeout))
+        methods.buttons["API Key"].tap()
+        app.buttons["添加 API Key 连接"].tap()
+        app.buttons["自定义兼容服务"].tap()
+        enter(fixture, into: app.textFields["服务 Base URL（HTTPS）"])
+        enter("melo-ui-fixture-key", into: app.secureTextFields.firstMatch)
+        saveConnection()
+        XCTAssertTrue(app.staticTexts["API Key 已保存"].waitForExistence(timeout: stepTimeout))
+        app.buttons["connection.edit"].tap()
+        enter("melo-ui-fixture", into: app.textFields["模型 ID"])
+        saveConnection()
+        app.buttons["设为默认连接"].tap()
+        XCTAssertTrue(app.buttons["当前默认连接"].waitForExistence(timeout: stepTimeout))
+        app.terminate()
+        app.launchArguments = ["-melo.reduceMotion", "YES", "-melo.interfaceLanguage", "zh-CN"]
+        app.launch()
+        let home = app.descendants(matching: .any)["home.composer"]
+        XCTAssertTrue(home.waitForExistence(timeout: stepTimeout))
+        home.tap(); home.typeText("MELO_ASK two tickets")
+        app.buttons["发送消息"].tap()
+        let choices = app.buttons.matching(identifier: "chat.choice")
+        XCTAssertTrue(choices.firstMatch.waitForExistence(timeout: stepTimeout), "A question offers its answers.")
+        XCTAssertTrue(app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "Two tickets come to 4242.")).firstMatch.exists)
+        capture("A question with its answers")
+
+        app.terminate()
+        app.launchArguments += ["-melo-preview-section", "1"]
+        app.launch()
+        XCTAssertTrue(choices.firstMatch.waitForExistence(timeout: stepTimeout), "The question is still open after a restart.")
+        XCTAssertEqual(choices.count, 2)
+        XCTAssertTrue(choices.element(boundBy: 0).label.contains("Sunday"), "The recommended answer comes first.")
+        let composer = app.descendants(matching: .any)["chat.composer"]
+        composer.tap(); composer.typeText("my notes")
+        capture("After a restart, with a draft")
+        choices.element(boundBy: 0).tap()
+        XCTAssertTrue(app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "Sunday, for 4242 in all.")).firstMatch.waitForExistence(timeout: stepTimeout), "The next turn has the earlier step.")
+        XCTAssertTrue(app.staticTexts["接下来可以说"].waitForExistence(timeout: stepTimeout))
+        XCTAssertEqual(choices.count, 2)
+        XCTAssertEqual(composer.value as? String, "my notes", "A tapped answer leaves the draft alone.")
+        XCTAssertFalse(app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "[NEXT")).firstMatch.exists)
+        capture("The answer goes on and offers what to say next")
+    }
+
     func testSaveKeyThenReopenAndUseConnection() throws {
         continueAfterFailure = false
         openSettings()

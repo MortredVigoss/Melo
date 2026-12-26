@@ -355,6 +355,7 @@ struct ChatView: View {
     @Environment(\.scenePhase) private var scenePhase
     @StateObject private var voiceInput = VoiceInput(engine: SystemSpeechInput())
     @AppStorage("melo.voiceLanguage") private var voiceLanguage = "system"
+    @AppStorage("melo.suggestNext") private var suggestNext = true
     // The existing call button connects only to a configured realtime voice model.
     @StateObject private var voiceCall = DirectVoiceController()
     @State private var showVoiceSettings = false
@@ -486,6 +487,9 @@ struct ChatView: View {
                         }.id(message.id)
                         .onAppear { if message.role == "assistant" { store.markRendered(message.id) } }
                         }
+                    }
+                    if !store.awaitingReply(chatID), let choices = store.openChoices(chatID, suggestNext: suggestNext) {
+                        MessageChoicesView(choices: choices) { store.send($0, chatID: chatID) }.disabled(needsUser).padding(.horizontal, 12)
                     }
                     // The answer while it is being written: the card of a reply, without the rail that marks a
                     // saved message. It is replaced by the saved message when the reply ends.
@@ -809,6 +813,32 @@ struct TaskHandoffView: View {
 /// A `[工具轨迹]` record (shared/protocol/agent-loop.json): what a stopped reply
 /// had already run, kept for the next turn. Compact, like the desktop: no
 /// avatar, model receipt, copy or read-aloud.
+/// The answers to a question, or messages the user may want to send next, below the last answer.
+struct MessageChoicesView: View {
+    let choices: MessageChoices
+    let send: (String) -> Void
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            if !choices.isQuestion { Text("接下来可以说").font(.caption).foregroundStyle(.secondary) }
+            ForEach(choices.options, id: \.self) { option in
+                Button { send(option.label) } label: {
+                    VStack(alignment: .leading, spacing: 3) {
+                        HStack(alignment: .firstTextBaseline, spacing: 8) {
+                            Text(verbatim: option.label).font(.subheadline).multilineTextAlignment(.leading)
+                            if option.recommended == true { Text("推荐").font(.caption2).foregroundStyle(meloGold) }
+                        }
+                        if let detail = option.detail { Text(verbatim: detail).font(.caption).foregroundStyle(.secondary).multilineTextAlignment(.leading) }
+                    }
+                    .padding(.horizontal, 14).padding(.vertical, 9)
+                    .frame(maxWidth: choices.isQuestion ? .infinity : nil, minHeight: 44, alignment: .leading)
+                    .background(meloGold.opacity(option.recommended == true ? 0.12 : 0.05), in: RoundedRectangle(cornerRadius: 14))
+                    .overlay(RoundedRectangle(cornerRadius: 14).stroke(meloGold.opacity(option.recommended == true ? 0.55 : 0.28)))
+                }.buttonStyle(.plain).accessibilityIdentifier("chat.choice")
+            }
+            if choices.isQuestion { Text("也可以直接打字回答").font(.caption).foregroundStyle(.secondary) }
+        }.frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
 struct ToolTraceRow: View {
     let content: String
     private var failed: Bool {

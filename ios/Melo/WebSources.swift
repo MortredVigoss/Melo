@@ -56,6 +56,9 @@ struct ModelReply {
     /// Only of a picture request (PictureTool); an answer has none.
     var images: [ImagePayload] = []
     var completion: AgentCompletionReceipt? = nil
+    /// What the user can tap below the answer, and for a question the work that was done before it.
+    var choices: MessageChoices? = nil
+    var work: Data? = nil
 }
 
 #if DEBUG || MELO_TEST

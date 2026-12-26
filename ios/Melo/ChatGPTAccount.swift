@@ -220,7 +220,7 @@ struct ImageSizeRejected: Error {}
         try Task.checkCancellation()
         guard epoch == expectedEpoch else { throw CancellationError() }
         let sources = WebReplyFormatter.references(in: "", annotations: outcome.sources)
-        return ModelReply(text: outcome.text, sources: sources, searched: outcome.searched, completion: outcome.completion)
+        return ModelReply(text: outcome.text, sources: sources, searched: outcome.searched, completion: outcome.completion, choices: outcome.choices, work: outcome.work)
     }
     /// One picture request (PictureTool): the service makes or changes a picture and nothing else. `allowed` is asked
     /// again before each request that goes out.
