@@ -18,6 +18,15 @@
 // FileHandle.close() API; we never see those.
 
 #include <napi.h>
+#include <stdio.h>
+#ifdef __APPLE__
+#include <copyfile.h>
+#elif defined(__linux__)
+#include <sys/xattr.h>
+#include <vector>
+#include <sys/syscall.h>
+#include <linux/fs.h>
+#endif
 #include <fcntl.h>
 #include <unistd.h>
 #include <sys/stat.h>
@@ -35,6 +44,7 @@ namespace {
 // is 62 on macOS but 40 on Linux).
 const char* ErrnoToName(int e) {
   switch (e) {
+    case ESTALE: return "ESTALE";
     case EPERM: return "EPERM";
     case ENOENT: return "ENOENT";
     case ESRCH: return "ESRCH";
@@ -194,6 +204,150 @@ Napi::Value RenameAt(const Napi::CallbackInfo& info) {
   if (rc < 0) {
     int e = errno;
     MakeErrnoError(env, e, "renameat").ThrowAsJavaScriptException();
+    return env.Null();
+  }
+  return env.Undefined();
+}
+
+// Preserve access controls and user metadata on the replacement inode.
+// Do not copy timestamps, set-id bits or Linux executable capabilities.
+int CopyFileAttributes(int src, int dst) {
+#ifdef __APPLE__
+  return fcopyfile(src, dst, nullptr, COPYFILE_ACL | COPYFILE_XATTR);
+#elif defined(__linux__)
+  ssize_t count = flistxattr(src, nullptr, 0);
+  if (count < 0) return errno == ENOTSUP ? 0 : -1;
+  std::vector<char> names(count);
+  if (count && flistxattr(src, names.data(), count) != count) {
+    errno = ESTALE;
+    return -1;
+  }
+  // A new inode can inherit a different access ACL from its parent.
+  if (fremovexattr(dst, "system.posix_acl_access") < 0 && errno != ENODATA && errno != ENOTSUP) return -1;
+  for (ssize_t pos = 0; pos < count;) {
+    const char* key = names.data() + pos;
+    pos += strlen(key) + 1;
+    if (strncmp(key, "user.", 5) && strcmp(key, "system.posix_acl_access")) continue;
+    ssize_t size = fgetxattr(src, key, nullptr, 0);
+    if (size < 0) return -1;
+    std::vector<char> data(size);
+    if (fgetxattr(src, key, data.data(), size) != size) {
+      errno = ESTALE;
+      return -1;
+    }
+    if (fsetxattr(dst, key, data.data(), size, 0)) return -1;
+  }
+  return 0;
+#else
+  errno = ENOTSUP;
+  return -1;
+#endif
+}
+
+Napi::Value CopyMetadata(const Napi::CallbackInfo& info) {
+  Napi::Env env = info.Env();
+  if (info.Length() != 2 || !info[0].IsNumber() || !info[1].IsNumber()) {
+    Napi::TypeError::New(env, "copyMetadata: invalid file descriptors").ThrowAsJavaScriptException();
+    return env.Null();
+  }
+  if (CopyFileAttributes(info[0].As<Napi::Number>().Int32Value(),
+                         info[1].As<Napi::Number>().Int32Value())) {
+    MakeErrnoError(env, errno, "copyMetadata").ThrowAsJavaScriptException();
+    return env.Null();
+  }
+  return env.Undefined();
+}
+
+// Publish without ever dropping the displaced inode. No renameat fallback:
+// ordinary replacement would erase a late creation or replacement.
+int RenameStaged(int parent, const char* stage, const char* leaf, bool replace) {
+#ifdef __APPLE__
+  return renameatx_np(parent, stage, parent, leaf, replace ? RENAME_SWAP : RENAME_EXCL);
+#elif defined(__linux__) && defined(SYS_renameat2)
+  return syscall(SYS_renameat2, parent, stage, parent, leaf,
+                 replace ? RENAME_EXCHANGE : RENAME_NOREPLACE);
+#else
+  errno = ENOTSUP;
+  return -1;
+#endif
+}
+
+bool SameEntry(int fd, const char* name, const struct stat& pinned) {
+  struct stat entry;
+  return fstatat(fd, name, &entry, AT_SYMLINK_NOFOLLOW) == 0 &&
+         entry.st_dev == pinned.st_dev && entry.st_ino == pinned.st_ino;
+}
+
+int64_t ChangedAt(const struct stat& st) {
+#ifdef __APPLE__
+  const auto stamp = st.st_ctimespec;
+#else
+  const auto stamp = st.st_ctim;
+#endif
+  return static_cast<int64_t>(stamp.tv_sec) * 1000000000LL + stamp.tv_nsec;
+}
+
+// The staging slot may no longer contain our file. Recheck its pinned
+// version inside the native call before unlinking a superseded copy.
+Napi::Value DiscardAt(const Napi::CallbackInfo& info) {
+  Napi::Env env = info.Env();
+  const bool link = info.Length() == 5 && info[4].IsBoolean() && info[4].As<Napi::Boolean>().Value();
+  if ((info.Length() != 4 && !link) || !info[0].IsNumber() || !info[1].IsString() ||
+      !info[2].IsNumber() || !info[3].IsBigInt()) {
+    Napi::TypeError::New(env, "discardAt: invalid descriptors or version").ThrowAsJavaScriptException();
+    return env.Null();
+  }
+  int parent = info[0].As<Napi::Number>().Int32Value();
+  auto name = info[1].As<Napi::String>().Utf8Value();
+  int held = info[2].As<Napi::Number>().Int32Value();
+  bool exact;
+  const int64_t changed = info[3].As<Napi::BigInt>().Int64Value(&exact);
+  struct stat pinned;
+  if (!exact || name.find('/') != std::string::npos || fstat(held, &pinned) ||
+      !SameEntry(parent, name.c_str(), pinned) || ChangedAt(pinned) != changed ||
+      (link ? !S_ISLNK(pinned.st_mode) : !S_ISREG(pinned.st_mode)) || pinned.st_nlink != 1) {
+    MakeErrnoError(env, ESTALE, "discardAt").ThrowAsJavaScriptException();
+    return env.Null();
+  }
+  if (unlinkat(parent, name.c_str(), 0)) {
+    MakeErrnoError(env, errno, "discardAt").ThrowAsJavaScriptException();
+    return env.Null();
+  }
+  return env.Undefined();
+}
+
+// Called only with live descriptors owned by the JS publication scope.
+// Recheck the versions after the last JS callback and keep both files
+// recoverable until the caller has checked the result and synced the dir.
+Napi::Value PublishAt(const Napi::CallbackInfo& info) {
+  Napi::Env env = info.Env();
+  if (info.Length() != 8 || !info[0].IsNumber() || !info[1].IsString() ||
+      !info[2].IsString() || !info[3].IsNumber() || !info[4].IsBigInt() ||
+      !info[5].IsString() || !info[6].IsNumber() || !info[7].IsBigInt()) {
+    Napi::TypeError::New(env, "publishAt: invalid descriptors or versions").ThrowAsJavaScriptException();
+    return env.Null();
+  }
+  int parent = info[0].As<Napi::Number>().Int32Value();
+  auto path = info[1].As<Napi::String>().Utf8Value();
+  auto stage = info[2].As<Napi::String>().Utf8Value();
+  int staged = info[3].As<Napi::Number>().Int32Value();
+  auto leaf = info[5].As<Napi::String>().Utf8Value();
+  int original = info[6].As<Napi::Number>().Int32Value();
+  bool stageExact, exact;
+  const int64_t stagedTime = info[4].As<Napi::BigInt>().Int64Value(&stageExact);
+  const int64_t originalTime = info[7].As<Napi::BigInt>().Int64Value(&exact);
+  struct stat dir, next, old;
+  if (!stageExact || !exact || stage.find('/') != std::string::npos ||
+      leaf.find('/') != std::string::npos || fstat(parent, &dir) || !SameEntry(AT_FDCWD, path.c_str(), dir) ||
+      fstat(staged, &next) || !SameEntry(parent, stage.c_str(), next) ||
+      next.st_nlink != 1 || ChangedAt(next) != stagedTime ||
+      (original >= 0 && (fstat(original, &old) || !SameEntry(parent, leaf.c_str(), old) ||
+                         old.st_nlink != 1 || ChangedAt(old) != originalTime))) {
+    MakeErrnoError(env, ESTALE, "publishAt").ThrowAsJavaScriptException();
+    return env.Null();
+  }
+  if (RenameStaged(parent, stage.c_str(), leaf.c_str(), original >= 0)) {
+    MakeErrnoError(env, errno, "publishAt").ThrowAsJavaScriptException();
     return env.Null();
   }
   return env.Undefined();
@@ -373,6 +527,9 @@ Napi::Object Init(Napi::Env env, Napi::Object exports) {
   exports.Set("openIdentityAt", Napi::Function::New(env, OpenIdentityAt));
   exports.Set("mkdirat", Napi::Function::New(env, MkdirAt));
   exports.Set("unlinkat", Napi::Function::New(env, UnlinkAt));
+  exports.Set("discardAt", Napi::Function::New(env, DiscardAt));
+  exports.Set("copyMetadata", Napi::Function::New(env, CopyMetadata));
+  exports.Set("publishAt", Napi::Function::New(env, PublishAt));
   exports.Set("renameat", Napi::Function::New(env, RenameAt));
   exports.Set("fstatat", Napi::Function::New(env, FstatAt));
   exports.Set("readlinkat", Napi::Function::New(env, ReadLinkAt));

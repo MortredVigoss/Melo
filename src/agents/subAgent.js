@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { measureStage } from '../runtime/performanceTrace.js';
 import { connectionForModel, resolvedModelCapabilities } from '../../shared/agent/modelCapabilities.js';
 
@@ -11,9 +12,10 @@ import { createCoreTurn } from '../runtime/sharedAgentCore.js';
 import { renderAgentIdentity } from '../domain/agent/agentIdentity.js';
 import {resolveCapabilityContext} from '../services/agent/capabilityContext.js';
 import {currentRequestContext,runWithRequestContext} from '../runtime/requestScope.js';
-import {narrowCapabilityScope,missingCapabilityScope,toolsForCapabilityScope,nativeFeaturesForScope} from '../domain/agent/capabilityScope.js';
+import {narrowCapabilityScope,missingCapabilityScope,scopeAllowsTool,toolsForCapabilityScope,nativeFeaturesForScope} from '../domain/agent/capabilityScope.js';
 import {memberTokenLimit,createRunBudget,narrowBudget,reserveDelivery,budgetExhausted,recordUsage} from '../runtime/runBudget.js';
 import {HANDOFF_INSTRUCTION} from './handoff.js';
+import { taskResultsFor, taskAccessIds, attachTaskRefs } from './taskResults.js';
 import { delegationTargetIds, scopeDelegationTools } from './delegationTargets.js';
 import { delegatedConfig } from './delegatedConfig.js';
 import { projectToolResultForPersist } from '../services/chat/toolResultProjection.js';
@@ -139,7 +141,7 @@ async function runSubAgentWithTrace(options) {
   if (!options.config || !options.task?.trim() || (options.depth || 0) > (options.agentProfile ? options.maxDepth ?? 1 : SUB_AGENT_MAX_DEPTH-1)) return runSubAgentLoop(options);
   const parent=await resolveCapabilityContext(currentRequestContext());
   if (!parent) return missingCapabilityScope();
-  const capabilityScope=narrowCapabilityScope(parent.capabilityScope,{capabilities:options.capabilities,allowedToolIds:options.allowedToolIds});
+  const capabilityScope=narrowCapabilityScope(parent.capabilityScope,{capabilities:options.capabilities,allowedToolIds:taskAccessIds(options.allowedToolIds)});
   const pool = parent.budget || createRunBudget();
   const owned = options.agentProfile?.id && parent.memberBudgetOwner === options.agentProfile.id && !pool.delivery;
   const budget = reserveDelivery(memberTokenLimit(owned ? pool : narrowBudget(pool), options.maxTokens || 32000));
@@ -174,6 +176,7 @@ async function runSubAgentLoop({
   capabilities = null,
   replyFn = createOpenAICompatibleReply,
   roleId = null,
+  taskParents = [], shareResults = true,
   onProviderResponse,
   extraTools=[], agentProfile, agentProfiles, collaboration, ancestry=[], maxDepth=1,
   maxIterations=MAX_SUB_AGENT_ITERATIONS, maxTokens=32000,
@@ -206,7 +209,12 @@ async function runSubAgentLoop({
   // the tool. A forbidden call cannot be repaired by a later prose answer.
   const targets = delegationTargetIds({ collaboration, agentId: agentProfile?.id || roleId, agentProfiles, ancestry, depth, maxDepth });
   const visible = toolsForCapabilityScope(resolveAllowedTools(allowedToolIds, agentProfile ? 0 : depth,extraTools),currentRequestContext().capabilityScope);
-  const initialTools = scopeDelegationTools(visible.filter(tool => requestAllowsTool(tool,currentRequestContext().requestToolPolicy)), targets);
+  const initialTools = [...scopeDelegationTools(visible.filter(tool => requestAllowsTool(tool,currentRequestContext().requestToolPolicy)), targets)];
+  const shared=shareResults?taskResultsFor({allowedToolIds,signal}):null;
+  if(taskParents.length && !(shared && await shared.refresh() && shared.inherit(taskParents))) {
+    return {ok:false,error:'RESULT_UNAVAILABLE',output:'Prior evidence changed or is no longer available.'};
+  }
+  if (shared?.tool.available() && scopeAllowsTool(currentRequestContext().capabilityScope,shared.tool)) initialTools.push(shared.tool);
   const providerConfig = delegatedConfig(config);
   const callIdScope = { callIds: new Set() };
   const contextBudget = resolveContextBudget(requestEnvironment(), { config: providerConfig });
@@ -253,6 +261,7 @@ async function runSubAgentLoop({
   let deniedTools = 0;
   let authorityDenied = false, wrongRole = false;
   const runBudget = currentRequestContext().budget;
+  const operationScopeId = randomUUID();
   const coreTurn = createCoreTurn({ workspacePath, budget: runBudget, goal: task, tools: initialTools, allowedTools: initialTools.map(t => t.id), limits: { rounds: Math.min(20, maxIterations), timeoutMs: Math.max(1, Math.ceil(runBudget.deadlineAt - runBudget.now())) } });
   const toolResults = [];
   const createReply = budgetedMemberReply(replyFn, runBudget);
@@ -318,6 +327,7 @@ async function runSubAgentLoop({
     // provider-reported. A search without any source is no evidence.
     const hostedSearch = searches.connection ? hostedObservation(rawReply, `hosted:${iteration}`) : null;
     if (hostedSearch && coreTurn.observeNative(hostedSearch)) recordUsage(runBudget, { toolCalls: 1 });
+    if (hostedSearch) shared?.hosted(hostedSearch.sources,rawReply?.text);
 
     const turn = functionSession.parse(rawReply);
     const { toolCalls } = turn;
@@ -383,6 +393,7 @@ async function runSubAgentLoop({
         agentId: roleId,
         extraTools, agentProfiles, collaboration, ancestry, maxDelegationDepth:maxDepth,
         chatSource, projectId,
+        operationScopeId,
         executionPrefix: `role:${roleId || depth}:${iteration}:`,
         // Also propagate the allowed-tool whitelist so nested sub-agents
         // cannot widen privileges.
@@ -434,6 +445,7 @@ async function runSubAgentLoop({
       });
     }
 
+    shared?.collect(allResults);
     toolResults.push(...allResults.map(({call,result})=>projectToolResultForPersist(call,result)));
     failedTools += allResults.filter(r=>r.result.ok === false).length;
     // Never erase an authorization refusal. A read-only routing member
@@ -491,12 +503,13 @@ async function runSubAgentLoop({
   // an incomplete receipt to a successful handoff.
   const completion = coreTurn.receipt(task, finalOutput, terminalReason);
   const exhausted = completion.outcome !== 'completed';
-  return {
+  const outcome = {
     ok: !exhausted && !authorityDenied && !wrongRole,
     ...(completion.outcome !== 'completed' ? { error: terminalReason === 'BUDGET_EXHAUSTED' ? 'BUDGET_EXHAUSTED' : 'GOAL_INCOMPLETE' } : {}),
     output: finalOutput,
     meta: { ...(signal?.aborted && endedBy(signal) === 'CANCELLED' ? { aborted: true } : {}), depth, iterations, toolCalls: totalToolCalls, failedTools, deniedTools, exhausted, ...(completion.outcome === 'budget_exhausted' ? { budgetExceeded: true } : {}), stopReason: terminalReason, effects: coreTurn.effects, toolResults, observations: memberEvidence(coreTurn.observations), completion },
   };
+  return attachTaskRefs(outcome,shared?.report(finalOutput));
 }
 
 // ─── Sub-agent tool definition ────────────────────────────────────────────────

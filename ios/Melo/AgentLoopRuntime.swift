@@ -32,6 +32,8 @@ final class PhoneRunBudget: @unchecked Sendable {
     private var delivery: [String: Any]?
     private var pendingInput = 0
     private var pendingOutput = 0
+    private var modelClaims: [String: Any]?
+    private(set) var claimIssue: String?
     private var maxTotalTokens: Int?
     private var usageID = UUID().uuidString
     var usageTaskID: String { parent?.usageTaskID ?? usageID }
@@ -67,15 +69,20 @@ final class PhoneRunBudget: @unchecked Sendable {
     // Called while the native ownership lock is held. The JS policy receives
     // a value snapshot, and never holds or mutates native objects itself.
     private func snapshot() -> [String: Any] {
-        ["startedAt": startedAt, "deadlineAt": deadlineAt, "maxInputTokens": maxInputTokens, "maxToolCalls": maxToolCalls,
+        var value: [String: Any] = ["startedAt": startedAt, "deadlineAt": deadlineAt, "maxInputTokens": maxInputTokens, "maxToolCalls": maxToolCalls,
          "delivery": delivery as Any? ?? NSNull(), "pendingInput": pendingInput, "pendingOutput": pendingOutput, "maxTotalTokens": maxTotalTokens as Any? ?? NSNull(),
          "used": ["inputTokens": usedValue.inputTokens, "outputTokens": usedValue.outputTokens, "toolCalls": usedValue.toolCalls, "providerCalls": usedValue.providerCalls],
          "parent": parent.map { $0.snapshot() } as Any? ?? NSNull()]
+        value["modelClaims"] = modelClaims
+        value["claimIssue"] = claimIssue
+        return value
     }
     private func apply(_ state: [String: Any]?, ancestors: Bool = true) {
         guard let state, let start = state["startedAt"] as? Double, let deadline = state["deadlineAt"] as? Double,
               let tokens = state["maxInputTokens"] as? Int, let calls = state["maxToolCalls"] as? Int,
               let usage = state["used"] as? [String: Int] else { invalidatePolicy(); return }
+        modelClaims = state["modelClaims"] as? [String: Any]
+        claimIssue = state["claimIssue"] as? String
         delivery = state["delivery"] as? [String: Any]; pendingInput = state["pendingInput"] as? Int ?? 0
         pendingOutput = state["pendingOutput"] as? Int ?? 0; maxTotalTokens = state["maxTotalTokens"] as? Int
         startedAt = start; deadlineAt = deadline; maxInputTokens = tokens; maxToolCalls = calls
@@ -106,22 +113,22 @@ final class PhoneRunBudget: @unchecked Sendable {
         guard let saved = decoded as? [String: Any], saved["parent"] is NSNull else { throw SharedAgentCoreError.invalidReply }
         Self.lock.lock(); defer { Self.lock.unlock() }
         if let id=saved["usageTaskID"] as? String, !id.isEmpty { usageID=id }
-        apply(saved)
-        guard policyAvailable else { throw SharedAgentCoreError.invalidReply }
+        try recoverClaims(saved)
         restoredBudget = true
         skipPause(saved)
-        // A suspended request may never send a usage receipt. Charge its
-        // outstanding reservation once rather than granting it again.
-        if pendingInput > 0 || pendingOutput > 0 {
-            let claim = ["inputTokens": pendingInput, "outputTokens": pendingOutput]
-            apply(Self.operation("settleModel", time: now(), fields: ["budget": snapshot(), "options": ["claim": claim], "usage": claim]) as? [String: Any])
-        }
+    }
+    private func recoverClaims(_ saved: [String: Any]) throws {
+        // Each saved pool contains its own aggregate of pending calls. The
+        // parent is restored separately, so a child can never re-charge it.
+        var local = saved
+        local["parent"] = NSNull()
+        apply(Self.operation("recoverModels", time: now(), fields: ["budget": local]) as? [String: Any], ancestors: false)
+        guard policyAvailable else { throw SharedAgentCoreError.invalidReply }
     }
     func restoreMember(_ data: Data) throws {
         guard parent != nil, let saved = try JSONSerialization.jsonObject(with: data) as? [String:Any] else { throw SharedAgentCoreError.invalidReply }
         Self.lock.lock(); defer { Self.lock.unlock() }
-        apply(saved, ancestors: false)
-        guard policyAvailable else { throw SharedAgentCoreError.invalidReply }
+        try recoverClaims(saved)
         skipPause(saved)
     }
     func arm() {
@@ -153,7 +160,7 @@ final class PhoneRunBudget: @unchecked Sendable {
     }
     func admitModel(estimatedInput: Int, outputTokens: Int = 0, phase: String = "work") throws -> [String: Any] {
         Self.lock.lock(); defer { Self.lock.unlock() }
-        guard available, let result = Self.operation("admitModel", time: now(), fields: ["budget": snapshot(), "options": ["phase": phase, "inputTokens": estimatedInput, "outputTokens": outputTokens]]) as? [String: Any] else { throw PhoneBudgetReached() }
+        guard available, let result = Self.operation("admitModel", time: now(), fields: ["budget": snapshot(), "options": ["claimId": UUID().uuidString, "phase": phase, "inputTokens": estimatedInput, "outputTokens": outputTokens]]) as? [String: Any] else { throw PhoneBudgetReached() }
         apply(result["budget"] as? [String: Any])
         guard result["allowed"] as? Bool == true, let claim = result["claim"] as? [String: Any] else { throw PhoneBudgetReached() }
         return claim

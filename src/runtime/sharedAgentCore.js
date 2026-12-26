@@ -9,8 +9,31 @@ import { startGoal, amendGoal, goalText, goalSnapshot, goalCandidate, goalReview
 import { askedQuestion, questionReply } from '../../shared/agent/askUser.js';
 import { isDeliveryLimit } from '../../shared/agent/limitDelivery.js';
 import { callEffect, interruptionCode } from '../../shared/agent/toolEffects.js';
+import { toolSettlement } from '../../shared/agent/turnLifecycle.js';
 import { reducerClock } from './userWait.js';
 import { currentRequestContext } from './requestScope.js';
+
+// A host-only envelope. Never copy the free-form tool output, arguments or
+// external service fields into the trusted completion receipt.
+function hostReceipt(name,result,admitted,started) {
+  const meta = result?.meta || {};
+  const replayed = admitted && meta.replayed === true;
+  const file = name === 'file_write' || name === 'file_edit';
+  const status = meta.operationStatus;
+  // A recycle-bin entry is shared by the delete and its later restore. Only
+  // the executor's invocation ID can identify retransmissions across tools.
+  const operationId = meta.taskOperationId || (file ? meta.backupOperationId : undefined);
+  const { receipt } = toolSettlement({operationId, status, replayed, ok:result?.ok, started:admitted && started,
+    code:interruptionCode(result), refused:!admitted || meta.denied,
+    partial:!result?.ok && Boolean(meta.removed?.length || meta.restored?.length),
+    uncertain:meta.outcome==='uncertain'||result?.error==='OPERATION_UNCERTAIN'||result?.error==='ALREADY_ATTEMPTED'});
+  // An ordinary command exit can be an answer even when its exit code is nonzero.
+  const inferred = (receipt.outcome==='failed' && status!=='failed') ||
+    (receipt.outcome==='succeeded' && !replayed && status!=='completed');
+  const outcome = inferred ? undefined : receipt.outcome;
+  return {operationId,outcome,replayed,...(file ? {verified:meta.verified,readBack:meta.readBack,
+    verification:meta.verification,bytes:meta.bytes,fileVersion:meta.fileVersion} : {})};
+}
 
 // File receipts use absolute paths. Keep the full original identity and
 // add a workspace-relative identity only for paths inside this workspace.
@@ -164,18 +187,20 @@ export function createCoreTurn({ runId = currentLoopTrace()?.context.runId || ra
     results(pairs) {
       for (const { call, result } of pairs) {
         const started = result?.meta?.executionStarted !== false && !result?.meta?.denied;
-        const admitted = started && (state.draining || state.permitted).includes(call.id);
-        const files = admitted ? fileResults(call.name, result?.meta, workspacePath) : {};
-        const executed = admitted && (result?.ok === true || Boolean(files.removed?.length || files.restored?.length));
+        const admitted = (state.draining || state.permitted).includes(call.id);
+        const receipt = hostReceipt(call.name,result,admitted,started);
+        const files = admitted && (started || receipt.replayed) ? fileResults(call.name, result?.meta, workspacePath) : {};
+        const executed = admitted && started && !receipt.replayed && (result?.ok === true || Boolean(files.removed?.length || files.restored?.length));
         const effect = effectOf(call);
         if (executed && !['read', 'compute'].includes(effect)) writes += 1;
         // A note to the host is neither evidence nor work: an answer after it is judged like one without tools.
-        if (!result?.meta?.bookkeeping) observations.push(...completionObservation({ id: call.id, name: call.name, ok: result?.ok, executed,
+        if (!result?.meta?.bookkeeping) observations.push(...completionObservation({ id: call.id, name: call.name, ok: result?.ok, executed, receipt,
+          code: state.rejections?.[call.id] || result?.error || result?.meta?.code || result?.code,
           output: result?.output, arguments: call.arguments, declaration: { effect }, data: { ...files, url: result?.meta?.canonicalUrl || result?.meta?.url, reading:result?.meta?.reading,truncated:result?.meta?.truncated, text: call.name === 'fetch_url' ? String(result?.output || '').replace(/\n\n\[source:[\s\S]*$/u, '') : '' }, sources: result?.completionSources || result?.meta?.contentItems || [] }));
 
         if (state.status !== 'running') continue;
         const progressKey = createHash('sha256').update(JSON.stringify([call.name, toolCallFingerprint(call.name, call.arguments), result?.status, result?.output])).digest('hex');
-        advance({ type: 'result', runId, turnId, callId: call.id, ok: result?.ok === true, code: interruptionCode(result) || result?.code || result?.meta?.code, error: result?.error, ...(!started ? { executionStarted: false } : {}), output: String(result?.output || '').slice(0, 500), progressKey });
+        advance({ type: 'result', runId, turnId, callId: call.id, ok: result?.ok === true, code: interruptionCode(result) || result?.code || result?.meta?.code, error: result?.error, ...(!started || receipt.replayed ? { executionStarted: false } : {}), ...(receipt.outcome==='uncertain' && {outcomeUnknown:true}), output: String(result?.output || '').slice(0, 500), progressKey });
       }
       return state.status;
     },

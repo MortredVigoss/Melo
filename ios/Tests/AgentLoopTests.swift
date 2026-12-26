@@ -103,6 +103,36 @@ func pageFixture(_ call: ResponsesFunctionCall, text: String) -> PhoneToolResult
             let memberAgain = rootAgain.narrowed(deadlineMs: 120_000); try memberAgain.restoreMember(memberSaved)
             assert(memberLeft == 100_000 && memberAgain.remainingMs() == memberLeft && memberAgain.exhausted() == nil, "\(memberAgain.remainingMs())")
         }
+        do {
+            let root = PhoneRunBudget(now: { 1000 })
+            root.setMemberTokens(2000)
+            let a = root.narrowed(), b = root.narrowed()
+            let left = try a.admitModel(estimatedInput: 60, outputTokens: 20)
+            let right = try b.admitModel(estimatedInput: 60, outputTokens: 20)
+            assert(left["claimId"] as? String != right["claimId"] as? String)
+            a.settleModel(right, inputTokens: 1)
+            assert(root.used.providerCalls == 0)
+            a.settleModel(left, inputTokens: 40, outputTokens: 10)
+            a.settleModel(left, inputTokens: 40, outputTokens: 10)
+            assert(root.used.inputTokens == 40 && root.used.providerCalls == 1)
+            let saved = try root.resumeData(), memberSaved = try b.resumeData()
+            let resumed = PhoneRunBudget(now: { 1000 })
+            try resumed.restore(saved)
+            let member = resumed.narrowed()
+            try member.restoreMember(memberSaved)
+            assert(resumed.used.inputTokens == 100 && resumed.used.outputTokens == 30 && resumed.used.providerCalls == 2)
+            assert(member.used.inputTokens == 60 && member.used.providerCalls == 1)
+            member.settleModel(right, inputTokens: 42, outputTokens: 5)
+            assert(resumed.used.inputTokens == 100 && member.used.inputTokens == 60)
+            let next = try member.admitModel(estimatedInput: 60, outputTokens: 20)
+            member.settleModel(next, inputTokens: 17, outputTokens: 2)
+            assert(resumed.used.inputTokens == 117 && resumed.used.providerCalls == 3)
+            var legacy = try JSONSerialization.jsonObject(with: saved) as! [String: Any]
+            legacy.removeValue(forKey: "modelClaims")
+            let old = PhoneRunBudget(now: { 1000 })
+            try old.restore(JSONSerialization.data(withJSONObject: legacy))
+            assert(old.used.inputTokens == 100 && old.used.outputTokens == 30 && old.used.providerCalls == 2)
+        }
         // Interrupt between a real tool result and the next model request.
         // A new loop uses a decoded disk cursor and the same successful effect
         // is never dispatched a second time, even under a different call ID.

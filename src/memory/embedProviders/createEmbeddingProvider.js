@@ -61,6 +61,9 @@ export function withEmbeddingCache(provider) {
   const cache = makeCache();
   return {
     ...provider,
+    // Only the bundled provider may supply the knowledge-index query. An
+    // extension reusing a model name does not establish that provenance.
+    builtinDirectory: provider instanceof BuiltinEmbedProvider ? provider.modelDir : null,
     get dims() { return provider.dims; },
     get modelId() { return provider.modelId; },
     get closed() { return provider.closed === true; },

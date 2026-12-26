@@ -143,3 +143,18 @@ test('native tool prompt avoids repeating schemas and unrelated providers keep c
   assert.equal(supportsResponsesFunctions({ authMode: 'api-key', apiProtocol: 'anthropic' }), false);
   assert.equal(supportsResponsesFunctions({ authMode: 'local', baseUrl: 'http://localhost:11434/v1' }), false);
 });
+
+test('legacy file requests keep their exact wire shape without accepting incomplete new layouts', async () => {
+  const {fileWriteTool}=await import('./builtins/fileWriteTool.js');
+  const {fileEditTool}=await import('./builtins/fileEditTool.js');
+  const write=compileFunctionTool(fileWriteTool), edit=compileFunctionTool(fileEditTool);
+  const w={path:'example.txt',content:'data'},e={path:'example.txt',old_string:'v1',new_string:'v2',replace_all:null};
+  assert.deepEqual(write.parse(JSON.stringify(w)).args,w);
+  assert.equal(write.parse(JSON.stringify({...w,expected_version:12})).error,'INVALID_TOOL_ARGUMENTS');
+  assert.equal(write.parse(JSON.stringify({...w,other:'field'})).error,'INVALID_TOOL_ARGUMENTS');
+  assert.equal(edit.parse(JSON.stringify(e)).args.old_string,'v1');
+  assert.equal(edit.parse(JSON.stringify({...e,start_line:3})).error,'INVALID_TOOL_ARGUMENTS');
+  assert.equal(edit.parse(JSON.stringify({...e,old_string:null})).error,'INVALID_TOOL_ARGUMENTS');
+  const {previousWire,...ordinary}=fileWriteTool;
+  assert.equal(compileFunctionTool(ordinary).parse(JSON.stringify(w)).error,'INVALID_TOOL_ARGUMENTS');
+});

@@ -1,4 +1,5 @@
 import { estimateTextTokens } from './tokenEstimate.js';
+import { operationResults } from './operationResults.js';
 
 // How much page text one request without tools is given. Counted in tokens, because a Chinese page costs
 // about four times as many of them as an English page of the same length.
@@ -64,10 +65,6 @@ export function effectBinding(name, args, data = {}) {
 const READ_PAGE = ['extracted', 'partial', 'provider'];
 const CHANGES_NOTHING = ['read', 'compute'];
 const succeeded = row => row.ok === true && row.executed === true;
-// A delete that removed nothing reports success all the same.
-const effective = row => succeeded(row) && row.binding?.targets?.length !== 0;
-// A delete of two files that removed one reports a failure, and one file is gone.
-const inPart = row => row.ok !== true && row.executed === true && row.binding?.targets?.length > 0;
 
 /**
  * What a turn did, from the receipts of its tools alone. The words of the request and of the answer are not
@@ -84,10 +81,21 @@ export function executionRecord(observations, delivery = null, claimed = '') {
   // A phone drops the oldest rows of a very long turn. An action that is no longer listed may have been
   // carried out: such a record cannot say that something was not done, or the Agent would do it twice.
   const cut = rows.some(row => row.historyTruncated === true);
+  const {changes,effects,writesIncomplete} = operationResults(actions);
+  const unfinished = effects.refused + effects.failed > 0;
+  // A rejected call to an undeclared extension can be a failed lookup.
+  // Keep it on the record without inventing an outstanding write.
+  const requiredAction = !!claimed || !!delivery?.requested.some(kind => !['operate_device','navigate'].includes(kind));
+  const outstanding = writesIncomplete || requiredAction;
+  const partly = effects.partial > 0 || changes.length > 0 && outstanding && unfinished;
+  const uncertain = effects.uncertain > 0;
+  const unsuccessful = !cut && !uncertain && !partly && !changes.length && unfinished &&
+    (outstanding || !rows.some(succeeded));
+  const successful = new Set(changes);
   return {
     reads: rows.filter(row => row.type === 'source' && succeeded(row) && READ_PAGE.includes(row.reading) && String(row.text || '').trim()),
-    changes: actions.filter(effective),
-    succeeded: rows.filter(effective),
+    changes, effects, partly, uncertain, unsuccessful,
+    succeeded: rows.filter(row => row.type !== 'tool' || CHANGES_NOTHING.includes(row.effect) ? succeeded(row) : successful.has(row)),
     tried: tools.length,
     // It searched, or opened a page, or a tool it used failed: what it leaves open after that, it did try.
     pursued: rows.some(row => row.type === 'source' || ['web_search', 'fetch_url', 'open_url'].includes(row.name) || row.type === 'tool' && row.ok !== true),
@@ -97,9 +105,5 @@ export function executionRecord(observations, delivery = null, claimed = '') {
     // Looking at a screen can be all that was asked, and so can running a command that only reads.
     unperformed: !cut && (!!claimed || !!delivery?.requested.some(kind => !['operate_device', 'navigate'].includes(kind)) || rows.some(row => row.type === 'handoff' && row.role === 'execute')) &&
       !tools.some(row => row.effect !== 'read' || row.name === 'bash'),
-    partly: actions.some(inPart),
-    // Something was tried, and no attempt is on record as carried out: refused, not started, or a change
-    // that failed. A command that ran and reported an error was carried out; its result is the answer.
-    unsuccessful: !cut && actions.length > 0 && actions.every(row => row.executed !== true || row.effect === 'write' && !effective(row) && !inPart(row)),
   };
 }

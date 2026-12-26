@@ -563,6 +563,7 @@ export async function createCodexResponsesReply({
   nativeWebSearchEnabled,
   cacheScope,
   functionTools,
+  attempt,
   _credentialProvider = getCodexCredential,
   _fetchImpl,
 } = {}) {
@@ -627,7 +628,7 @@ export async function createCodexResponsesReply({
       sessionId,
     }),
     signal: withTimeoutSignal(timeoutMs, signal),
-  }, payload);
+  }, payload, attempt, 'codex-responses');
 
   if (!response.ok) {
     throw await codexHttpFailure(response);
@@ -659,7 +660,7 @@ export function apiPromptCacheKey({ baseUrl, model, cacheScope, providerProfile 
 
 export async function createApiResponsesReply({ baseUrl, apiKey, model, systemPrompt, messages,
   functionTools, signal, onDelta, onReasoningDelta, onModelMetadata, onExecutionEvent, onRequestAppearance, nativeWebSearchEnabled = false, maxTokens, cacheScope, providerProfile, reasoningEffort = null,
-  _fetchImpl = fetch } = {}) {
+  attempt, _fetchImpl = fetch } = {}) {
   const promptCacheKey = apiPromptCacheKey({ baseUrl, model, cacheScope, providerProfile, endpoint: 'responses' });
   const payload = {
     model, instructions: systemPrompt, store: false, stream: true,
@@ -675,7 +676,7 @@ export async function createApiResponsesReply({ baseUrl, apiKey, model, systemPr
   const response = await sendModelRequest(_fetchImpl, `${normalizeBaseUrl(baseUrl).replace(/\/responses$/, '')}/responses`, {
     method: 'POST', redirect: 'error', signal: withTimeoutSignal(DEFAULT_PROVIDER_REQUEST_TIMEOUT_MS, signal),
     headers: { 'content-type': 'application/json', ...(apiKey ? { authorization: `Bearer ${apiKey}` } : {}) },
-  }, payload);
+  }, payload, attempt, 'responses');
   if (!response.ok) {
     const raw = await response.text();
     let detail = raw, body = null;
@@ -765,9 +766,41 @@ async function createOpenAICompatibleReplyInternal(options) {
   const timeoutMs = Number(options.timeoutMs);
   const signal = Number.isFinite(timeoutMs) && timeoutMs > 0 ? withTimeoutSignal(timeoutMs, options.signal) : options.signal;
   const usageReservation = beginUsage(options, { estimate: options.usageEstimate });
+  const attempt = {};
+  const simulated = Boolean(requestEnvironment().MELO_MOCK_RESPONSE);
+  let terminal = false;
+  // One terminal event per actual transport attempt, including an empty
+  // answer, broken stream or cancellation. Usage can exist without a reply.
+  // A rejected local preparation has no wire receipt. Mocks stay marked.
+  function finish(status) {
+    if (terminal) return;
+    terminal = true;
+    let usageEntry, receipt;
+    try {
+      usageEntry = usageReservation?.settle(metadata.usage, status, {}, metadata.usageIncomplete);
+    } finally {
+      if (attempt.id || simulated) {
+        const reportedModel = /^[a-z0-9._:/-]{1,150}$/i.test(metadata.reportedModel || '') ? metadata.reportedModel : '';
+        receipt = {
+          ...(attempt.id && { attemptId: attempt.id }),
+          ...(/^[a-f0-9-]{36}$/.test(options.reservationId || '') && { reservationId: options.reservationId }),
+          ...(usageReservation ? { usageRequestId: usageReservation.id, connectionId: usageReservation.connectionId, usageBilling: { cost:usageEntry?.estimated ? null : usageEntry?.cost ?? null, currency:usageEntry?.currency || null } } : {}),
+          requestedModel: options.model, reportedModel, status,
+          usage: metadata.usageIncomplete ? null : normalizeUsage(metadata.usage),
+          ...(metadata.usageIncomplete && {usageIncomplete:true}),
+          transport: metadata.transport || attempt.transport || 'simulated',
+          simulated,
+        };
+        if (attempt.id) traceEvent('model.provider.receipt', { source: 'provider-adapter', attemptId: attempt.id,
+          status, usageOrigin: receipt.usage ? 'provider' : 'unknown' }, receipt);
+        options.onProviderResponse?.(receipt);
+      }
+    }
+    return receipt;
+  }
   try {
     const reply = await requestOpenAICompatibleReply({
-      ...options, signal,
+      ...options, signal, attempt,
       onRequestAppearance: payload => publishAppearance(payloadAppearance(payload) ?? fallback),
       onModelMetadata: value => {
         publishAppearance(value?.reasoningAppearance);
@@ -775,17 +808,7 @@ async function createOpenAICompatibleReplyInternal(options) {
         options.onModelMetadata?.(value);
       },
     });
-    const reportedModel = /^[a-z0-9._:/-]{1,150}$/i.test(metadata.reportedModel || '') ? metadata.reportedModel : '';
-    const usageEntry = usageReservation?.settle(metadata.usage, 'completed', {}, metadata.usageIncomplete);
-    const receipt = {
-      ...(usageReservation ? { usageRequestId: usageReservation.id, connectionId: usageReservation.connectionId, usageBilling: { cost:usageEntry?.cost ?? null, currency:usageEntry?.currency || null } } : {}),
-      requestedModel: options.model, reportedModel,
-      usage: normalizeUsage(metadata.usage),
-      transport: metadata.transport || (options.authMode === 'codex' ? 'codex-responses' : 'chat-completions'),
-      simulated: Boolean(requestEnvironment().MELO_MOCK_RESPONSE),
-    };
-    traceEvent('model.provider.receipt', { source: 'provider-adapter', usageOrigin: receipt.usage ? 'provider' : 'unknown' }, receipt);
-    options.onProviderResponse?.(receipt);
+    const receipt = finish('completed');
     if (options.providerProfile !== 'fast') {
       const hasToolCalls = reply?.responseItems?.some(item => item.type === 'function_call')
         || reply?.message?.tool_calls?.length > 0 || reply?.content?.some?.(block => block?.type === 'tool_use');
@@ -793,7 +816,7 @@ async function createOpenAICompatibleReplyInternal(options) {
     }
     return reply;
   } catch (error) {
-    usageReservation?.settle(metadata.usage, signal?.aborted ? 'cancelled' : 'failed', {}, metadata.usageIncomplete);
+    finish(signal?.aborted || isAbortError(error) ? 'cancelled' : 'failed');
     // A reply that broke off may have said what it used. The budget of the run charges that.
     if (metadata.usage && error instanceof Error) error.reportedUsage = normalizeUsage(metadata.usage);
     if (options.providerProfile !== 'fast' && !isAbortError(error)) {
@@ -804,7 +827,7 @@ async function createOpenAICompatibleReplyInternal(options) {
 }
 
 async function requestOpenAICompatibleReply({
-  authMode,
+  attempt, authMode,
   apiProtocol,
   apiKey,
   baseUrl,
@@ -849,7 +872,7 @@ async function requestOpenAICompatibleReply({
 
   if (authMode === 'codex') {
     return await createCodexResponsesReply({
-        baseUrl,
+        attempt, baseUrl,
         model,
         modelCapabilities,
         systemPrompt,
@@ -884,12 +907,12 @@ async function requestOpenAICompatibleReply({
   const nativeTools = Array.isArray(functionTools);
   const resolvedToolProtocol = nativeTools ? (toolProtocol || 'responses') : null;
   if (resolvedToolProtocol === 'responses' || apiProtocol === 'responses') {
-    return createApiResponsesReply({ baseUrl, apiKey, model, systemPrompt, messages, functionTools, signal,
+    return createApiResponsesReply({ attempt, baseUrl, apiKey, model, systemPrompt, messages, functionTools, signal,
       onDelta, onReasoningDelta, onModelMetadata, onExecutionEvent, onRequestAppearance, nativeWebSearchEnabled, maxTokens, cacheScope, providerProfile, reasoningEffort });
   }
   const protocol = apiProtocol || (new URL(baseUrl).hostname === 'api.anthropic.com' ? 'anthropic' : 'chat-completions');
   if (protocol === 'anthropic' || resolvedToolProtocol === 'anthropic') {
-    return requestAnthropicReply({ baseUrl: normalizeBaseUrl(baseUrl), apiKey, model, systemPrompt, messages: normalizeProviderMessages(messages), signal: withTimeoutSignal(DEFAULT_PROVIDER_REQUEST_TIMEOUT_MS, signal), onDelta, onModelMetadata, onRequestAppearance, maxTokens: maxTokens ?? (providerProfile === 'fast' ? 1024 : undefined), reasoningEffort,
+    return requestAnthropicReply({ attempt, baseUrl: normalizeBaseUrl(baseUrl), apiKey, model, systemPrompt, messages: normalizeProviderMessages(messages), signal: withTimeoutSignal(DEFAULT_PROVIDER_REQUEST_TIMEOUT_MS, signal), onDelta, onModelMetadata, onRequestAppearance, maxTokens: maxTokens ?? (providerProfile === 'fast' ? 1024 : undefined), reasoningEffort,
       ...(resolvedToolProtocol === 'anthropic' ? { tools: functionTools } : {}) });
   }
 
@@ -925,7 +948,7 @@ async function requestOpenAICompatibleReply({
       ...(apiKey ? { authorization: `Bearer ${apiKey}` } : {}),
     },
     signal: withTimeoutSignal(DEFAULT_PROVIDER_REQUEST_TIMEOUT_MS, signal),
-  }, payload);
+  }, payload, attempt, 'chat-completions');
 
   if (!response.ok) {
     const rawError = await response.text();

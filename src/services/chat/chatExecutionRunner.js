@@ -4,6 +4,7 @@ import { runDeadline } from '../../runtime/runDeadline.js';
 import { endTaskPermissions } from '../../safety/fileSafetyGate.js';
 import { endTaskToolPermissions } from '../../tools/permissions.js';
 import { withLoopTrace, currentLoopTrace, traceModelCall, traceEvent } from '../../runtime/loopTrace.js';
+import { uniqueModelReceipts } from '../../runtime/usage.js';
 import { captureBehavior } from '../../runtime/runtimeBehavior.js';
 import { initialTurnPolicy } from '../../../shared/agent/turnAccess.js';
 import {resolveCapabilityContext} from '../agent/capabilityContext.js';
@@ -13,7 +14,7 @@ import { observeModelReplies } from './executionPipeline.js';
 import { createRequestContext } from '../../runtime/requestContext.js';
 import { currentRequestContext, runWithRequestContext } from '../../runtime/requestScope.js';
 import { budgetedReply } from '../../runtime/budgetedReply.js';
-import { reserveDelivery, admitModel, armBudget, modelOutputLimit, recordReceipt, requestTimeoutMs, workRemainingMs } from '../../runtime/runBudget.js';
+import { reserveDelivery, admitModel, armBudget, modelOutputLimit, recordReceipt, requestTimeoutMs } from '../../runtime/runBudget.js';
 import { withModelRetry } from '../../runtime/modelRetry.js';
 import { AGENT_LOOP_CONTRACT } from '../../runtime/agentLoopContract.js';
 import { estimateMessagesTokens, estimateTextTokens } from '../../memory/tokenEstimate.js';
@@ -98,7 +99,7 @@ export async function runChatAgentExecutionGraph({
     return originalDelta(...args);
   };
   // The reading of this message was made before the graph and belongs to the same turn.
-  const modelResponses = [...(context.interpretation?.receipts || [])];
+  const modelResponses = [...uniqueModelReceipts(context.interpretation?.receipts || [])];
   const replyProvider = _dependencies.createReply || createOpenAICompatibleReply;
   const observedProviderReply = observeModelReplies(replyProvider, sseEmitter);
   const observedReply = options => traceModelCall(options, observedProviderReply);
@@ -116,8 +117,8 @@ export async function runChatAgentExecutionGraph({
   const deadline = runDeadline(budget, { ..._dependencies.deadlineClock, maxMs: Math.max(1, Math.ceil(requestedTimeout)) });
   const userSignal = signal || context.signal;
   signal = AbortSignal.any([userSignal, deadline.signal].filter(Boolean));
-  // Each attempt is admitted and settled by itself. The one request that may use the reserved delivery
-  // allowance is admitted once, so there the layer below repeats it.
+  // A refused delivery returns its slot. The next attempt needs a new
+  // reservation just like a work request and gets the delivery deadline.
   const createReply = withModelRetry(async options => {
     options.signal?.throwIfAborted();
     const phase = options.budgetPhase || 'work';
@@ -138,12 +139,15 @@ export async function runChatAgentExecutionGraph({
           if (args[0]?.delta || args[0]?.text) endFirstToken();
           return options.onDelta(...args);
         } : options.onDelta,
-        onProviderResponse: value => { traceEvent('model.provider.receipt', { usageOrigin: value?.usage ? 'provider' : 'unknown' }, value); modelResponses.push({ ...value, ...(options.purpose ? { purpose: options.purpose } : {}) }); options.onProviderResponse?.(value); },
+        onProviderResponse: value => {
+          modelResponses.push({ ...value, ...(options.purpose ? { purpose: options.purpose } : {}) });
+          options.onProviderResponse?.(value);
+        },
       }, request => measureStage('model.request', () => observedReply(request)));
     } finally {
       traceEvent('budget.snapshot', {}, { used: budget?.used || null, limits: budget?.limits || null, deadlineAt: budget?.deadlineAt || null });
     }
-  }, { remainingMs: () => workRemainingMs(budget), applies: options => (options.budgetPhase || 'work') === 'work' });
+  }, { remainingMs: options => requestTimeoutMs(budget, { phase: options.budgetPhase }) });
   const embedQuery = _dependencies.getEmbedding || getEmbedding;
   const contextBudget = resolveContextBudget(env, { config });
   // Per-turn prompt sections ride inside the current user message so the

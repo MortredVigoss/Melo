@@ -198,6 +198,17 @@ export function compileFunctionTool(tool) {
         args = raw.trim() === '' ? {} : JSON.parse(raw);
         if (!args || typeof args !== 'object' || Array.isArray(args)) throw new Error('Expected an object');
         checkDepth(args);
+        // A provider can finish a call against the last published schema.
+        // Only a complete, explicitly registered old layout is eligible.
+        // Missing new fields have the same wire meaning as explicit null.
+        // Mixed layouts and undeclared keys still fail strict validation.
+        const previous = tool.previousWire;
+        if (strict && compiled.validateWire && previous &&
+            Object.keys(args).length===previous.keys.length &&
+            previous.keys.every(k=>Object.hasOwn(args,k)) &&
+            (!previous.requiredText || typeof args[previous.requiredText]==='string')) {
+          for (const field of previous.added) args[field]=null;
+        }
         if (strict && compiled.validateWire && !compiled.validateWire(args)) {
           return { error: 'INVALID_TOOL_ARGUMENTS', output: 'Arguments do not match the supplied function schema; supply every declared field, using null for omitted optional values.' };
         }

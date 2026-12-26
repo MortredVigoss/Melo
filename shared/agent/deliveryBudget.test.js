@@ -57,6 +57,29 @@ test('a request the service refused costs no tokens; one that broke off costs wh
   assert.equal(again({ kind: 'http', status: 503 }), true);
   assert.equal(again({ kind: 'stream', receivedTokens: 5 }), false);
 });
+test('duplicate refusals do not release a later delivery or spend its allowance', () => {
+  for (const phase of ['delivery', 'delivery-check']) {
+    const pool = reserveDelivery(createRunBudget({ now: 1 }));
+    const request = () => admitModel(pool, { phase, inputTokens: 700 });
+    const rejected = request();
+    const refusal = {failure:{kind:'http',status:503}};
+    settleModel(pool, rejected.claim, refusal);
+    const retry = request();
+    assert.ok(retry.allowed);
+    settleModel(pool, rejected.claim, refusal);
+    assert.equal(request().allowed, false);
+    assert.equal(pool.pendingInput, 700);
+    assert.equal(pool.used.providerCalls, 1);
+    settleModel(pool, retry.claim, {inputTokens:83});
+    settleModel(pool, retry.claim, refusal);
+    assert.equal(pool.claimIssue, 'BUDGET_CLAIM_CONFLICT');
+    assert.equal(request().allowed, false);
+    assert.equal(pool.pendingInput, 0);
+    assert.equal(pool.used.providerCalls, 2);
+    assert.equal(pool.used.inputTokens, 83);
+  }
+});
+
 test('a real hard deadline cannot be bypassed by delivery phase', () => {
   let now = 0;
   const budget = reserveDelivery(createRunBudget({ now: () => now }));

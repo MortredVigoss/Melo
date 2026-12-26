@@ -5,6 +5,7 @@ import {resolveCapabilityContext} from '../services/agent/capabilityContext.js';
 import {narrowCapabilityScope,missingCapabilityScope} from '../domain/agent/capabilityScope.js';
 import {delegatedConfig} from './delegatedConfig.js';
 import {runSubAgent} from './subAgent.js';
+import { withTaskResults, taskAccessIds, taskHandoff, taskResultsFor } from './taskResults.js';
 import {runConfiguredMember} from './delegate.js';
 import { parseHandoffOutput } from './handoff.js';
 import {summarizePricedUsage} from '../runtime/usage.js';
@@ -57,8 +58,10 @@ export function validateTeamPlan(plan) {
 export async function runAgentTeam(options) {
  const parent=await resolveCapabilityContext(currentRequestContext());
  if(!parent)throw Object.assign(new Error(missingCapabilityScope().output),{code:'CAPABILITY_SCOPE_MISSING'});
- const capabilityScope=narrowCapabilityScope(parent.capabilityScope,{capabilities:options.capabilities,allowedToolIds:options.allowedToolIds});
- return runWithRequestContext(Object.freeze({...parent,capabilityScope}),()=>runAgentTeamScoped({...options,capabilities:capabilityScope.capabilities}));
+ return withTaskResults({context:parent,workspacePath:options.workspacePath,signal:options.signal,chatSource:options.chatSource},()=>{
+  const capabilityScope=narrowCapabilityScope(parent.capabilityScope,{capabilities:options.capabilities,allowedToolIds:taskAccessIds(options.allowedToolIds)});
+  return runWithRequestContext(Object.freeze({...parent,capabilityScope}),()=>runAgentTeamScoped({...options,capabilities:capabilityScope.capabilities}));
+ });
 }
 // The Agent that starts a team is held to the same rule as the delegate tool:
 // delegation on (both stored flags) and every member in its delegation targets.
@@ -90,7 +93,7 @@ const SUMMARY_INSTRUCTION='你是发起这次团队协作的 Agent。根据成�
 async function summarizeTeam({team,task,lead,config,signal,replyFn,receipts,background='',budget=null,turnModel=''}) {
  const fallback=teamDigest(team);
  if(!lead||signal?.aborted||team.budgetExceeded||!team.results.length||budgetExhausted(budget))return fallback;
- const handoffs=team.results.map(r=>({member:r.name||r.agentId,round:r.round||1,...(r.handoff||{status:r.ok?'completed':'failed',conclusion:String(r.output||'').slice(0,2000)})}));
+ const handoffs=team.results.map(r=>({member:r.name||r.agentId,round:r.round||1,...(taskHandoff(r.handoff,taskResultsFor())||{status:r.ok?'completed':'failed',conclusion:String(r.output||'').slice(0,2000)})}));
  let stopWaiting;
  const cancelled=new Promise((_,reject)=>{stopWaiting=()=>reject(signal?.reason || new Error('Team cancelled'));signal?.addEventListener('abort',stopWaiting,{once:true});});
  try {
@@ -159,7 +162,7 @@ async function runAgentTeamScoped({plan,task,config,workspacePath,signal,sseEmit
   }
   // Old plans without a profile map are supported for callers predating Agent definitions.
   const inherited=!agentProfiles&&id!=='builder'?inheritableReadToolIds(extraTools).filter(id=>!Array.isArray(allowedToolIds)||allowedToolIds.includes(id)):allowedToolIds;
-  const r=await inTeamBudget(()=>runConfiguredMember({concurrentReader,extraTools,profile:profiles[id],parentCapabilities:capabilities,allowedToolIds:inherited,config,task,instructions:prior.length?`${note}\n${JSON.stringify(prior)}`:'',background,workspacePath,signal:teamController.signal,sseEmitter,chatId,depth:1,maxDepth:1,agentProfiles:profiles,run,chatSource,projectId}));
+  const r=await inTeamBudget(()=>runConfiguredMember({concurrentReader,extraTools,profile:profiles[id],parentCapabilities:capabilities,allowedToolIds:inherited,config,task,instructions:prior.length?note:'',prior,background,workspacePath,signal:teamController.signal,sseEmitter,chatId,depth:1,maxDepth:1,agentProfiles:profiles,run,chatSource,projectId}));
   usedTokens+=(Number(r.usage?.input)||0)+(Number(r.usage?.output)||0);
   r.round=round;results.push(r);return r;
  }

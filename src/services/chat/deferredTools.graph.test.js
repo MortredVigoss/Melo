@@ -1,4 +1,5 @@
 import { removeTraceFixtureHome } from '../../testSupport/traceFixtureHome.js';
+import { estimateTextTokens } from '../../memory/tokenEstimate.js';
 import {mkdtempSync} from 'node:fs';import {test} from 'node:test';import assert from 'node:assert/strict';import {tmpdir} from 'node:os';import {join} from 'node:path';import {pathToFileURL} from 'node:url';
 // One parent test owns the fixture home and the fixture MCP server (see src/runtime/testIsolation.test.js).
 await test('deferred tool definitions through the graph stay inside their fixture home',async t=>{
@@ -35,7 +36,8 @@ async function turn(mode,config=base){
  await saveState(state);
  const result=await runChatAgentExecutionGraph({config,state,chat,workspace:{rootPath:home,exists:true,entries:[],filePaths:[],fileCount:0,commandTemplates:[],commandRuns:[]},connectors:[],skills:[],latestUserMessage:goal,agentId:'main',_dependencies:{turnTimeoutMs:20*60000,getEmbedding:async()=>null,createReply:async o=>{
   if(o.purpose==='routing-judge')return JSON.stringify({complexity:1,risk:'low',needs:{tools:true}});
-  requests.push({tools:names(o),loader:(o.functionTools||[]).find(tool=>(tool.function?.name||tool.name)==='load_tools'),messages:JSON.stringify(o.messages)});
+  requests.push({tools:names(o),toolTokens:Math.ceil(estimateTextTokens(JSON.stringify(o.functionTools))*4/3),
+    loader:(o.functionTools||[]).find(tool=>(tool.function?.name||tool.name)==='load_tools'),messages:JSON.stringify(o.messages)});
   const step=requests.length;
   if(mode==='revoke'){
    if(step===1){
@@ -54,7 +56,8 @@ async function turn(mode,config=base){
 }
 const fixtureNames=list=>list.filter(name=>name.startsWith('mcp__fixturecharts__'));
 await t.test('the lead loads one MCP definition on demand and then runs the tool once',async()=>{
- const {requests}=await turn('load');
+ const {requests,result}=await turn('load');
+ assert.equal(result.promptDiagnostics.toolTokens,requests[0].toolTokens,'history is sized with the first request actually sent');
  assert.equal(requests.length,3);
  assert.deepEqual(fixtureNames(requests[0].tools),[],'no MCP definition in the first request');
  assert.ok(requests[0].tools.includes('load_tools'));

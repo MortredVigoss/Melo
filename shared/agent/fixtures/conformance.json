@@ -5788,5 +5788,127 @@
     "expected": {
       "code": "INVALID_TOOL_ARGUMENTS"
     }
+  },
+  {
+    "name": "tool result: refused before dispatch",
+    "ok": true,
+    "input": {
+      "version": 1,
+      "op": "turnLifecycle",
+      "action": "toolResult",
+      "started": false,
+      "ok": false,
+      "code": "TIMEOUT"
+    },
+    "expected": {
+      "receipt": {
+        "outcome": "refused"
+      },
+      "executed": false,
+      "effectState": "not_started",
+      "hold": false
+    }
+  },
+  {
+    "name": "tool result: interruption after dispatch",
+    "ok": true,
+    "input": {
+      "version": 1,
+      "op": "turnLifecycle",
+      "action": "toolResult",
+      "started": true,
+      "ok": false,
+      "code": "TIMEOUT"
+    },
+    "expected": {
+      "receipt": {
+        "outcome": "uncertain"
+      },
+      "executed": true,
+      "effectState": "unknown",
+      "hold": true
+    }
+  },
+  {
+    "name": "tool result: replayed result without new execution",
+    "ok": true,
+    "input": {
+      "version": 1,
+      "op": "turnLifecycle",
+      "action": "toolResult",
+      "started": false,
+      "ok": true,
+      "replayed": true,
+      "operationId": "id-1"
+    },
+    "expected": {
+      "receipt": {
+        "operationId": "id-1",
+        "replayed": true,
+        "outcome": "succeeded"
+      },
+      "executed": false,
+      "effectState": "not_started",
+      "hold": false
+    }
+  },
+  {
+    "name": "tool result: partial publication",
+    "ok": true,
+    "input": {
+      "version": 1,
+      "op": "turnLifecycle",
+      "action": "toolResult",
+      "started": true,
+      "ok": false,
+      "status": "partial"
+    },
+    "expected": {
+      "receipt": {
+        "outcome": "partial"
+      },
+      "executed": true,
+      "effectState": "error_returned",
+      "hold": true
+    }
+  },
+  {
+    "name": "tool result: verified return",
+    "ok": true,
+    "input": {
+      "version": 1,
+      "op": "turnLifecycle",
+      "action": "toolResult",
+      "started": true,
+      "ok": true
+    },
+    "expected": {
+      "receipt": {
+        "outcome": "succeeded"
+      },
+      "executed": true,
+      "effectState": "returned",
+      "hold": false
+    }
+  },
+  {
+    "name": "tool result: late claim still in flight",
+    "ok": true,
+    "input": {
+      "version": 1,
+      "op": "turnLifecycle",
+      "action": "toolResult",
+      "started": false,
+      "ok": false,
+      "status": "running"
+    },
+    "expected": {
+      "receipt": {
+        "outcome": "uncertain"
+      },
+      "executed": false,
+      "effectState": "not_started",
+      "hold": true
+    }
   }
 ]

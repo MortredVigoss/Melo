@@ -4,6 +4,13 @@ import { currentRequestContext } from '../runtime/requestScope.js';
 
 // Authored replies/errors only. Never pass user names or model prose as keys.
 export const SERVER_TEXT = {
+  "confirmOperationNotApplied": {
+    "zh": "请先核对操作没有产生效果。",
+    "en": "First confirm that the operation had no effect.",
+    "ja": "先に操作が反映されていないことを確認してください。",
+    "ko": "먼저 작업이 적용되지 않았는지 확인하세요.",
+    "es": "Confirma primero que la operación no surtió efecto."
+  },
   "agentMigration": {
     "zh": "请先在桌面完成 Agent「{name}」的能力迁移，再启动协作。",
     "en": "Complete the capability migration for Agent “{name}” on the desktop before starting collaboration.",

@@ -407,7 +407,7 @@ class SharedChatAgent(private val context: Context, private val client: ModelCli
         private var lastCandidate: DeviceTurn? = null
         private val organizer get() = (context.applicationContext as com.melo.android.MeloApplication).organizer
         private lateinit var organizerNames: List<String>
-        private val organizerWrites = mutableMapOf<String, DeviceToolResult>()
+        private val organizerWrites = mutableMapOf<String, Pair<String, DeviceToolResult>>()
         val goal = messages.lastOrNull { it.role == "user" }?.content.orEmpty()
         // Keep the user's actual turn independent of compacted history, timestamps,
         // model replies, member instructions and operation receipts.
@@ -998,9 +998,13 @@ class SharedChatAgent(private val context: Context, private val client: ModelCli
                         val batchDecision = phoneBatch.prepare(call)
                         val effectiveArgs = (batchDecision as? PhoneBatchGuard.Decision.Ready)?.arguments ?: call.arguments
                         val organizerKey = call.name + ":" + effectiveArgs.toSortedMap().toString()
+                        var replayOf: String? = null
                         val result = if (tools != null && call.name !in tools)
                             DeviceToolResult.error("Tool outside the internal job scope.", "CAPABILITY_DENIED") else if (batchDecision is PhoneBatchGuard.Decision.Skipped)
-                            DeviceToolResult.error(batchDecision.message, batchDecision.code) else if (call.name in organizerNames && organizerWrites.containsKey(organizerKey)) DeviceToolResult(JsonObject(organizerWrites.getValue(organizerKey).data + ("replayed" to JsonPrimitive(true)))) else if (job == null && call.name in setOf("route_task", "task_progress")) DeviceToolResult.error(
+                            DeviceToolResult.error(batchDecision.message, batchDecision.code) else if (call.name in organizerNames && organizerWrites.containsKey(organizerKey)) organizerWrites.getValue(organizerKey).let { (id, prior) ->
+                                replayOf = id
+                                DeviceToolResult(JsonObject(prior.data + ("replayed" to JsonPrimitive(true))))
+                            } else if (job == null && call.name in setOf("route_task", "task_progress")) DeviceToolResult.error(
                             // The router's own reason, or the one-call rule. These used to come back as
                             // "UNKNOWN_TOOL; finish the prerequisite retrieval first" while the lead holds no retrieval tool.
                             if (scopedCalls.size > 1) "route_task and task_progress are answered only when called alone, one call per response. Nothing was assigned or recorded: send that single call by itself."
@@ -1070,10 +1074,18 @@ class SharedChatAgent(private val context: Context, private val client: ModelCli
                                 )
                             }
                         }
-                        if (call.name in organizerNames && call.name !in setOf("todo_list", "calendar_list_events") && result.ok) organizerWrites[organizerKey] = result
+                        if (call.name in organizerNames && call.name !in setOf("todo_list", "calendar_list_events") && result.ok && executed) organizerWrites[organizerKey] = call.id to result
                         currentCoroutineContext().ensureActive()
+                        val settled = runtime.value("turnLifecycle", buildJsonObject {
+                            put("action", "toolResult"); put("started", executed); put("ok", result.ok)
+                            put("operationId", replayOf ?: call.id); put("replayed", replayOf != null)
+                            put("code", result.data.text("code"))
+                            put("refused", result.data.text("code") in setOf("user_declined", "PERMISSION_DENIED", "CAPABILITY_DENIED"))
+                        }).jsonObject
+                        val performed = settled.getValue("executed").jsonPrimitive.boolean
+                        val held = settled.getValue("hold").jsonPrimitive.boolean
                         val newObservations = runtime.value("completionObservation", buildJsonObject { put("observation", buildJsonObject {
-                            put("id", call.id); put("name", call.name); put("arguments", effectiveArgs); put("ok", result.ok); put("executed", executed); put("data", completionData(call.name, effectiveArgs, result, executed)); put("output", (if (call.name == "phone_action") DeviceModelText.render(result.data) else result.data.toString()).take(4000))
+                            put("id", call.id); put("name", call.name); put("arguments", effectiveArgs); put("ok", result.ok); put("executed", performed); put("code", result.data.text("code")); put("receipt", settled.getValue("receipt")); put("data", completionData(call.name, effectiveArgs, result, executed)); put("output", (if (call.name == "phone_action") DeviceModelText.render(result.data) else result.data.toString()).take(4000))
                         }) }).jsonArray
                         retainEvidence(newObservations, job != null)
                         if (questionTool != null && executed) givenArguments += buildJsonObject { put("id", call.id); put("arguments", effectiveArgs) }
@@ -1094,10 +1106,10 @@ class SharedChatAgent(private val context: Context, private val client: ModelCli
                         if (call.name == "web_search") phoneEvidence.addSearchSources(sources, verified = executed && result.ok)
                         sources.mapNotNull { it["url"]?.jsonPrimitive?.content }.forEach { if (requestedUrls.size < MAX_READABLE_URLS) requestedUrls.add(it) }
                         journal.event(call.id, call.name, module = module, operation = true, output = result.data.toString(), result = result.data, sources = sources, status = if (result.ok) "completed" else "failed", durationMs = SystemClock.elapsedRealtime() - started, deviceRunId = if (call.name in ChatPhoneUse.actionTools) result.data.text("run_id") else null, executed = executed)
-                        if (turn.active) turn.result(call.id, result.ok, progressKey(call.copy(arguments = effectiveArgs), result), result.data.text("code"), result.data.toString())
+                        if (turn.active) turn.result(call.id, result.ok, progressKey(call.copy(arguments = effectiveArgs), result), result.data.text("code"), result.data.toString(), performed, held)
                         if (turn.active && executed && call.name == "phone_action" && effectiveArgs.text("action") !in setOf("finish", "checkpoint")) turn.observeDevice(effectiveArgs.text("action"), result.ok, DeviceProgress.fingerprint(result))
                         succeeded = succeeded || result.ok
-                        LoopTrace.emit("tool.result", buildJsonObject { put("callId", call.id); put("name", call.name); put("ok", result.ok); put("effectState", if (!executed) "not_started" else if (result.ok) "returned" else "error_returned") }, result.data)
+                        LoopTrace.emit("tool.result", buildJsonObject { put("callId", call.id); put("name", call.name); put("ok", result.ok); put("effectState", settled.getValue("effectState")) }, result.data)
                         DeviceAgentClient.appendResult(history, connection.protocol, reply.calls[index], result)
                         LoopTrace.emit("tool.feedback.appended", buildJsonObject { put("callId", call.id) }, JsonArray(history.takeLast(2)))
                     }

@@ -6,6 +6,7 @@ import { toolEffect } from './toolEffects.js';
 import { startGoal, goalSnapshot, goalText, goalRecord } from './goal.js';
 import { PAGE_WINDOW_CHARS } from './pageWindow.js';
 import { effectBinding } from './evidence.js';
+import { operationReceipt, notAdmitted } from './operationResults.js';
 
 // Observable completion, separate from transport success and tool ok. Hosts
 // supply actual receipts; model-authored claims are never verification inputs.
@@ -19,11 +20,16 @@ function url(value) {
  * says what stands behind it, from the receipts of the tools. Neither is a judgement of the answer's words:
  * the Agent that did the work says that it is finished (goal.js).
  */
-export function completionReceipt({ goal = '', kind = 'answer', reply = '', observations = [], terminalReason = '', verifiedActions = [], task } = {}) {
-  const record = goalRecord(task, observations), ids = rows => [...new Set(rows.map(row => row.id).filter(id => typeof id === 'string' && id.length <= 256))].slice(0, 64);
+export function completionReceipt(input = {}) {
+  return receiptWithRecord(input, goalRecord(input.task, input.observations));
+}
+function receiptWithRecord({ goal = '', kind = 'answer', reply = '', observations = [], terminalReason = '', verifiedActions = [], task }, record) {
+  const ids = rows => [...new Set(rows.map(row => row.id).filter(id => typeof id === 'string' && id.length <= 256))].slice(0, 64);
   const base = { version: 1, kind, outcome: 'blocked', goalState: 'unverified', reason: '', evidenceIds: [], completedSteps: new Set(record.succeeded.map(row => String(row.id).split(':source:')[0])).size, ...(task ? { task } : {}) };
+  if (Object.values(record.effects).some(Boolean) && (record.partly || record.unsuccessful || record.uncertain ||
+      record.changes.some(row=>row.receipt))) base.effects = record.effects;
   const written = !!String(reply).trim(), some = record.succeeded.length || record.partly ? 'partial' : 'blocked';
-  const undone = record.unperformed || record.tried && !record.succeeded.length;
+  const undone = record.unperformed || record.partly || record.uncertain || record.unsuccessful || record.tried && !record.succeeded.length;
   // The user named a number, and fewer were found.
   const short = !task?.evaluation?.stale && countMissed(task?.evaluation?.summary);
   if (terminalReason === 'LIMIT_DELIVERED' && written) return { ...base, outcome: task?.answerWritten && !undone && !short ? 'completed' : 'partial', reason: 'LIMIT_DELIVERED', limitReason: task?.limitReason || 'ROUND_LIMIT', evidenceIds: ids(record.reads) };
@@ -33,11 +39,14 @@ export function completionReceipt({ goal = '', kind = 'answer', reply = '', obse
   if (!written) return { ...base, outcome: some, reason: 'NO_FINAL_ANSWER' };
   // The turn asked the user something. What it did before is on record; the task goes on with the answer.
   if (task?.reason === 'USER_QUESTION') return { ...base, outcome: 'needs_user', reason: 'USER_QUESTION', evidenceIds: ids([...record.reads, ...record.changes]) };
+  if (record.uncertain || record.partly) return { ...base, outcome: 'partial',
+    reason: record.uncertain ? 'ACTION_OUTCOME_UNKNOWN' : 'ACTIONS_PARTLY_RECORDED', evidenceIds: ids(record.changes) };
   // The host checked the finish on the device itself.
   if (task?.decision === 'complete' && task.nativeProof) return { ...base, outcome: 'completed', goalState: 'supported', reason: 'GOAL_DELIVERY_SUPPORTED', evidenceIds: ids((task.requirements || []).flatMap(row => row.evidenceIds || []).map(id => ({ id }))) };
   const seen = (Array.isArray(verifiedActions) ? verifiedActions : []).filter(row => row?.type === 'device-visible-facts' && row.checked === true && row.goal === (task ? goalText(task) : goal) && row.evidenceId);
   if (seen.length) return { ...base, outcome: 'completed', goalState: 'verified', reason: 'VERIFIED_TERMINAL_STATE', evidenceIds: ids(seen.map(row => ({ id: row.evidenceId }))) };
-  if (undone) return { ...base, outcome: 'partial', reason: record.unperformed ? 'REQUESTED_ACTION_NOT_PERFORMED' : record.partly ? 'ACTIONS_PARTLY_RECORDED' : 'NO_TOOL_SUCCEEDED' };
+  if (undone) return { ...base, outcome: 'partial', reason: record.unperformed ? 'REQUESTED_ACTION_NOT_PERFORMED' :
+    record.unsuccessful && record.succeeded.length ? 'ACTION_UNSUCCESSFUL' : 'NO_TOOL_SUCCEEDED' };
   const delivered = { ...base, outcome: 'completed', evidenceIds: ids([...record.reads, ...record.changes]) };
   if (short) return { ...delivered, outcome: 'partial', reason: 'COUNT_NOT_REACHED' };
   if (task?.independentReview?.doubts?.length) return { ...delivered, reason: 'INDEPENDENT_REVIEW_DOUBTS' };
@@ -55,7 +64,7 @@ export function completionReceipt({ goal = '', kind = 'answer', reply = '', obse
 // (which may contain an echoed query). These bounded rows are ephemeral; only
 // the final receipt and evidence IDs may be persisted.
 export const SOURCE_TEXT_CHARS = PAGE_WINDOW_CHARS + 200;
-export function completionObservation({ id, name, ok, executed, output = '', data = {}, sources = [], arguments: args = {}, declaration = {} } = {}) {
+export function completionObservation({ id, name, ok, executed, output = '', data = {}, sources = [], arguments: args = {}, declaration = {}, receipt: operationInfo, code } = {}) {
   const effect = toolEffect(name, args, declaration);
   const effects = ['phone_action', 'phone_workflow', 'run_workflow'].includes(name) && Array.isArray(data.applied_effects) ? JSON.stringify(data.applied_effects).slice(0, 2400) : '';
   const native = ['phone_action', 'phone_workflow', 'run_workflow', 'phone_use'].includes(name);
@@ -66,7 +75,16 @@ export function completionObservation({ id, name, ok, executed, output = '', dat
   const rows = [{ id: String(id || '').slice(0, 256), name, type: 'tool', effect, ok: ok === true, executed: executed === true, output: prefix + String(output || data.text || '').slice(0, Math.max(0, (native ? 8000 : 4000) - prefix.length)) }];
   if (native) rows[0].nativeAction = args.action;
   if (native && args.action === 'finish' && data.native_completion && typeof data.native_completion === 'object' && !Array.isArray(data.native_completion)) rows[0].nativeCompletion = data.native_completion;
-  if (executed !== true) return rows;
+  if (effect === 'write' || effect === 'unknown') {
+    if (notAdmitted(code,ok,executed)) rows[0].notAdmitted = true;
+    const operation = operationReceipt(rows[0],operationInfo);
+    if (operation) rows[0].receipt = operation;
+    if (!ok || !executed) {
+      const requested = effectBinding(name,args);
+      if (requested?.target) rows[0].requested = requested;
+    }
+  }
+  if (executed !== true && !rows[0].receipt?.replayed) return rows;
   const batch = name === 'file_delete' || name === 'file_restore';
   const binding = effect === 'write' && (ok === true || batch) && effectBinding(name, args, data);
   if (binding) rows[0].binding = binding;
@@ -120,13 +138,16 @@ export function completionObservation({ id, name, ok, executed, output = '', dat
 
 /** What the turn turned out to be, from what its tools did. */
 export function completionKind({ observations = [], task } = {}) {
-  const record = goalRecord(task, observations);
+  return kindForRecord(goalRecord(task, observations));
+}
+function kindForRecord(record) {
   const research = record.reads.length > 0, action = record.changes.length > 0 || record.unperformed;
   return research ? (action ? 'research-action' : 'research') : action ? 'action' : 'answer';
 }
 
 export function completionResult(input = {}) {
-  const receipt = completionReceipt({ ...input, kind: input.kind || completionKind(input) });
+  const record = goalRecord(input.task, input.observations);
+  const receipt = receiptWithRecord({ ...input, kind: input.kind || kindForRecord(record) }, record);
   return { ...receipt, summary: completionSummary(receipt, input.goal, input.locale) };
 }
 
@@ -153,6 +174,8 @@ export function completionSummary(receipt, text = '', locale) {
   if (receipt?.reason === 'LIMIT_DELIVERED') return label + ' · ' + (STUCK_REASONS.includes(receipt.limitReason) ? stopReasonText(receipt.limitReason, language) : message(receipt.limitReason === 'ROUND_LIMIT' ? 'deliveryRounds' : 'deliveryBudget'));
   const summaries = { ANSWER_DELIVERED: 'delivered', SOURCES_READ: 'sourcesRead', ACTIONS_RECORDED: 'actionsRecorded', GOAL_DELIVERY_SUPPORTED: 'supported', INDEPENDENT_REVIEW_PASSED: 'reviewPassed', VERIFIED_TERMINAL_STATE: 'verified' };
   if (receipt?.outcome === 'completed' && summaries[receipt.reason]) return message(summaries[receipt.reason]);
-  const why = { REQUESTED_ACTION_NOT_PERFORMED: 'actionNotPerformed', NO_TOOL_SUCCEEDED: 'noToolSucceeded', OPEN_CLAIM: 'openPoint', INDEPENDENT_REVIEW_DOUBTS: 'doubtsNoted', INDEPENDENT_REVIEW_UNAVAILABLE: 'reviewMissing' }[receipt?.reason];
+  const why = { REQUESTED_ACTION_NOT_PERFORMED: 'actionNotPerformed', NO_TOOL_SUCCEEDED: 'noToolSucceeded',
+    ACTION_UNSUCCESSFUL: 'actionUnsuccessful', ACTIONS_PARTLY_RECORDED: 'actionPartial', ACTION_OUTCOME_UNKNOWN: 'actionUncertain',
+    OPEN_CLAIM: 'openPoint', INDEPENDENT_REVIEW_DOUBTS: 'doubtsNoted', INDEPENDENT_REVIEW_UNAVAILABLE: 'reviewMissing' }[receipt?.reason];
   return why ? label + ' · ' + message(why) : label;
 }

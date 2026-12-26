@@ -6,6 +6,7 @@ import { runWithRequestContext } from '../../../runtime/requestScope.js';
 import { buildSharedSearchPlan } from '../../../retrieval/sharedSearchPlan.js';
 import { limitsFound, limitsReader } from '../../../testSupport/messageReading.js';
 import { createTurnToolPolicy } from './turnToolPolicy.js';
+import { requiredPromptTokens } from '../contextBudget.js';
 
 const goal = '查一下公开价格';
 function fixture() {
@@ -23,6 +24,118 @@ function fixture() {
     assignments: [], env: {}, latestUserMessage: goal, context: { requestToolPolicy: initialTurnPolicy() },
   };
 }
+
+function nativeCatalog(lengths, options={}) {
+  const input=fixture();
+  const list=lengths.map((n,i)=>({
+    id:'mcp:ledger:item_'+i, functionName:'mcp__ledger__item_'+i, name:'Item '+i, capability:'network',
+    description:'Read one record.', parametersSchema:{type:'object',properties:{code:{type:'string',description:'x'.repeat(n)}}},
+  }));
+  input.graphState.promptTools=[input.graphState.promptTools[1],...list];
+  input.graphState.visibleToolIds=input.graphState.promptTools.map(t=>t.id);
+  input.graphState.mcpTools=list;
+  return createTurnToolPolicy({...input, config:{toolCalling:'native'},delegatedModelConfig:{authMode:'codex',model:'gpt-6.1-sol'},...options});
+}
+const offered = owner => owner.round().roundSession.definitions.map(t=>t.name);
+function load(owner,ids) {
+  const outcome=owner.load({arguments:{names:ids.map(i=>'mcp__ledger__item_'+i)}});
+  owner.finishBatch();
+  return outcome;
+}
+
+test('release old definitions under pressure, rediscover them, and never reload a restricted tool',()=>{
+  const owner=nativeCatalog(Array(8).fill(3200));
+  assert.ok(offered(owner).includes('load_tools'));
+  load(owner,[0]);
+  const {sections,roundSession}=owner.round();
+  const room=requiredPromptTokens({sections,toolDefinitions:roundSession.definitions})+240;
+  const options={messages:[{role:'user',content:'current request'}],totalTokens:room+128,outputReserve:128};
+  load(owner,[1]);
+  assert.ok(offered(owner).includes('mcp__ledger__item_0'));
+  owner.fit(options);
+  assert.equal(owner.isPending('mcp:ledger:item_0'),true);
+  assert.ok(offered(owner).includes('mcp__ledger__item_1'));
+  assert.ok(load(owner,[0]).ok);
+  owner.fit(options);
+  assert.equal(owner.isPending('mcp:ledger:item_1'),true);
+  assert.ok(offered(owner).includes('mcp__ledger__item_0'));
+  owner.amend([{text:'amend',reading:limitsFound('noNetwork')}]);
+  assert.equal(load(owner,[0,1]).ok,false);
+  assert.ok(!offered(owner).includes('load_tools'));
+  assert.ok(offered(owner).includes('calculator'));
+});
+
+test('a complete cheaper catalog omits the loader, which comes back when capacity falls',()=>{
+  const owner=nativeCatalog([...Array(7).fill(3200),1]);
+  const initial=owner.round();
+  const room=requiredPromptTokens({sections:initial.sections,toolDefinitions:initial.roundSession.definitions})+1800;
+  load(owner,[0,1,2,3,4,5,6]);
+  assert.ok(!offered(owner).includes('load_tools'));
+  assert.equal(offered(owner).filter(t=>t.startsWith('mcp__')).length,8);
+  owner.fit({messages:[{role:'user',content:'current request'}],totalTokens:room+128,outputReserve:128});
+  assert.ok(offered(owner).includes('load_tools'));
+  assert.ok(offered(owner).includes('mcp__ledger__item_6'));
+  assert.equal(owner.isPending('mcp:ledger:item_7'),true);
+});
+
+test('live restrictions without a consumed amendment still remove discoverable definitions',()=>{
+  let current=initialTurnPolicy();
+  const owner=nativeCatalog(Array(8).fill(3200),{livePolicy:()=>current});
+  load(owner,[2]);
+  current=initialTurnPolicy(limitsFound('noNetwork'));
+  const row=owner.round();
+  assert.ok(!JSON.stringify(row.roundSession.definitions).includes('mcp__ledger__'));
+  assert.equal(row.isVisible('mcp:ledger:item_2'),false);
+  assert.equal(load(owner,[1,2]).ok,false);
+});
+
+test('a single oversized definition can be discovered again after the window grows',()=>{
+  const owner=nativeCatalog(Array(8).fill(4200));
+  const {sections,roundSession}=owner.round();
+  const room=requiredPromptTokens({sections,toolDefinitions:roundSession.definitions})+240;
+  const small={messages:[{role:'user',content:'current request'}],totalTokens:room+128,outputReserve:128};
+  load(owner,[3]);
+  assert.throws(()=>owner.fit(small),{code:'CONTEXT_BUDGET_EXCEEDED'});
+  const minimal=owner.fit(small,{allowLast:true});
+  assert.ok(minimal.request.diagnostics.inputTokens<=room);
+  assert.ok(owner.isPending('mcp__ledger__item_3'));
+  assert.ok(offered(owner).includes('load_tools'));
+  assert.ok(load(owner,[3]).ok);
+  owner.fit({...small,totalTokens:small.totalTokens+5000});
+  assert.ok(offered(owner).includes('mcp__ledger__item_3'));
+});
+
+test('short XML presentations keep the tool, safety text, required fields, enums and limits',()=>{
+  const input=fixture();
+  input.graphState.promptTools=[{id:'sample',name:'sample',description:'Request confirmation first.',
+    parametersSchema:{type:'object',required:['path'],properties:{
+      path:{type:'string',description:'Relative path only.'},
+      style:{type:'string',enum:['short','long'],description:'removable details '.repeat(200)},
+      count:{type:'integer',minimum:1,maximum:3},
+    }}}];
+  const text=limit=>createTurnToolPolicy({...input,inputTokens:limit}).round().sections.find(s=>s.id==='tools').text;
+  const compact=text(1500);
+  assert.ok(text(100000).includes('removable details'));
+  assert.doesNotMatch(compact,/removable details/);
+  for(const part of ['Request confirmation first.','path:string (required)','Relative path only.','enum=["short","long"]','minimum=1,maximum=3'])
+    assert.ok(compact.includes(part),part);
+});
+
+test('result retrieval is offered only while material exists, within the same live grant',()=>{
+  let available=false;
+  const taskResultTool={id:'read_task_result',name:'read_task_result',description:'Read local result.',
+    parametersSchema:{type:'object',properties:{}},available:()=>available};
+  const owner=nativeCatalog(Array(8).fill(3200),{taskResultTool});
+  assert.equal(owner.round().isVisible(taskResultTool.id),false);
+  available=true;
+  assert.ok(offered(owner).includes(taskResultTool.id));
+  assert.equal(owner.round().isVisible(taskResultTool.id),true);
+  available=false;
+  assert.ok(!offered(owner).includes(taskResultTool.id));
+  available=true;
+  owner.amend([{text:'stop',reading:limitsFound('noTools')}]);
+  assert.equal(owner.round().isVisible(taskResultTool.id),false);
+});
 
 test('replaying a prepared graph never inserts duplicate routing tools', () => {
   const input = fixture();

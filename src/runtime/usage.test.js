@@ -20,3 +20,13 @@ test('connection price snapshots override global model prices without mixing cur
  assert.equal(summarizePricedUsage([r,{...r,usageBilling:{cost:1,currency:'USD'}}]).estimatedCost,null);
  assert.equal(summarizePricedUsage([{...r,usageBilling:{cost:null,currency:'CNY'}}],{'shared-model':{input:1,output:1,cached:1,cacheWrite:1}}).estimatedCost,null);
 });
+test('one transport receipt is charged once even if relayed twice; equal-sized siblings and legacy rows survive',()=>{
+  const row={attemptId:'one',usage:{input:40,output:10,cached:0,cacheWrite:0},usageBilling:{cost:0.5,currency:'USD'}};
+  const repeat={...row,purpose:'forwarded'};
+  const next={...row,attemptId:'two'};
+  const legacy={...row,attemptId:undefined};
+  const result=summarizePricedUsage([row,repeat,next,legacy,legacy]);
+  assert.deepEqual([result.requests,result.input,result.output,result.estimatedCost],[4,160,40,2]);
+  const mixed=summarizeUsage([row,repeat,next,{attemptId:'unknown',status:'cancelled',usage:null}]);
+  assert.deepEqual([mixed.requests,mixed.unknown,mixed.estimatedCost],[3,1,null]);
+});

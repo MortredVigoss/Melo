@@ -15,11 +15,12 @@ import { buildSearchRoutingPrompt } from '../../../retrieval/sharedSearchPlan.js
 import { buildToolsSystemPrompt } from '../../../tools/systemPrompt.js';
 import { createFunctionCallingSession, toolProtocolFor } from '../../../tools/functionCalling.js';
 import { createToolDeferral, LOAD_TOOLS_NAME } from './deferredTools.js';
+import { fitRequestContext, requiredPromptTokens } from '../contextBudget.js';
 
 // Local tools may be off while online work can still be shared out.
 const routingClosed = policy => policy.toolsForbidden === true || policy[denialKey('delegate')] === true;
 
-function present(sections, profile, policy, tools, session, guidance, routing) {
+function present(sections, profile, policy, tools, session, guidance, routing, inputLimit) {
   const result = sections.filter(section =>
     !policy.toolsForbidden || !['tool-routing', 'connectors', 'coding'].includes(section.id)).map(section => {
     if (policy.toolsForbidden && section.id === 'agent') return { ...section, text: summarizeAgentPrompt(profile, { toolsProhibited:true }) };
@@ -27,8 +28,11 @@ function present(sections, profile, policy, tools, session, guidance, routing) {
     // What is left then is the question to the user. Without native calls its form has to be in the prompt.
     if (policy.toolsForbidden) return { ...section, text: [TOOLS_PROHIBITED_PROMPT, tools.length ? ASKING_STAYS_PROMPT : '',
       tools.length && !session.native ? buildToolsSystemPrompt(tools, { includeExamples:false, protocol:session.protocol }) : ''].filter(Boolean).join('\n\n') };
-    return { ...section, text: [guidance, buildToolsSystemPrompt(tools,
-      { includeExamples:false, native:session.native, protocol:session.protocol })].filter(Boolean).join('\n\n') };
+    const options = { includeExamples:false, native:session.native, protocol:session.protocol };
+    let text = buildToolsSystemPrompt(tools, options);
+    if (!session.native && inputLimit && requiredPromptTokens({sections:[{text,required:true}]}) > inputLimit / 2)
+      text = buildToolsSystemPrompt(tools, {...options, conciseParameters:true});
+    return { ...section, text: [guidance, text].filter(Boolean).join('\n\n') };
   });
   if (routing) result.push({ id:'adaptive-routing', text:ADAPTIVE_ROUTING_INSTRUCTIONS, required:true });
   return Object.freeze(result);
@@ -36,7 +40,7 @@ function present(sections, profile, policy, tools, session, guidance, routing) {
 
 // Prepared inputs belong to the graph and may be replayed. Mutable state here
 // belongs to one invocation only. A session rebuild never resets call IDs.
-export function createTurnToolPolicy({ livePolicy = value => value, graphState, latestUserMessage, teamTask, teamPlan, context, task, delegatedModelConfig, vision, env, config, assignments, messages = [], inputTokens }) {
+export function createTurnToolPolicy({ livePolicy = value => value, graphState, latestUserMessage, teamTask, teamPlan, context, task, taskResultTool, delegatedModelConfig, vision, env, config, assignments, messages = [], inputTokens }) {
   const { searchPlan, promptSections, activeAgentProfile } = graphState;
   const ambient = currentRequestContext() || context;
   const prepared = context.requestToolPolicy || {};
@@ -86,11 +90,12 @@ export function createTurnToolPolicy({ livePolicy = value => value, graphState, 
   const protocol = toolProtocolFor(sessionConfig);
   const callIdScope = { callIds: new Set() };
   const deferral = createToolDeferral(tools, { enabled: env.MELO_DEFERRED_TOOLS !== '0' && config.deferredTools !== false, native: protocol !== 'xml' });
-  const declaredTools = Object.freeze(deferral ? [...tools, deferral.loaderTool] : [...tools]);
+  const declaredTools = Object.freeze([...tools, ...(deferral ? [deferral.loaderTool] : []), ...(taskResultTool ? [taskResultTool] : [])]);
   const initial = new Set(graphState.visibleToolIds || []);
+  if (taskResultTool) initial.add(taskResultTool.id);
   if (deferral) {
     initial.add(LOAD_TOOLS_NAME);
-    tools = [...deferral.active, deferral.loaderTool];
+    tools = deferral.active;
   }
   const declared = new Map([...declaredTools, ...extras].map(tool => [tool.id, tool]));
   const initialToolIds = Object.freeze([...initial].filter(id => !revoked.has(id) && requestAllowsTool(declared.get(id) || id, policy)));
@@ -103,6 +108,14 @@ export function createTurnToolPolicy({ livePolicy = value => value, graphState, 
     cached = null;
   }
 
+  function restrictCatalog() {
+    if (deferral && !deferral.restrict(revoked)) revoked.add(LOAD_TOOLS_NAME);
+    if (!catalog) revoked.add(ROUTE_NAME);
+    tools = tools.filter(t => !revoked.has(t.id)).map(t => t.id !== ROUTE_NAME ? t :
+      { ...t, description:catalog.definition.description, parametersSchema:catalog.definition.parameters });
+    cached = null;
+  }
+
   function amend(supplements) {
     for (const entry of supplements) {
       const previous = policy;
@@ -110,16 +123,8 @@ export function createTurnToolPolicy({ livePolicy = value => value, graphState, 
       applyRestrictions(declaredTools, previous);
       catalog = amendInternalCatalog(catalog, revoked);
     }
-    const loader = deferral?.restrict(revoked);
-    if (deferral && !loader) revoked.add(LOAD_TOOLS_NAME);
-    if (!catalog) revoked.add(ROUTE_NAME);
     routeGoal = [routeGoal, ...supplements.map(entry => entry.text)].join('\n');
-    tools = tools.filter(t => !revoked.has(t.id)).map(t => {
-      if (t.id === LOAD_TOOLS_NAME && loader) return loader;
-      if (t.id !== ROUTE_NAME) return t;
-      return { ...t, description:catalog.definition.description, parametersSchema:catalog.definition.parameters };
-    });
-    cached = null;
+    restrictCatalog();
   }
 
   function round() {
@@ -133,18 +138,22 @@ export function createTurnToolPolicy({ livePolicy = value => value, graphState, 
       policy = narrowTurnPolicy(policy, current);
       applyRestrictions(declaredTools, previous);
       if (routingClosed(policy)) closeRouting();
-      cached = null;
+      catalog = amendInternalCatalog(catalog, revoked);
+      restrictCatalog();
     }
     const { connection: leadNativeSearch, ownPutAway } = searches();
-    if (cached && cached.leadNativeSearch === leadNativeSearch && cached.ownPutAway === ownPutAway) return cached;
+    const resultsOffered = !!taskResultTool && !revoked.has(taskResultTool.id) &&
+      requestAllowsTool(taskResultTool,policy) && !!taskResultTool.available();
+    if (cached && cached.leadNativeSearch === leadNativeSearch && cached.ownPutAway === ownPutAway && cached.resultsOffered === resultsOffered) return cached;
     const barred = new Set(revoked), excluded = new Set(ownPutAway ? [...revoked, 'web_search'] : revoked);
+    if (taskResultTool && !resultsOffered) excluded.add(taskResultTool.id);
     const visible = new Set(initialToolIds.filter(id => !excluded.has(id)));
-    const offered = tools.filter(t => !excluded.has(t.id));
+    const offered = [...tools, ...(deferral?.offered() || []), ...(resultsOffered ? [taskResultTool] : [])].filter(t => !excluded.has(t.id));
     const roundSession = createFunctionCallingSession(sessionConfig, offered, callIdScope);
-    const sections = present(promptSections, activeAgentProfile, policy, offered, roundSession, guidance, !!catalog);
+    const sections = present(promptSections, activeAgentProfile, policy, offered, roundSession, guidance, !!catalog, inputTokens);
     cached = Object.freeze({
       roundSession, sections, catalog, routeGoal, policy: current,
-      leadNativeSearch, ownPutAway,
+      leadNativeSearch, ownPutAway, resultsOffered,
       ledgerOffered: offered.some(t => t.id === TASK_PROGRESS_NAME), askOffered: offered.some(t => t.id === ASK_USER_NAME),
       dispatchContext: Object.freeze({ ...ambient, requestToolPolicy: current }),
       extraTools: Object.freeze(extras.filter(t => !excluded.has(t.id) && requestAllowsTool(t, policy))),
@@ -154,15 +163,40 @@ export function createTurnToolPolicy({ livePolicy = value => value, graphState, 
     return cached;
   }
 
+  // Prefer reclaiming stale definitions to dropping a recent exchange. Never
+  // forget a permission decision, call ID, receipt or native tool continuation.
+  function fit(options, { allowLast = false } = {}) {
+    while (true) {
+      const { roundSession, sections } = round();
+      try {
+        const request = fitRequestContext({ ...options, sections, toolDefinitions: roundSession.definitions });
+        if (!request.diagnostics.droppedMessages || !deferral?.releaseOldest({keepLast:true})) return { request, roundSession };
+      } catch (error) {
+        if (error?.code !== 'CONTEXT_BUDGET_EXCEEDED' || !deferral?.releaseOldest({keepLast:!allowLast})) throw error;
+      }
+      cached = null;
+    }
+  }
+
   return Object.freeze({
     declaredTools, initialToolIds, protocol,
-    round, amend, closeRouting, isPending: name => !!deferral?.isPending(name),
+    round, fit, amend, closeRouting, isPending: name => !!deferral?.isPending(name),
     load: deferral ? tc => {
       const outcome = deferral.load(tc.arguments?.names);
-      if (outcome.loaded.length) { tools = [...tools, ...outcome.loaded]; loaded = true; }
+      if (outcome.loaded.length) loaded = true;
       return outcome;
     } : null,
     // Definitions loaded together are offered from the following request on.
-    finishBatch() { if (loaded) { loaded = false; cached = null; } },
+    finishBatch(calls = []) {
+      if (!deferral) return;
+      for (const call of calls) deferral.touch(call.name);
+      if (loaded) {
+        deferral.completeIfCheaper(list => requiredPromptTokens({
+          toolDefinitions: createFunctionCallingSession(sessionConfig, list).definitions,
+        }));
+        loaded = false;
+        cached = null;
+      }
+    },
   });
 }

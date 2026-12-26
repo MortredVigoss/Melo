@@ -8,6 +8,7 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.json.*
 import kotlin.coroutines.AbstractCoroutineContextElement
 import kotlin.coroutines.CoroutineContext
+import java.util.UUID
 
 class SharedBudgetExhausted : IllegalStateException("Run budget exhausted; completed steps are preserved.")
 
@@ -55,7 +56,13 @@ class SharedRunBudget private constructor(
     }
     suspend fun <T> model(estimatedInput: Long, usage: (T) -> Long? = { null }, phase: String = "work", work: suspend () -> T): T {
         val claim = mutex.withLock {
-            val admission = operation("admitModel", buildJsonObject { put("options", buildJsonObject { put("phase", phase); put("inputTokens", estimatedInput) }) }).jsonObject
+            val admission = operation("admitModel", buildJsonObject {
+                put("options", buildJsonObject {
+                    put("claimId", UUID.randomUUID().toString())
+                    put("phase", phase)
+                    put("inputTokens", estimatedInput)
+                })
+            }).jsonObject
             apply(admission.getValue("budget").jsonObject)
             if (!admission.getValue("allowed").jsonPrimitive.boolean) throw SharedBudgetExhausted()
             admission.getValue("claim")

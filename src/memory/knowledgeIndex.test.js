@@ -4,6 +4,33 @@ import {mkdtemp,rm,readFile,access} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {DatabaseSync} from 'node:sqlite';
+import {createRecallQuery} from './embeddings.js';
+import {withEmbeddingCache} from './embedProviders/createEmbeddingProvider.js';
+import {BuiltinEmbedProvider} from './embedProviders/BuiltinEmbedProvider.js';
+
+test('a cold query is computed once for memory and knowledge and never shared with another model directory',async()=>{
+  const local = new BuiltinEmbedProvider({modelDir:'fixture-one'});
+  let calls=0;
+  local.embed=async()=>{calls++;return new Float32Array(1024).fill(0.5);};
+  const provider=withEmbeddingCache(local);
+  const query=createRecallQuery('cold input',{provider,local});
+  const [memory,knowledge]=await Promise.all([query.vector,query.knowledge.embed('cold input')]);
+  assert.equal(calls,1);assert.equal(memory,knowledge);
+  await query.knowledge.embed('other input');
+  assert.equal(calls,2);
+  const other = new BuiltinEmbedProvider({modelDir:'fixture-two'});
+  let independent=0;
+  other.embed=async()=>{independent++;return new Float32Array(1024).fill(0.25);};
+  const second=createRecallQuery('cold input',{provider,local:other});
+  assert.equal((await second.knowledge.embed('cold input'))[0],0.25);
+  assert.equal(independent,1);
+  const injected=withEmbeddingCache({modelId:other.modelId,modelDir:other.modelDir,embed:async()=>{throw Error('test');}});
+  const isolated=createRecallQuery('different input',{provider:injected,local:other});
+  assert.equal(await isolated.vector,null);
+  assert.equal((await isolated.knowledge.embed('different input'))[0],0.25);
+  assert.equal(independent,2);
+});
+
 import {searchKnowledge,pruneKnowledgeIndex,indexKnowledgeDocuments,warmKnowledgeIndex} from './knowledgeIndex.js';
 import {retrieveKnowledgeContext} from '../services/chat/knowledgeContext.js';
 import {updateStateAtomically} from '../state/stateStore.js';

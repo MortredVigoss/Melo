@@ -1,3 +1,4 @@
+import { renderTaskOperations } from './taskOperations.js';
 import { formatRelative, formatUsageCost } from './format.js';
 import { chatTitle, commandTemplateText, searchBucketItem, workerName } from './serverCopy.js';
 import { announceUsageBudgets } from './usageBudget.js';
@@ -3639,7 +3640,7 @@ function renderTaskPanel({ compact = false } = {}) {
                         <span class="meta-label">${escapeHtml(formatRelative(task.lastRunAt, t('尚未执行')))}</span>
                         <span class="meta-label">已执行 ${task.runCount} 次</span>
                       </div>
-                      ${task.status === 'blocked' ? ui`<button class="small-button" data-action="task-operations" data-task-id="${task.id}">检查中断操作</button>${(uiState.taskOperations?.[task.id] || []).filter(r=>r.uncertain).map(r=>ui`<p>${escapeHtml(r.toolId)} · 执行效果不明。请先核对目标系统或文件。<button class="small-button" data-action="task-operation-retry" data-task-id="${task.id}" data-key="${r.key}">已核对未产生效果，允许重试</button></p>`).join('')}` : ''}
+                      ${task.status === 'blocked' ? renderTaskOperations(task.id,uiState.taskOperations?.[task.id]) : ''}
                       ${task.status !== 'running' ? renderTeamPanel({scope:'task',target:task.id,lead:taskTeamLead(task),agents:conversationAgents(uiState.bootstrap,{overview:true,newProjectId:task.projectId || null}),disabled:chatFeature.isSending(),escapeHtml}) : ''}
                       ${task.acceptance?.team ? ui`<details class="quality-details" open><summary>各成员结果与成本</summary>${task.acceptance.team.results.map(r=>ui`<p>${escapeHtml(r.role)} · ${r.ok ? t('待核对') : t("失败")} · ${(r.durationMs/1000).toFixed(1)} 秒 · ${r.usage?.unknown || !r.usage?.requests ? t('用量未报告') : `${r.usage.input+r.usage.output} tokens`} · ${escapeHtml(formatUsageCost(r.usage))}</p>`).join('')}</details>` : ''}
                       ${task.runHistory?.length ? ui`<details class="quality-details"><summary>历次执行对比 · ${task.runHistory.length}</summary>${task.runHistory.map(r=>ui`<p>${escapeHtml(r.startedAt || r.createdAt)} · ${escapeHtml(r.status)} · ${r.startedAt && r.finishedAt ? ((Date.parse(r.finishedAt)-Date.parse(r.startedAt))/1000).toFixed(1) : '—'} 秒 · ${escapeHtml(formatUsageCost(r.usage))} · ${r.qualityScore == null ? t('尚未验收评分') : `${r.qualityScore}/5`}</p>`).join('')}</details>` : ''}

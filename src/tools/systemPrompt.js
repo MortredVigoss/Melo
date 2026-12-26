@@ -89,7 +89,7 @@ function parameterConstraints(def) {
   return limits.length ? ' [' + limits.join(',') + ']' : '';
 }
 
-function formatParameterSchema(schema) {
+function formatParameterSchema(schema, concise) {
   if (!schema || schema.type !== 'object' || !schema.properties) return '';
 
   const required = new Set(schema.required || []);
@@ -98,20 +98,23 @@ function formatParameterSchema(schema) {
   for (const [key, def] of Object.entries(schema.properties)) {
     const req = required.has(key) ? ' (required)' : '';
     const type = def.type || 'any';
-    const desc = def.description ? ` — ${def.description}` : '';
+    // A constrained XML request already lists exact field names, types,
+    // required flags and constraints. Leave room for actual input. Keep
+    // tool-level instructions and every enum and constraint intact.
+    const desc = !def.description || (concise && !required.has(key)) ? '' : ` — ${def.description}`;
     parts.push(`- ${key}:${type}${req}${parameterConstraints(def)}${desc}`);
   }
 
   return parts.join('\n');
 }
 
-function formatTool(tool, { includeExamples = false } = {}) {
+function formatTool(tool, { includeExamples = false, conciseParameters = false } = {}) {
   const lines = [
     `### ${tool.id}`,
     tool.description,
   ];
 
-  const params = formatParameterSchema(tool.parametersSchema);
+  const params = formatParameterSchema(tool.parametersSchema, conciseParameters);
   if (params) lines.push(params);
 
   // Example calls are available on explicit request for documentation.

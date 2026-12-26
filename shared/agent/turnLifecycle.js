@@ -1,3 +1,13 @@
+// A transport and its tool can each report an error. Keep interruption
+// information even when the other layer reports a generic failure.
+const INTERRUPTED = new Set(['TIMEOUT','TOOL_TIMEOUT','ABORTED','DEADLINE_EXCEEDED','BUDGET_EXHAUSTED','OPERATION_UNCERTAIN','FILE_OUTCOME_UNKNOWN']);
+export function interruptionCode(result) {
+  if (!result || result.ok) return undefined;
+  if (result.meta?.timedOut) return 'TIMEOUT';
+  if (result.meta?.aborted) return 'ABORTED';
+  return [result.code, result.error, result.meta?.code].find(code => INTERRUPTED.has(code));
+}
+
 // Shared turn contract. The durable run, the delivered answer, and the
 // transport acknowledgement are independent facts. Only a saved reply can
 // be replayed, and only an original successful delivery can continue on its
@@ -56,8 +66,30 @@ function retry({ interrupted, exact, checkpoint, paid, sameContent, explicitRest
   return 'confirm';
 }
 
+// A transport returning a previous result is not a new execution. The trace
+// describes this dispatch; the receipt describes the logical operation.
+// Pass only facts owned by the executor, never a model-authored envelope.
+export function toolSettlement(input = {}) {
+  const {ok,code,error,status} = input;
+  const replayed = input.replayed === true;
+  const operationId = typeof input.operationId === 'string' && /^[a-zA-Z0-9_.:-]{1,256}$/.test(input.operationId)
+    ? input.operationId : undefined;
+  const refused = input.refused === true || status === 'refused';
+  const executed = input.started === true && !replayed && !refused;
+  const unknown = input.uncertain === true || status === 'uncertain' || status === 'running' ||
+    (replayed && (!operationId || refused)) || (executed && (typeof ok !== 'boolean' || !!interruptionCode({ok,code,error})));
+  const outcome = unknown ? 'uncertain' : refused || (!replayed && !executed) ? 'refused' :
+    input.partial === true || status === 'partial' ? 'partial' : ok === true && status !== 'failed' ? 'succeeded' : 'failed';
+  return {
+    receipt: { ...(operationId && {operationId}), ...(replayed && {replayed:true}), outcome },
+    executed, hold: outcome === 'uncertain' || outcome === 'partial',
+    effectState: !executed ? 'not_started' : unknown ? 'unknown' : outcome === 'succeeded' ? 'returned' : 'error_returned',
+  };
+}
+
 export function turnLifecycle(input = {}) {
   switch (input.action) {
+    case 'toolResult': return toolSettlement(input);
     case 'admit': return {decision: admission(input)};
     case 'transition': {
       const { status, event } = input;

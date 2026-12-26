@@ -117,12 +117,14 @@ async function executeScopedTool(tool,args,options) {
   const requestContext=options.requestContext;
   const id = options.toolCallId || randomUUID();
   let executionStarted = false;
+  const dispatched = () => {
+    if (executionStarted) return;
+    executionStarted = true;
+    // Write ahead of the effect, after waiting for permissions and updated instructions.
+    if (['write','unknown'].includes(toolEffect(tool.id,args,tool))) options.onExecutionStarted?.(options.providerCallId);
+  };
   const observe = (status, result) => {
-    if (status === 'running' && !executionStarted) {
-      executionStarted = true;
-      // Told before the effect, so that a crash cannot hide it. A read or a calculation changes nothing that a repeat could harm.
-      if (['write', 'unknown'].includes(toolEffect(tool.id, args, tool))) options.onExecutionStarted?.(options.providerCallId);
-    }
+    if (status==='running' && tool.observesOwnLifecycle) dispatched();
     try { options.sseEmitter?.('execution_event', observeTool({ id, name: tool.id, args, status, result, tool })); } catch {}
   };
   let waiting = false;
@@ -137,15 +139,37 @@ async function executeScopedTool(tool,args,options) {
   };
   observe('queued');
   try {
-    const ticket = reserveTaskOperation({locale:options.config?.replyLanguage,home:requestContext?.home || options.meloHome || resolveRuntimePaths().home,taskId:options.taskId,tool,args,workspacePath:options.workspacePath,invocationId:`${requestContext?.runId || 'direct'}:${id}`});
-    const effect = reserveTurnEffect(requestContext?.turnEffects, tool, args, options.workspacePath, requestContext?.budget || null);
-    let result;
-    try { result = effect?.result || ticket?.result || await runObservedTool(tool, args, { ...options, sseEmitter:emit, observe }); }
-    catch(error) { const failed = {ok:false,meta:{executionStarted}}; ticket?.finish?.(failed); effect?.finish?.(failed); throw error; }
-    // Stopped while it only waited, for example for its card: the record must not count it as done.
+    // Provider call ids are local to one loop. Parallel agents with the
+    // same role need separate namespaces even when the model reuses an id.
+    const runId = requestContext?.runId || 'direct';
+    const invocationId = options.operationScopeId ? JSON.stringify([runId,options.operationScopeId,id]) : `${runId}:${id}`;
+    const ticket = reserveTaskOperation({
+      locale:options.config?.replyLanguage, home:requestContext?.home || options.meloHome || resolveRuntimePaths().home,
+      taskId:options.taskId,tool,args,workspacePath:options.workspacePath,invocationId,
+    });
+    if (ticket?.result) {
+      // Replay never reserves a second effect or overwrites the first one.
+      observe(null,ticket.result);
+      return ticket.result;
+    }
+    let effect, result;
+    const finish = receipt => {
+      try { return ticket?.finish(receipt); }
+      finally { effect?.finish?.(receipt); }
+    };
+    try {
+      effect = reserveTurnEffect(requestContext?.turnEffects, tool, args, options.workspacePath, requestContext?.budget || null);
+      result = effect?.result || await runObservedTool(tool, args, { ...options, sseEmitter:emit, observe, dispatched, track:ticket?.track });
+    } catch(error) {
+      finish({ok:false,meta:{executionStarted}});
+      throw error;
+    }
+    // Refusal before dispatch is final for this wait. A timeout after
+    // dispatch leaves a guard even when the current caller has returned.
     if (!executionStarted && result.meta?.aborted) result = { ...result, meta: { ...result.meta, executionStarted: false } };
     const receipt = { ...result, meta: { executionStarted: executionStarted || result.ok === true, ...result.meta } };
-    ticket?.finish?.(receipt); effect?.finish?.(receipt);
+    const meta=finish(receipt);
+    if (meta) result={...result,meta};
     observe(null, result);
     return result;
   } catch (error) {
@@ -369,29 +393,32 @@ async function runObservedTool(tool, args, options = {}) {
   startClock();
 
   try {
-    const rawResult = await Promise.race([
-      trackWorkspaceWork(Promise.resolve().then(async () => {
+    const work = trackWorkspaceWork(Promise.resolve().then(async () => {
+      if (controller.signal.aborted) throw cancelError;
+      // A progress event can deliver a new instruction. Drain it before
+      // marking this operation dispatched or running the tool.
+      if (!tool.observesOwnLifecycle) options.observe?.('running');
+      await prepareToolDispatch(tool.id);
+      for (let pending; (pending = pendingTurnReading(policy, controller.signal));) await pending;
+      if (turnNeedsMessage(policy) || (policy?.networkUnconfirmed && !topics.includes('network') && usesNetwork(tool, args))) return requestDenial();
+      if (controller.signal.aborted) throw cancelError;
+      // Approvals, workspace resolution and tracing can all yield.
+      if (!requestAllowsTool(tool, requestContext.requestToolPolicy, args)) return requestDenial();
+      // Before dispatch a denial is known to have done nothing. After
+      // dispatch revoke the signal used for internal approvals and I/O;
+      // the operation may have started, so keep its uncertain receipt.
+      unwatch = watchToolAuthority(requestContext.requestToolPolicy,tool,args,() =>
+        cancel(Object.assign(new Error('Tool authorization revoked.'), {code:'REQUEST_TOOL_DENIED'})));
+      if (controller.signal.aborted) throw cancelError;
+      return measureStage('tool.run', () => {
+        if (!tool.observesOwnLifecycle) options.dispatched();
         if (controller.signal.aborted) throw cancelError;
-        if (!tool.observesOwnLifecycle) options.observe?.('running');
-        await prepareToolDispatch(tool.id);
-        for (let pending; (pending = pendingTurnReading(policy, controller.signal));) await pending;
-        if (turnNeedsMessage(policy) || (policy?.networkUnconfirmed && !topics.includes('network') && usesNetwork(tool, args))) return requestDenial();
-        if (controller.signal.aborted) throw cancelError;
-        // Approvals, workspace resolution and tracing can all yield.
-        if (!requestAllowsTool(tool, requestContext.requestToolPolicy, args)) return requestDenial();
-        // Before dispatch a denial is known to have done nothing. After
-        // dispatch revoke the signal used for internal approvals and I/O;
-        // the operation may have started, so keep its uncertain receipt.
-        unwatch = watchToolAuthority(requestContext.requestToolPolicy,tool,args,() =>
-          cancel(Object.assign(new Error('Tool authorization revoked.'), {code:'REQUEST_TOOL_DENIED'})));
-        if (controller.signal.aborted) throw cancelError;
-        return measureStage('tool.run', () => {
-          traceToolDispatch(tool.id);
-          return runWithRequestContext(toolContext, () => tool.run(args, context));
-        });
-      })),
-      cancelled,
-    ]);
+        traceToolDispatch(tool.id);
+        return runWithRequestContext(toolContext, () => tool.run(args, context));
+      });
+    }));
+    options.track?.(work);
+    const rawResult = await Promise.race([work,cancelled]);
     unwatch?.();
     if (cancelError) throw cancelError;
     endClock();

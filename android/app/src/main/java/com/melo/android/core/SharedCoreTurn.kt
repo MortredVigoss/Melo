@@ -45,8 +45,8 @@ class SharedCoreTurn private constructor(private val runtime: SharedCoreRuntime,
         event("calls", buildJsonObject { put("calls", buildJsonArray { for ((id, name) in calls) add(buildJsonObject { put("id", id); put("name", name); arguments[id]?.let { put("arguments", it); put("fingerprint", fingerprint(name, it)) } }) }) })
         check(!requireAll || state.getValue("permitted").jsonArray.size == calls.size) { "本轮工具请求已拒绝（${state["rejections"]}），未执行。" }
     }
-    suspend fun result(id: String, ok: Boolean, progressKey: String? = null, code: String? = null, output: String = "") {
-        event("result", buildJsonObject { put("callId", id); put("ok", ok); code?.let { put("code", it) }; put("output", output.take(500)); progressKey?.let { put("progressKey", it) } })
+    suspend fun result(id: String, ok: Boolean, progressKey: String? = null, code: String? = null, output: String = "", executionStarted: Boolean = true, outcomeUnknown: Boolean = false) {
+        event("result", buildJsonObject { put("callId", id); put("ok", ok); if (!executionStarted) put("executionStarted", false); if (outcomeUnknown) put("outcomeUnknown", true); code?.let { put("code", it) }; put("output", output.take(500)); progressKey?.let { put("progressKey", it) } })
     }
     suspend fun observeDevice(action: String, ok: Boolean, progressKey: String) {
         event("device-observation", buildJsonObject { put("action", action); put("ok", ok); put("progressKey", progressKey) })

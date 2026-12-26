@@ -9,7 +9,7 @@ import { startGoal, goalReply } from '../../../../shared/agent/goal.js';
 // are destructured under their original names; none is reassigned inside the
 // node (checked by scope analysis before the move), so this is equivalent to
 // the closure it replaces.
-import { summarizePricedUsage } from '../../../runtime/usage.js';
+import { summarizePricedUsage, uniqueModelReceipts } from '../../../runtime/usage.js';
 import { GRAPH_END } from '../../../agentGraph.js';
 import { normalizeAssistantReplyForConversation } from '../../../domain/message/messageBlocks.js';
 import { extractVizSpec } from '../../viz/vizSpec.js';
@@ -103,8 +103,8 @@ export function createFinalizeNode(turn) {
     if (graphState.promptDiagnostics) normalizedReply.promptDiagnostics = graphState.promptDiagnostics;
     if (signal?.aborted && !graphState.limitFallback) throw signal.reason || new Error('Request aborted');
     if (modelResponses.length) {
-      normalizedReply.modelResponses = modelResponses;
-      normalizedReply.usage = summarizePricedUsage(modelResponses, config.modelPricing);
+      normalizedReply.modelResponses = uniqueModelReceipts(modelResponses);
+      normalizedReply.usage = summarizePricedUsage(normalizedReply.modelResponses, config.modelPricing);
     }
     sseEmitter?.('execution_event', { kind: 'pipeline', id: 'reply:format', status: 'completed', outputMessageId: 'output.formatted' });
     // In a voice call the answers are heard, not tapped.

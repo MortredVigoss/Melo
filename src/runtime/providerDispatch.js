@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { pendingTurnReading, turnNeedsMessage } from './turnAccess.js';
 import { currentRequestContext } from './requestScope.js';
 import { toolForDefinition } from '../tools/toolProtocol.js';
@@ -40,7 +41,7 @@ export function scopeProviderPayload(payload, policy) {
 // The trace writer can yield. Reproject until the serialized body still
 // matches the live grant. Each iteration must remove at least one tool.
 // There is no await between the final check and the transport invocation.
-export async function sendModelRequest(fetchImpl, endpoint, init, payload) {
+export async function sendModelRequest(fetchImpl, endpoint, init, payload, attempt = {}, transport) {
   const policy = currentRequestContext()?.requestToolPolicy;
   let request = scopeProviderPayload(payload,policy);
   for (;;) {
@@ -52,7 +53,12 @@ export async function sendModelRequest(fetchImpl, endpoint, init, payload) {
     init.signal?.throwIfAborted();
     const current = scopeProviderPayload(request, turnNeedsMessage(policy) ? { ...policy, networkUnconfirmed: true } : policy);
     if (current === request) {
-      traceEvent('model.transport.started', {source:'provider-wire'});
+      // Only the final, authorized body owns an attempt. Reprojection and
+      // local refusal have not dispatched anything. Never put IDs on the wire.
+      if (attempt.id) throw new Error('Model attempt already dispatched');
+      attempt.id = randomUUID();
+      attempt.transport = transport;
+      traceEvent('model.transport.started', {source:'provider-wire', attemptId:attempt.id});
       return fetchImpl(endpoint,{...init,body});
     }
     traceEvent('model.provider.superseded', {source:'provider-wire'});

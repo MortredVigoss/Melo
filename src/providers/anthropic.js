@@ -68,7 +68,7 @@ export function anthropicRequestBody({ model, systemPrompt, messages, maxTokens,
 // When `tools` is supplied the reply is `{ protocol:'anthropic', text, content, stopReason }`
 // (text-only turns included) so the function-calling session can parse
 // `tool_use` blocks; without tools the reply stays a plain string.
-export async function requestAnthropicReply({ baseUrl, apiKey, model, systemPrompt, messages, signal, onDelta, onModelMetadata, onRequestAppearance, maxTokens, fetchImpl = fetch, promptCache = true, tools = null, toolChoice = null, reasoningEffort = null }) {
+export async function requestAnthropicReply({ baseUrl, apiKey, model, systemPrompt, messages, signal, onDelta, onModelMetadata, onRequestAppearance, maxTokens, fetchImpl = fetch, promptCache = true, tools = null, toolChoice = null, reasoningEffort = null, attempt }) {
   const withTools = Array.isArray(tools);
   const finish = (text, content, stopReason) => withTools ? { protocol: 'anthropic', text, content, stopReason } : text;
   const body = anthropicRequestBody({ model, systemPrompt, messages, maxTokens, stream: typeof onDelta === 'function', promptCache, tools: withTools ? tools : null, toolChoice, reasoningEffort });
@@ -76,7 +76,7 @@ export async function requestAnthropicReply({ baseUrl, apiKey, model, systemProm
   const response = await sendModelRequest(fetchImpl, `${baseUrl.replace(/\/+$/, '')}/messages`, {
     method: 'POST', redirect: 'error', signal,
     headers: { 'content-type': 'application/json', 'x-api-key': apiKey, 'anthropic-version': '2023-06-01' },
-  }, body);
+  }, body, attempt, 'anthropic-messages');
   if (!response.ok) {
     let body = null; try { body = await response.json(); } catch {}
     throw httpFailure(`Anthropic 请求失败（${response.status}）：${String(body?.error?.message || '').slice(0, 400)}`, response, body);

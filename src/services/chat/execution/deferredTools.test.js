@@ -64,6 +64,22 @@ test('tool loading does not mandate execution or suppress a real availability er
   assert.doesNotMatch(JSON.parse(result.report).next, /call them in your next step/);
 });
 
+test('out-of-order loads preserve the existing prefix while touches change the eviction order', () => {
+  const plan = createToolDeferral(tools);
+  plan.load(['mcp__charts__chart_6']);
+  const prefix = plan.offered();
+  plan.load(['mcp__charts__chart_1']);
+  assert.deepEqual(plan.offered().slice(0, prefix.length), prefix);
+  plan.touch('mcp:charts:chart_6');
+  plan.releaseOldest();
+  assert.deepEqual(plan.offered(), prefix);
+  assert.equal(plan.isPending('mcp__charts__chart_1'), true);
+  plan.restrict(new Set(['mcp:charts:chart_6']));
+  assert.equal(plan.isPending('mcp:charts:chart_6'), false);
+  assert.equal(plan.load(['mcp__charts__chart_6']).ok, false);
+  assert.ok(plan.load(['mcp__charts__chart_1']).ok);
+});
+
 test('supplement restrictions remove revoked MCP definitions from discovery and loading for the rest of the turn', () => {
   const deferral = createToolDeferral(tools);
   deferral.load(['mcp__charts__chart_0']);

@@ -1041,6 +1041,7 @@ final class AgentLoop: @unchecked Sendable {
                 var outcome: PhoneToolOutcome
                 var executed = false
                 var withheldBeforeStart = false
+                var replayed = false
                 var cancelled = false
                 var image: (Data, String)? = nil
                 var capability: CapabilityAudit? = nil
@@ -1064,6 +1065,7 @@ final class AgentLoop: @unchecked Sendable {
                     outcome = PhoneToolEnvelope.finalize(ok: false, error: rejected.code, output: rejected.code == "UNKNOWN_TOOL" ? contract.unknownToolOutput : rejected.output)
                 } else if offered.contains(call.name), let prior = hooks.resumeCursor?.receipts[key] {
                     // Enforce the current specialist's scope before showing a previous receipt.
+                    replayed = true
                     outcome = PhoneToolEnvelope.parse(prior)
                 } else if call.name == WebPageToolSpec.screenshot, screenshots >= WebPageText.maxScreenshotsPerReply {
                     outcome = PhoneToolEnvelope.parse(WebPageText.tooManyScreenshots(url: call.urlArgument))
@@ -1112,12 +1114,22 @@ final class AgentLoop: @unchecked Sendable {
                     // A call the capability check refused never reached the tool.
                     executed = capability?.allowed != false && !withheldBeforeStart
                 }
-                LoopTrace.emit("tool.result",["callId":call.callID,"name":call.name,"ok":outcome.ok,"effectState":!executed ? "not_started" : cancelled || outcome.code == "TIMEOUT" || outcome.code == "BUDGET_EXHAUSTED" ? "unknown" : outcome.ok ? "returned" : "error_returned"],payload:["output":outcome.output,"code":outcome.code as Any? ?? NSNull()])
+                let refused = !cancelled && Self.nothingWritten.contains(outcome.code ?? "")
+                let unresolved = cursor.inFlightEffect != nil && executed && !outcome.ok && !refused
+                guard let settled = SharedLoopPolicy.value("turnLifecycle", [
+                    "action": "toolResult", "started": executed, "ok": outcome.ok, "code": outcome.code ?? "",
+                    "operationId": replayed || (hooks.saveCursor != nil && outcome.ok) ? key : call.callID, "replayed": replayed, "refused": refused, "uncertain": unresolved
+                ]) as? [String: Any], let receipt = settled["receipt"] as? [String: Any],
+                    let held = settled["hold"] as? Bool, let ran = settled["executed"] as? Bool,
+                    let traceState = settled["effectState"] as? String else { throw MeloError.message("请先核对上一步操作的结果。") }
+                // ExecutionToolCall records whether the host entered the handler.
+                // A permission denial *inside* that handler did not perform the effect.
+                LoopTrace.emit("tool.result",["callId":call.callID,"name":call.name,"ok":outcome.ok,"effectState":traceState],payload:["output":outcome.output,"code":outcome.code as Any? ?? NSNull()])
                 var record = ExecutionToolCall(iteration: iteration, call: call, args: args, outcome: outcome, executed: executed, started: started, finished: Date())
                 record.capability = capability
                 records.append(record)
                 if hooks.asking.definition != nil, executed { givenArguments.append(["id": call.callID, "arguments": call.arguments]) }
-                if let rows = SharedLoopPolicy.value("completionObservation", ["observation": ["id": call.callID, "name": call.name, "ok": outcome.ok, "executed": executed, "output": outcome.output, "declaration": ["effect": PhoneCoreTurn.effect(call.name, arguments: call.arguments)]]]) as? [[String: Any]] {
+                if let rows = SharedLoopPolicy.value("completionObservation", ["observation": ["id": call.callID, "name": call.name, "ok": outcome.ok, "code": outcome.code ?? "", "executed": ran, "receipt": receipt, "output": outcome.output, "declaration": ["effect": PhoneCoreTurn.effect(call.name, arguments: call.arguments)]]]) as? [[String: Any]] {
                     completionObservations.append(contentsOf: rows)
                     boundObservations()
                 }
@@ -1128,7 +1140,7 @@ final class AgentLoop: @unchecked Sendable {
                 // A write call the tool refused before starting is not "in flight". Left so, a create
                 // call with a missing field ended the whole reply with "请先核对上一步操作的结果" and
                 // blocked its resume, instead of letting the model correct the call (2026-11-10).
-                if outcome.ok || !executed || capability?.allowed == false || (!cancelled && Self.nothingWritten.contains(outcome.code ?? "")) {
+                if !held {
                     cursor.inFlightEffect = nil
                 }
                 try await saveBoundary()
@@ -1138,7 +1150,7 @@ final class AgentLoop: @unchecked Sendable {
                 }
                 if cancelled { _ = try? core.event("cancel"); throw CancellationError() }
                 if core.active {
-                    try core.event("result", ["callId": call.callID, "ok": outcome.ok, "code": outcome.code as Any? ?? NSNull(), "output": JSText.prefix(outcome.output, 500),
+                    try core.event("result", ["callId": call.callID, "ok": outcome.ok, "executionStarted": ran, "outcomeUnknown": held, "code": outcome.code as Any? ?? NSNull(), "output": JSText.prefix(outcome.output, 500),
                         "progressKey": PhoneCoreTurn.fingerprint(call.name + args.canonicalJSON + outcome.status + outcome.output)])
                 }
                 results.append(AgentToolResult(call: wire, modelOutput: PhoneToolEnvelope.modelFacing(outcome, maxOutputChars: max(contract.maxModelFacingOutputChars, WebPageText.maxOutputCharacters)), imageJPEG: image?.0, imageURL: image?.1 ?? ""))

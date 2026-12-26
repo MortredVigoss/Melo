@@ -17,14 +17,18 @@ const sizeOf = reply => Math.ceil(estimateTextTokens(typeof reply === 'string' ?
 export async function budgetedReply(budget, claim, { estimate, outputLimit }, options, send) {
   let receipt = null, response = null, broken = null, received = '';
   try {
-    response = await send({ ...options,
+    response = await send({ ...options, reservationId: claim?.claimId,
       ...(typeof options.onDelta === 'function' ? { onDelta: chunk => { received = chunk?.text ?? received + (chunk?.delta || ''); return options.onDelta(chunk); } } : {}),
-      onProviderResponse: value => { receipt ??= value; options.onProviderResponse?.(value); },
+      onProviderResponse: value => {
+        if (receipt) return;
+        receipt = value;
+        options.onProviderResponse?.(value);
+      },
     });
     return response;
   } catch (error) { broken = error; throw error; }
   finally {
-    const failure = response == null ? requestFailure(broken) : null, told = receipt ?? { usage: broken?.reportedUsage };
+    const failure = response == null ? requestFailure(broken) : null, told = receipt?.usage ? receipt : { usage: broken?.reportedUsage };
     const reported = { inputTokens: chargedInputTokens(told) ?? undefined, rawInputTokens: receiptInputTokens(told) ?? undefined, outputTokens: reportedOutput(told) };
     settleModel(budget, claim, failure ? { ...reported, failure: { ...failure, receivedTokens: received ? sizeOf(received) : 0 } } : {
       inputTokens: reported.inputTokens ?? estimate, rawInputTokens: reported.rawInputTokens ?? estimate,

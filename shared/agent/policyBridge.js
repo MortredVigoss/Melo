@@ -1,4 +1,4 @@
-import { memberTokenLimit, modelOutputLimit, reserveDelivery, workRemainingMs, admitModel, settleModel, createRunBudget, armBudget, remainingMs, requestTimeoutMs, recordUsage, budgetExhausted, narrowBudget, extendBudget, budgetExhaustedReply } from './runBudget.js';
+import { memberTokenLimit, modelOutputLimit, reserveDelivery, workRemainingMs, admitModel, settleModel, recoverModels, createRunBudget, armBudget, remainingMs, requestTimeoutMs, recordUsage, budgetExhausted, narrowBudget, extendBudget, budgetExhaustedReply } from './runBudget.js';
 
 // Native Hosts retain object ownership, locking and clocks. This JSON boundary
 // calls the very same budget implementation used by the Node compatibility API.
@@ -7,7 +7,12 @@ export function budgetOperation({ action, budget = null, now, options = {}, usag
   function bind(value, depth = 0) {
     if (!value) return null;
     if (depth > 32) throw new Error('Budget ancestry exceeds its limit.');
-    return { ...value, ...(value.delivery ? { delivery: { ...value.delivery } } : {}), used: { ...value.used }, now: () => now, parent: bind(value.parent, depth + 1) };
+    return {
+      ...value, ...(value.delivery ? { delivery: { ...value.delivery } } : {}),
+      ...(value.modelClaims && typeof value.modelClaims === 'object' && !Array.isArray(value.modelClaims)
+        ? { modelClaims: { ...value.modelClaims } } : {}),
+      used: { ...value.used }, now: () => now, parent: bind(value.parent, depth + 1),
+    };
   }
   const state = bind(budget);
   switch (action) {
@@ -17,7 +22,10 @@ export function budgetOperation({ action, budget = null, now, options = {}, usag
     case 'workRemaining': return workRemainingMs(state, now);
     case 'memberLimit': return memberTokenLimit(state, options.maxTokens);
     case 'outputLimit': return modelOutputLimit(state, options);
-    case 'admitModel': return admitModel(state, options);
+    case 'admitModel':
+      if (!state) throw Object.assign(new Error('A run budget is required.'), { code: 'BUDGET_MISSING' });
+      return admitModel(state, options);
+    case 'recoverModels': return recoverModels(state);
     case 'settleModel': return settleModel(state, options.claim, usage);
     case 'remaining': return remainingMs(state, now);
     case 'timeout': return requestTimeoutMs(state, { ...options, now });

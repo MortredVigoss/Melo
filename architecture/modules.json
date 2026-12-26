@@ -24,8 +24,8 @@
       "tooling"
     ],
     "graph": {
-      "modules": 810,
-      "edges": 2847,
+      "modules": 815,
+      "edges": 2883,
       "roots": [
         "src",
         "desktop-ui",
@@ -176,7 +176,7 @@
       ],
       "dependsOn": {
         "agents": 4,
-        "approvals": 2,
+        "approvals": 3,
         "chat": 1,
         "desktop-shell": 7,
         "knowledge": 1,
@@ -280,7 +280,7 @@
       ],
       "modules": {
         "desktop-ui": 13,
-        "src": 45
+        "src": 46
       },
       "entryModules": [
         {
@@ -388,6 +388,12 @@
             "chat",
             "development",
             "platform"
+          ]
+        },
+        {
+          "module": "src/agents/taskResults.js",
+          "importedBy": [
+            "chat"
           ]
         },
         {
@@ -578,17 +584,17 @@
       "dependsOn": {
         "approvals": 3,
         "channels": 3,
-        "chat": 45,
+        "chat": 46,
         "desktop-shell": 13,
         "memory": 12,
-        "platform": 60,
+        "platform": 62,
         "settings": 4,
-        "tools": 27
+        "tools": 29
       },
       "usedBy": {
         "approvals": 2,
         "channels": 6,
-        "chat": 35,
+        "chat": 37,
         "desktop-shell": 14,
         "development": 4,
         "platform": 33,
@@ -682,6 +688,7 @@
           "src/agents/skillUpgrade.test.js",
           "src/agents/skillsDisk.home.test.js",
           "src/agents/subAgent.test.js",
+          "src/agents/taskResults.test.js",
           "src/agents/team.test.js",
           "src/agents/workspaceScheduling.test.js",
           "src/desktopStore.draftFromChat.test.js",
@@ -774,7 +781,7 @@
       ],
       "modules": {
         "desktop-ui": 45,
-        "shared": 66,
+        "shared": 67,
         "src": 78
       },
       "entryModules": [
@@ -1057,6 +1064,12 @@
           ]
         },
         {
+          "module": "shared/agent/turnLifecycle.js",
+          "importedBy": [
+            "platform"
+          ]
+        },
+        {
           "module": "shared/agent/usageBudget.js",
           "importedBy": [
             "platform",
@@ -1313,14 +1326,14 @@
         }
       ],
       "dependsOn": {
-        "agents": 35,
+        "agents": 37,
         "approvals": 8,
         "channels": 2,
         "desktop-shell": 37,
         "knowledge": 5,
-        "media": 27,
-        "memory": 28,
-        "platform": 95,
+        "media": 28,
+        "memory": 29,
+        "platform": 96,
         "projects": 10,
         "settings": 12,
         "sync": 2,
@@ -1328,15 +1341,15 @@
         "voice": 8
       },
       "usedBy": {
-        "agents": 45,
-        "approvals": 12,
+        "agents": 46,
+        "approvals": 13,
         "channels": 10,
         "desktop-shell": 18,
         "development": 4,
         "knowledge": 1,
         "media": 18,
         "memory": 13,
-        "platform": 49,
+        "platform": 51,
         "projects": 1,
         "settings": 15,
         "sync": 6,
@@ -1514,6 +1527,7 @@
           "shared/agent/mediaPlayback.test.js",
           "shared/agent/modelCapabilities.test.js",
           "shared/agent/modelRetry.test.js",
+          "shared/agent/operationResults.test.js",
           "shared/agent/phoneSteps.test.js",
           "shared/agent/portability.test.js",
           "shared/agent/taskContract.test.js",
@@ -1893,7 +1907,7 @@
       "usedBy": {
         "agents": 12,
         "channels": 4,
-        "chat": 28,
+        "chat": 29,
         "desktop-shell": 2,
         "knowledge": 2,
         "media": 1,
@@ -2892,6 +2906,7 @@
         {
           "module": "src/tools/permissions.js",
           "importedBy": [
+            "agents",
             "chat",
             "platform"
           ]
@@ -2915,6 +2930,7 @@
         {
           "module": "src/tools/secretRedaction.js",
           "importedBy": [
+            "agents",
             "approvals",
             "chat"
           ]
@@ -3002,7 +3018,7 @@
       ],
       "dependsOn": {
         "agents": 8,
-        "approvals": 40,
+        "approvals": 37,
         "chat": 38,
         "desktop-shell": 26,
         "development": 1,
@@ -3014,8 +3030,8 @@
         "settings": 11
       },
       "usedBy": {
-        "agents": 27,
-        "approvals": 4,
+        "agents": 29,
+        "approvals": 5,
         "chat": 54,
         "desktop-shell": 14,
         "media": 5,
@@ -3175,6 +3191,7 @@
           "src/tools/builtins/fetchUrlTool.hedge.test.js",
           "src/tools/builtins/fetchUrlTool.socialRoute.test.js",
           "src/tools/builtins/fileRestoreTool.test.js",
+          "src/tools/builtins/fileTransaction.test.js",
           "src/tools/builtins/mediaApiTool.test.js",
           "src/tools/builtins/pdfTool.actions.test.js",
           "src/tools/builtins/pdfTool.fromspec.test.js",
@@ -3427,7 +3444,7 @@
       "usedBy": {
         "approvals": 1,
         "channels": 3,
-        "chat": 27,
+        "chat": 28,
         "desktop-shell": 5,
         "memory": 1,
         "platform": 2,
@@ -3724,7 +3741,7 @@
       ],
       "modules": {
         "desktop-ui": 14,
-        "src": 36
+        "src": 38
       },
       "entryModules": [
         {
@@ -3803,9 +3820,9 @@
           ]
         },
         {
-          "module": "src/safety/backup.js",
+          "module": "src/safety/atomicPublication.js",
           "importedBy": [
-            "tools"
+            "projects"
           ]
         },
         {
@@ -3843,6 +3860,12 @@
             "chat",
             "knowledge",
             "platform",
+            "tools"
+          ]
+        },
+        {
+          "module": "src/safety/fileTransaction.js",
+          "importedBy": [
             "tools"
           ]
         },
@@ -3953,13 +3976,13 @@
       "dependsOn": {
         "agents": 2,
         "channels": 3,
-        "chat": 12,
+        "chat": 13,
         "desktop-shell": 18,
         "media": 1,
-        "platform": 41,
+        "platform": 42,
         "projects": 4,
         "settings": 8,
-        "tools": 4
+        "tools": 5
       },
       "usedBy": {
         "agents": 3,
@@ -3969,9 +3992,9 @@
         "media": 1,
         "memory": 3,
         "platform": 19,
-        "projects": 2,
+        "projects": 3,
         "settings": 1,
-        "tools": 40,
+        "tools": 37,
         "voice": 1
       },
       "httpRoutes": [
@@ -4116,7 +4139,7 @@
         "assets/**"
       ],
       "modules": {
-        "desktop-ui": 49,
+        "desktop-ui": 50,
         "src": 2
       },
       "entryModules": [
@@ -4382,6 +4405,7 @@
         "desktop-ui/surfaceUnify.css",
         "desktop-ui/taskMap.css",
         "desktop-ui/taskMap.js",
+        "desktop-ui/taskOperations.js",
         "desktop-ui/taskSpaceOrbit.js",
         "desktop-ui/taskTissue.js",
         "desktop-ui/tokens.css",
@@ -4468,6 +4492,7 @@
           "desktop-ui/serverCopy.test.js",
           "desktop-ui/sharedUi.test.js",
           "desktop-ui/taskMap.test.js",
+          "desktop-ui/taskOperations.test.js",
           "desktop-ui/taskSpaceBoard.browser.test.js",
           "desktop-ui/undoToast.test.js",
           "desktop-ui/usageBudget.browser.test.js",
@@ -5073,7 +5098,7 @@
         "agents": 33,
         "approvals": 19,
         "channels": 6,
-        "chat": 49,
+        "chat": 51,
         "desktop-shell": 2,
         "development": 2,
         "knowledge": 2,
@@ -5086,10 +5111,10 @@
         "voice": 1
       },
       "usedBy": {
-        "agents": 60,
-        "approvals": 41,
+        "agents": 62,
+        "approvals": 42,
         "channels": 22,
-        "chat": 95,
+        "chat": 96,
         "desktop-shell": 21,
         "development": 11,
         "knowledge": 2,
@@ -5133,6 +5158,7 @@
           "src/http/projectMemorySync.http.test.js",
           "src/http/routeRegistry.test.js",
           "src/http/savedImages.http.test.js",
+          "src/http/taskOperations.http.test.js",
           "src/http/ttsVoiceText.http.test.js",
           "src/modelAlignment.test.js",
           "src/persistence/capabilityGrantLedger.test.js",
@@ -5390,6 +5416,7 @@
           "scripts/env-flags.test.js",
           "scripts/eval-agent-tasks.test.js",
           "scripts/eval-loop-traces.test.js",
+          "scripts/execution-contracts.test.js",
           "scripts/generate-interface-languages.test.js",
           "scripts/generate-module-map.test.js",
           "scripts/install-test-browser.test.js",

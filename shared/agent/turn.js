@@ -3,7 +3,8 @@ import { runtimeMessage, stopReasonText } from './runtimeMessages.js';
 import { COMMON_TOOLS, validateCommonTool } from './tools.js';
 import { AGENT_LOOP_CONTRACT, fillTemplate } from './loopContract.js';
 import { createRepeatGuard, toolCallFingerprint } from './repeatGuard.js';
-import { interruptionCode, replacementTarget, toolEffect } from './toolEffects.js';
+import { replacementTarget, toolEffect } from './toolEffects.js';
+import { toolSettlement } from './turnLifecycle.js';
 
 // Portable turn state. All time and identity come from the owning Host.
 export const CORE_VERSION = 1;
@@ -191,10 +192,12 @@ export function advanceTurn(previous, event, now) {
       state.pending = state.pending.filter(id => id !== event.callId);
       const toolName = state.pendingTools[event.callId];
       const permitted = (state.draining || state.permitted).includes(event.callId);
-      const executed = permitted && event.ok && event.executionStarted !== false;
+      const result = toolSettlement({started: permitted && event.executionStarted !== false,
+        ok:event.ok, code:event.code, error:event.error, uncertain:event.outcomeUnknown === true});
+      const executed = result.executed && result.receipt.outcome === 'succeeded';
       if (permitted) {
         // Even without routing, an interrupted effect may already have happened.
-        if (!event.ok && event.executionStarted !== false && state.pendingEffects?.[event.callId] && interruptionCode(event)) {
+        if (result.hold && state.pendingEffects?.[event.callId]) {
           state.uncertainEffects = [...new Set([...(state.uncertainEffects || []), state.pendingFingerprints[event.callId]])];
         }
         if (executed && state.pendingEffects?.[event.callId]) state.successfulEffects = [...new Set([...(state.successfulEffects || []), state.pendingFingerprints[event.callId]])];

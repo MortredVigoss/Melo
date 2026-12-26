@@ -12,6 +12,7 @@
 import { randomUUID } from 'node:crypto';
 import { effectBinding } from '../../../shared/agent/evidence.js';
 import { callEffect, interruptionCode } from '../../../shared/agent/toolEffects.js';
+import { toolSettlement } from '../../../shared/agent/turnLifecycle.js';
 import { getMcpTool } from '../../tools/mcpRegistry.js';
 import { getTool } from '../../tools/registry.js';
 import { readRunInvocations, toolArgsDigest } from '../../tools/toolInvocationRecord.js';
@@ -98,7 +99,14 @@ export function toolTraceCalls(records = [], unfinished = []) {
   const changes = record => !['read', 'compute'].includes(effectOf(record));
   const ran = (Array.isArray(records) ? records : []).filter(record => record?.toolId && !neverRan(record));
   const open = (Array.isArray(unfinished) ? unfinished : []).filter(record => record?.toolId);
-  const stateOf = ({ resultEnvelope: envelope }) => envelope?.status === 'error' ? interruptionCode({ ok: false, code: envelope.code, meta: envelope.meta }) ? 'unknown' : 'failed' : 'done';
+  const stateOf = ({resultEnvelope}) => {
+    if (!resultEnvelope) return 'unknown';
+    const {code,meta,status} = resultEnvelope;
+    const ok = status === 'ok' || status === 'empty';
+    const {hold} = toolSettlement({started:true,ok,code:interruptionCode({ok,code,meta}),
+      status:meta?.operationStatus,uncertain:meta?.outcome==='uncertain'});
+    return hold ? 'unknown' : ok ? 'done' : 'failed';
+  };
   const actions = [...ran.filter(changes).map(record => [record, stateOf(record)]), ...open.filter(changes).map(record => [record, 'unknown'])];
   return { actions: actions.slice(0, SHOWN_CALLS).map(([record, state]) => ({ tool: record.toolId, subject: subjectOf(record), state })),
     more: Math.max(0, actions.length - SHOWN_CALLS), lookups: ran.filter(record => !changes(record)).length };

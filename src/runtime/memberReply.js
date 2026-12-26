@@ -1,6 +1,6 @@
 import { estimateMessagesTokens, estimateTextTokens } from '../memory/tokenEstimate.js';
 import { budgetedReply } from './budgetedReply.js';
-import { admitModel, modelOutputLimit, requestTimeoutMs, workRemainingMs } from './runBudget.js';
+import { admitModel, modelOutputLimit, requestTimeoutMs } from './runBudget.js';
 import { withModelRetry } from './modelRetry.js';
 
 // Same admission for work, delivery and its check. Pending input/output claims
@@ -19,5 +19,5 @@ export function budgetedMemberReply(reply, budget) {
       { ...options, ...(limit == null ? {} : { maxTokens: limit }), timeoutMs }, reply);
     options.signal?.throwIfAborted();
     return answer;
-  }, { remainingMs: () => workRemainingMs(budget), applies: options => (options.budgetPhase || 'work') === 'work' });
+  }, { remainingMs: options => requestTimeoutMs(budget, { phase: options.budgetPhase }) });
 }

@@ -151,8 +151,9 @@ function unfinished(state, record) {
  * An answer may read as if something had happened that no tool carried out. This is what the host's own
  * record says about that; goalReply puts it after the answer.
  */
-export function withRecord({ unperformed, ...state }, observations) {
-  const record = goalRecord(state, observations);
+export function withRecord({ unperformed, ...state }, observations, record = goalRecord(state, observations)) {
+  if (record.uncertain) return { ...state, unperformed:'uncertain' };
+  if (record.partly && (record.changes.length || state.doneClaim)) return { ...state, unperformed:'partial' };
   if (!record.unperformed && !record.unsuccessful || deviceProof(goalText(state), observations)) return state;
   return { ...state, unperformed: record.unperformed ? 'untried' : 'unsuccessful' };
 }
@@ -178,9 +179,10 @@ export function goalCandidate(state, { reply = '', observations = [], tools = []
   const proof = deviceProof(goal, observations);
   const review = state.independentReview, wanted = reviewer && Boolean(risk || next.urgent);
   if (proof && !wanted && !review) return finish(next, { decision: 'complete', reason: 'GOAL_DELIVERY_SUPPORTED', requirements: [proof.requirement], nativeProof: proof.nativeProof, explanation: proof.explanation });
-  const gap = proof ? null : unfinished(next, goalRecord(next, observations));
+  const record = goalRecord(next, observations);
+  const gap = proof ? null : unfinished(next, record);
   if (gap) return { ...next, phase: 'working', decision: 'continue', reason: 'GOAL_INCOMPLETE', reviewReused: true, asked: { ...next.asked, [gap.asked]: true }, explanation: gap.explanation, feedback: sentBack(gap.feedback) };
-  const settled = withRecord(next, observations);
+  const settled = withRecord(next, observations, record);
   if (!wanted && !review || review?.status === 'unavailable') return finish(settled);
   // The Agent stands by the answer that was sent back: the reviewer has nothing new to read.
   if (review?.status === 'returned' && next.candidate === previous) return finish(settled, { reason: 'INDEPENDENT_REVIEW_DOUBTS', independentReview: { status: 'done', doubts: review.doubts } });
@@ -226,7 +228,8 @@ export function goalReply(state, reply = '', locale) {
   const language = locale || resolveReplyLocale({ text: goalText(state) });
   const { text: answer, claim } = settleOpenClaim(reply);
   if (!answer && !claim) return answer;
-  const notes = [...(claim ? [runtimeMessage('openClaim', language, { claim })] : []), ...(state.unperformed && state.phase === 'finished' ? [runtimeMessage(state.unperformed === 'unsuccessful' ? 'actionUnsuccessful' : 'actionNotPerformed', language)] : []), ...answerNotes(state, language),
+  const notice = { unsuccessful:'actionUnsuccessful', uncertain:'actionUncertain', partial:'actionPartial', untried:'actionNotPerformed' }[state.unperformed];
+  const notes = [...(claim ? [runtimeMessage('openClaim', language, { claim })] : []), ...(notice && state.phase === 'finished' ? [runtimeMessage(notice, language)] : []), ...answerNotes(state, language),
     // Written at a limit from what was read so far: the work can go on where it stopped.
     ...(state.limitDelivery === true && !state.answerWritten ? [runtimeMessage('deliveryContinue', language)] : [])];
   return withNotices(state.urgent === true ? [runtimeMessage('urgentHelp', language)] : [], answer, notes);

@@ -1,3 +1,5 @@
+import { BlockList, isIP } from 'node:net';
+import { serverText } from '../shared/serverText.js';
 import { connectionBilling } from '../services/settings/providerBilling.js';
 import { readUsageLedger, reconcileUsage } from '../runtime/usageLedger.js';
 import { budgetSummary } from '../../shared/agent/usageBudget.js';
@@ -26,6 +28,21 @@ import { getSkillRunStats } from '../agents/skillRuns.js';
 import { collectMemoryStatus, withLiveProviderModelId } from '../memory/status.js';
 import { wipeEmbeddingsForDimChange } from '../memory/store.js';
 import { getEmbeddingProvider } from '../memory/embedProviders/createEmbeddingProvider.js';
+
+// A release permits a future effect. Neither LAN clients nor sync
+// credentials may inspect or clear the desktop's task receipts.
+const loopback=new BlockList();
+loopback.addSubnet('127.0.0.0',8,'ipv4');
+loopback.addAddress('::1','ipv6');
+function localOperationRequest(request,response) {
+  const address=request.socket?.remoteAddress;
+  const family=typeof address==='string' && isIP(address);
+  if(!family || !loopback.check(address,family===6?'ipv6':'ipv4') || request.headers.authorization!==undefined) {
+    sendJson(response,403,{error:'LOCAL_TASK_OPERATION_ONLY'});
+    return false;
+  }
+  return true;
+}
 
 const router = createRouteRegistry([
     {method:'POST',paths:['/api/settings/usage/reconcile'],auth:'local-write',handler:async({request,response})=>{
@@ -96,8 +113,21 @@ const router = createRouteRegistry([
 
     { method: 'POST', paths: ["/api/tasks/restore-preview"], auth: 'local-write', handler: async ({ request, response, url, requireLocalOrigin }) => { const body=await readJsonBody(request); sendJson(response,200,await previewRestore(body.operationId)); return; } },
     { method: 'POST', paths: ["/api/tasks/restore-confirm"], auth: 'local-write', handler: async ({ request, response, url, requireLocalOrigin }) => { const body=await readJsonBody(request); sendJson(response,200,await confirmRestore(body.token)); return; } },
-    { method: 'GET', paths: ["/api/tasks/operations"], auth: 'local-read', handler: async ({ request, response, url, requireLocalOrigin }) => { sendJson(response,200,{operations:listTaskOperations(url.searchParams.get('taskId'))}); return; } },
-    { method: 'POST', paths: ["/api/tasks/operations/retry"], auth: 'local-write', handler: async ({ request, response, url, requireLocalOrigin }) => {const body=await readJsonBody(request);if(body.confirm!=='verified-not-applied') throw new Error('请先核对操作没有产生效果。');sendJson(response,200,releaseTaskOperation(body.taskId,body.key));return;} },
+    { method: 'GET', paths: ["/api/tasks/operations"], auth: 'local-read', handler: async ({request,response,url,requireLocalOrigin}) => {
+      if (!localOperationRequest(request,response) || !requireLocalOrigin(request,response))return;
+      sendJson(response,200,{operations:listTaskOperations(url.searchParams.get('taskId'))});
+    } },
+    { method: 'POST', paths: ["/api/tasks/operations/retry"], auth: 'local-write', handler: async ({request,response}) => {
+      if (!localOperationRequest(request,response))return;
+      const home=resolveRuntimePaths().home;
+      const body=await readJsonBody(request,{maxBytes:4096});
+      if(body?.confirm!=='verified-not-applied' || typeof body.taskId!=='string' || !body.taskId ||
+        typeof body.key!=='string' || !/^[a-f0-9]{64}$/.test(body.key)){
+        sendJson(response,400,{error:serverText('confirmOperationNotApplied')});
+        return;
+      }
+      sendJson(response,200,releaseTaskOperation(body.taskId,body.key,home));
+    } },
     { method: 'POST', paths: ["/api/tasks/pricing"], auth: 'local-write', handler: async ({ request, response, url, requireLocalOrigin }) => {
       const body=await readJsonBody(request);
       if (['input','output','cached','cacheWrite'].some(k=>body[k] == null || String(body[k]).trim()==='')) throw new Error('请填写全部四项单价；未知时保持未配置。');

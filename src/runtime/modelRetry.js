@@ -23,7 +23,7 @@ export function withModelRetry(send, { remainingMs = () => Infinity, applies = (
   return async function sendUntilAnswered(options) {
     if (options.retryFailed === false || !applies(options)) return send(options);
     const { signal, onDelta, onExecutionEvent } = options, limit = Number(options.timeoutMs) > 0 ? Number(options.timeoutMs) : Infinity;
-    const started = Date.now(), left = () => Math.min(limit - (Date.now() - started), remainingMs());
+    const started = Date.now(), left = () => Math.min(limit - (Date.now() - started), remainingMs(options));
     const earlier = [];
     let broken = null;
     for (;;) {

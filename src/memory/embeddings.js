@@ -3,6 +3,7 @@
  * switch to another app, service, or API. */
 
 import { getEmbeddingProvider } from './embedProviders/createEmbeddingProvider.js';
+import { BuiltinEmbedProvider } from './embedProviders/BuiltinEmbedProvider.js';
 
 export const EMBEDDING_DIMS = 1024;
 
@@ -82,7 +83,31 @@ function toStandardDims(arr) {
  * @param {object} [config]  Melo resolved config (for API key fallback)
  * @returns {Promise<Float32Array|null>}
  */
-export async function getEmbedding(text, config = {}) {
+export function getEmbedding(text, config = {}) {
+  return embed(text, getEmbeddingProvider);
+}
+
+// A memory lookup and the selected knowledge documents can need the very
+// same local query. Share work, not their deadlines, their filters or results.
+// A different model, directory or injected memory source never sees a query
+// on behalf of the bundled knowledge provider.
+export function createRecallQuery(text, { provider = getEmbeddingProvider(), local = new BuiltinEmbedProvider() } = {}) {
+  const selected = Promise.resolve(provider).catch(() => null);
+  const vector = embed(text, () => selected);
+  const knowledge = {
+    modelId: local.modelId, modelDir: local.modelDir,
+    isAvailable: () => local.isAvailable(),
+    async embed(query) {
+      const memory = await selected;
+      if (query === text && memory?.builtinDirectory && memory.builtinDirectory === local.modelDir &&
+          memory.modelId === local.modelId) return vector;
+      return local.embed(query);
+    },
+  };
+  return { vector, knowledge };
+}
+
+async function embed(text, select) {
   const normalized = String(text || '').trim();
   if (!normalized) return null;
 
@@ -92,10 +117,11 @@ export async function getEmbedding(text, config = {}) {
   // ── Preferred: delegate to the embedProviders abstraction so MELO_EMBED_PROVIDER
   //    selection (and its LRU cache) applies uniformly across the app.
   try {
-    const provider = await getEmbeddingProvider();
+    const provider = await select();
     if (provider && typeof provider.embed === 'function') {
       const providerModelId = provider.modelId || provider.constructor?.providerName || null;
-      const cachedProvider = cacheGet(providerModelId, input);
+      const cacheScope = provider.builtinDirectory ? JSON.stringify([providerModelId, provider.builtinDirectory]) : providerModelId;
+      const cachedProvider = cacheGet(cacheScope, input);
       if (cachedProvider) return cachedProvider;
       const vec = await provider.embed(input);
       if (provider.observedDims != null && provider.observedDims !== EMBEDDING_DIMS) return null;
@@ -105,7 +131,7 @@ export async function getEmbedding(text, config = {}) {
         // silently reject it.
         const out = vec.length === EMBEDDING_DIMS ? vec : toStandardDims(new Float32Array(vec));
         Object.defineProperty(out, 'modelId', {value:providerModelId,configurable:true});
-        cacheSet(providerModelId, input, out);
+        cacheSet(cacheScope, input, out);
         return out;
       }
       // A unavailable provider leaves lexical retrieval available.

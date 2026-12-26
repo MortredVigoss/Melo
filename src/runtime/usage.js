@@ -1,6 +1,6 @@
 // Missing usage and missing prices stay unknown; token counts are never inferred from text.
 export function normalizeUsage(raw) {
-  if(!raw) return null;
+  if(!raw || typeof raw !== 'object') return null;
   let input=raw.input_tokens ?? raw.prompt_tokens;
   const output=raw.output_tokens ?? raw.completion_tokens;
   if ('cache_read_input_tokens' in raw || 'cache_creation_input_tokens' in raw) input += (raw.cache_read_input_tokens || 0) + (raw.cache_creation_input_tokens || 0);
@@ -8,7 +8,22 @@ export function normalizeUsage(raw) {
   const usage = {input,output,cached:raw.input_tokens_details?.cached_tokens ?? raw.prompt_tokens_details?.cached_tokens ?? raw.cache_read_input_tokens ?? 0,cacheWrite:raw.input_tokens_details?.cache_write_tokens ?? raw.cache_creation_input_tokens ?? 0};
   return Object.values(usage).every(n=>Number.isFinite(n) && n>=0) && usage.input>=usage.cached+usage.cacheWrite ? usage : null;
 }
+// Receipt identity, not model, token count or prompt, distinguishes attempts.
+// Old records had no ID. Keep them all as before.
+export function uniqueModelReceipts(receipts = []) {
+  const seen = new Set();
+  const distinct = receipts.filter(receipt => {
+    const id = receipt.attemptId;
+    if (typeof id !== 'string' || !id) return true;
+    if (seen.has(id)) return false;
+    seen.add(id);
+    return true;
+  });
+  return distinct.length === receipts.length ? receipts : distinct;
+}
+
 export function summarizeUsage(receipts=[], rates=null) {
+  receipts = uniqueModelReceipts(receipts);
   const known=receipts.filter(r=>r.usage && !r.simulated), unknown=receipts.length-known.length;
   const total=known.reduce((s,r)=>({input:s.input+r.usage.input,output:s.output+r.usage.output,cached:s.cached+r.usage.cached,cacheWrite:s.cacheWrite+r.usage.cacheWrite}),{input:0,output:0,cached:0,cacheWrite:0});
   const validRate=value=>typeof value==='number' && Number.isFinite(value) && value>=0;
@@ -19,6 +34,7 @@ export function summarizeUsage(receipts=[], rates=null) {
 
 // Preserve each request's model price, including verifier or role model changes.
 export function summarizePricedUsage(receipts = [], modelPricing = {}) {
+  receipts = uniqueModelReceipts(receipts);
   const total = summarizeUsage(receipts);
   const prices = receipts.map(receipt => receipt.usageBilling
     ? {cost: receipt.simulated ? null : receipt.usageBilling.cost, currency:receipt.usageBilling.currency}

@@ -68,3 +68,25 @@ test('recovery distinguishes unchanged IDs, verified cursors and fresh billable 
     assert.deepEqual(step('failure',{code,paid:true}),{decision:'recover',interrupted:true});
   }
 });
+
+test('all hosts distinguish withheld, active, interrupted and replayed calls before deciding on another write', () => {
+  const cases = [
+    [{started:false,ok:false,code:'TIMEOUT'}, 'not_started','refused',false],
+    [{started:true,ok:false,code:'TIMEOUT'},'unknown','uncertain',true],
+    [{started:true,ok:false,code:'FILE_OUTCOME_UNKNOWN'},'unknown','uncertain',true],
+    [{started:true,ok:false,refused:true},'not_started','refused',false],
+    [{started:false,ok:false,status:'running'},'not_started','uncertain',false],
+    [{started:false,replayed:true,operationId:'call-1',ok:true},'not_started','succeeded',false],
+    [{started:true,ok:true},'returned','succeeded',true],
+    [{started:true,ok:false},'error_returned','failed',true],
+    [{started:true,ok:false,partial:true},'error_returned','partial',true],
+  ];
+  for(const [facts,signal,outcome,started] of cases) {
+    const row=step('toolResult',facts);
+    assert.equal(row.effectState,signal,JSON.stringify(facts));
+    assert.equal(row.receipt.outcome,outcome);
+    assert.equal(row.executed,started);
+    assert.equal(row.hold,outcome==='uncertain'||outcome==='partial');
+  }
+  assert.equal(step('toolResult',{started:false,ok:true,replayed:true}).receipt.outcome,'uncertain');
+});

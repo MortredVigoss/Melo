@@ -1,3 +1,4 @@
+import { isPublicationStage } from '../../safety/atomicPublication.js';
 import {constants} from 'node:fs';
 // ─── Workspace file service ──────────────────────────────────────────────────
 // Path sanitation + safe read/write/list helpers for a project's workspace
@@ -166,7 +167,7 @@ export async function listWorkspaceEntries(rootPath) {
     dirEntries.sort((left, right) => left.name.localeCompare(right.name, undefined, { sensitivity: 'base' }));
 
     for (const entry of dirEntries) {
-      if (entry.name === '.DS_Store') {
+      if (entry.name === '.DS_Store' || isPublicationStage(entry.name)) {
         continue;
       }
 

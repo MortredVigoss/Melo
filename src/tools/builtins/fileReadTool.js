@@ -1,3 +1,4 @@
+import { describeText, fileStamp, fileVersion, textBytes } from '../../safety/fileTransaction.js';
 import {missingWorkspaceResult} from '../workspace.js';
 /**
  * Built-in tool: file_read
@@ -126,7 +127,7 @@ export const fileReadTool = {
   id: 'file_read',
   name: 'File Read',
   description:
-    'Read the contents of a file at the given path. Returns the file text. ' +
+    'Read numbered text. The full UTF-8 result includes a version for file_edit and file_write. Line numbers are not file content. ' +
     'Paths may be absolute or relative to the workspace root. ' +
     'Workspace-internal files are read silently; sensitive paths (system, credential, $MELO_HOME) ' +
     'always require user approval per call (no session-wide grant). ' +
@@ -254,6 +255,7 @@ export const fileReadTool = {
         return { ok: false, output: `Not a file: ${absPath}`, error: 'NOT_FILE' };
       }
 
+      const observed=fstatSync(openLeaf.leafFd,{bigint:true});
       const { buf, size, tooLarge } = readFromStartFd(openLeaf.leafFd);
       if (tooLarge) {
         const kb = (size / 1024).toFixed(0);
@@ -295,28 +297,22 @@ export const fileReadTool = {
         };
       }
 
-      const text = buf.toString('utf8');
-
-      // Apply line range if requested.
-      if (start_line != null || end_line != null) {
-        const lines = text.split('\n');
-        const s = Math.max(1, start_line ?? 1) - 1;
-        const e = Math.min(lines.length, end_line ?? lines.length);
-        const slice = lines.slice(s, e);
-        const numbered = slice.map((l, i) => `${s + i + 1}\t${l}`).join('\n');
-        return {
-          ok: true,
-          output: numbered,
-          meta: { path: realPath, lexicalPath: absPath, lines: slice.length, totalLines: lines.length },
-        };
-      }
-
-      const lines = text.split('\n');
-      const numbered = lines.map((l, i) => `${i + 1}\t${l}`).join('\n');
+      const current=fstatSync(openLeaf.leafFd,{bigint:true});
+      if (fileStamp(current)!==fileStamp(observed) || BigInt(buf.length)!==current.size)
+        return {ok:false,error:'STALE_CONTENT',output:'File changed during read. Read the current version again.'};
+      const {lines,lineEnding,endsWithNewline}=describeText(buf.toString('utf8'));
+      const first=Math.max(1,start_line??1)-1;
+      const end=Math.min(lines.length,end_line??lines.length);
+      const selected=lines.slice(first,end);
+      const numbered=selected.map((line,i)=>(first+i+1)+'\t'+line).join('\n');
+      const complete=first===0 && end===lines.length && textBytes(buf);
+      const version=complete?fileVersion(realPath,current,buf):null;
+      const header=version?'[version='+version+' lineEnding='+lineEnding+' finalNewline='+endsWithNewline+']':'';
       return {
-        ok: true,
-        output: numbered,
-        meta: { path: realPath, lexicalPath: absPath, lines: lines.length },
+        ok:true,
+        output:[header,numbered].filter(Boolean).join('\n'),
+        meta:{path:realPath,lexicalPath:absPath,lines:selected.length,totalLines:lines.length,lineEnding,endsWithNewline,
+          ...(version?{fileVersion:version,fileStamp:fileStamp(current)}:{})},
       };
     } catch (err) {
       return { ok: false, output: `Read error: ${err.message}`, error: err.code || err.message };

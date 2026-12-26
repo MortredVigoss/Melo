@@ -89,7 +89,7 @@ export function warmKnowledgeIndex({home,namespace='knowledge',provider=new Buil
 const queryVectors=new Map();
 async function queryVector({home,query,provider,signal,timeoutMs}) {
  if(signal?.aborted)return null;
- const key=JSON.stringify([home,provider.modelId,query]);
+ const key=JSON.stringify([home,provider.modelId,provider.modelDir,query]);
  let job=queryVectors.get(key);
  if(!job){
   job=Promise.resolve().then(async()=>await provider.isAvailable()?provider.embed(query):null).catch(()=>null);

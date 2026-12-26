@@ -5,6 +5,8 @@ import { mkdir, appendFile, writeFile, rename, readFile, readdir, stat, rm } fro
 import { join, resolve } from 'node:path';
 import { performance } from 'node:perf_hooks';
 import { traceOperation, expiredTraces, TRACE_LIMITS } from '../../shared/agent/trace.js';
+import { toolSettlement } from '../../shared/agent/turnLifecycle.js';
+import { interruptionCode } from '../../shared/agent/toolEffects.js';
 
 const buildInfo = (() => {
   try {
@@ -223,8 +225,11 @@ export async function traceToolCall(tool, args, options, work) {
     traceEvent('tool.executor.requested', { callId: options.toolCallId || null, name: tool?.id || 'unknown' }, args);
     try {
       const result = await work(); const started = scope.getStore().toolDispatch.started;
-      traceEvent('tool.result', { callId: options.toolCallId || null, name: tool?.id || 'unknown', ok: result?.ok === true,
-        effectState: !started ? 'not_started' : result?.meta?.aborted || ['TIMEOUT', 'TOOL_TIMEOUT', 'ABORTED', 'BUDGET_EXHAUSTED'].includes(result?.code || result?.error) ? 'unknown' : result?.ok ? 'returned' : 'error_returned' }, result);
+      const meta = result?.meta;
+      const {effectState} = toolSettlement({ started: started && meta?.executionStarted !== false,
+        ok:result?.ok, code:interruptionCode(result), refused:meta?.denied, status:meta?.operationStatus,
+        replayed:meta?.replayed, operationId:meta?.taskOperationId, uncertain:meta?.outcome==='uncertain' });
+      traceEvent('tool.result', { callId: options.toolCallId || null, name: tool?.id || 'unknown', ok: result?.ok === true, effectState }, result);
       return result;
     } catch (error) { traceEvent('tool.result', { callId: options.toolCallId || null, name: tool?.id || 'unknown', ok: false, effectState: scope.getStore().toolDispatch.started ? 'unknown' : 'not_started', code: error?.code || 'EXECUTOR_ERROR' }); throw error; }
   });

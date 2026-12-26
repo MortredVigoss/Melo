@@ -3,11 +3,15 @@ import { readFlag } from '../../../../shared/agent/interpretation/reading.js';
 import { denialKey } from '../../../../shared/agent/retrieval/toolNeeds.js';
 import { continuedRequest, withEarlierRequest } from '../../../../shared/agent/retrieval/continuation.js';
 import { delegationTargetIds, scopeDelegationTools } from '../../../agents/delegationTargets.js';
-import { seesPictures } from '../../../images/imageSettings.js';
+import { seesPictures, visionConnection } from '../../../images/imageSettings.js';
+import { messagesHaveInputImages } from '../../../openai.js';
+import { inferImageTask } from '../imageTask.js';
+import { createTurnToolPolicy } from './turnToolPolicy.js';
+import { getEmbedding, createRecallQuery } from '../../../memory/embeddings.js';
 import { isStandaloneGreeting } from '../../../../shared/agent/greeting.js';
 import { UNATTENDED_INSTRUCTION } from '../../../safety/unattended.js';
 import { voiceTurnInstruction } from '../../../../shared/agent/voiceTurn.js';
-import { buildSearchRoutingPrompt, buildSharedSearchPlan } from '../../../retrieval/sharedSearchPlan.js';
+import { buildSharedSearchPlan } from '../../../retrieval/sharedSearchPlan.js';
 import { resolveHostedSearchCapability } from '../../search/hostedSearchCapability.js';
 // Chat execution graph — `prepare` node (architecture B2, 2026-10-20).
 // Mechanical move out of chatExecutionRunner.js: the body below is the
@@ -41,7 +45,7 @@ import { buildModelMessagesFromChat, modelMessageSourceIds, planningMessages } f
 import { hydrateMessagesForModel } from '../../../media/attachments.js';
 import { buildDynamicContext } from '../dynamicContext.js';
 import { planChatGraphAction, buildApprovalResponse } from '../chatActionPlanning.js';
-import { buildReActPromptSections, buildLanguageConstraint, TOOLS_PROHIBITED_PROMPT } from '../systemPrompt.js';
+import { buildReActPromptSections, buildLanguageConstraint } from '../systemPrompt.js';
 import { MODE_DEFS } from '../../../domain/chat/modeDefs.js';
 import { summarizeConnectorPrompts } from '../../connector/connectorPrompts.js';
 import { summarizeSkillsPrompts } from '../../skill/skillPrompts.js';
@@ -59,14 +63,14 @@ import { wantedToolGroups, nextActivatedGroups, selectStableTools } from '../../
 import { buildSkillTool } from '../../../agents/skillExecutor.js';
 import { planIncrementalCompact, compactConversationDetailed, formatCompactContextBlock, buildRecentWindow } from '../../../memory/contextCompact.js';
 import { formatSessionMemoryBlock, selectSessionMemoryFacts } from '../../../memory/sessionMemory.js';
-import { buildToolsSystemPrompt, shouldInjectToolsPrompt } from '../../../tools/systemPrompt.js';
+import { shouldInjectToolsPrompt } from '../../../tools/systemPrompt.js';
 import { appendCompactCard, replaceCardSummary, ledgerCards, ledgerDigest, renderCompactLedger, degradedCardForUpgrade, noteCardUpgradeAttempt } from '../../../memory/compactLedger.js';
 import { buildTopicExcerpts } from '../topicExcerpts.js';
 import { buildDateChangeNote } from '../dateContext.js';
 import { getAllTools } from '../../../tools/registry.js';
 import { toolsForAgent as mcpToolsForAgent } from '../../../tools/mcpRegistry.js';
 import { fitRequestContext, requiredPromptTokens, effectiveHistoryWindow } from '../contextBudget.js';
-import { createFunctionCallingSession, toolProtocolFor } from '../../../tools/functionCalling.js';
+import { toolProtocolFor } from '../../../tools/functionCalling.js';
 
 // ── prepare ────────────────────────────────────────────────────────────
 // Combines the old classify-intent / resolve-agent / resolve-channel-route
@@ -350,12 +354,6 @@ export function createPrepareNode(turn) {
       promptTools = scopeDelegationTools(toolsForCapabilityScope(permitted, context.capabilityScope), targets);
       visibleToolIds = new Set(promptTools.map(tool => tool.id).filter(Boolean));
     }
-    const functionSession = createFunctionCallingSession({ ...config, baseUrl: modelOverrides.baseUrl,
-      toolCalling: env.MELO_FUNCTION_CALLING || config.toolCalling }, promptTools);
-    const toolsPrompt = toolsProhibited ? TOOLS_PROHIBITED_PROMPT : [
-      buildSearchRoutingPrompt(searchPlan),
-      buildToolsSystemPrompt(promptTools, { includeExamples: false, native: functionSession.native, protocol: functionSession.protocol }),
-    ].filter(Boolean).join('\n\n');
 
     // Standalone greetings need no retrieval or embedding. A short confirmation
     // in an ongoing task ("好" / "ok") still keeps its full context.
@@ -392,10 +390,21 @@ export function createPrepareNode(turn) {
     const excludedFacts = [...sessionFacts, ...stableMemoryRows];
     // audit C-12: bound the query embedding (worker default is 60s); recall
     // degrades to keyword matching rather than stalling the whole turn.
-    const queryEmbedding = skipMemory ? null : await measureStage('memory.embedding', () => Promise.race([
-      embedQuery(latestUserMessage,config),
-      new Promise(resolve => { const t = setTimeout(() => resolve(null), 2500); t.unref?.(); }),
-    ])).catch(()=>null);
+    const useKnowledge = !isRemoteChannel && !memoryDenied && activeAgentProfile.contextSources?.knowledge !== false;
+    const shared = !skipMemory && useKnowledge && embedQuery === getEmbedding ? createRecallQuery(latestUserMessage) : null;
+    const [queryEmbedding, selectedMaterials, executionHistory, codingProject] = await Promise.all([
+      skipMemory ? null : measureStage('memory.embedding', () => Promise.race([
+        shared?.vector ?? embedQuery(latestUserMessage,config),
+        new Promise(resolve => { const t = setTimeout(() => resolve(null), 2500); t.unref?.(); }),
+      ])).catch(()=>null),
+      useKnowledge ? retrieveKnowledgeContext({state,chat,home:context.home,query:latestUserMessage,signal,provider:shared?.knowledge,
+        onRetrieved:rows=>sseEmitter?.('execution_event',{kind:'pipeline',id:'knowledge:retrieval',module:'compute',messageId: 'stage.knowledge',status:'completed',output:rows.map(r=>`${r.title} [${r.start}-${r.end}]`).join('\n')})}) : '',
+      readExecutionContext(context.home, chat, { excludedRunId: context.runId, enabled: !memoryDenied && !isRemoteChannel && activeAgentProfile.contextSources?.memory !== false }),
+      !isRemoteChannel && project && workspace?.rootPath
+        ? readRepositoryGuidance(workspace.rootPath).catch(error => { console.warn(`[coding.guidance] ${error.message}`); return null; })
+        : null,
+    ]);
+    signal?.throwIfAborted();
     // Remote audience boundary (design §3.4 M7): the channel name reaches
     // the store so audience=local rows are dropped in SQL, not only by the
     // JS `canRecallMemory` filter. Desktop/mobile owner chats pass 'desktop'.
@@ -423,23 +432,32 @@ export function createPrepareNode(turn) {
       hasProjectFiles,
     });
 
-    const [selectedMaterials, executionHistory] = await Promise.all([
-      isRemoteChannel || memoryDenied || activeAgentProfile.contextSources?.knowledge === false ? '' : retrieveKnowledgeContext({state,chat,home:context.home,query:latestUserMessage,signal,onRetrieved:rows=>sseEmitter?.('execution_event',{kind:'pipeline',id:'knowledge:retrieval',module:'compute',messageId: 'stage.knowledge',status:'completed',output:rows.map(r=>`${r.title} [${r.start}-${r.end}]`).join('\n')})}),
-      readExecutionContext(context.home, chat, { excludedRunId: context.runId, enabled: !memoryDenied && !isRemoteChannel && activeAgentProfile.contextSources?.memory !== false }),
-    ]);
     refreshCompactContext({ readHistory: visibleToolIds.has('read_history') });
     // Coding project (coding plan 2026-11-28): a project chat whose working directory lies in a git
     // repository. It runs with the coding limits and reads the repository's AGENTS.md / CLAUDE.md;
     // the task space lists the files that were read.
-    const codingProject = !isRemoteChannel && project && workspace?.rootPath
-      ? await readRepositoryGuidance(workspace.rootPath).catch(error => { console.warn(`[coding.guidance] ${error.message}`); return null; })
-      : null;
     if (codingProject) {
       applyCodingBudget(context.budget);
       if (codingProject.files.length) sseEmitter?.('execution_event', { kind: 'pipeline', id: 'project:guidance', module: 'compute', messageId: 'stage.repositoryGuidance', status: 'completed',
         output: codingProject.files.map(file => `${file.path}${file.skipped ? ' (over 32 KB, not read)' : file.duplicate ? ' (same text as above)' : file.truncated ? ' (cut at 32 KB)' : ''}`).join('\n') });
     }
-    const toolDefinitions = functionSession.definitions;
+    // Measure the actual initial presentation (including routing, asking and
+    // deferred definitions) BEFORE shrinking history or writing a summary.
+    // Only materialized text crosses the graph: invocation recreates its own
+    // call IDs, checks live restrictions again, and may change the catalog.
+    const selectedModel = modelOverrides.model || activeAgentProfile.model || config.model;
+    const initial = createTurnToolPolicy({
+      graphState: { activeAgentProfile, allowLiveSpeech, skillTools, mcpTools, promptTools, searchPlan,
+        visibleToolIds: [...visibleToolIds], promptSections: [{ id: 'tools', text: '' }] },
+      context, config, env, latestUserMessage, assignments: [], messages: chat.messages, inputTokens: contextBudget.inputLimit,
+      teamTask: state.tasks?.find(t => t.execution?.requestId === context.requestId && t.execution?.teamPlan),
+      teamPlan: turn.teamPlan,
+      delegatedModelConfig: { ...config, ...modelOverrides, model: selectedModel, modelResolvedForTurn: true },
+      vision: messagesHaveInputImages(modelMessages) ? visionConnection(config, { ...modelOverrides, model:selectedModel }) : null,
+      task: requestAllowsTool('image', requestToolPolicy) ? inferImageTask(latestUserMessage, modelMessages, turn.imageTask, context.interpretation) : null,
+    }).round();
+    const toolDefinitions = initial.roundSession.definitions;
+    const toolsPrompt = initial.sections.find(section => section.id === 'tools')?.text || '';
     const buildPromptSections = () => buildReActPromptSections({
       config,
       profile: activeAgentProfile,
@@ -474,7 +492,8 @@ export function createPrepareNode(turn) {
       // Live voice call (2026-11-16): this turn only, beside the user's words, in the
       // Agent's speaking style when its card sets one (shared/agent/voiceTurn.js).
       .concat(voiceTurn ? [{ id: 'voice-turn', text: voiceTurnInstruction(latestUserMessage, { style: activeAgentProfile.voicePersonality }), required: true, placement: 'turn' }] : [])
-      .concat(context.unattended ? [{ id: 'unattended', text: UNATTENDED_INSTRUCTION, required: true, placement: 'turn' }] : []);
+      .concat(context.unattended ? [{ id: 'unattended', text: UNATTENDED_INSTRUCTION, required: true, placement: 'turn' }] : [])
+      .concat(initial.sections.filter(section => section.id === 'adaptive-routing'));
     let promptSections = buildPromptSections();
     // Budget math (audit L4): measure what the request needs before any
     // history — required sections plus tool definitions — and shrink the
@@ -518,7 +537,7 @@ export function createPrepareNode(turn) {
 
     return {
       allowLiveSpeech,
-      promptSections: preparedRequest.sections,
+      promptSections: preparedRequest.sections.filter(section => section.id !== 'adaptive-routing'),
       promptDiagnostics: preparedRequest.diagnostics,
       memoryRendered,
       memoryUsage: [],
