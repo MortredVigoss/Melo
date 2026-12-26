@@ -24,6 +24,10 @@ object PhoneResult {
 
     fun title(outcome: String) = when (outcome) {
         "completed" -> "Melo · 完成"
+        "partial" -> "Melo · 部分完成"
+        "unverified" -> "Melo · 结果未核实"
+        "blocked" -> "Melo · 未完成"
+        "budget_exhausted" -> "Melo · 本次额度已用完"
         "needs_user" -> "Melo · 需要你"
         "cancelled" -> "Melo · 已停止"
         "failed" -> "Melo · 没有完成"

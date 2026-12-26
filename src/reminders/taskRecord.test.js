@@ -99,3 +99,20 @@ test('deleting the conversation removes its reminders but keeps the task, paused
   assert.deepEqual(file.saved[0].commands, []);
   assert.notEqual(file.saved[0].chatId, task.chatId);
 });
+
+test('a task is local to the creator and its own chat, with matching Agent, across restart and deletion', async () => {
+  const { ownsTask } = await import('./taskRecord.js');
+  const file = store();
+  const source = { chatId: 'creator', agentId: 'owner' };
+  const created = await file.open().addTask({ ...input, originChatId: source.chatId, agentId: source.agentId });
+  const reopened = file.open(), [task] = await reopened.tasks();
+  const chats = [source, { ...source, chatId: task.chatId }, { ...source, chatId: 'other' }, { ...source, agentId: 'other' }, {}];
+  assert.deepEqual(chats.map(chat => ownsTask(task, chat)), [true, true, false, false, false]);
+  const legacy = { ...task, originChatId: undefined };
+  assert.deepEqual(chats.map(chat => ownsTask(legacy, chat)), [false, true, false, false, false]);
+  await reopened.cancelChat(source.chatId);
+  const [detached] = await file.open().tasks();
+  assert.equal(ownsTask(detached, source), false);
+  assert.equal(detached.chatId, created.chatId);
+  assert.equal(detached.status, 'ready');
+});

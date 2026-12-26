@@ -6,7 +6,15 @@ import { requestAllowsTool } from '../../shared/agent/retrieval/requestPolicy.js
 // tightens existing readers, including nested agents already awaiting I/O.
 const owners = new WeakMap();
 
-export function createTurnAccess(initial = {}) {
+export function createTurnAccess(initial = {}, awaitingMessage = () => false) {
+  const readings = new Set();
+  // Hold the whole turn, including jobs already inside a member or a provider retry.
+  function trackReading(reading) {
+    readings.add(reading);
+    const clear = () => readings.delete(reading);
+    reading.then(clear, clear);
+    return reading;
+  }
   let limits = narrowTurnPolicy({},initial);
   let closed = false;
   const listeners = new Set();
@@ -47,7 +55,9 @@ export function createTurnAccess(initial = {}) {
     listeners.clear();
   }
   const owner = Object.freeze({
-    restrict, bind, watch, close,
+    restrict, bind, watch, close, trackReading, awaitingMessage,
+    get pending() { return readings.size ? Promise.all(readings) : null; },
+    get reading() { return readings.size > 0; },
     // Reading a link ahead of the turn only saves time: the model can open it itself.
     stopReadingAhead: () => media.abort(),
     binding:Object.freeze({mediaSignal:media.signal}),
@@ -77,4 +87,23 @@ export function watchToolAuthority(policy, tool, args, revoke) {
   return owner?.watch(() => {
     if (!requestAllowsTool(tool,policy,args)) revoke();
   });
+}
+
+// Re-read the live set after EACH wait. Callers do their final synchronous
+// permission check in the same job in which this returns null.
+export function pendingTurnReading(policy, signal) {
+  signal?.throwIfAborted();
+  const pending = owners.get(policy)?.pending;
+  if (!pending || !signal) return pending;
+  let onAbort;
+  const cancelled = new Promise((_, reject) => {
+    onAbort = () => reject(signal.reason);
+    signal.addEventListener('abort', onAbort, { once: true });
+  });
+  return Promise.race([pending, cancelled]).finally(() => signal.removeEventListener('abort', onAbort));
+}
+
+export function turnNeedsMessage(policy) {
+  const owner = owners.get(policy);
+  return !!owner && (owner.reading || owner.awaitingMessage());
 }

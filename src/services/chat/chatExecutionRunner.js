@@ -72,7 +72,8 @@ export async function runChatAgentExecutionGraph({
   sseEmitter,
   providerProfile = 'default',
   voiceTurn = false,
-  resumedWork = null,
+  pendingAnswer = null,
+  workGrants = null,
   _dependencies = {},
 }) {
   context ||= createRequestContext({ home, chatId: chat.id, signal, config, workspacePath: workspace?.rootPath });
@@ -192,7 +193,7 @@ export async function runChatAgentExecutionGraph({
    * @property {*} voiceTurn true when the turn was spoken in a live voice call
    * @property {*} suggestNext whether this answer may offer messages to send next (a window with buttons only)
    * @property {*} canAsk whether the model has room to ask the user something (askUser.js)
-   * @property {*} resumedWork what an earlier turn had done before it asked the user (pendingQuestion.js), or null
+   * @property {*} pendingAnswer resolves saved work only after the recipient is known (pendingQuestion.js)
    * @property {*} _dependencies test injection: createReply, getEmbedding
    * @property {*} budget armed run budget shared by the whole turn
    * @property {*} createReply metered model call (budget accounting, first-token timer, receipts into modelResponses)
@@ -233,7 +234,7 @@ export async function runChatAgentExecutionGraph({
     voiceTurn: voiceTurn === true,
     suggestNext: state.settings?.localPreferences?.suggestNext !== false && !background && voiceTurn !== true && roomForChoices(contextBudget.inputLimit),
     canAsk: roomForChoices(contextBudget.inputLimit),
-    resumedWork,
+    pendingAnswer, workGrants,
     _dependencies,
     budget,
     createReply,

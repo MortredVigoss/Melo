@@ -35,7 +35,8 @@ async function send(melo, chatId, content, granted) {
       if (!data.schedule) continue;
       cards.push(data.schedule);
       // Even an answer meant to last must not skip the next card.
-      await melo.post('/api/tools/permission-response', { requestId: data.requestId, granted, scope: 'always', kind: data.kind });
+      if (typeof granted === 'function') await granted(data.schedule);
+      await melo.post('/api/tools/permission-response', { requestId: data.requestId, granted: Boolean(granted), scope: 'always', kind: data.kind });
     }
   }
   return cards;
@@ -91,7 +92,8 @@ test('a scheduled task is agreed to, runs at its time, leaves a record and is no
   await pause(1500);
   assert.equal(model.turns().length, before, 'the run that was cut off is not repeated');
 
-  await melo.post('/api/scheduled-tasks/action', { id: task.id, action: 'delete' });
+  await assert.rejects(melo.post('/api/scheduled-tasks/action', { id: task.id, action: 'delete', version: task.version }), /TASK_CHANGED/);
+  await melo.post('/api/scheduled-tasks/action', { id: task.id, action: 'delete', version: cut.version });
   await melo.restart();
   assert.deepEqual(await list(), []);
 }));
@@ -149,4 +151,76 @@ test('an open card holds only the run of its own task, which is made up once aft
     assert.deepEqual([task.runs.length, task.runs[0].outcome, task.runs[0].dueAt, task.waitsForChat], [2, 'completed', planned[index].nextRunAt, false]);
   }
   for (const { chatId: own } of planned.slice(0, 2)) assert.equal(await readFile(join(melo.home, 'workspaces/chats', own, 'note.txt'), 'utf8'), 'note\n', 'the answer reached the card');
+}));
+
+test('a task has a creator and a work conversation; only its owner can confirm a matching change', { timeout: 120_000 }, journey({
+  entry: 'src/server.js',
+  model: { reply: ({ userText, toolResults }) => {
+    if (toolResults.length || userText === INSTRUCTIONS) return 'Settled.';
+    const [action, id] = userText.split(' ');
+    const args = action === 'create' ? CREATE : { ...CREATE, action, id: id ?? null };
+    return { toolCalls: [{ name: 'scheduled_task', arguments: args }] };
+  } },
+}, async ({ melo, model }) => {
+  const list = async () => (await melo.get('/api/scheduled-tasks')).tasks;
+  const chatList = async chatId => {
+    await send(melo, chatId, 'list', false);
+    const result = JSON.parse(model.turns().at(-1).toolResults.at(-1).output);
+    assert.equal(result.ok, true);
+    return result.output;
+  };
+  const owner = await melo.openChat();
+  await send(melo, owner, 'create', true);
+  const [task] = await list(), action = { id: task.id, action: 'run' };
+  assert.notEqual(task.chatId, owner);
+  assert.ok((await chatList(owner)).includes(task.id));
+  const other = await melo.openChat();
+  assert.ok(!(await chatList(other)).includes(task.id));
+  assert.deepEqual(await send(melo, other, 'delete ' + task.id, true), []);
+  assert.deepEqual(await send(melo, other, 'pause ' + task.id, true), []);
+  assert.equal((await list())[0]?.status, 'ready');
+  await melo.post('/api/scheduled-tasks/action', action);
+  await until(async () => (await list())[0].runs.length, 'its first run');
+  await melo.openChat(task.chatId);
+  const [denied] = await send(melo, task.chatId, 'delete ' + task.id, false);
+  assert.equal(denied.action, 'delete');
+  assert.equal(denied.agentId, 'main');
+  assert.equal(denied.status, 'ready');
+  assert.equal((await list()).length, 1);
+  await melo.openChat(owner);
+  await send(melo, owner, 'delete ' + task.id, () => melo.openChat(other));
+  assert.equal((await list()).length, 1, 'a different chat was selected during consent');
+  await melo.openChat(owner);
+  await send(melo, owner, 'delete ' + task.id, () => melo.post('/api/scheduled-tasks/action', { ...action, action: 'pause' }));
+  assert.equal((await list())[0]?.status, 'paused', 'a stale confirmation cannot remove a changed task');
+  const [agreed] = await send(melo, owner, 'delete ' + task.id, true);
+  assert.equal(agreed.status, 'paused');
+  assert.deepEqual(await list(), []);
+}));
+
+let failFirstAnswer = true;
+test('a failed answer leaves the task waiting until the same answer succeeds', {timeout:120_000}, journey({
+  entry: 'src/server.js',
+  model: {reply: ({userText,toolResults}) => {
+    if (userText === INSTRUCTIONS) return {toolCalls:[{name:'ask_user',arguments:{
+      question:'How long?', plans:null, options:[{label:'Short',detail:null,recommended:null},{label:'Long',detail:null,recommended:null}]}}]};
+    if (userText === 'Short') {
+      if (failFirstAnswer) { failFirstAnswer = false; return {status:400,error:{code:'invalid_request_error'}}; }
+      return 'A short digest.';
+    }
+    return toolResults.length ? 'Scheduled.' : {toolCalls:[{name:'scheduled_task',arguments:CREATE}]};
+  }},
+}, async ({melo}) => {
+  const stored = async () => (await melo.get('/api/scheduled-tasks')).tasks[0];
+  await send(melo,await melo.openChat(),'Create a digest',true);
+  const task = await stored();
+  await melo.post('/api/scheduled-tasks/action',{id:task.id,action:'run'});
+  await until(async () => (await stored()).status === 'waiting','question');
+  await melo.openChat(task.chatId);
+  await send(melo,task.chatId,'Short',true);
+  assert.ok((await melo.bootstrap()).activeChat.messages.at(-1).metadata.executionError);
+  assert.equal((await stored()).status,'waiting');
+  await send(melo,task.chatId,'Short',true);
+  assert.equal((await melo.bootstrap()).activeChat.messages.at(-1).content,'A short digest.');
+  assert.equal((await stored()).status,'ready');
 }));

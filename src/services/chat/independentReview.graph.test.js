@@ -16,6 +16,7 @@ await test('independent review stays inside its fixture home', async t => {
     if (oldCalling === undefined) delete process.env.MELO_FUNCTION_CALLING; else process.env.MELO_FUNCTION_CALLING = oldCalling;
   });
   const { runChatAgentExecutionGraph } = await import('./chatExecutionRunner.js');
+  const { beginSupplements, readSupplements, addSupplement, endSupplements } = await import('./supplements.js');
   const { saveState } = await import('../../state/stateStore.js');
   const { bootstrapBuiltinTools } = await import('../../tools/registry.js');
   const { runtimeMessage } = await import('../../../shared/agent/runtimeMessages.js');
@@ -29,7 +30,7 @@ await test('independent review stays inside its fixture home', async t => {
   let serial = 0;
 
   // `script(kind, n, request)` answers the n-th request of its kind: lead or review.
-  async function run({ goal, script, tools = ['local-files'], budget = {}, onUrgentNotice, stream = false, earlier = [] }) {
+  async function run({ goal, script, tools = ['local-files'], budget = {}, onUrgentNotice, stream = false, earlier = [], amend = false }) {
     const id = `review-${++serial}`, calls = [], events = [], order = [], deltas = [], notices = [];
     const chat = { id, title: 'fixture', mode: 'chat', projectId: null, agentId: 'main', messages: [...earlier, { id: 'u', role: 'user', content: goal }], sessionMemory: [] };
     const state = { projects: [], chats: [chat], tasks: [], approvals: [], artifacts: [], commandRuns: [], externalConnectors: [],
@@ -37,6 +38,11 @@ await test('independent review stays inside its fixture home', async t => {
       settings: { selectedProjectId: null, selectedChatId: id, selectedAgentId: 'main', activeMode: 'chat', promptHistory: [] } };
     await saveState(state);
     const counts = {};
+    if (amend) {
+      const active = beginSupplements(id);
+      t.after(() => endSupplements(id, active));
+      readSupplements(id, {}, async text => ({ text, ok: true, modes: { intent: 'model' }, value: { risk: 'high' } }));
+    }
     const result = await runChatAgentExecutionGraph({ config: { replyLanguage: 'en', authMode: 'unset', apiKey: '', baseUrl: '', model: 'opaque', toolCalling: 'legacy' }, state, chat,
       workspace: { rootPath: home, exists: true, entries: [], filePaths: [], fileCount: 0, commandTemplates: [], commandRuns: [] }, connectors: [], skills: [], latestUserMessage: goal, agentId: 'main',
       ...(stream ? { onDelta: async chunk => { order.push('delta'); deltas.push(chunk.text); } } : {}),
@@ -45,6 +51,7 @@ await test('independent review stays inside its fixture home', async t => {
       _dependencies: { getEmbedding: async () => null, createReply: async request => {
         const kind = request.purpose === 'independent-review' ? 'review' : 'lead';
         counts[kind] = (counts[kind] || 0) + 1; calls.push({ kind, request }); order.push(kind);
+        if (amend && kind === 'lead' && counts.lead === 1) assert.ok(addSupplement(id, RISKY));
         const reply = await script(kind, counts[kind], request);
         if (stream && kind === 'lead') for (let end = 4; end < reply.length + 4; end += 4) await request.onDelta?.({ text: reply.slice(0, end), delta: reply.slice(end - 4, end) });
         return reply;
@@ -98,6 +105,20 @@ await test('independent review stays inside its fixture home', async t => {
       assert.equal(r.completion.outcome, 'completed');
     });
   }
+
+  await t.test('an invalid recheck shows both the incomplete review and the earlier objection', async () => {
+    const r = await run({ goal: RISKY, script: (kind, n) => kind === 'lead' ? risky('Draft ' + n) : n === 1 ? revise() : '{"open":["1"]}' });
+    assert.deepEqual(r.counts, { lead: 2, review: 2 });
+    assert.equal(r.row('review').at(-1).status, 'failed');
+    for (const text of ['Draft 2', notReviewed, OBJECTION]) assert.ok(r.reply.includes(text), text);
+  });
+
+  await t.test('an ordinary turn that becomes high risk is reviewed without an answer marker', async () => {
+    const r = await run({ goal: ORDINARY, amend: true, script: (kind, n) => kind === 'review' ? PASS : 'Draft ' + n });
+    assert.deepEqual(r.counts, { lead: 2, review: 1 });
+    assert.equal(r.reply, 'Draft 2');
+    assert.ok(JSON.stringify(r.calls.find(call => call.kind === 'review').request.messages).includes(RISKY));
+  });
 
   await t.test('an ordinary task makes no extra request and reads as before', async () => {
     const r = await run({ goal: ORDINARY, script: () => 'Short waves scatter more.' });

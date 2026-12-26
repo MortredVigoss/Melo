@@ -1,4 +1,4 @@
-import { requireImageAccess } from '../runtime/providerDispatch.js';
+import { pendingImageReading, requireImageAccess } from '../runtime/providerDispatch.js';
 import { beginUsage } from '../runtime/usageLedger.js';
 import { buildImagePromptText } from './imagePrompts.js';
 import sharp from 'sharp';
@@ -46,6 +46,7 @@ export async function generateApiImage({
     body = JSON.stringify(options);
     headers['Content-Type'] = 'application/json';
   }
+  for (let pending; (pending = pendingImageReading(signal));) await pending;
   requireImageAccess();
   const reservation = beginUsage({ ...connection, signal }, { reserve: { images: 1 } });
   let billedUsage, billedImages;

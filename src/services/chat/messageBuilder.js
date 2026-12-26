@@ -334,7 +334,9 @@ export function modelMessageSourceIds(messages) { return messages.map(message=>s
  * this chat's own messages are read here.
  */
 function toolChainHistoryMessages(message, protocol, seenIds) {
-  if (!protocol || message?.role !== 'assistant') return [];
+  // The scoped pending-work record is the only route for a question's
+  // private tool history, even with cross-protocol replay enabled.
+  if (!protocol || message?.role !== 'assistant' || message.choices?.kind === 'question') return [];
   const chain = message?.metadata?.toolChain;
   if (!chain || !Array.isArray(chain.turns) || !chain.turns.length) return [];
   // Bug audit T18: ids repeated across replies (XML `call_001`, synthesized

@@ -33,6 +33,9 @@
  */
 
 import { spawn } from '../runtime/childProcess.js';
+import { currentRequestContext } from '../runtime/requestScope.js';
+import { pendingTurnReading, turnNeedsMessage } from '../runtime/turnAccess.js';
+import { requestAllowsTool } from '../../shared/agent/retrieval/requestPolicy.js';
 import { access, stat } from 'node:fs/promises';
 import { resolve, join, isAbsolute } from 'node:path';
 import { existsSync } from 'node:fs';
@@ -224,9 +227,16 @@ function clamp(value, min, max, fallback) {
  * @param {(line: string) => void} [opts.onStderr]
  * @returns {Promise<{ path: string, bytes: number, stderr: string }>}
  */
-export function runSdcpp(opts) {
+export async function runSdcpp(opts) {
   const { binary, signal, timeoutMs = DEFAULT_TIMEOUT_MS, onStderr } = opts;
   const args = buildSdcppArgs(opts);
+  // Looking up the binary and checkpoint may have yielded to a new user
+  // instruction. Do not yield again between the last decision and spawn.
+  const policy = currentRequestContext()?.requestToolPolicy;
+  for (let pending; (pending = pendingTurnReading(policy, signal));) await pending;
+  if (turnNeedsMessage(policy) || !requestAllowsTool('image', policy, { action: 'generate', engine: 'sdcpp' })) {
+    throw Object.assign(new Error('Local image generation no longer authorized.'), { code: 'REQUEST_TOOL_DENIED' });
+  }
 
   return new Promise((resolve, reject) => {
     let settled = false;

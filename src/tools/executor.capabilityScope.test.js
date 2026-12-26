@@ -225,3 +225,22 @@ test('producing media that was not clearly asked for needs one answer per turn',
  cards=[];await call(turn(reading([],{ok:false,value:undefined})),{action:'generate'});assert.deepEqual(cards,[['network','media']],'one card for both');
  assert.equal((await call(turn(reading([{...asked,medium:'audio'}])),{action:'generate'})).ok,true);assert.equal(cards.length,2,'a request for sound does not cover a picture');
 });
+
+test('a grant waiting at dispatch does not start a write through a pending amendment', async t => {
+  const { beginSupplements, readSupplements, addSupplement, endSupplements } = await import('../services/chat/supplements.js');
+  const chat = 'hold-granted-write', run = beginSupplements(chat), reading = Promise.withResolvers();
+  t.after(() => endSupplements(chat, run));
+  readSupplements(chat, {}, () => reading.promise);
+  const owner = { ...context(scope(recommendedCapabilities('main'))), requestToolPolicy:run.access.bind() };
+  let calls=0, accepted=0;
+  const tool={id:'file_edit',requiresPermission:true,run:async()=>{calls++;return {ok:true,output:'ok'};}};
+  const result=await runWithRequestContext(owner,()=>executeTool(tool,{path:'a.txt'},{workspacePath:'/tmp/melo-capability-scope-fixture',sseEmitter:(type,payload)=>{
+    if(type!=='tool_permission')return;
+    if(addSupplement(chat,'extra',{home:owner.home}))accepted++;
+    resolvePermission(payload.requestId,true);
+    setImmediate(()=>reading.resolve(limitsFound('edit')));
+  }}));
+  assert.equal(accepted,1);
+  assert.equal(calls,0);
+  assert.equal(result.error,'REQUEST_TOOL_DENIED');
+});

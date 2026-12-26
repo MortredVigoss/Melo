@@ -920,3 +920,30 @@ test('generateImageViaCodex: a stream that goes silent ends as "stalled", not as
   }
   assert.equal(state.cancelled, true, 'the connection is given back');
 });
+
+test('a size fallback waits for a supplement accepted during the credential lookup', async t => {
+  const { runWithRequestContext } = await import('../runtime/requestScope.js');
+  const { beginSupplements, readSupplements, addSupplement, endSupplements } = await import('../services/chat/supplements.js');
+  const { limitsFound } = await import('../testSupport/messageReading.js');
+  const chat = 'size-withdrawal', run = beginSupplements(chat), decision = Promise.withResolvers();
+  t.after(() => endSupplements(chat, run));
+  readSupplements(chat, {}, () => decision.promise);
+  let credentials = 0, requests = 0;
+  const call = runWithRequestContext({ requestToolPolicy: run.access.bind() }, () => generateImageViaCodex({
+    prompt: 'a cat', size: '2560x1440',
+    credentialProvider: async () => {
+      if (++credentials === 2) {
+        assert.ok(addSupplement(chat, 'latest'));
+        setTimeout(() => decision.resolve(limitsFound('generate_media')), 100);
+      }
+      return loggedInCredential();
+    },
+    fetchImpl: async () => {
+      requests++;
+      return mockResponseFromEvents([JSON.stringify({ error: { message: 'Invalid size' } })], { ok: false, status: 400 });
+    },
+  }));
+  await assert.rejects(call, { code: 'REQUEST_TOOL_DENIED' });
+  assert.equal(credentials, 2);
+  assert.equal(requests, 1);
+});

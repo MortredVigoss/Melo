@@ -1,9 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { access, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
+import { access, mkdir, mkdtemp, readFile, realpath, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { sandboxOutside } from '../../testSupport/sandboxOutside.js';
 import { ReminderScheduler } from '../../reminders/scheduler.js';
 import { addFileSafetyRule } from '../../safety/fileSafetyAllowlist.js';
 import { loadState, updateStateAtomically } from '../../state/stateStore.js';
@@ -161,12 +161,10 @@ test('a run is not taken while a turn of the user has the conversation', async (
 });
 
 test('an approved command that the system sandbox stops waits for the user and is not run outside it', { skip: !sandboxSupport().kind }, async t => {
-  // Temporary folders are writable inside the sandbox, so the target lies in the repository's ignored folder.
-  const root = fileURLToPath(new URL('../../../.tmp/', import.meta.url));
-  await mkdir(root, { recursive: true });
-  const beyond = await realpath(await mkdtemp(join(root, 'unattended-beyond-')));
-  t.after(() => rm(beyond, { recursive: true, force: true }));
+  // The checkout can itself be in a writable temp directory or hidden
+  // under a tool's home. Exercise an ordinary read-only path in either case.
   const task = await addTask();
+  const beyond = await sandboxOutside(t, home, task.folder);
   const command = `printf inside > inside.txt; printf x > "${beyond}/new.txt"`;
   await runner.approveCommand(task.id, command);
   const result = await run(task, call('bash', { command }), call('bash', { command, outside_sandbox: true }), 'It waits for you.');
@@ -224,4 +222,47 @@ test('closing Melo stops the run and leaves it to the user', async () => {
   assert.equal((await work).outcome, 'interrupted');
   assert.equal((await stored(task.id)).status, 'waiting');
   await assert.rejects(closing.run(task.id), { code: 'RUNNER_STOPPED' });
+});
+
+test('a delivery at a limit keeps the answer and the reason, independent of the failure streak', async () => {
+  for (const [outcome, limitReason, failures, notice] of [
+    ['partial', 'BUDGET_EXHAUSTED', 3, 'partial'], ['partial', 'TOKEN_LIMIT', 3, 'partial'],
+    ['partial', 'NO_PROGRESS', 0, 'partial'], ['partial', undefined, 0, 'partial'],
+    ['completed', 'BUDGET_EXHAUSTED', 0, 'done'], ['blocked', undefined, 3, 'problem'],
+  ]) {
+    const task = await store.addTask({ title: 'Digest', prompt: 'Summarize', schedule: { kind: 'daily', time: '09:00', timeZone: 'UTC' } });
+    const completion = { outcome, reason: limitReason ? 'LIMIT_DELIVERED' : 'OTHER', limitReason };
+    const send = async () => ({ assistantMessage: { content: 'Known findings', metadata: { completion } } });
+    const simulated = createUnattendedRunner({ home, store, send });
+    for (let n = 0; n < 3; n++) assert.equal((await simulated.run(task.id)).assistantMessage.content, 'Known findings');
+    const after = await stored(task.id);
+    assert.deepEqual([after.failures, after.status, after.runs[0].outcome, after.runs[0].limitReason, told(task)[0]],
+      [failures, failures ? 'paused' : 'ready', outcome, limitReason, notice]);
+    await simulated.stop();
+  }
+});
+
+test('an approval covers the exact version shown, including a change after opening the list', async () => {
+  const task = await addTask(), command = 'bash ./collect.sh', path = join(task.folder, 'collect.sh');
+  const { createScheduledTasks } = await import('./scheduledTasks.js');
+  const schedules = createScheduledTasks({ store, runner });
+  await writeFile(path, 'echo original\n');
+  await runner.approveCommand(task.id, command);
+  await writeFile(path, 'echo changed\n');
+  const attempts = await run(task, call('bash', { command }), 'Waiting.');
+  assert.equal(attempts.outputs[0].ok, false);
+  const review = async () => (await schedules.list({ reviewCommands: true })).find(row => row.id === task.id).runs[0].waiting[0].approval;
+  const first = await review();
+  assert.deepEqual([first.status, first.files], ['changed', ['collect.sh']]);
+  await writeFile(path, 'echo newer\n');
+  await assert.rejects(schedules.approveCommand(task.id, command, first.version), { code: 'COMMAND_CHANGED' });
+  await assert.rejects(schedules.approveCommand(task.id, command), { code: 'COMMAND_CHANGED' });
+  const next = await review();
+  assert.notEqual(next.version, first.version);
+  assert.equal(next.status, 'changed');
+  await schedules.approveCommand(task.id, command, next.version);
+  assert.equal((await review()).status, 'allowed');
+  await runner.resume(task.id);
+  await assert.rejects(schedules.approveCommand(task.id, command, next.version), { code: 'COMMAND_NOT_WAITING' });
+  assert.equal((await run(task, call('bash', { command }), 'Done.')).outputs[0].ok, true);
 });

@@ -10,6 +10,8 @@ struct PhoneAsking {
     var suggests = false
     /// What an earlier turn had done before the question the user now answers.
     var resumed: [String: Any]? = nil
+    var workIsCurrent: (@MainActor () -> Bool)? = nil
+    var workBinding: String? = nil
 
     static func value(_ action: String, _ fields: [String: Any]) -> Any? {
         var input = fields; input["action"] = action
@@ -47,16 +49,35 @@ struct PhoneAsking {
 struct PhonePendingWork {
     let directory: URL
     private func file(_ chatID: String) -> URL { directory.appendingPathComponent(PhoneCoreTurn.fingerprint(chatID) + ".json") }
-    func save(_ work: Data, messageID: String, chatID: String) throws {
+    /// The route is already a fingerprint of the actual recipient and credential,
+    /// not a display name. Only a digest of this snapshot goes to disk.
+    static func scope(route: String, agent: String, project: String?, permissions: [String], grants: [String],
+                      access: [String: Bool], service: [String: Bool], sources: [String: Bool], knowledge: [String]) -> String {
+        let snapshot: [String: Any] = ["route":route, "agent":agent, "project":project ?? "", "permissions":permissions.sorted(),
+            "grants":grants.sorted(), "access":access, "service":service, "sources":sources, "knowledge":knowledge.sorted()]
+        guard !route.isEmpty, let bytes = try? JSONSerialization.data(withJSONObject: snapshot, options: [.sortedKeys]) else { return "" }
+        return PhoneCoreTurn.fingerprint(String(decoding: bytes, as: UTF8.self))
+    }
+
+    func save(_ work: Data, messageID: String, chatID: String, scope: String) throws {
         guard var record = try JSONSerialization.jsonObject(with: work) as? [String: Any] else { return }
         record["messageId"] = messageID
+        record["scope"] = scope
         try BackgroundReplyStorage.write(JSONSerialization.data(withJSONObject: record), to: file(chatID))
     }
     func clear(_ chatID: String) { try? FileManager.default.removeItem(at: file(chatID)) }
-    /// The saved work for the message the user sends now, while the question is still part of the conversation.
-    func resumed(_ messages: [ChatMessage], chatID: String) -> [String: Any]? {
-        guard let data = try? Data(contentsOf: file(chatID)), let record = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-              messages.contains(where: { $0.id == record["messageId"] as? String }) else { return nil }
-        return PhoneAsking.value("resume", ["record": record]) as? [String: Any]
+    /// Messages include the user turn being submitted (or retried). A trace
+    /// never answers a question, but any intervening user/assistant turn does.
+    static func pendingID(_ messages: [ChatMessage]) -> String? {
+        guard messages.last?.role == "user",
+              let pending = messages.dropLast().last(where: { !PhoneToolTrace.isTrace($0) }),
+              pending.role == "assistant", pending.choices?.isQuestion == true else { return nil }
+        return pending.id
+    }
+    func resumed(_ messages: [ChatMessage], chatID: String, scope: String) -> [String: Any]? {
+        guard let id = Self.pendingID(messages),
+              let data = try? Data(contentsOf: file(chatID)), let record = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              id == record["messageId"] as? String else { return nil }
+        return PhoneAsking.value("resume", ["record": record, "scope": scope, "questionId": id]) as? [String: Any]
     }
 }

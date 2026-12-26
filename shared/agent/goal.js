@@ -67,7 +67,10 @@ export const goalRecord = (state, observations) => executionRecord(observations,
 function amendedReading(state, amendment, interpretation) {
   if (interpretation?.ok !== true || interpretation.text !== amendment.trim()) return state;
   const { delivery, ...rest } = state;
-  const next = { ...rest, readRevision: state.revision + 1 };
+  // The lead may not repeat a risk marker. A risk already read on either
+  // message belongs to this turn, even if later amendments are ordinary.
+  const highRisk = familyReading(interpretation, 'intent')?.risk === 'high';
+  const next = { ...rest, ...(highRisk && !rest.highRisk ? { highRisk } : {}), readRevision: state.revision + 1 };
   const added = isRead(state) && delivery ? requestedDelivery(interpretation, interpretation.text) : null;
   return added ? { ...next, delivery: { requested: [...new Set([...delivery.requested, ...added.requested])] } } : next;
 }

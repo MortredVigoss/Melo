@@ -81,6 +81,20 @@ export const SERVER_TEXT = {
     "ko": "일부 기억에 의미 인덱스가 아직 없습니다.",
     "es": "Algunos recuerdos aún no tienen índice semántico."
   },
+  "runPartial": {
+    "zh": "部分完成",
+    "en": "Partially completed",
+    "ja": "一部完了",
+    "ko": "부분 완료",
+    "es": "Completada en parte"
+  },
+  "runPartialNotification": {
+    "zh": "任务只完成了一部分，点开查看结果。",
+    "en": "A task is only partly complete. Open to see the result.",
+    "ja": "タスクは一部のみ完了しました。開いて結果を確認できます。",
+    "ko": "작업이 일부만 완료되었습니다. 열어서 결과를 확인하세요.",
+    "es": "Solo se ha completado parte de la tarea. Ábrela para ver el resultado."
+  },
   "runDone": {
     "zh": "已完成",
     "en": "Finished",

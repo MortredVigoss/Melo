@@ -3,6 +3,8 @@ import { TURN_LIMITS } from '../../../shared/agent/turnAccess.js';
 // arrive after another turn has started, even in the same chat.
 import { startGoal, amendGoal, remainingAmendmentChars } from '../../../shared/agent/goal.js';
 import { turnAccessBinding, createTurnAccess, restrictTurn } from '../../runtime/turnAccess.js';
+import { requestsPictureNow } from '../../../shared/agent/interpretation/parse.js';
+import { familyReading } from '../../../shared/agent/interpretation/reading.js';
 import { amendmentLimits } from '../../../shared/agent/interpretation/limits.js';
 import { randomUUID } from 'node:crypto';
 import { AGENT_LOOP_CONTRACT } from '../../runtime/agentLoopContract.js';
@@ -39,8 +41,11 @@ export function supplementPolicy(chatId, policy, context = currentRequestContext
 
 export function beginSupplements(chatId, { home, requestId } = {}, content = '') {
   if (!chatId) return null;
-  const access = createTurnAccess();
-  const run = { home, requestId, queued: [], used: [], byId: new Map(), readings: new Map(), access,
+  const queued = [], readings = new Map(), revisedPictures = new Set(), unread = new Set();
+  // Without a reader, or after a new image request, only the model taking
+  // the new message can settle the previous plan. Never guess from its words.
+  const access = createTurnAccess({}, () => queued.some(row => !readings.has(row.id) || unread.has(row.id) || revisedPictures.has(row.id)));
+  const run = { home, requestId, queued, used: [], byId: new Map(), readings, revisedPictures, unread, access,
     get restrictions() { return access.restrictions; } };
   run.review = startGoal(content, '', [{ role:'user', content }]);
   runs.set(chatId, [...(runs.get(chatId) || []), run]);
@@ -50,9 +55,16 @@ export function beginSupplements(chatId, { home, requestId } = {}, content = '')
 function startReading(run, entry) {
   if (!run.read || run.readings.has(entry.id)) return;
   const earlier = [...run.byId.values()];
-  const reading = run.read(entry.text, earlier.slice(0, earlier.indexOf(entry)));
+  const read = run.read;
+  const reading = Promise.resolve().then(() => read(entry.text, earlier.slice(0, earlier.indexOf(entry))));
   // A limit holds from the moment it is known, also for a tool that is running.
-  run.readings.set(entry.id, reading.then(value => { run.access.restrict(amendmentLimits(value)); return value; }));
+  run.readings.set(entry.id, run.access.trackReading(reading.catch(() =>
+    ({ ok: false, modes: { restrictions: 'model' } })).then(value => {
+    if (!familyReading(value, 'restrictions')) run.unread.add(entry.id);
+    if (requestsPictureNow(familyReading(value, 'authorization'))) run.revisedPictures.add(entry.id);
+    run.access.restrict(amendmentLimits(value));
+    return value;
+  })));
 }
 
 /** Have every supplement of this turn read for what it forbids and asks for. `read(text, earlier)` never rejects. */
@@ -64,7 +76,18 @@ export function readSupplements(chatId, context, read) {
 }
 
 /** Wait until everything the user has added so far is read, so its limits hold before work that costs something starts. */
-export const settleSupplementReadings = (chatId, context) => Promise.all(current(chatId, context)?.readings.values() || []);
+export async function settleSupplementReadings(chatId, context) {
+  const run = current(chatId, context);
+  for (let pending; (pending = run?.access.pending);) await pending;
+}
+
+// The prompt authorizes only the unknowns already visible when it opened.
+// Newer supplements and changed image plans still belong to the next decision.
+export function captureUnreadSupplements(chatId, context) {
+  const run = current(chatId, context);
+  const asked = [...(run?.unread || [])];
+  return () => { for (const id of asked) run.unread.delete(id); };
+}
 
 /** The readings of these entries, in their order. Undefined where nobody reads them separately. */
 export const supplementReadings = (chatId, entries, context) => Promise.all(entries.map(entry => current(chatId, context)?.readings.get(entry.id)));
@@ -142,7 +165,7 @@ export function sealSupplements(chatId, context) {
   return {
     used: [...(run?.used || [])],
     // A question about media is no limit the user set: any message that asks for none carries it.
-    requiresReview: !!run?.requiresReview || TURN_LIMITS.some(key => key !== 'mediaUnconfirmed' && limits?.[key] === true),
+    requiresReview: !!run?.requiresReview || !!run?.access.awaitingMessage() || !!run?.access.reading || TURN_LIMITS.some(key => key !== 'mediaUnconfirmed' && limits?.[key] === true),
   };
 }
 

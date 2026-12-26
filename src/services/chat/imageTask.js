@@ -1,3 +1,6 @@
+import { pendingTurnReading, turnNeedsMessage } from '../../runtime/turnAccess.js';
+import { currentRequestContext } from '../../runtime/requestScope.js';
+import { requestAllowsTool } from '../../../shared/agent/retrieval/requestPolicy.js';
 import { runtimeMessage } from '../../../shared/agent/runtimeMessages.js';
 import { validateImagePrompt, IMAGE_REVIEW_INSTRUCTIONS, parseImageReview, formatImageReview } from '../../images/imagePrompts.js';
 import sharp from 'sharp';
@@ -188,12 +191,16 @@ export async function runImageTaskWithReceipt({
   const separately = task.separately === true && task.action === 'edit' && images.length > 1;
   const jobs = separately ? images.map(image => [image]) : Array.from({ length: task.count }, () => images);
   let revoked = false;
+  const policy = currentRequestContext()?.requestToolPolicy;
   const permitted = remote => {
-    if (!imageAllowed(remote)) revoked = true;
+    // A visible image tool may still only be allowed to view images.
+    if (turnNeedsMessage(policy) || !imageAllowed(remote) ||
+        (!remote && !requestAllowsTool('image', policy, { action: task.action, engine }))) revoked = true;
     return !revoked;
   };
   for (let index = 0; index < jobs.length; index++) {
     signal?.throwIfAborted();
+    for (let pending; (pending = pendingTurnReading(policy, signal));) await pending;
     if (!permitted(engine !== 'sdcpp')) break;
     const jobImages = jobs[index];
     const jobBefore = separately ? await saveImageArtifact(workspace.rootPath, jobImages[0].buffer, { prefix: 'reference', signal }) : before;
@@ -223,6 +230,7 @@ export async function runImageTaskWithReceipt({
       }
     };
     observe('running');
+    for (let pending; (pending = pendingTurnReading(policy, signal));) await pending;
     if (!permitted(engine !== 'sdcpp')) {
       observe('cancelled', { errorCode: 'IMAGE_PERMISSION_REVOKED' });
       break;
@@ -279,6 +287,7 @@ export async function runImageTaskWithReceipt({
       else if (engine === 'sdcpp') {
         const { generateWithSdcpp } = await import('../../images/sdcppEngine.js');
         await mkdir(join(workspace.rootPath, 'generated'), { recursive: true });
+        for (let pending; (pending = pendingTurnReading(policy, signal));) await pending;
         if (!permitted(false)) {
           observe('cancelled', { errorCode: 'IMAGE_PERMISSION_REVOKED' });
           break;
@@ -327,6 +336,7 @@ export async function runImageTaskWithReceipt({
           /* A detached UI cannot revoke a saved image. */
         }
       if (task.inspect || (task.action === 'edit' && settings.inspectEdits)) {
+        for (let pending; (pending = pendingTurnReading(policy, signal));) await pending;
         if (!permitted(true)) break;
         const checkId = `${id}:inspect`;
         let vision;
@@ -346,6 +356,7 @@ export async function runImageTaskWithReceipt({
           status: 'running',
           model: vision.model,
         });
+        for (let pending; (pending = pendingTurnReading(policy, signal));) await pending;
         if (!permitted(true)) {
           emit({kind:'pipeline',id:checkId,messageId:'stage.imageCheck',status:'cancelled',errorCode:'IMAGE_PERMISSION_REVOKED'});
           break;
@@ -397,6 +408,11 @@ export async function runImageTaskWithReceipt({
       if (signal?.aborted) {
         if (!generated) observe('cancelled');
         throw error;
+      }
+      if (error?.code === 'REQUEST_TOOL_DENIED') {
+        revoked = true;
+        observe('cancelled', { errorCode: 'IMAGE_PERMISSION_REVOKED' });
+        break;
       }
       let message = String(error.message || error);
       for (const key of [config.apiKey, config.minimaxApiKey, api?.apiKey].filter(Boolean))

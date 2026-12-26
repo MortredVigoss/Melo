@@ -119,7 +119,7 @@ export function createLiveRuns({ limit = LIVE_RUN_LIMIT, now = Date.now } = {}) 
         run.endedAt = now();
         run.questions.clear();
         settleQuestion(run);
-        if (!run.outcome.stopped) notice(run, outcome.error || outcome.failed ? 'problem' : outcome.needsUser ? 'needs_you' : 'done');
+        if (!run.outcome.stopped) notice(run, outcome.error || outcome.failed ? 'problem' : outcome.needsUser ? 'needs_you' : outcome.partial ? 'partial' : 'done');
         run.watchers.clear();
         // What it did is saved; a window that comes now gets the result.
         run.replay.clear();

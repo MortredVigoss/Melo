@@ -33,7 +33,7 @@ import { confirmTurn } from '../../../tools/permissions.js';
 import { runAgentTeam } from '../../../agents/team.js';
 import { requestAllowsTool } from '../../../../shared/agent/retrieval/requestPolicy.js';
 import { denialKey } from '../../../../shared/agent/retrieval/toolNeeds.js';
-import { takeSupplements, supplementMessage, supplementPolicy, supplementReadings, settleSupplementReadings } from '../supplements.js';
+import { captureUnreadSupplements, takeSupplements, supplementMessage, supplementPolicy, supplementReadings, settleSupplementReadings } from '../supplements.js';
 import { forgetTaskDenials } from '../../../safety/fileSafetyGate.js';
 import { readTurnSupplements } from '../interpretation/supplementReading.js';
 import { budgetExhausted, budgetExhaustedReply, recordUsage, remainingMs } from '../../../runtime/runBudget.js';
@@ -51,6 +51,7 @@ import { toolsForAgent as mcpToolsForAgent, indexMcpTools } from '../../../tools
 import { executeToolCalls } from '../../../tools/executor.js';
 import { buildToolInvocationRecord, appendToolInvocationRecord, noteToolInvocationStart, modelFacingOutputsFor, redactToolArgs } from '../../../tools/toolInvocationRecord.js';
 import { inferImageTask, runImageTaskWithReceipt, imageCompletion } from '../imageTask.js';
+import { pendingWorkScope } from '../pendingQuestion.js';
 import { latestPictures } from '../conversationPictures.js';
 import { messagesHaveInputImages } from '../../../openai.js';
 import { visionConnection, imageSettings, validateImageTask } from '../../../images/imageSettings.js';
@@ -127,7 +128,12 @@ export function createInvokeModelNode(turn) {
     const confirmImage = async () => {
       const topics = openTopics();
       if (!topics.length) return true;
-      try { await confirmTurn({ topics, toolId: 'image', sseEmitter, signal, chatId: chat.id, context }); return true; }
+      const confirmed = captureUnreadSupplements(chat.id, context);
+      try {
+        await confirmTurn({ topics, toolId: 'image', sseEmitter, signal, chatId: chat.id, context });
+        if (topics.includes('network')) confirmed();
+        return true;
+      }
       catch { signal?.throwIfAborted(); return false; }
     };
     // Image references are matched against model parts by URL, so the task
@@ -222,7 +228,16 @@ export function createInvokeModelNode(turn) {
     // What an earlier turn had done before it asked the user (pendingQuestion.js). It joins like a supplement: the
     // fitter keeps it with this turn, and neither the planning nor the reviewer takes it for words of the user.
     let question = null;
-    const { resumedWork } = privateTurn;
+    const workScope = () => pendingWorkScope({
+      grants: privateTurn.workGrants?.() || [],
+      chat, agentId, agent: graphState.activeAgentProfile, capabilityScope: context.capabilityScope,
+      location: state.settings?.localPreferences?.location, project: state.projects?.find(row => row.id === chat.projectId),
+      audience: turn.channelContext?.channelId || chat.source || 'desktop',
+      connection: { activeLlmProfileId: vision?.activeLlmProfileId || config.activeLlmProfileId,
+        authMode: vision?.authMode || config.authMode, apiProtocol: vision?.apiProtocol || config.apiProtocol,
+        baseUrl: vision?.baseUrl || modelOverrides.baseUrl, model: vision?.model || selectedModel },
+    });
+    const resumedWork = privateTurn.pendingAnswer?.(workScope());
     if (resumedWork) {
       coreTurn.resume(resumedWork);
       if (resumedWork.instructions) loopMessages.push({ role: 'user', content: resumedWork.instructions, isSupplement: true, isLoopFeedback: true });
@@ -851,7 +866,7 @@ export function createInvokeModelNode(turn) {
     const out = { goalReplyForText: reply => coreTurn.goalReply(reply, config.replyLanguage), completionForReply: reply => coreTurn.receipt(latestUserMessage, reply, terminalReason || coreTurn.reason), reply: finalReply, hadToolCalls, limitFallback: deliveredAtLimit && !userSignal?.aborted, next: 'finalize' };
     if (question) {
       out.choices = question;
-      out.work = workRecord({ observations: coreTurn.observations, effects: coreTurn.effects, at: nowIso(),
+      out.work = workRecord({ scope: workScope(), observations: coreTurn.observations, effects: coreTurn.effects, at: nowIso(),
         calls: toolChainTurns.flatMap(row => row.toolCalls) });
     } else out.suggestionsFor = outcome => suggestedNext(finalReply, { state: coreTurn.goalState, outcome });
     if (continuationTeam) out.team = continuationTeam;
@@ -861,7 +876,7 @@ export function createInvokeModelNode(turn) {
     // Bug audit T15: the chain (≤24 KB per reply) is only persisted when
     // replay is enabled (MELO_TOOL_CHAIN_HISTORY=1 / config.toolChainHistory);
     // with replay off nothing reads it, so storing it only grows threads.
-    if (toolChainTurns.length > 0 && (env.MELO_TOOL_CHAIN_HISTORY === '1')) {
+    if (!question && toolChainTurns.length > 0 && (env.MELO_TOOL_CHAIN_HISTORY === '1')) {
       out.toolChain = buildToolChainRecord(toolChainTurns, { protocol: turnTools.protocol });
     }
     return out;

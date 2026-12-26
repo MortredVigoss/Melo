@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { nextRunAt, validSchedule } from './schedule.js';
 import { DEFAULT_RUN_DEADLINE_MS, DEFAULT_RUN_MAX_INPUT_TOKENS, DEFAULT_RUN_MAX_TOOL_CALLS } from '../runtime/runBudget.js';
 
@@ -14,7 +14,8 @@ const MIN_RUN_TOKENS = 20_000;
 const STATUSES = ['ready', 'waiting', 'paused'];
 // Runs that ended without their work, one after another, before the task is paused.
 export const MAX_FAILURES = 3;
-const FAILED = new Set(['failed', 'budget_exhausted']);
+const FAILED = new Set(['failed', 'budget_exhausted', 'blocked']);
+const EXHAUSTED = new Set(['BUDGET_EXHAUSTED', 'TOKEN_LIMIT', 'ROUND_LIMIT', 'DEADLINE_EXCEEDED', 'TASK_EVALUATION_LIMIT']);
 const DEFAULT_LIMITS = Object.freeze({
   runTokens: DEFAULT_RUN_MAX_INPUT_TOKENS, dayTokens: DEFAULT_RUN_MAX_INPUT_TOKENS * 3,
   runMs: DEFAULT_RUN_DEADLINE_MS, toolCalls: DEFAULT_RUN_MAX_TOOL_CALLS,
@@ -24,11 +25,22 @@ export const isTask = record => record?.kind === TASK_KIND;
 export const taskError = (code, message) => Object.assign(new Error(message), { code });
 
 const text = value => typeof value === 'string' && value.trim() !== '';
+// A user may manage the task both where they created it and in its own
+// conversation. Older records have only the latter. Never infer either from
+// the window selection or from arguments supplied by the model.
+export const ownsTask = (task, { chatId, agentId }) => text(chatId) && text(agentId) &&
+  task.agentId === agentId && (task.chatId === chatId || task.originChatId === chatId);
+
+// Compare the persisted record at the point of change. waitsForChat is a
+// transient view of the chat lane and isn't part of the stored task.
+export function taskVersion({ waitsForChat, ...record }) {
+  return createHash('sha256').update(JSON.stringify(record)).digest('hex');
+}
 const count = value => Number.isSafeInteger(value) && value >= 0;
 
 export function validTask(task) {
   return isTask(task) && [task.id, task.title, task.prompt, task.chatId, task.agentId].every(text) &&
-    STATUSES.includes(task.status) && Object.keys(DEFAULT_LIMITS).every(key => count(task.limits?.[key]) && task.limits[key] > 0) &&
+    (task.originChatId === undefined || text(task.originChatId)) && STATUSES.includes(task.status) && Object.keys(DEFAULT_LIMITS).every(key => count(task.limits?.[key]) && task.limits[key] > 0) &&
     Array.isArray(task.commands) && task.commands.every(row => text(row?.command) && Array.isArray(row.inputs)) &&
     (task.schedule === undefined || validSchedule(task.schedule) && (task.nextRunAt === null || Number.isFinite(task.nextRunAt)) && count(task.failures)) &&
     Array.isArray(task.runs) && text(task.usage?.day) && count(task.usage.tokens) &&
@@ -41,10 +53,11 @@ function dayOf(now) {
   return [date.getFullYear(), date.getMonth() + 1, date.getDate()].map(part => String(part).padStart(2, '0')).join('-');
 }
 
-export function newTask({ title, prompt, agentId = 'main', limits = {}, schedule }, now = Date.now()) {
+export function newTask({ title, prompt, originChatId, agentId = 'main', limits = {}, schedule }, now = Date.now()) {
   const task = {
     kind: TASK_KIND, id: `task_${randomUUID()}`, title: String(title || '').trim(), prompt: String(prompt || '').trim(), agentId,
     // The conversation is made by the first run. Its id decides the task's folder, so it is fixed now.
+    ...(originChatId ? { originChatId } : {}),
     chatId: randomUUID(), status: 'ready', limits: { ...DEFAULT_LIMITS, ...limits },
     commands: [], usage: { day: dayOf(now), tokens: 0 }, run: null, runs: [], createdAt: new Date(now).toISOString(),
     // A time that passed while the user read the card is due at once.
@@ -124,17 +137,20 @@ export function pauseTask(task) {
 }
 
 /** Ends the run it was claimed for. Anything that waits, or may have been cut off halfway, needs the user before the next run. */
-export function settleRun(task, { requestId, outcome, tokens, waiting = [], error = null }, now = Date.now()) {
+export function settleRun(task, { requestId, outcome, tokens, limitReason, waiting = [], error = null }, now = Date.now()) {
   const run = task.run;
   if (!run || run.requestId !== requestId) return false;
   const used = count(tokens) ? tokens : run.reserved;
   task.usage = { ...task.usage, tokens: Math.max(0, task.usage.tokens - run.reserved + used) };
   task.runs = [{ requestId, startedAt: run.startedAt, finishedAt: new Date(now).toISOString(), outcome, tokens: used, waiting,
-    ...(run.dueAt === undefined ? {} : { dueAt: run.dueAt }), ...(error ? { error: String(error).slice(0, 600) } : {}) }, ...task.runs].slice(0, MAX_RUNS);
+    ...(limitReason ? { limitReason } : {}), ...(run.dueAt === undefined ? {} : { dueAt: run.dueAt }), ...(error ? { error: String(error).slice(0, 600) } : {}) }, ...task.runs].slice(0, MAX_RUNS);
   task.run = null;
   if (task.status === 'ready' && (waiting.length || ['needs_user', 'interrupted'].includes(outcome))) task.status = 'waiting';
   if (task.schedule && outcome !== 'cancelled') {
-    task.failures = FAILED.has(outcome) ? task.failures + 1 : 0;
+    // Saving a useful partial answer does not refund a spent allowance.
+    // A normal partial result, including a no-progress stop, isn't exhaustion.
+    const exhausted = outcome === 'partial' && EXHAUSTED.has(limitReason);
+    task.failures = FAILED.has(outcome) || exhausted ? task.failures + 1 : 0;
     if (task.failures >= MAX_FAILURES && task.status === 'ready') { task.status = 'paused'; task.pausedFor = 'failures'; }
   }
   return true;

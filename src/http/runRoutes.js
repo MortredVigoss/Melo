@@ -7,7 +7,7 @@ import { readJsonBody, sendJson } from './transport.js';
 
 // How long GET /api/runs?wait=1 stays open when nothing changes.
 const WAIT_MS = 25_000;
-const NOTICE_TEXT = { done: 'runDone', needs_you: 'runNeedsYou', problem: 'runProblem', reminder: 'reminderDue' };
+const NOTICE_TEXT = { done: 'runDone', partial: 'runPartial', needs_you: 'runNeedsYou', problem: 'runProblem', reminder: 'reminderDue' };
 const number = value => value === null || value === '' ? undefined : Number(value);
 const identity = source => ({
   runId: source.runId || undefined, requestId: source.requestId || undefined, chatId: source.chatId || undefined,

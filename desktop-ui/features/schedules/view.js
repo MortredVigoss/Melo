@@ -39,9 +39,13 @@ function waitingList(task) {
   return ui`<div class="subsection" data-schedule-waiting>
     <p class="list-row-meta">这些步骤没有执行，等你决定。允许命令后点「继续」。其他步骤可以打开对话自己处理。</p>
     ${rows.map(row => {
-      const allowed = task.commands.includes(row.target);
-      const action = !row.exact ? '' : allowed ? ui`<span class="chip is-success">已允许</span>`
-        : ui`<button class="small-button" type="button" data-action="schedule-approve-command" data-task-id="${escapeHtml(task.id)}" data-command="${escapeHtml(row.target)}">允许这个任务运行它</button>`;
+      const approval = row.approval;
+      const changed = approval?.status === 'changed';
+      const action = !row.exact ? '' : approval?.status === 'allowed' ? ui`<span class="chip is-success">已允许</span>`
+        : !approval?.version || approval.status === 'unavailable' ? ui`<p class="file-safety-warn">无法核对文件，请稍后刷新。</p>`
+        : ui`${changed ? ui`<p class="file-safety-warn">文件已变更，旧授权失效。</p>` : ''}
+          ${approval?.files?.length ? `<pre class="tool-permission-args">${escapeHtml(approval.files.join('\n'))}</pre>` : ''}
+          <button class="small-button" type="button" data-action="schedule-approve-command" data-task-id="${escapeHtml(task.id)}" data-command="${escapeHtml(row.target)}" data-version="${escapeHtml(approval.version)}">${escapeHtml(changed ? t('重新允许') : t('允许这个任务运行它'))}</button>`;
       return ui`<div class="list-row-meta">${escapeHtml(toolName(STEPS[row.operation] || row.operation))} <code>${escapeHtml(row.target)}</code> ${action}</div>`;
     }).join('')}
     ${rows.some(row => row.exact) ? ui`<p class="list-row-meta">允许后每次都会运行。命令点名的文件改动后会再问你，但这些文件自己再加载的其他文件不会核对。</p>` : ''}
@@ -63,7 +67,7 @@ function actions(task) {
   return ui`<fieldset class="inline-actions" ${schedulesState.busy ? 'disabled aria-busy="true"' : ''}>
     ${main}
     ${task.runs.length || task.waitsForChat ? ui`<button class="small-button" type="button" data-action="open-chat" data-chat-id="${escapeHtml(task.chatId)}">打开对话</button>` : ''}
-    <button class="small-button is-danger" type="button" data-action="schedule-delete" data-task-id="${id}">${escapeHtml(schedulesState.confirming === task.id ? t('确认删除') : t('删除'))}</button>
+    <button class="small-button is-danger" type="button" data-action="schedule-delete" data-task-id="${id}" data-version="${escapeHtml(task.version || '')}">${escapeHtml(task.version && schedulesState.confirming === task.version ? t('确认删除') : t('删除'))}</button>
   </fieldset>`;
 }
 
@@ -80,7 +84,7 @@ function taskRow(task) {
     <details class="quality-details"><summary>任务内容与权限</summary>
       <pre class="tool-permission-args">${escapeHtml(task.prompt)}</pre>
       <p class="list-row-meta">可以读取，也可以在自己的文件夹里写文件。其他操作会停下来等你。</p>
-      ${task.commands.length ? ui`<p class="list-row-meta">已允许的命令：</p><pre class="tool-permission-args">${escapeHtml(task.commands.join('\n'))}</pre>` : ''}
+      ${task.commands.length ? ui`<p class="list-row-meta">命令记录（运行前核对文件版本）</p><pre class="tool-permission-args">${escapeHtml(task.commands.join('\n'))}</pre>` : ''}
       <p class="list-row-meta">每天最多 ${escapeHtml(formatNumber(task.limits.dayTokens))} token，最近一天用了 ${escapeHtml(formatNumber(task.usage.tokens))}。</p>
     </details>
     ${task.runs.length ? ui`<details class="quality-details"><summary>运行记录 · ${task.runs.length}</summary>${task.runs.map(run => `<div class="list-row-meta">${runLine(run, task)}</div>`).join('')}</details>` : ''}

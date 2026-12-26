@@ -18,7 +18,7 @@ export function toolEffect(name, args = {}, declaration = {}) {
   if (name === 'image') return ['ocr', 'info', 'analyze', 'view'].includes(args.action) ? 'read' : 'write';
   if (name === 'knowledge') return ['search', 'status'].includes(args.action) ? 'read' : 'write';
   // An MCP read-only annotation is useful for presentation, not authority.
-  if (declaration.readOnly === true) return 'read';
+  if (declaration.readOnly === true && declaration.replaySafe !== false) return 'read';
   return 'unknown';
 }
 

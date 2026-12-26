@@ -24,8 +24,8 @@
       "tooling"
     ],
     "graph": {
-      "modules": 809,
-      "edges": 2830,
+      "modules": 810,
+      "edges": 2847,
       "roots": [
         "src",
         "desktop-ui",
@@ -578,7 +578,7 @@
       "dependsOn": {
         "approvals": 3,
         "channels": 3,
-        "chat": 44,
+        "chat": 45,
         "desktop-shell": 13,
         "memory": 12,
         "platform": 60,
@@ -983,6 +983,13 @@
           ]
         },
         {
+          "module": "shared/agent/retrieval/toolNeeds.js",
+          "importedBy": [
+            "agents",
+            "media"
+          ]
+        },
+        {
           "module": "shared/agent/runtimeBehavior.js",
           "importedBy": [
             "desktop-shell",
@@ -1321,13 +1328,13 @@
         "voice": 8
       },
       "usedBy": {
-        "agents": 44,
+        "agents": 45,
         "approvals": 12,
         "channels": 10,
         "desktop-shell": 18,
         "development": 4,
         "knowledge": 1,
-        "media": 15,
+        "media": 18,
         "memory": 13,
         "platform": 49,
         "projects": 1,
@@ -1575,6 +1582,7 @@
           "src/services/chat/loopTrace.integration.test.js",
           "src/services/chat/messageBuilder.test.js",
           "src/services/chat/orchestrationReview.test.js",
+          "src/services/chat/pendingQuestion.test.js",
           "src/services/chat/portableCompact.test.js",
           "src/services/chat/projectMemoryBook.scenario.test.js",
           "src/services/chat/promptPipeline.test.js",
@@ -2994,14 +3002,14 @@
       ],
       "dependsOn": {
         "agents": 8,
-        "approvals": 39,
+        "approvals": 40,
         "chat": 38,
         "desktop-shell": 26,
         "development": 1,
         "knowledge": 3,
         "media": 3,
         "memory": 7,
-        "platform": 83,
+        "platform": 84,
         "projects": 5,
         "settings": 11
       },
@@ -3119,6 +3127,7 @@
           "src/mcp/connection.test.js",
           "src/mcp/init.test.js",
           "src/mcp/login/serverSignIn.test.js",
+          "src/mcp/login/signInStore.test.js",
           "src/mcp/manager.test.js",
           "src/mcp/markdownPdfHost.test.js",
           "src/mcp/offline.test.js",
@@ -3406,11 +3415,11 @@
       ],
       "dependsOn": {
         "approvals": 1,
-        "chat": 15,
+        "chat": 18,
         "desktop-shell": 6,
         "knowledge": 1,
         "memory": 1,
-        "platform": 23,
+        "platform": 27,
         "settings": 9,
         "tools": 5,
         "voice": 1
@@ -3478,6 +3487,7 @@
           "src/images/imageGen.validation.test.js",
           "src/images/imagePrompts.test.js",
           "src/images/imageWorkflow.test.js",
+          "src/images/sdcppEngine.test.js",
           "src/media/attachments.test.js",
           "src/media/cache.test.js",
           "src/media/enrich.test.js",
@@ -3787,6 +3797,12 @@
           ]
         },
         {
+          "module": "src/reminders/taskRecord.js",
+          "importedBy": [
+            "tools"
+          ]
+        },
+        {
           "module": "src/safety/backup.js",
           "importedBy": [
             "tools"
@@ -3808,6 +3824,7 @@
           "module": "src/safety/commandSandbox.js",
           "importedBy": [
             "desktop-shell",
+            "platform",
             "projects",
             "tools"
           ]
@@ -3951,10 +3968,10 @@
         "knowledge": 3,
         "media": 1,
         "memory": 3,
-        "platform": 18,
+        "platform": 19,
         "projects": 2,
         "settings": 1,
-        "tools": 39,
+        "tools": 40,
         "voice": 1
       },
       "httpRoutes": [
@@ -4622,7 +4639,7 @@
         "src/**"
       ],
       "modules": {
-        "src": 85
+        "src": 86
       },
       "entryModules": [
         {
@@ -4843,6 +4860,7 @@
           "module": "src/runtime/turnAccess.js",
           "importedBy": [
             "chat",
+            "media",
             "tools"
           ]
         },
@@ -5053,7 +5071,7 @@
       ],
       "dependsOn": {
         "agents": 33,
-        "approvals": 18,
+        "approvals": 19,
         "channels": 6,
         "chat": 49,
         "desktop-shell": 2,
@@ -5075,12 +5093,12 @@
         "desktop-shell": 21,
         "development": 11,
         "knowledge": 2,
-        "media": 23,
+        "media": 27,
         "memory": 28,
         "projects": 25,
         "settings": 30,
         "sync": 7,
-        "tools": 83,
+        "tools": 84,
         "voice": 9
       },
       "httpRoutes": [],

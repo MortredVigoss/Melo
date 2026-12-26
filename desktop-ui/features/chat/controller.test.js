@@ -2727,3 +2727,28 @@ test('the thread follows its end until the user moves up; content that grows bel
   assert.equal(scrolled({ scrollTop: 700 }), false, 'on the way down, not there yet');
   assert.equal(scrolled({ scrollTop: 1590 }), true);
 });
+
+test('a shorter streaming placeholder can clamp the bottom before its scroll event arrives', () => {
+  const h = harness(), view = document.querySelector('.thread-scroll-region');
+  const place = (top, max) => {
+    for (const [name, value] of Object.entries({ scrollTop: top, clientHeight: 400, scrollHeight: 400 + max })) {
+      Object.defineProperty(view, name, { value, configurable: true });
+    }
+  };
+  place(287, 287);
+  h.feature.updateThreadAutoFollow(view);
+  // The browser clamps scrollTop while removing a placeholder. The first
+  // scroll event only arrives after the long message has been rendered.
+  place(263, 263);
+  h.feature.captureThreadBeforeRender();
+  place(263, 1735);
+  h.feature.updateThreadAutoFollow(view);
+  assert.equal(h.chat().threadAutoFollow, true);
+  // The same upward distance with room below is a real move, even if
+  // another render happens before the event reaches the listener.
+  place(239, 1735);
+  h.feature.captureThreadBeforeRender();
+  place(239, 2100);
+  h.feature.updateThreadAutoFollow(view);
+  assert.equal(h.chat().threadAutoFollow, false);
+});

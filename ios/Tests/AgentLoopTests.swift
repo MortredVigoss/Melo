@@ -1506,6 +1506,25 @@ func pageFixture(_ call: ResponsesFunctionCall, text: String) -> PhoneToolResult
             assert(saved.contains("image") && saved.last! == nil && saved.prefix(2).allSatisfy { $0 == nil }, "only the making is in flight: \(saved)")
         }
 
+        // A dispatched image request may already have been billed. Stop before
+        // a second round can issue it again, and retain the checkpoint for review.
+        do {
+            let log = Log()
+            var saved = PhoneReplyCursor(), h = hooks(log)
+            h.saveCursor = { saved = $0 }
+            let transport = ScriptedTransport { request in
+                calls([fc("make-\(request.iteration)", "image", #"{"action":"generate","prompt":"a valley"}"#)])
+            }
+            var tools = loopTools(log) { _ in PhoneToolResult(output: PhoneToolEnvelope.failure("OPERATION_UNCERTAIN", "lost reply")) }
+            tools.definitions.append(PictureTool.definition(view: false, make: true)!)
+            do {
+                _ = try await AgentLoop(transport: transport, tools: tools, budget: PhoneRunBudget(), latestUserMessage: "Draw a valley", hooks: h).run()
+                assertionFailure("unknown effect was not stopped")
+            } catch {
+                assert(saved.inFlightEffect == "image" && transport.requests.count == 1 && log.performed.count == 1)
+            }
+        }
+
         // A member starts only when the shared allocation rule allows it: what is left after the delivery
         // reserve and the lead's own reserve. The phone left the delivery reserve out, so a late member
         // could spend the tokens kept for the lead's answer.
@@ -1590,13 +1609,47 @@ func pageFixture(_ call: ResponsesFunctionCall, text: String) -> PhoneToolResult
             let directory = FileManager.default.temporaryDirectory.appendingPathComponent("melo-ask-" + UUID().uuidString)
             defer { try? FileManager.default.removeItem(at: directory) }
             let message = ChatMessage(role: "assistant", content: asked.text, choices: asked.choices)
-            try PhonePendingWork(directory: directory).save(asked.work!, messageID: message.id, chatID: "c")
+            let savedWork = PhonePendingWork(directory: directory)
+            func scope(_ route: String = "route", agent: String = "agent", project: String = "project", permission: Bool = true) -> String {
+                PhonePendingWork.scope(route: route, agent: agent, project: project, permissions: ["reminders"], grants: [],
+                                       access: ["reminders": permission], service: [:], sources: [:], knowledge: [])
+            }
+            try savedWork.save(asked.work!, messageID: message.id, chatID: "c", scope: scope())
             let stored = try JSONDecoder().decode([ChatMessage].self, from: JSONEncoder().encode([question, message]))
             assert(stored[1] == message && PhoneAsking.shown(stored[1]) == asked.choices && PhoneAsking.forModel(stored[1]).contains("1. Saturday | 2. Sunday"))
             assert(PhoneAsking.spoken(stored[1]).contains("Saturday"))
             let history = stored + [ChatMessage(role: "user", content: "Sunday")]
-            let resumed = PhonePendingWork(directory: directory).resumed(history, chatID: "c")
-            assert(resumed?["instructions"] is String && PhonePendingWork(directory: directory).resumed(history, chatID: "other") == nil)
+            let completedHistory = history + [ChatMessage(role: "assistant", content: "Already answered elsewhere"), ChatMessage(role: "user", content: "Unrelated task")]
+            assert(PhonePendingWork(directory: directory).resumed(completedHistory, chatID: "c", scope: scope()) == nil, "older, answered question must not reappear")
+            let resumed = PhonePendingWork(directory: directory).resumed(history, chatID: "c", scope: scope())
+            assert(resumed?["instructions"] is String && PhonePendingWork(directory: directory).resumed(history, chatID: "other", scope: scope()) == nil)
+            for changed in [scope("different-key"), scope(agent: "other"), scope(project: "other"), scope(permission: false), ""] {
+                let limited = savedWork.resumed(history, chatID: "c", scope: changed)
+                assert(limited?["instructions"] as? String == nil && (limited?["observations"] as? [Any])?.isEmpty == true)
+                let effects = limited?["effects"] as? [String: Any]
+                assert((effects?["successfulEffects"] as? [String])?.isEmpty == false, "keep deduplication even after revocation")
+            }
+            // An old record has no binding, so it cannot replay text even if the ID is still current.
+            let legacy = directory.appendingPathComponent(PhoneCoreTurn.fingerprint("c") + ".json")
+            var legacyRecord = try JSONSerialization.jsonObject(with: Data(contentsOf: legacy)) as! [String: Any]
+            legacyRecord["scope"] = nil
+            try JSONSerialization.data(withJSONObject: legacyRecord).write(to: legacy)
+            let legacyResult = savedWork.resumed(history, chatID: "c", scope: scope())
+            assert(legacyResult?["instructions"] as? String == nil && legacyResult?["effects"] != nil)
+            let revoked = PhoneDispatchGate().checkingWork { false }
+            do { try revoked.authorize([]); assertionFailure("revoked prior work leaked into a no-tools round") } catch {}
+            var paused = PhoneReplyCursor()
+            paused.observations = try JSONSerialization.data(withJSONObject: [["earlier": true]])
+            assert(!paused.canRestoreWork(nil) && !paused.canRestoreWork("changed"))
+            paused.pendingWorkBinding = "original"
+            assert(paused.canRestoreWork("original") && !paused.canRestoreWork("changed") && !paused.canRestoreWork(nil))
+            let applied = try PhoneCoreTurn(tools: ["image"], rounds: 5, callsPerRound: 1)
+            try applied.event("inherit-effects", ["uncertainEffects": ["picture-attempt"], "continued": true])
+            let again = try PhoneCoreTurn(tools: ["image"], rounds: 5, callsPerRound: 1)
+            try again.resume(applied.resumeData())
+            try again.event("request")
+            try again.event("calls", ["calls": [["id": "new-id", "name": "image", "effect": "write", "fingerprint": "picture-attempt"]]])
+            assert(!again.permits("new-id") && again.rejection("new-id").code == "ALREADY_ATTEMPTED", "resumption must keep unresolved effects")
             log = Log(); h = hooks(log); h.asking.resumed = resumed; h.asking.suggests = true
             h.asking.definition = PhoneAsking.definition(messages: history, inputTokens: 100_000)
             let answering = ScriptedTransport { input in

@@ -165,7 +165,7 @@ test('a reviewer that names a problem sends the answer back once, and then looks
   assert.deepEqual([Object.keys(again).sort(), again.points.map(row => [row.number, row.problem])], [['answer', 'points', 'request'], [[1, DOUBT.problem]]], 'the pages and everything else that had passed are not sent again');
   const passed = reviewGoal(better, '{"open":[]}');
   assert.deepEqual([passed.phase, goalReply(passed, '不建议同时服用。')], ['finished', '不建议同时服用。']);
-  const still = reviewGoal(better, '{"open":[1, 2]}');
+  const still = reviewGoal(better, '{"open":[1]}');
   assert.equal(still.phase, 'finished');
   assert.equal(reviewGoal(better, verdict([{ statement: '不建议同时服用', problem: '新的意见' }])).independentReview.status, 'unavailable', 'nothing new can be raised');
   assert.match(goalReply(still, '不建议同时服用。', 'zh'), /^不建议同时服用。\n\n复核成员对下面几处有不同意见，请先确认：\n- “可以一起吃” 两种药同服会增加出血风险$/);
@@ -266,4 +266,45 @@ test('team summary cannot promote missing member delivery; a later attempt can r
   assert.equal(teamCompletion({ goal, reply: 'All done', members: [member], cancelled: true }).outcome, 'cancelled');
   const failed = teamCompletion({ goal, reply: 'All done', members: [{ ...member, ok: false, status: 'failed', completion: done }] });
   assert.deepEqual([failed.outcome, failed.task.requirements[0].status, failed.completedSteps], ['partial', 'missing', 0]);
+});
+
+test('a request to revise needs a real objection and an inconsistent pass is not a verdict', () => {
+  const waiting = answer(risky(), 'draft');
+  for (const payload of [
+    { decision: 'revise' }, { decision: 'revise', problems: [] },
+    { decision: 'revise', problems: [{ statement: 'unexplained' }] },
+    { decision: 'revise', problems: [{ problem: ' ' }] },
+    { decision: 'pass', problems: [DOUBT] }, { decision: 'pass', open: [1] },
+  ]) {
+    const result = reviewGoal(waiting, JSON.stringify(payload));
+    assert.equal(result.reason, 'INDEPENDENT_REVIEW_UNAVAILABLE', JSON.stringify(payload));
+    assert.match(goalReply(result, 'draft', 'zh'), /审核未完成/);
+  }
+  assert.equal(reviewGoal(waiting, verdict()).reason, 'INDEPENDENT_REVIEW_PASSED');
+});
+
+test('a malformed correction cannot dispose of any previous objection', () => {
+  const revised = answer(reviewGoal(answer(risky(), 'draft'), verdict([DOUBT])), 'revised');
+  for (const payload of [{ open: ['1'] }, { open: [0] }, { open: [2] }, { open: [1.5] },
+    { open: [1, 2] }, { open: [1, 1] }, { open: [], decision: 'revise' }]) {
+    const result = reviewGoal(revised, JSON.stringify(payload));
+    assert.equal(result.reason, 'INDEPENDENT_REVIEW_UNAVAILABLE', JSON.stringify(payload));
+    const shown = goalReply(result, 'revised', 'zh');
+    assert.match(shown, /审核未完成/);
+    assert.ok(shown.includes(DOUBT.problem));
+    assert.deepEqual(result.independentReview.doubts, [DOUBT]);
+  }
+  assert.equal(reviewGoal(revised, '{"open":[]}').reason, 'INDEPENDENT_REVIEW_PASSED');
+});
+
+test('the same risk reading triggers review on the first message and on later amendments', () => {
+  const intent = (text, risk) => ({ text, modes: { intent: 'model' }, ok: true, value: { risk } });
+  const risk = intent('addition', 'high'), ordinary = startGoal('ordinary', '', [], intent('ordinary','normal'));
+  const changed = amendGoal(ordinary, risk.text, risk);
+  for (const state of [startGoal(risk.text, '', [], risk), changed, amendGoal(changed, 'detail', intent('detail', 'normal'))]) {
+    assert.equal(answer(state, 'draft').phase, 'checking');
+  }
+  for (const bad of [{ ...risk, text: 'another' }, { ...risk, ok: false }, { ...risk, modes: { intent: 'rules' } }]) {
+    assert.equal(answer(amendGoal(ordinary, risk.text, bad), 'draft').phase, 'finished');
+  }
 });

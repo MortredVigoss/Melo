@@ -8,7 +8,7 @@ import { installSchedulesFeature } from './index.js';
 
 const HOUR = 3_600_000, NOW = Date.now();
 const tick = () => new Promise(done => setImmediate(done));
-const base = { id: 'task_1', title: '<b>摘要</b>', prompt: '整理 <i>资料</i>', chatId: 'chat-1', status: 'ready', pausedFor: null, failures: 0, runningSince: null, commands: [], runs: [],
+const base = { id: 'task_1', version: 'current', title: '<b>摘要</b>', prompt: '整理 <i>资料</i>', chatId: 'chat-1', status: 'ready', pausedFor: null, failures: 0, runningSince: null, commands: [], runs: [],
   schedule: { kind: 'weekly', days: [1, 3], time: '09:00', timeZone: 'Asia/Tokyo' }, nextRunAt: NOW + HOUR, limits: { dayTokens: 1_200_000 }, usage: { tokens: 0 } };
 const ran = extra => ({ requestId: 'r', startedAt: new Date(NOW).toISOString(), outcome: 'completed', tokens: 10, waiting: [], ...extra });
 
@@ -51,17 +51,17 @@ test('a task that is due while its chat is in use says so and offers the chat', 
 });
 
 test('only a command shown in full can be allowed, and deleting asks once more', async () => {
-  const waiting = [{ operation: 'bash', target: 'make "digest"', exact: true }, { operation: 'bash', target: 'curl [redacted]' }, { operation: 'delete', target: 'old.md' }];
+  const waiting = [{ operation: 'bash', target: 'make "digest"', exact: true, approval: { status: 'missing', version: 'shown' } }, { operation: 'bash', target: 'curl [redacted]' }, { operation: 'delete', target: 'old.md' }];
   const p = page([{ ...base, status: 'waiting', nextRunAt: null, runs: [ran({ outcome: 'needs_user', waiting })] }]);
   const html = await p.html();
   assert.equal(html.match(/schedule-approve-command/g).length, 1);
   assert.match(html, /data-command="make &quot;digest&quot;"/);
-  await p.press('schedule-approve-command', { taskId: 'task_1', command: 'make "digest"' });
-  await p.press('schedule-delete', { taskId: 'task_1' });
+  await p.press('schedule-approve-command', { taskId: 'task_1', command: 'make "digest"', version: 'shown' });
+  await p.press('schedule-delete', { taskId: 'task_1', version: 'current' });
   assert.equal(p.sent.length, 1);
   assert.match(await p.html(), /确认删除/);
-  await p.press('schedule-delete', { taskId: 'task_1' });
-  assert.deepEqual(p.sent, [{ id: 'task_1', action: 'approve-command', command: 'make "digest"' }, { id: 'task_1', action: 'delete' }]);
+  await p.press('schedule-delete', { taskId: 'task_1', version: 'current' });
+  assert.deepEqual(p.sent, [{ id: 'task_1', action: 'approve-command', command: 'make "digest"', version: 'shown' }, { id: 'task_1', action: 'delete', version: 'current' }]);
 });
 
 test('a command the system sandbox stopped cannot be allowed from the page', async () => {
@@ -89,4 +89,47 @@ test('the card says what the task does, when, and what it may touch', () => {
   assert.doesNotMatch(html, /<b>摘要|本对话允许/);
   assert.match(html, /tool-permission-allow-task/);
   assert.match(html, /tool-permission-deny/);
+});
+
+test('the delete card shows the task, current Agent and state without offering a lasting grant', () => {
+  const approvals = installApprovalsFeature({ getBootstrap: () => ({ customize: { agents: [{ id: 'qa', name: 'Assistant <QA>' }] } }), app: null, api() {}, render() {}, bgRender() {}, notify() {}, refreshBootstrap() {}, toolPermissions: () => [], setToolPermissions() {}, escapeHtml, icon: { chip: '' } });
+  const html = approvals.renderTaskScopePrompt({ requestId: 'ask', kind: 'task_scope', toolIds: ['scheduled_task'],
+    schedule: { action: 'delete', title: base.title, prompt: base.prompt, agentId: 'qa', status: 'paused', when: base.schedule } });
+  assert.match(html, /删除定时任务/);
+  assert.match(html, /Assistant &lt;QA&gt;/);
+  assert.match(html, /已暂停/);
+  assert.match(html, /&lt;b&gt;摘要/);
+  assert.doesNotMatch(html, /创建定时任务|tool-permission-allow-session/);
+});
+
+test('an input change needs a fresh versioned approval even if the exact command has not changed', async () => {
+  const command = 'make report', approval = { version: 'snapshot-a', status: 'changed', files: ['Makefile', 'build<job>.js'] };
+  const p = page([{ ...base, status: 'waiting', commands: [command], runs: [ran({ waiting: [{ operation: 'bash', target: command, exact: true, approval }] })] }]);
+  const html = await p.html();
+  assert.match(html, /data-version="snapshot-a"/);
+  assert.match(html, /重新允许/);
+  assert.match(html, /Makefile/);
+  assert.match(html, /build&lt;job&gt;.js/);
+  assert.doesNotMatch(html, />已允许</);
+  await p.press('schedule-approve-command', { taskId: base.id, command, version: approval.version });
+  assert.deepEqual(p.sent, [{ id: base.id, action: 'approve-command', command, version: approval.version }]);
+});
+
+test('the task page explains that both scheduled places are occupied', async () => {
+  const p = page([base], async () => { throw new Error('TASK_RUN_LIMIT'); });
+  await p.html();
+  await p.press('schedule-action', { taskId: base.id, taskAction: 'run' });
+  assert.match(p.notices[0].text, /已有两个定时任务/);
+  assert.doesNotMatch(await p.html(), /aria-busy/);
+});
+
+test('refreshing a task between clicks requires a new delete confirmation', async () => {
+  const p = page([{ ...base, version: 'first' }]);
+  await p.html();
+  const click = version => p.press('schedule-delete', { taskId: base.id, version });
+  await click('first');
+  await click('after-change');
+  assert.equal(p.sent.length, 0);
+  await click('after-change');
+  assert.deepEqual(p.sent, [{ id: base.id, action: 'delete', version: 'after-change' }]);
 });

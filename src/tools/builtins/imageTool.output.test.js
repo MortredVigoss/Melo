@@ -2,9 +2,8 @@
  * Parameter-validation regressions for the image tool's new
  * `generate` action and workspace auto-output routing.
  *
- * Network / disk paths are deliberately out of scope here — the tests
- * exercise only the code paths that reject invalid input before any
- * MiniMax / sharp call fires.
+ * A local permission fixture exercises a synthetic workspace picture and
+ * chat references. No test calls a real image service.
  */
 
 import test from 'node:test';
@@ -161,4 +160,54 @@ test('view and edit find the picture in the conversation, and only the lead Agen
   assert.equal((await imageTool.run({ action: 'edit', prompt: 'x' }, { pictures: { ...pictures, find: async () => [] } })).error, 'NO_PICTURE');
   assert.equal((await imageTool.run({ action: 'edit', prompt: 'x' }, { pictures: { ...pictures, edit: async () => ({ artifact: null, reply: 'quota' }) } })).error, 'EDIT_FAILED');
   assert.equal(edits.length, 1, 'nothing is paid for without a picture and words');
+});
+
+test('image source and effect are checked independently for live tools and saved plans', async () => {
+  const { requestAllowsTool } = await import('../../../shared/agent/retrieval/requestPolicy.js');
+  const { toolCapabilityAllowed } = await import('../../domain/agent/capabilities.js');
+  for (const tool of [undefined, imageTool]) for (const readFiles of [true, false]) for (const generateMedia of [true, false]) {
+    const caps = { readFiles, generateMedia };
+    for (const [args, expected] of [
+      [{ action: 'view', path: 'fixture.png' }, readFiles],
+      [{ action: 'edit', path: 'fixture.png' }, readFiles && generateMedia],
+      [{ action: 'view', reference: 'current.png' }, true],
+      [{ action: 'edit', reference: 'current.png' }, generateMedia],
+      [{ action: 'generate' }, generateMedia],
+    ]) {
+      assert.equal(toolCapabilityAllowed('image', caps, args, tool), expected, JSON.stringify({ caps, args }));
+      assert.equal(requestAllowsTool(tool || 'image', { deny_readFiles: !readFiles, deny_generate_media: !generateMedia }, args), expected, JSON.stringify({ caps, args }));
+    }
+  }
+});
+
+test('an edit with no file access only takes a chat picture, a missing name never falls back to disk', async t => {
+  const { mkdtemp, realpath, rm, writeFile } = await import('node:fs/promises');
+  const { join } = await import('node:path');
+  const { tmpdir } = await import('node:os');
+  const { executeTool } = await import('../executor.js');
+  const { runWithRequestContext } = await import('../../runtime/requestScope.js');
+  const { createRequestContext } = await import('../../runtime/requestContext.js');
+  const sharp = (await import('sharp')).default;
+  const workspacePath = await realpath(await mkdtemp(join(tmpdir(), 'melo-edit-access-')));
+  t.after(() => rm(workspacePath, { recursive: true, force: true }));
+  const bytes = await sharp({ create: { width: 8, height: 8, channels: 3, background: '#f00' } }).png().toBuffer();
+  await writeFile(join(workspacePath, 'file.png'), bytes);
+  const edits = [], reads = [];
+  const pictures = {
+    find: async name => { reads.push(name); return name === 'chat.png' ? [{ label: name, url: 'data:image/png;base64,' + bytes.toString('base64') }] : []; },
+    edit: async input => { edits.push(input.pictures[0].label); return { artifact: { path: 'new.png', url: '/files/new.png' }, reply: 'ok' }; },
+  };
+  const call = (args, capabilities, requestToolPolicy = {}) => {
+    const context = { ...createRequestContext({ home: process.env.MELO_HOME }), workspacePath, requestToolPolicy, capabilityScope: { agentId: 'main', capabilities, source: 'turn' } };
+    return runWithRequestContext(context, () => executeTool(imageTool, { action: 'edit', prompt: 'crop', ...args }, { workspacePath, pictures }));
+  };
+  const media = { generateMedia: true }, both = { ...media, readFiles: true };
+  assert.equal((await call({ path: 'file.png' }, media)).error, 'CAPABILITY_DENIED');
+  assert.equal((await call({ path: 'file.png' }, both, { deny_readFiles: true })).error, 'REQUEST_TOOL_DENIED');
+  assert.equal((await call({ path: 'file.png' }, { readFiles: true })).error, 'CAPABILITY_DENIED');
+  assert.deepEqual([reads, edits], [[], []]);
+  assert.equal((await call({ reference: 'file.png' }, media)).error, 'NO_PICTURE');
+  assert.equal((await call({ reference: 'chat.png' }, media)).ok, true);
+  assert.equal((await call({ path: 'file.png' }, both)).ok, true);
+  assert.deepEqual(edits, ['chat.png', 'file.png']);
 });

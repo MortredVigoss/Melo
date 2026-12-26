@@ -9,18 +9,18 @@ const ACTIONS = {
   stop: (tasks, { id }) => tasks.stopRun(id),
   pause: (tasks, { id }) => tasks.pause(id),
   resume: (tasks, { id }) => tasks.resume(id),
-  delete: (tasks, { id }) => tasks.remove(id),
-  'approve-command': (tasks, { id, command }) => tasks.approveCommand(id, command),
+  delete: (tasks, { id, version }) => tasks.remove(id, version),
+  'approve-command': (tasks, { id, command, version }) => tasks.approveCommand(id, command, version),
 };
-const CONFLICTS = new Set(['TASK_RUNNING', 'TASK_NOT_READY', 'TASK_DAY_LIMIT', 'CHAT_BUSY', 'COMMAND_NOT_WAITING', 'TOO_MANY_COMMANDS']);
+const CONFLICTS = new Set(['TASK_RUNNING', 'TASK_CHANGED', 'TASK_RUN_LIMIT', 'TASK_NOT_READY', 'TASK_DAY_LIMIT', 'CHAT_BUSY', 'COMMAND_NOT_WAITING', 'COMMAND_CHANGED', 'TOO_MANY_COMMANDS']);
 
-const view = ({ id, title, prompt, chatId, status, pausedFor = null, schedule, nextRunAt, failures, limits, usage, commands, run, runs, createdAt, waitsForChat }) => ({
-  id, title, prompt, chatId, status, pausedFor, schedule, nextRunAt, failures, limits, usage, createdAt,
+const view = ({ id, version, agentId, title, prompt, chatId, status, pausedFor = null, schedule, nextRunAt, failures, limits, usage, commands, run, runs, createdAt, waitsForChat }) => ({
+  id, version, agentId, title, prompt, chatId, status, pausedFor, schedule, nextRunAt, failures, limits, usage, createdAt,
   commands: commands.map(row => row.command), runningSince: run?.startedAt || null, waitsForChat, runs,
 });
 
 export function createScheduledTaskRoutes({ tasks, plannedCount = () => 0 }) {
-  const list = async () => (await tasks.list()).filter(task => task.schedule).map(view);
+  const list = async () => (await tasks.list({ reviewCommands: true })).filter(task => task.schedule).map(view);
   return createRouteRegistry([
     // The Mac app asks this before it quits with its window (desktop-app/RunMonitor.swift).
     { method: 'GET', path: '/api/scheduled-tasks/pending', auth: 'local-read', handler: ({ response }) => sendJson(response, 200, { ok: true, pending: plannedCount() }) },

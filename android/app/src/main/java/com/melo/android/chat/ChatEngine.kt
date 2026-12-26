@@ -33,6 +33,14 @@ class ChatEngine(private val context: Context, val repository: Repository) {
     fun work(block: suspend () -> Unit) = scope.launch {
         try { block() } catch (error: Exception) { if (error !is CancellationException) mutable.update { it.copy(error = error.message ?: "操作失败，原记录已保留。") } }
     }
+    private fun askScope(state: AppData, chat: Conversation, connection: Connection): String {
+        val organizer = (context.applicationContext as com.melo.android.MeloApplication).organizer
+        val calendar = organizer.systemAllowed()
+        val calendars = com.melo.android.organizer.visibleCalendarSources(organizer.data.value, calendar)
+        val shell = context.getSharedPreferences("melo.shell", Context.MODE_PRIVATE).getBoolean("enabled", false)
+        return questionScope(chat, connection, state.agents.find { it.id == chat.agentId }?.contextSources.orEmpty(),
+            calendar, calendars.map { it.id }, shell, DeviceAccess.service != null)
+    }
     fun dismissError() { mutable.update { it.copy(error = null) } }
     fun send(chatId: String, text: String, attachments: List<Attachment> = emptyList(), retry: Boolean = false, keepDraft: Boolean = false): Boolean {
         if (turns.containsKey(chatId)) { mutable.update { it.copy(error = "这段对话正在生成，请等待或先停止；输入已保留。") }; return false }
@@ -75,6 +83,7 @@ class ChatEngine(private val context: Context, val repository: Repository) {
                 // Never look up another turn's Job by chat id after suspension.
                 val owner = currentCoroutineContext().job
                 val binding = ChatDeviceContext(chat, connection, key, instructions, run.id)
+                val asking = ChatAsking(state.settings.suggestNext, state.askedWork[chatId], askScope(state, chat, connection))
                 val workflows = PhoneWorkflowHost(context, repository,
                     (context.applicationContext as com.melo.android.MeloApplication).deviceAgent, binding, owner = owner)
                 suspend fun deviceBinding() = binding.copy(budget = currentCoroutineContext()[com.melo.android.core.SharedRunBudget.Scope]?.budget)
@@ -102,6 +111,8 @@ class ChatEngine(private val context: Context, val repository: Repository) {
                                     active.agentId == chat.agentId && active.projectId == chat.projectId &&
                                     (!phoneUse || active.phoneUseEnabled) && deviceConnection(live, active) == connection &&
                                     liveKey == key && live.settings.agentRuntime == state.settings.agentRuntime &&
+                                    (asking.work == null || active.messages.lastOrNull()?.id == message.id &&
+                                        askScope(live, active, connection) == asking.scope) &&
                                     repository.instructions(active, live) == instructions) { "对话、连接或权限已改变，本次任务已停止。" }
                             },
                             boardCredential = { board -> if (board.text("credentialRef") == "board") repository.credential(BoardSkillsAdapter.credentialId(board.text("endpoint"), BuildConfig.DEBUG)) else "" },
@@ -109,7 +120,7 @@ class ChatEngine(private val context: Context, val repository: Repository) {
                                 (context.applicationContext as com.melo.android.MeloApplication).deviceAgent.action(args,
                                     deviceBinding(), owner)
                             },
-                            asking = ChatAsking(state.settings.suggestNext, state.askedWork[chatId]),
+                            asking = asking,
                             confirmPhone = {
                                 (context.applicationContext as com.melo.android.MeloApplication).deviceAgent.confirmUse(
                                     "这次回答读了网上的内容，接下来要操作手机。允许", deviceBinding(), owner)

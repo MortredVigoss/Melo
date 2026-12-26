@@ -81,3 +81,9 @@ test('a saved headline cannot mark missing requirements or uncited external clai
     assert.equal(goalReviewTally(review).passed, false);
   }
 });
+
+test('an unavailable review with no accepted problems does not get a pass in the task panel', () => {
+  const review = goalReviewOf(reviewGoal(candidate(), '{"decision":"revise","problems":[]}'));
+  assert.equal(goalReviewTally(review).passed, false);
+  assert.equal(goalReviewTally(normalizeGoalReview({ ...review, requirements: [] })).passed, false);
+});

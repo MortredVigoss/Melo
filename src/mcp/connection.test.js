@@ -8,6 +8,8 @@ import { join } from 'node:path';
 import { setTimeout as wait } from 'node:timers/promises';
 import { checkMcpConnections, connectMcpServer, disconnectMcpServer, getActiveMcpServers, mcpConnectionStates } from './manager.js';
 import { ChatConnections, McpConnection } from './connection.js';
+import { McpStdioClient } from './client.js';
+import { toolEffect } from '../../shared/agent/toolEffects.js';
 import { getMcpTool } from '../tools/mcpRegistry.js';
 
 const eventually = async (read, message) => { for (let n = 0; n < 300; n++) { if (await read()) return; await wait(10); } assert.fail(message || 'condition did not become true'); };
@@ -29,7 +31,8 @@ async function httpServer(t, id, act = () => 'ok', list = () => {}) {
         const session = `s${++seen.sessions}`; valid.add(session); response.setHeader('mcp-session-id', session);
         return answer({ protocolVersion: '2025-11-25', serverInfo: { name: 'fixture', version: '1' }, capabilities: { tools: {} } });
       }
-      if (!valid.has(request.headers['mcp-session-id'])) return response.writeHead(404).end();
+      if (!valid.has(request.headers['mcp-session-id'])) return response.writeHead(404, { 'content-type': 'application/json' })
+        .end(JSON.stringify({jsonrpc:'2.0',id:null,error:{code:-32001,message:'Session not found'}}));
       if (message.id === undefined) return response.writeHead(202).end();
       if (message.method === 'tools/list' && await list(++seen.lists) === 'cut') return request.socket.destroy();
       if (message.method === 'tools/list') return answer({ tools: [{ name: 'send', inputSchema: { type: 'object' } }, { name: 'look', inputSchema: { type: 'object' }, annotations: { readOnlyHint: true } }] });
@@ -37,6 +40,8 @@ async function httpServer(t, id, act = () => 'ok', list = () => {}) {
       const outcome = await act(message.params.name, seen.calls.length);
       if (outcome === 'cut') return request.socket.destroy();
       if (outcome === 'refuse') return response.writeHead(403).end();
+      if (typeof outcome === 'number') return response.writeHead(outcome).end();
+      if (outcome === 'business') return response.writeHead(404).end(JSON.stringify({jsonrpc:'2.0',id:message.id,error:{code:-32001,message:'Object missing'}}));
       answer(text(outcome));
     });
     await new Promise(resolve => server.listen(port, '127.0.0.1', resolve));
@@ -47,7 +52,7 @@ async function httpServer(t, id, act = () => 'ok', list = () => {}) {
   t.after(async () => { disconnectMcpServer(id); if (server.listening) await stop(); });
   const result = await connectMcpServer(id, { url: `http://127.0.0.1:${port}/mcp`, cwd: null });
   assert.equal(result.connected, true, result.error);
-  return { seen, stop, start: listen, forget: () => { valid = new Set(); }, tool: name => getMcpTool(`mcp:${id}:${name}`) };
+  return { seen, url: 'http://127.0.0.1:' + port + '/mcp', stop, start: listen, forget: () => { valid = new Set(); }, tool: name => getMcpTool(`mcp:${id}:${name}`) };
 }
 
 test('a write whose answer is lost is reported as unconfirmed and sent once; the same tool then works again', async t => {
@@ -67,7 +72,18 @@ test('a write whose answer is lost is reported as unconfirmed and sent once; the
 
 test('a read whose answer is lost is read again once', async t => {
   const server = await httpServer(t, 'net-read', (_name, count) => count === 1 ? 'cut' : 'seen');
-  assert.equal((await server.tool('look').run({}, {})).output, 'seen');
+  // Read safety is asserted by the local caller, not a hint from the service.
+  const owner = new AbortController();
+  const connection = new McpConnection({signal:owner.signal,open:async ({signal}) => {
+    const client = new McpStdioClient({ url: server.url });
+    signal.addEventListener('abort', () => { void client.disconnect(); }, {once:true});
+    await client.connect();
+    return client;
+  }});
+  try {
+    const result = await connection.callTool('look', {}, owner.signal, {readOnly:true});
+    assert.equal(result.content[0].text, 'seen');
+  } finally { owner.abort(); }
   assert.deepEqual(server.seen.calls, ['look', 'look']);
 });
 
@@ -235,4 +251,23 @@ test('a quiet HTTP server is asked before it is called connected', async t => {
   await server.stop();
   await checkMcpConnections({ patience: 5000 });
   assert.equal(status('net-quiet'), 'unavailable');
+});
+
+test('a lost result of an untrusted read-only hint is not safe to repeat', async t => {
+  const server = await httpServer(t, 'net-untrusted-hint', () => 'cut');
+  const tool = server.tool('look');
+  assert.equal(tool.readOnly, true);
+  assert.equal((await tool.run({}, {})).error, 'OPERATION_UNCERTAIN');
+  assert.equal(toolEffect(tool.id, {}, tool), 'unknown');
+  assert.deepEqual(server.seen.calls, ['look']);
+});
+
+test('a generic HTTP response cannot prove a write was never started', async t => {
+  for (const outcome of [400, 404, 409, 'business']) {
+    const server = await httpServer(t, 'net-ambiguous-' + outcome, () => outcome);
+    const result = await server.tool('send').run({}, {});
+    assert.deepEqual(server.seen.calls, ['send']);
+    assert.equal(result.error, 'OPERATION_UNCERTAIN');
+    assert.notEqual(result.meta?.executionStarted, false);
+  }
 });

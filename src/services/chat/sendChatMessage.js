@@ -26,7 +26,7 @@ import { readingConnection, persistResumedTask, readTurn, turnModes } from './in
 import { imageFollowUpAttachments, restoreImageRetry, persistResolvedImageTask, persistImageProgress } from './imageTurnState.js';
 import { persistToolTrace, readToolTrace, buildToolTraceMessage } from './toolTraceReplay.js';
 import { withElevationSurface } from '../../domain/agent/capabilityScope.js';
-import { releaseRunGrants } from '../agent/capabilityElevation.js';
+import { activeGrantsFor, releaseRunGrants } from '../agent/capabilityElevation.js';
 // sendChatMessage entry — sub-phase 7d-5δ commit 8f of the desktopStore
 // decomposition. byte-for-byte port (CLAUDE.md §5).
 //
@@ -300,8 +300,6 @@ async function executeChatTurn({
   // Resolve inherited constraints before prefetch, not after the attachment
   // has been enriched. Pass exactly the same live view on to the graph.
   const networkPolicy = supplementPolicy(chatId, initialTurnPolicy(readBeforeDownload), context);
-  // What the last turn had done before it asked the user something (shared/agent/askUser.js).
-  const resumed = context.unattended ? null : await readPendingWork(home, chat);
   context = Object.freeze({...context,requestToolPolicy:networkPolicy});
   const textDerivedAttachments = trimmed && requestAllowsTool('fetch_url', networkPolicy)
     ? promoteTextUrlsToAttachments(linksToFetch(trimmed, familyReading(readBeforeDownload, 'routing')?.urlsToRead).join('\n'), attachments)
@@ -449,6 +447,7 @@ async function executeChatTurn({
   await emitHook('chat:message:before', { chat, message: userMessage, config });
   signal?.throwIfAborted();
 
+  const pendingAnswer = context.unattended ? null : await readPendingWork(home, chat, userMessage.id);
   let normalizedReply;
   let partialImageMessage;
   try {
@@ -478,7 +477,11 @@ async function executeChatTurn({
       sseEmitter,
       providerProfile,
       voiceTurn: voiceTurn === true,
-      resumedWork: resumed,
+      pendingAnswer,
+      // Only the turn lifecycle reads grants. Expose just the current ids
+      // for the local pending-question binding, never the ledger or tokens.
+      workGrants: () => activeGrantsFor(effectiveAgentId,
+        { chatId, projectId: chat.projectId, runId: context.runId }, Date.now(), { home }).map(grant => grant.id),
     }));
     signal?.throwIfAborted();
     normalizedReply = graphResult.normalizedReply;
@@ -651,7 +654,7 @@ async function executeChatTurn({
   // An answer was delivered, so the work before the last question has been used. A failed turn keeps it for the next try.
   if (!normalizedReply.work && !['failed', 'cancelled', 'interrupted'].includes(chatReceipt(assistantMessage).outcome)) {
     await clearPendingWork(home, chat.id).catch(error => console.warn(`[question.work] ${error.message}`));
-    if (resumed && home) await getScheduledTasks(home)?.answered(chat.id).catch(error => console.warn(`[question.task] ${error.message}`));
+    if (pendingAnswer && home) await getScheduledTasks(home)?.answered(chat.id).catch(error => console.warn(`[question.task] ${error.message}`));
   }
   executionRecorder?.event({ kind: 'pipeline', id: 'reply:save', status: 'completed', outputMessageId: 'output.saved' });
   await executionRecorder?.finish(chatReceipt(assistantMessage).outcome === 'failed' ? 'failed' : 'completed', assistantMessage);

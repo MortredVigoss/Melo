@@ -481,7 +481,7 @@ class SharedChatAgent(private val context: Context, private val client: ModelCli
                 val room = runtime.inputTokens(connection.contextTokens)
                 questionTool = runtime.askUser("definition", buildJsonObject { put("messages", requestHistory); put("inputTokens", room) }) as? JsonObject
                 suggests = asking.suggestNext && runtime.askUser("room", buildJsonObject { put("inputTokens", room) }) == JsonPrimitive(true)
-                earlier = runtime.earlierWork(asking.work, messages)
+                earlier = runtime.earlierWork(asking, messages)
                 (earlier?.get("observations") as? JsonArray)?.let(observations::addAll)
                 trimObservations(observations) { citedObservations(goalState) }
             }
@@ -855,6 +855,7 @@ class SharedChatAgent(private val context: Context, private val client: ModelCli
             journal.event("ask:user", "向你提问", output = choices.text("question"), status = "completed")
             val work = runtime.askUser("record", buildJsonObject { put("work", buildJsonObject {
                 put("observations", JsonArray(observations)); put("calls", JsonArray(givenArguments)); put("at", now())
+                put("scope", asking?.scope.orEmpty())
                 put("effects", buildJsonObject { put("successful", turn.effects.getValue("successfulEffects")); put("uncertain", turn.effects.getValue("uncertainEffects")) })
             }) }).jsonObject
             val reply = finish(text, written.model)

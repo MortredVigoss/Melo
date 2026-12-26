@@ -67,8 +67,10 @@ enum Network {
         if headers["x-api-key"] == nil { request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization") }
         for (key, value) in headers { request.setValue(value, forHTTPHeaderField: key) }
         request.httpBody = body
+        if usageModel != nil { PictureDispatch.current?.sending() }
         let (data, response) = try await session.data(for: request)
         guard let http = response as? HTTPURLResponse else { throw MeloError.message("服务未返回有效响应。") }
+        if usageModel != nil { PictureDispatch.current?.received(status: http.statusCode) }
         if LoopTrace.current?.model == true { LoopTrace.emit("model.provider.receipt",["httpStatus":http.statusCode],payload:(try? JSONSerialization.jsonObject(with:data))) }
         try validateResponse(http, data: data, optionalExtension: optionalExtension)
         guard data.count <= maxBytes else { throw MeloError.message("响应超过当前版本的容量限制。") }

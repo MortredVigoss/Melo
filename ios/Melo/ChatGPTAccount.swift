@@ -379,8 +379,10 @@ final class CodexResponsesTransport: AgentModelTransport, @unchecked Sendable {
         let requestStarted = ProcessInfo.processInfo.systemUptime
         // Includes size fallbacks, after the last trace/status await.
         try await PhoneExecutionScope.dispatch.authorize(AgentLoopRequest.toolNames(body))
+        if imageMode { PictureDispatch.current?.sending() }
         let (bytes, response) = try await session.bytes(for: request)
         guard let http = response as? HTTPURLResponse else { throw MeloError.message("模型服务没有响应。") }
+        if imageMode { PictureDispatch.current?.received(status: http.statusCode) }
         guard http.statusCode == 200 else {
             if http.statusCode == 401 || http.statusCode == 403 { throw MeloError.message("Codex 登录已失效或此账号未获所选能力（\(http.statusCode)），请到设置重新授权或检查账号权限。") }
             if http.statusCode == 400, ((body["tools"] as? [[String: Any]]) ?? []).contains(where: { $0["type"] as? String == "image_generation" && $0["size"] != nil }) { throw ImageSizeRejected() }

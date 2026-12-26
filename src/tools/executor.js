@@ -2,7 +2,7 @@ import { measureStage } from '../runtime/performanceTrace.js';
 import { openLiveCommand } from './liveCommand.js';
 import { reserveTurnEffect } from '../runtime/turnEffects.js';
 import { traceToolCall, prepareToolDispatch, traceToolDispatch } from '../runtime/loopTrace.js';
-import { watchToolAuthority } from '../runtime/turnAccess.js';
+import { pendingTurnReading, turnNeedsMessage, watchToolAuthority } from '../runtime/turnAccess.js';
 import { producesMedia, requestAllowsTool, usesNetwork } from '../../shared/agent/retrieval/requestPolicy.js';
 import {workspaceForTool,ownedWorkspaceSafety} from '../services/workspace/toolWorkspace.js';
 import { toolEffect } from '../../shared/agent/toolEffects.js';
@@ -162,6 +162,13 @@ async function runObservedTool(tool, args, options = {}) {
   // ── Permission gate ──────────────────────────────────────────────────────────
   // A call that already asks the user shows what it is about to do, so one answer is enough for it.
   const policy = requestContext.requestToolPolicy;
+  try {
+    for (let pending; (pending = pendingTurnReading(policy, signal));) await pending;
+  } catch (error) {
+    if (!signal?.aborted) throw error;
+    return finalizeToolResult({ ok: false, output: 'Aborted before execution.', error: 'ABORTED', meta: { aborted: true } });
+  }
+  if (turnNeedsMessage(policy) || !requestAllowsTool(tool, policy, args)) return finalizeToolResult(requestDenial());
   const topics = [...(policy?.networkUnconfirmed && usesNetwork(tool, args) ? ['network'] : []), ...(policy?.mediaUnconfirmed && producesMedia(tool, args) ? ['media'] : [])];
   const askFirst = topics.length > 0 &&
     (tool.requiresPermission === false || tool.permissionGate === 'file-safety' || await checkPermissionRule(tool.id, args, chatId) !== 'ask');
@@ -367,6 +374,8 @@ async function runObservedTool(tool, args, options = {}) {
         if (controller.signal.aborted) throw cancelError;
         if (!tool.observesOwnLifecycle) options.observe?.('running');
         await prepareToolDispatch(tool.id);
+        for (let pending; (pending = pendingTurnReading(policy, controller.signal));) await pending;
+        if (turnNeedsMessage(policy) || (policy?.networkUnconfirmed && !topics.includes('network') && usesNetwork(tool, args))) return requestDenial();
         if (controller.signal.aborted) throw cancelError;
         // Approvals, workspace resolution and tracing can all yield.
         if (!requestAllowsTool(tool, requestContext.requestToolPolicy, args)) return requestDenial();

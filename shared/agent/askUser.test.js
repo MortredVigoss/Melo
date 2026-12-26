@@ -68,7 +68,8 @@ test('suggestions come from the last line of a finished ordinary answer and neve
   assert.equal(suggestedNext('Here is the plan.', { outcome: 'completed' }), null);
 });
 
-const work = { messageId: 'm1', at: '2026-12-26T00:00:00.000Z', effects: { successful: ['w:plan.md'], uncertain: ['c:1', 'c:1', 7] },
+const recipient = { questionId: 'm1', scope: 'current' };
+const work = { messageId: recipient.questionId, scope: recipient.scope, at: '2026-12-26T00:00:00.000Z', effects: { successful: ['w:plan.md'], uncertain: ['c:1', 'c:1', 7] },
   calls: [{ id: 'w1', arguments: { path: 'plan.md', content: 'api_key="sk-abcdefghijklmnopqrstuvwxyz123456"' } }],
   observations: [{ type: 'tool', id: 'w1', name: 'file_write', effect: 'write', ok: true, executed: true, output: 'written' }, { type: 'tool', id: 'x', name: 'bash', effect: 'write', ok: false, executed: false },
     { type: 'source', url: 'https://a.example', reading: 'extracted', text: 'opens at nine' }, { type: 'source', url: 'https://b.example', reading: 'snippet', text: 'only a hit' }] };
@@ -78,18 +79,18 @@ test('what was done before the question comes back to the turn that answers it',
   assert.deepEqual(record.steps.map(row => row.tool || row.page), ['file_write', 'https://a.example'], 'refused calls and mere search hits are no work');
   assert.doesNotMatch(JSON.stringify(record), /sk-abcdefghij/);
   assert.deepEqual(record.effects, { successful: ['w:plan.md'], uncertain: ['c:1'] });
-  const resumed = resumedWork(record);
+  const resumed = resumedWork(record, recipient);
   assert.deepEqual([resumed.effects.successfulEffects, resumed.effects.continued, resumed.observations.map(row => row.type)], [['w:plan.md'], true, ['tool', 'source']]);
   assert.match(resumed.instructions, /opens at nine/);
-  assert.equal(resumedWork({ version: 2, steps: [] }), null);
-  assert.equal(resumedWork(workRecord({})).instructions, null);
+  assert.equal(resumedWork({ ...record, version: 2, steps: [] }, recipient), null);
+  assert.equal(resumedWork(workRecord({messageId:recipient.questionId, scope:recipient.scope}), recipient).instructions, null);
 });
 
 test('a record too long for the model loses old results before it loses that something was changed', () => {
   const read = index => ({ type: 'tool', id: `r${index}`, name: 'file_read', effect: 'read', ok: true, executed: true, output: 'z'.repeat(5000) });
-  const record = workRecord({ observations: [{ type: 'tool', id: 'w', name: 'file_write', effect: 'write', ok: true, executed: true, output: 'written' }, ...Array.from({ length: 30 }, (_, index) => read(index))] });
+  const record = workRecord({ messageId: recipient.questionId, scope: recipient.scope, observations: [{ type: 'tool', id: 'w', name: 'file_write', effect: 'write', ok: true, executed: true, output: 'written' }, ...Array.from({ length: 30 }, (_, index) => read(index))] });
   assert.ok(JSON.stringify(record.steps).length <= LIMITS.recordChars);
-  const short = resumedWork(record, { maxChars: 900 });
+  const short = resumedWork(record, { ...recipient, maxChars: 900 });
   assert.ok(short.instructions.length < 900 + AGENT_LOOP_CONTRACT.choices.resumeInstruction.length + 10);
   assert.equal(short.observations[0].name, 'file_write');
   assert.equal(record.steps.at(-1).result.length, 5000, 'the newest result is whole');
@@ -101,6 +102,22 @@ test('the phones reach the same rules through the bridge', () => {
   assert.equal(run({ action: 'definition', messages: [asked(), said('a'), asked(), said('b')] }), null);
   const { choices } = run({ action: 'ask', arguments: { question: 'Which day?', options: question().options } });
   assert.match(run({ action: 'text', content: 'Which day?', choices }), /1\. Saturday/);
-  assert.match(run({ action: 'resume', record: run({ action: 'record', work }) }).instructions, /opens at nine/);
+  assert.match(run({ action: 'resume', ...recipient, record: run({ action: 'record', work }) }).instructions, /opens at nine/);
   assert.throws(() => run({ action: 'other' }), row => row.code === 'UNKNOWN_OPERATION');
+});
+
+test('question identity and a bound scope are required at the shared host bridge', () => {
+  const call = fields => evaluate({ version:1, op:'askUser', action:'resume', ...fields }).value;
+  const record = workRecord({ ...work, scope: 'host:before' });
+  const expected = { record, questionId: work.messageId, scope: 'host:before' };
+  assert.equal(call({...expected,questionId:'another'}), null);
+  assert.equal(call({record}), null);
+  assert.match(call(expected).instructions, /opens at nine/);
+  for(const changed of [{scope:'host:later'}, {scope:''}, {record:{...record,scope:undefined}}]) {
+    const value=call({...expected,...changed});
+    assert.equal(value.instructions,null);
+    assert.deepEqual(value.observations,[]);
+    assert.deepEqual(value.effects.uncertainEffects,['c:1']);
+    assert.doesNotMatch(JSON.stringify(value),/opens at nine/);
+  }
 });

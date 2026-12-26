@@ -222,7 +222,7 @@ final class PhoneCoreTurn {
     }
     // Restore only accounting and deduplication. Tool admission, identity,
     // the clock and permissions come from this freshly authorized attempt.
-    private static let resumedFields = ["rounds", "failures", "errors", "stagnant", "progressKeys", "successfulTools", "successfulEffects", "callIds", "phoneTasks", "reportIssued", "repairing"]
+    private static let resumedFields = ["rounds", "failures", "errors", "stagnant", "progressKeys", "successfulTools", "successfulEffects", "uncertainEffects", "callIds", "phoneTasks", "reportIssued", "repairing"]
     func resumeData() throws -> Data {
         try JSONSerialization.data(withJSONObject: state.filter { Self.resumedFields.contains($0.key) })
     }

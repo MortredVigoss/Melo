@@ -46,6 +46,20 @@ enum ImageContext {
     }
 }
 
+/// One independent marker for each billable job, including jobs dispatched in parallel.
+/// The transport marks the last boundary before URLSession. A lost response after that
+/// boundary is not proof of rejection. Only a definitive refusal clears the marker.
+final class PictureDispatch: @unchecked Sendable {
+    @TaskLocal static var current: PictureDispatch?
+    private let lock = NSLock()
+    private var dispatched = false
+    func sending() { lock.withLock { dispatched = true } }
+    func received(status: Int) {
+        if [400, 401, 403, 404, 413, 422, 429].contains(status) { lock.withLock { dispatched = false } }
+    }
+    var unresolved: Bool { lock.withLock { dispatched } }
+}
+
 /// The picture tool of one reply. Whether a picture is to be looked at, changed or made, and which one is
 /// meant, is for the model to understand; it names them by number. What is made is stored at once.
 @MainActor final class PictureTool {
@@ -65,6 +79,7 @@ enum ImageContext {
     private let onProgress: @MainActor (_ wanted: Int, _ made: Int) -> Void
     private var catalog: [CatalogImage]
     private(set) var made: [LocalImage]
+    private var awaitingReconciliation = false
 
     init(library: ImageLibrary, settings: ImageTaskPlan, runID: String, catalog: [CatalogImage], interrupted: @escaping @MainActor () -> Bool = { false },
          onProgress: @escaping @MainActor (Int, Int) -> Void = { _, _ in }, make: @escaping Make) {
@@ -95,20 +110,33 @@ enum ImageContext {
         return PhoneToolDefinition(name: name, description: text, parameters: ["type": "object", "additionalProperties": false, "required": ["action"], "properties": properties])
     }
 
-    func run(_ call: ResponsesFunctionCall) async -> PhoneToolResult {
+    func run(_ call: ResponsesFunctionCall, view allowView: Bool = true, allowCreation: Bool = true) async -> PhoneToolResult {
         func refuse(_ text: String) -> PhoneToolResult { PhoneToolResult(output: PhoneToolEnvelope.failure("INVALID_ARGS", text)) }
         let args = (try? JSONSerialization.jsonObject(with: Data(call.arguments.utf8))) as? [String: Any] ?? [:]
-        let numbers = (args["pictures"] as? [Any] ?? []).compactMap { ($0 as? NSNumber)?.intValue }
+        let action = args["action"] as? String ?? ""
+        guard action == "view" ? allowView : (allowCreation && settings.action != .analyze) else {
+            return PhoneToolResult(output: PhoneToolEnvelope.failure("CAPABILITY_DENIED", "This picture action is not available in this turn."))
+        }
+        // Never coerce a boolean, truncate a fractional index or drop a malformed
+        // entry: doing so would change which actual originals the request sends.
+        guard let numbers = (args["pictures"] ?? []) as? [NSNumber],
+              numbers.allSatisfy({ CFGetTypeID($0) != CFBooleanGetTypeID() && $0.doubleValue == Double($0.intValue) }),
+              args["each"].map({ CFGetTypeID($0 as CFTypeRef) == CFBooleanGetTypeID() }) ?? true else {
+            return refuse("Use integer picture numbers and a boolean each flag.")
+        }
         var named: [CatalogImage] = []
-        for number in numbers {
+        for value in numbers {
+            let number = value.intValue
             guard let image = catalog.first(where: { $0.number == number }) else {
                 return refuse(catalog.isEmpty ? "This conversation has no pictures yet." : "There is no 图\(number). This conversation has 图1 to 图\(catalog.count).")
             }
             if !named.contains(image) { named.append(image) }
         }
-        let action = args["action"] as? String ?? ""
         if action == "view" { return named.count == 1 ? view(named[0]) : refuse("view takes the number of one picture.") }
         guard let action = ImageAction(rawValue: action), action == .generate || action == .edit else { return refuse("Unknown action.") }
+        guard !awaitingReconciliation else {
+            return PhoneToolResult(output: PhoneToolEnvelope.failure("OPERATION_UNCERTAIN", "Check the previous picture request before making another."))
+        }
         let prompt = (args["prompt"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         guard !prompt.isEmpty, prompt.utf16.count <= 24000 else { return refuse("`prompt` must say what is wanted, in at most 24000 characters.") }
         guard action == .generate || !named.isEmpty else { return refuse("edit needs the numbers of the pictures to change.") }
@@ -126,38 +154,65 @@ enum ImageContext {
     /// One request per job, two at a time. One that fails does not drop the others, and what was made is kept.
     private func create(_ action: ImageAction, prompt: String, jobs: [[CatalogImage]]) async -> PhoneToolResult {
         var results: [String] = [], failures: [String] = [], notes: Set<String> = [], started = 0
+        var uncertain = false, unsaved = false
         onProgress(jobs.count, 0)
-        while started < jobs.count, !Task.isCancelled, !interrupted() {
+        while started < jobs.count, !uncertain, !unsaved, !Task.isCancelled, !interrupted() {
             let batch = Array(jobs[started..<min(started + 2, jobs.count)])
             started += batch.count
             let before = results.count
-            let outcomes = await withTaskGroup(of: (Int, Result<ModelReply, Error>).self) { group in
+            let outcomes = await withTaskGroup(of: (Int, Result<ModelReply, Error>, Bool).self) { group in
                 for (index, job) in batch.enumerated() {
                     group.addTask { @MainActor in
                         var plan = self.settings
                         plan.action = action
                         plan.references = job.map { image in self.settings.references.first { $0.id == image.id } ?? ImageReference(id: image.id) }
-                        do { return (index, .success(try await self.make(plan.checked(), prompt, self.library.inputs(plan.references)))) } catch { return (index, .failure(error)) }
+                        let attempt = PictureDispatch()
+                        do {
+                            let checked = try plan.checked(), inputs = try self.library.inputs(plan.references)
+                            let reply = try await PictureDispatch.$current.withValue(attempt) {
+                                try await self.make(checked, prompt, inputs)
+                            }
+                            return (index, .success(reply), false)
+                        } catch {
+                            return (index, .failure(error), attempt.unresolved)
+                        }
                     }
                 }
-                var all: [(Int, Result<ModelReply, Error>)] = []
+                var all: [(Int, Result<ModelReply, Error>, Bool)] = []
                 for await outcome in group { all.append(outcome) }
-                return all.sorted { $0.0 < $1.0 }.map(\.1)
+                return all.sorted { $0.0 < $1.0 }
             }
-            for (job, outcome) in zip(batch, outcomes) {
+            for (job, (_, outcome, pending)) in zip(batch, outcomes) {
                 let source = job.map { "图\($0.number)" }.joined(separator: "、")
                 do {
                     let reply = try outcome.get()
-                    guard !reply.images.isEmpty else { throw MeloError.message("The service returned no picture.") }
+                    guard !reply.images.isEmpty else { uncertain = true; throw MeloError.message("The service returned no picture.") }
                     if !reply.text.isEmpty { notes.insert(reply.text) }
                     for payload in reply.images {
-                        let image = try library.store(payload.data, title: action == .edit ? "修改后的图片" : "生成的图片", references: job.map(\.id), reportedModel: payload.reportedModel, revisedPrompt: payload.revisedPrompt)
-                        made.append(image); try library.bind(made, to: runID)
+                        let image: LocalImage
+                        do {
+                            image = try library.storeResult(payload, title: action == .edit ? "修改后的图片" : "生成的图片", references: job.map(\.id), runID: runID)
+                        } catch {
+                            unsaved = true
+                            failures.append(source + ": " + error.localizedDescription)
+                            continue
+                        }
+                        made.append(image)
                         results.append("图\(number(image).number)" + (source.isEmpty ? "" : " from \(source)"))
                     }
-                } catch { failures.append((source.isEmpty ? "" : source + ": ") + error.localizedDescription) }
+                } catch {
+                    uncertain = uncertain || pending
+                    failures.append((source.isEmpty ? "" : source + ": ") + error.localizedDescription)
+                }
             }
             onProgress(0, results.count - before)
+        }
+        if uncertain || unsaved {
+            // Keep the cursor in flight even for a partial batch. The next action
+            // is reconciliation (or local recovery), never automatic regeneration.
+            awaitingReconciliation = true
+            let issue = unsaved ? "The service returned a picture but local saving failed." : "The service may have processed the request."
+            return PhoneToolResult(output: PhoneToolEnvelope.failure("OPERATION_UNCERTAIN", "\(issue) Saved \(results.count). Check the result before any further request."))
         }
         let waiting = jobs.count - started
         if waiting > 0 { failures.append("\(waiting) not started: the user has added something; read it first.") }

@@ -70,7 +70,7 @@ final class FakeNoticeCenter: ReplyNoticeCenter {
         var language = "A:"
         notifier = fresh(center, language: { language })
         let secret = "private answer"
-        let events: [ReplyNotice.Event] = [.completed(text: secret), .paused(resumesOnReturn: true), .paused(resumesOnReturn: false), .failed, .waitingForApproval]
+        let events: [ReplyNotice.Event] = [.saved(text: secret, outcome: "completed"), .paused(resumesOnReturn: true), .paused(resumesOnReturn: false), .failed, .waitingForApproval]
         for event in events { notifier.receive(ReplyNotice(chatID: "a", event: event, background: false)) }
         assert(center.delivered == 0)
         var texts = Set<String>()
@@ -83,6 +83,34 @@ final class FakeNoticeCenter: ReplyNoticeCenter {
             texts.insert(shown.title + shown.body)
         }
         assert(texts.count == events.count && center.delivered == events.count)
+
+        // Saving text does not certify the task. Only the receipt may claim completion.
+        let saved: [(String?, String)] = [
+            ("completed", "Melo 回复已完成"), ("partial", "Melo 已完成部分任务"),
+            ("unverified", "Melo 的结果尚未核实"), ("needs_user", "Melo 在等你回答"),
+            ("blocked", "Melo 任务受阻"), ("budget_exhausted", "Melo 已用完本轮预算"),
+            ("interrupted", "Melo 回复中断了"), (nil, "Melo 的结果尚未核实"), (secret, "Melo 的结果尚未核实")
+        ]
+        for (outcome, title) in saved {
+            let event = ReplyNotice.Event.saved(text: secret, outcome: outcome)
+            let before = center.delivered
+            notifier.receive(ReplyNotice(chatID: "a", event: event, background: false))
+            assert(center.delivered == before, "no notification in the foreground")
+            notifier.receive(ReplyNotice(chatID: "a", event: event, background: true))
+            let shown = center.shown.values.first!
+            assert(center.shown.count == 1 && center.delivered == before + 1)
+            assert(shown.title == "A:" + title, "incorrect notice: " + shown.title + " expected " + title)
+            assert(shown.body.hasPrefix("A:") && !(shown.title + shown.body).contains(secret))
+        }
+        let before = center.delivered
+        notifier.receive(ReplyNotice(chatID: "a", event: .saved(text: secret, outcome: "cancelled"), background: true))
+        assert(center.delivered == before, "a cancelled turn is not a reply")
+        await notifier.turn(on: false)
+        for (outcome, _) in saved {
+            notifier.receive(ReplyNotice(chatID: "a", event: .saved(text: secret, outcome: outcome), background: true))
+        }
+        assert(center.delivered == before, "do not announce saved messages after opting out")
+        await notifier.turn(on: true)
 
         // The language is the one in use when the notification appears.
         language = "B:"
@@ -97,7 +125,7 @@ final class FakeNoticeCenter: ReplyNoticeCenter {
         assert(center.shown.isEmpty)
         // A late answer leaves the news that came after the question.
         notifier.receive(ReplyNotice(chatID: "a", event: .waitingForApproval, background: true))
-        notifier.receive(ReplyNotice(chatID: "a", event: .completed(text: secret), background: true))
+        notifier.receive(ReplyNotice(chatID: "a", event: .saved(text: secret, outcome: "completed"), background: true))
         notifier.receive(ReplyNotice(chatID: "a", event: .cleared, background: true))
         assert(center.shown.count == 1)
 

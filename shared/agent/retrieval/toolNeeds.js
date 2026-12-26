@@ -1,3 +1,15 @@
+// A conversation reference never falls back to a filesystem path. A path may
+// name an older conversation picture too, but can always reach the file gate.
+export function imageCapability(args) {
+  if (!args) return { anyOf: ['readFiles', 'generateMedia'] };
+  if (args.action === 'view' && !args.path) return null;
+  if (['info', 'ocr', 'view'].includes(args.action)) return 'readFiles';
+  const needs = ['generateMedia'];
+  if (args.action === 'process' || (args.action === 'edit' && args.path)) needs.push('readFiles');
+  if (args.action === 'process' || args.output) needs.push('writeFiles');
+  return needs;
+}
+
 // What a tool ID consumes and changes, for limits the user states about a kind
 // of work instead of a tool. A live tool's own `capability` declaration wins.
 // Phones and saved plans pass bare IDs, which are listed here.
@@ -7,14 +19,14 @@ const CAPABILITY = Object.freeze({
   bash: 'runCommands', command_output: 'runCommands',
   read_history: 'knowledgeMemory', search_history: 'knowledgeMemory', memory: 'knowledgeMemory',
   knowledge: args => args?.action === 'index' ? ['knowledgeMemory', 'readFiles'] : 'knowledgeMemory',
-  image_generation: 'generateMedia', agent: 'delegate', delegate: 'delegate', route_task: 'delegate',
+  image: imageCapability, image_generation: 'generateMedia', agent: 'delegate', delegate: 'delegate', route_task: 'delegate',
 });
 // Effects of the tools whose capability says less, or more, than what they do.
 const EFFECTS = Object.freeze({
   file_write: ['write'], file_mkdir: ['write'], xlsx: ['write'], file_edit: ['edit'], file_delete: ['delete'], file_move: ['move'],
   file_restore: args => args.action === 'list' ? [] : ['write', 'edit'],
   pdf: args => args.action === 'read' ? [] : ['write'],
-  image: args => ['ocr', 'info'].includes(args.action) ? [] : ['generate_media'],
+  image: args => ['ocr', 'info', 'view'].includes(args.action) ? [] : ['generate_media'],
   calendar_create_event: ['write'], reminders_create: ['write'], todo_create: ['write'],
   reminder: args => args.action === 'list' ? [] : [args.action === 'cancel' ? 'delete' : 'write'],
   phone_use: ['operate_device'], phone_action: ['operate_device'], phone_workflow: ['operate_device'], run_workflow: ['operate_device'],

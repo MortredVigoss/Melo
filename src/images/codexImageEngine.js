@@ -1,4 +1,4 @@
-import { requireImageAccess } from '../runtime/providerDispatch.js';
+import { pendingImageReading, requireImageAccess } from '../runtime/providerDispatch.js';
 import { buildImagePromptText, validateImagePrompt, IMAGE_INTENT_RULES } from './imagePrompts.js';
 import { DEFAULT_CHAT_MODEL } from '../shared/modelCatalog.js';
 // ─── Codex OAuth image generation (gpt-image-2 via /codex/responses) ────────
@@ -352,6 +352,7 @@ export async function generateImageViaCodex({
   const tracePrefix = `[codex-img sid=${sessionId.slice(0, 8)} model=${model}]`;
   await debugLog(`${tracePrefix} → POST ${CODEX_RESPONSES_ENDPOINT} prompt="${prompt.slice(0, 80).replace(/\n/g, ' ')}" timeout=${timeoutMs}ms`);
 
+  for (let pending; (pending = pendingImageReading(fetchSignal));) await pending;
   requireImageAccess();
   const response = await fetchImpl(CODEX_RESPONSES_ENDPOINT, {
     method: 'POST',
@@ -651,6 +652,7 @@ async function runCodexResponsesTextRequest({
   };
 
   const fetchSignal = composeSignals(signal, AbortSignal.timeout(timeoutMs));
+  for (let pending; (pending = pendingImageReading(fetchSignal));) await pending;
   requireImageAccess();
   const response = await fetchImpl(CODEX_RESPONSES_ENDPOINT, {
     method: 'POST',
@@ -767,6 +769,7 @@ async function runCodexResponsesImageRequest({
   const requestStart = Date.now();
   await debugLog(`${tracePrefix} → POST ${CODEX_RESPONSES_ENDPOINT} (image stage)`);
 
+  for (let pending; (pending = pendingImageReading(fetchSignal));) await pending;
   requireImageAccess();
   const response = await fetchImpl(CODEX_RESPONSES_ENDPOINT, {
     method: 'POST',

@@ -1,4 +1,6 @@
 import { makeSchedule, MIN_INTERVAL_MINUTES, nextRunAt, WEEKDAYS } from '../../reminders/schedule.js';
+import { ownsTask } from '../../reminders/taskRecord.js';
+import { loadState } from '../../state/stateStore.js';
 import { getScheduledTasks } from '../../services/task/scheduledTasks.js';
 import { requestTaskScopeApproval } from '../permissions.js';
 import { parseDelay } from './reminderTool.js';
@@ -65,15 +67,36 @@ export const scheduledTaskTool = {
     const language = context.config?.replyLanguage || 'en';
     const show = (value, timeZone) => new Intl.DateTimeFormat(language, { dateStyle: 'medium', timeStyle: 'short', ...(timeZone ? { timeZone } : {}) }).format(new Date(value));
     context.signal?.throwIfAborted();
-    if (args.action !== 'create') context.onExecutionState?.('running');
+    const actor = { chatId: context.chatId, agentId: context.agentId };
+    const bound = () => actor.chatId && actor.agentId && actor.chatId === context.requestContext?.chatId &&
+      actor.agentId === context.requestContext?.capabilityScope?.agentId;
+    if (!bound()) return problem('NOT_FOUND', 'A bound chat and Agent are required.');
+    const own = task => task.schedule && ownsTask(task, actor);
     if (args.action === 'list') {
-      const rows = (await tasks.list()).filter(task => task.schedule).map(task => describe(task, value => show(value, task.schedule.timeZone)));
+      context.onExecutionState?.('running');
+      const rows = (await tasks.list()).filter(own).map(task => describe(task, value => show(value, task.schedule.timeZone)));
       return { ok: true, output: rows.length ? JSON.stringify(rows) : 'There are no scheduled tasks.', meta: { count: rows.length } };
     }
     if (args.action === 'pause' || args.action === 'delete') {
-      const task = (await tasks.list()).find(row => row.id === args.id && row.schedule);
+      const task = (await tasks.list()).find(row => row.id === args.id && own(row));
       if (!task) return problem('NOT_FOUND', 'There is no scheduled task with this id. Use list.');
-      if (args.action === 'pause') await tasks.pause(task.id); else await tasks.remove(task.id);
+      if (task.run && args.action === 'delete') return problem('TASK_RUNNING', 'Stop this run in Scheduled tasks before deleting it.');
+      context.onExecutionState?.('waiting');
+      const answer = await requestTaskScopeApproval({ toolIds: [scheduledTaskTool.id], sseEmitter: context.sseEmitter, signal: context.signal,
+        chatId: actor.chatId, context: context.requestContext, schedule: { action: args.action, title: task.title, prompt: task.prompt,
+          agentId: task.agentId, when: task.schedule, status: task.run ? 'running' : task.nextRunAt === null && task.status === 'ready' ? 'finished' : task.status } });
+      if (answer.decision !== 'task') return problem('PERMISSION_DENIED', 'The user did not confirm this change. The task is unchanged.');
+      const state = await loadState({ home: context.meloHome });
+      if (!bound() || state.settings.selectedChatId !== actor.chatId || !state.chats.some(chat => chat.id === actor.chatId)) {
+        return problem('TASK_CHANGED', 'The active conversation changed. No task was changed.');
+      }
+      context.signal?.throwIfAborted();
+      context.onExecutionState?.('running');
+      try { await tasks.manageFromChat(task, args.action, actor, context.signal); }
+      catch (error) {
+        if (['TASK_CHANGED', 'TASK_RUNNING', 'TASK_NOT_FOUND'].includes(error.code)) return problem(error.code, error.message);
+        throw error;
+      }
       return { ok: true, output: `${args.action === 'pause' ? 'Paused' : 'Deleted'}: "${task.title}".${args.action === 'pause' ? ` ${WHERE}` : ''}`, meta: { id: task.id } };
     }
     if (args.action !== 'create') return problem('INVALID_ACTION', 'Unknown action.');
@@ -92,7 +115,7 @@ export const scheduledTaskTool = {
     if (answer.decision === 'cancelled') return { ok: false, error: 'ABORTED', output: 'Cancelled. Nothing was created.', meta: { aborted: true } };
     if (answer.decision !== 'task') return problem(...(NOT_CREATED[answer.decision] || NOT_CREATED.denied));
     context.onExecutionState?.('running');
-    const task = await tasks.add({ title, prompt, agentId: context.agentId || 'main', schedule, commands });
+    const task = await tasks.add({ title, prompt, originChatId: actor.chatId, agentId: actor.agentId, schedule, commands });
     return { ok: true, output: `The user agreed and the task is saved: "${title}". Next run: ${show(task.nextRunAt, schedule.timeZone)} (${schedule.timeZone}). ${WHERE}`, meta: { id: task.id, nextRunAt: task.nextRunAt } };
   },
 };

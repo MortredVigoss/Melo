@@ -112,3 +112,12 @@ test('what happened in a conversation stays unread until the user looks there', 
   assert.deepEqual([unread(), runs.snapshot().notices], [[], []]);
   assert.deepEqual(runs.snapshot({ notice: start.notice }).notices.map(row => row.kind), ['needs_you', 'needs_you', 'done', 'reminder'], 'a reader that keeps its place misses nothing');
 });
+
+test('partial results and an outstanding question never generate a completed notice', () => {
+  const runs = createLiveRuns();
+  open(runs, 'a').finish({ partial: true });
+  open(runs, 'b').finish({ partial: true, needsUser: true });
+  open(runs, 'c').finish({ partial: true, stopped: true });
+  open(runs, 'd').finish({ failed: true });
+  assert.deepEqual(runs.snapshot({ notice: 0 }).notices.map(row => row.kind), ['partial', 'needs_you', 'problem']);
+});

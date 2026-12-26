@@ -49,10 +49,13 @@ export function refreshOnReturn() { if (onHome()) ensureSchedules(); }
 
 const PROBLEMS = {
   TASK_NOT_FOUND: () => t('这个任务已经不在了。'),
+  TASK_RUN_LIMIT: () => t('已有两个定时任务在运行。请稍后再试，或先停止其中一个。'),
   TASK_RUNNING: () => t('这个任务正在运行。'),
   TASK_NOT_READY: () => t('这个任务在等你处理，先点「继续」。'),
   CHAT_BUSY: () => t('这个任务的对话还没结束，可能有卡片在等你回答。处理完再运行。'),
   TASK_DAY_LIMIT: () => t('今天的用量已用完，明天会照常运行。'),
+  TASK_CHANGED: () => t('任务或文件已变更，请重新核对。'),
+  COMMAND_CHANGED: () => t('任务或文件已变更，请重新核对。'),
   COMMAND_NOT_WAITING: () => t('这条命令已经不在等待中。'),
 };
 
@@ -74,11 +77,11 @@ async function act(id, action, extra = {}) {
 
 export const schedulesActions = {
   'schedule-action': ({ trigger }) => act(trigger.dataset.taskId, trigger.dataset.taskAction),
-  'schedule-approve-command': ({ trigger }) => act(trigger.dataset.taskId, 'approve-command', { command: trigger.dataset.command }),
+  'schedule-approve-command': ({ trigger }) => act(trigger.dataset.taskId, 'approve-command', { command: trigger.dataset.command, version: trigger.dataset.version }),
   'schedule-delete': ({ trigger }) => {
-    const id = trigger.dataset.taskId;
-    if (schedulesState.confirming === id) return act(id, 'delete');
-    schedulesState.confirming = id;
+    const { taskId: id, version } = trigger.dataset;
+    if (version && schedulesState.confirming === version) return act(id, 'delete', { version });
+    schedulesState.confirming = version || '';
     render();
   },
 };

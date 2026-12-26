@@ -150,11 +150,16 @@ export class ReminderScheduler {
   cancelChat(chatId) {
     return this.enqueue(async () => {
       await this.load();
-      const bound = [...this.records.values()].filter(r => r.chatId === chatId);
+      const bound = [...this.records.values()].filter(r => r.chatId === chatId || isTask(r) && r.originChatId === chatId);
       if (!bound.length) return;
       const kept = new Map(this.records);
       // Its reminders have nowhere to go. A task stays, paused, and gets a new conversation when the user continues it.
-      for (const record of bound) if (isTask(record)) kept.set(record.id, leaveConversation(record)); else kept.delete(record.id);
+      for (const record of bound) {
+        if (!isTask(record)) { kept.delete(record.id); continue; }
+        const next = record.chatId === chatId ? leaveConversation(record) : { ...record };
+        if (next.originChatId === chatId) delete next.originChatId;
+        kept.set(record.id, next);
+      }
       await this.persist(this.path, [...kept.values()]);
       this.records = kept;
       for (const record of bound) {
@@ -197,7 +202,7 @@ export class ReminderScheduler {
       await this.load();
       if (!isTask(this.records.get(id))) throw taskError('TASK_NOT_FOUND', 'Task not found.');
       const task = structuredClone(this.records.get(id));
-      change(task, this.now());
+      await change(task, this.now());
       if (task.id !== id || !validTask(task)) throw taskError('INVALID_TASK', 'The changed task is not valid.');
       await this.persist(this.path, [...this.records.values()].map(record => record.id === id ? task : record));
       this.records.set(id, task);
@@ -205,11 +210,12 @@ export class ReminderScheduler {
     });
   }
 
-  removeTask(id) {
+  removeTask(id, verify) {
     return this.enqueue(async () => {
       await this.load();
       const task = this.records.get(id);
       if (!isTask(task)) return false;
+      verify?.(task);
       if (task.run) throw taskError('TASK_RUNNING', 'Stop this task before deleting it.');
       await this.persist(this.path, [...this.records.values()].filter(record => record.id !== id));
       this.records.delete(id);

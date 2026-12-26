@@ -1,3 +1,4 @@
+import { imageCapability } from '../../../shared/agent/retrieval/toolNeeds.js';
 import { requestAllowsTool } from '../../../shared/agent/retrieval/requestPolicy.js';
 import { serverText } from '../../shared/serverText.js';
 import { imageSettings, imageConnection } from '../../images/imageSettings.js';
@@ -141,10 +142,14 @@ function resolveEngineOrder(engineArg, { config } = {}) {
 const MAX_SHOWN = 4;
 
 /** `name`: a picture of this conversation or a file. Without it, what was supplied or made last. */
-async function findPictures(name, action, context) {
+async function findPictures({ path, reference }, action, context) {
+  const chatOnly = reference != null;
+  if (chatOnly && (path || typeof reference !== 'string' || !reference.trim()))
+    return { failure: { ok: false, error: 'INVALID_PARAMS', output: 'Specify either a conversation reference or a file path.' } };
+  const name = chatOnly ? reference : path;
   const known = await context.pictures?.find(name || '') || [];
   if (known.length) return { pictures: known };
-  if (!name) return { failure: { ok: false, error: 'NO_PICTURE', output: 'There is no picture in this conversation yet. Give the path of a file.' } };
+  if (!name || chatOnly) return { failure: { ok: false, error: 'NO_PICTURE', output: chatOnly ? 'No picture has this name in the conversation. Ask which picture the user means.' : 'There is no picture in this conversation yet. Give the path of a file.' } };
   if (!isAbsolute(name) && !context.workspacePath) return { failure: { ok: false, error: 'WORKSPACE_REQUIRED', output: serverText('workspaceRequired'), meta: { executionStarted: false } } };
   const { workspacePath, sseEmitter, signal, chatId } = context;
   const read = await gatedReadIntoBuffer(isAbsolute(name) ? name : resolve(workspacePath, name), { workspacePath, sseEmitter, signal, chatId },
@@ -154,7 +159,7 @@ async function findPictures(name, action, context) {
 }
 
 async function viewPictures(args, context) {
-  const { pictures, failure } = await findPictures(args.path, 'view', context);
+  const { pictures, failure } = await findPictures(args, 'view', context);
   if (failure) return failure;
   const shown = pictures.slice(0, MAX_SHOWN), names = shown.map(row => row.label || 'unnamed').join(', ');
   // A connection that takes no pictures gets the words in them.
@@ -171,7 +176,7 @@ async function editPictures(args, context) {
   const prompt = String(args.prompt || '').trim();
   if (!prompt) return { ok: false, output: 'Missing "prompt": say what to change and what to keep.', error: 'INVALID_PARAMS' };
   if (!context.pictures?.edit) return { ok: false, error: 'PICTURE_EDIT_UNAVAILABLE', output: 'Only the lead Agent of a conversation edits pictures.' };
-  const { pictures, failure } = await findPictures(args.path, 'edit', context);
+  const { pictures, failure } = await findPictures(args, 'edit', context);
   if (failure) return failure;
   const { artifact, reply } = await context.pictures.edit({ prompt, pictures, signal: context.signal });
   if (!artifact) return { ok: false, output: reply, error: 'EDIT_FAILED' };
@@ -196,18 +201,10 @@ export const imageTool = {
   // the others write into the workspace, so they run serially.
   isConcurrencySafe: true,
   concurrency: args => ['ocr', 'info', 'view'].includes(args?.action),
-  capability: args => {
-    if (!args) return { anyOf: ['readFiles', 'generateMedia'] };
-    if (args.action === 'view' && !args.path) return null;
-    if (['info', 'ocr', 'view'].includes(args.action)) return 'readFiles';
-    const keys = ['generateMedia'];
-    if (args.output) keys.push('writeFiles');
-    if (args.action === 'process') keys.push('readFiles', 'writeFiles');
-    return [...new Set(keys)];
-  },
+  capability: imageCapability,
   needsWorkspace: true,
   uiModule: args => ['generate', 'edit'].includes(args?.action) ? 'create' : 'files',
-  inputKeys: ['action', 'path', 'output', 'prompt'],
+  inputKeys: ['action', 'path', 'reference', 'output', 'prompt'],
   // No permission prompt: all actions are non-destructive —
   //   • ocr / info      → read-only on the input file
   //   • process         → writes into the chat workspace (generated/… by
@@ -237,7 +234,11 @@ export const imageTool = {
       },
       path: {
         type: 'string',
-        description: 'Image file path. Required for ocr/info/process. view/edit: also the name of a picture in this conversation; omit for the latest.',
+        description: 'Image file path. Requires file access. For a conversation picture use reference instead.',
+      },
+      reference: {
+        type: 'string',
+        description: 'view/edit only: exact name of a picture in this conversation. Omit both reference and path for the latest.',
       },
       output: {
         type: 'string',
@@ -487,6 +488,8 @@ export const imageTool = {
             },
           };
         } catch (e) {
+          if (e?.code === 'REQUEST_TOOL_DENIED') return denied();
+          if (signal?.aborted) return { ok: false, error: 'ABORTED', output: 'Image generation stopped.', meta: { aborted: true } };
           // Treat NOT_CONFIGURED (Codex) and NOT_INSTALLED (sd.cpp: missing
           // binary/model) as the same class of "engine not set up on this
           // machine" failure — both are things the user fixes by

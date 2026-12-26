@@ -95,7 +95,7 @@ function fit(steps, max) {
  * completion.js, `calls` the arguments the host kept of its calls and `effects` the fingerprints of the reducer.
  * Secrets are taken out here; the record stays on the device that made it.
  */
-export function workRecord({ observations = [], calls = [], effects = {}, messageId = '', at = '' } = {}) {
+export function workRecord({ observations = [], calls = [], effects = {}, messageId = '', scope = '', at = '' } = {}) {
   const given = new Map((Array.isArray(calls) ? calls : []).filter(call => call?.id).map(call => [String(call.id), call.arguments]));
   const steps = (Array.isArray(observations) ? observations : []).flatMap(row => {
     // The lines of a result list are in the output of the search itself.
@@ -107,7 +107,7 @@ export function workRecord({ observations = [], calls = [], effects = {}, messag
       ...(['read', 'compute', 'none', undefined].includes(row.effect) ? {} : { changes: true }), ...(row.output ? { result: safe(row.output, LIMITS.resultChars) } : {}) }];
   });
   const prints = rows => [...new Set((Array.isArray(rows) ? rows : []).filter(value => typeof value === 'string' && value.length <= 256))].slice(-256);
-  return { version: 1, messageId: String(messageId), at: String(at), steps: fit(steps, LIMITS.recordChars),
+  return { version: 1, messageId: String(messageId), ...(typeof scope === 'string' && scope ? { scope } : {}), at: String(at), steps: fit(steps, LIMITS.recordChars),
     effects: { successful: prints(effects?.successful), uncertain: prints(effects?.uncertain) } };
 }
 
@@ -116,9 +116,12 @@ export function workRecord({ observations = [], calls = [], effects = {}, messag
  * done. `observations` put the saved steps on the record of the new turn, so that an answer which rests on them, or says
  * what was carried out, is judged by all that was done.
  */
-export function resumedWork(record, { maxChars = LIMITS.recordChars } = {}) {
-  if (record?.version !== 1) return null;
-  const steps = fit(Array.isArray(record.steps) ? record.steps : [], Math.min(LIMITS.recordChars, Math.max(LIMITS.shortResultChars, maxChars)));
+export function resumedWork(record, { questionId, scope, maxChars = LIMITS.recordChars } = {}) {
+  if (record?.version !== 1 || typeof questionId !== 'string' || !questionId || record.messageId !== questionId) return null;
+  // A new recipient, changed grants, or an older record can still prevent
+  // duplicate actions. Only the original scope may see the saved contents.
+  const same = typeof scope === 'string' && scope.length > 0 && record.scope === scope;
+  const steps = fit(same && Array.isArray(record.steps) ? record.steps : [], Math.min(LIMITS.recordChars, Math.max(LIMITS.shortResultChars, maxChars)));
   const observations = steps.map((row, index) => ({ id: `earlier:${index}`, earlier: true, ok: row.ok !== false, executed: !row.member,
     ...(row.page ? { type: 'source', url: row.page, reading: row.reading, text: row.result } : row.member ? { type: 'handoff', name: row.member, text: row.result }
       : { type: 'tool', name: row.tool, effect: row.changes ? 'write' : 'read', output: row.result || '', ...(row.arguments ? { binding: row.arguments } : {}) }) }));
@@ -139,7 +142,7 @@ export function askUserOperation({ action, ...input } = {}) {
     case 'forModel': return messageForModel(input.content, input.choices);
     case 'text': return choicesAsText(input.content, input.choices, { spoken: input.spoken === true });
     case 'record': return workRecord(input.work);
-    case 'resume': return resumedWork(input.record, { maxChars: input.maxChars });
+    case 'resume': return resumedWork(input.record, { questionId: input.questionId, scope: input.scope, maxChars: input.maxChars });
     default: throw Object.assign(new Error('Unknown ask_user action.'), { code: 'UNKNOWN_OPERATION' });
   }
 }

@@ -1,12 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { sandboxOutside } from '../../src/testSupport/sandboxOutside.js';
 import { sandboxSupport } from '../../src/safety/commandSandbox.js';
 import { journey } from '../../src/testSupport/e2e/journey.js';
 
-const REPOSITORY = fileURLToPath(new URL('../../', import.meta.url));
 const support = sandboxSupport();
 const onDisk = path => readFile(path, 'utf8').catch(error => error.code);
 
@@ -14,19 +13,16 @@ const onDisk = path => readFile(path, 'utf8').catch(error => error.code);
 const reply = ({ userText, toolResults }) => toolResults.length ? '命令结束。'
   : { toolCalls: [{ name: 'bash', arguments: { command: userText.match(/「(.+?)」/)[1], timeout: null, cwd: null, outside_sandbox: null } }] };
 
-// Temporary folders are writable in the sandbox, so the place outside the working
-// folder is in the repository's own ignored folder.
+// A temporary checkout is writable. Select a genuinely read-only destination
+// according to the same policy as the command, without modifying the policy.
 test('an approved command cannot write outside the working folder until a second card allows it, and a build inside works', {
   timeout: 120_000, skip: support.kind ? false : `no sandbox on this machine (${support.reason})`,
 }, async t => {
-  await mkdir(join(REPOSITORY, '.tmp'), { recursive: true });
-  const outside = await realpath(await mkdtemp(join(REPOSITORY, '.tmp', 'sandbox-journey-')));
-  t.after(() => rm(outside, { recursive: true, force: true }));
-  const target = join(outside, 'result.txt');
   await journey({ entry: 'src/server.js', locale: 'zh-CN', model: { reply } }, async ({ melo, model, openPage }) => {
     const chatId = await melo.openChat();
     const folder = join(melo.home, 'workspaces', 'chats', chatId);
     await mkdir(folder, { recursive: true });
+    const target = join(await sandboxOutside(t, melo.home, folder), 'result.txt');
     await writeFile(join(folder, 'package.json'), JSON.stringify({ name: 'journey', version: '1.0.0', scripts: { build: 'mkdir -p dist && echo built > dist/out.txt' } }));
     const page = await openPage();
     const composer = page.locator('#composer');
@@ -45,7 +41,7 @@ test('an approved command cannot write outside the working folder until a second
     assert.equal((await finished()).ok, true);
     assert.equal(await onDisk(join(folder, 'dist/out.txt')), 'built\n');
 
-    const command = `echo written > ${target}`;
+    const command = `echo written > "${target}"`;
     await ask(command);
     await outsideCard.waitFor();
     assert.ok((await outsideCard.innerText()).includes(target), 'the card names the place');

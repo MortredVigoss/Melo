@@ -1,14 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdir, mkdtemp, realpath, rm } from 'node:fs/promises';
 import { join } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { sandboxOutside } from '../../src/testSupport/sandboxOutside.js';
 import { sandboxSupport } from '../../src/safety/commandSandbox.js';
 import { journey } from '../../src/testSupport/e2e/journey.js';
 import { runSteps } from '../check-installed-app.js';
 import { sandboxModel, sandboxSteps, windowModel, windowSteps } from './steps.js';
 
-const REPOSITORY = fileURLToPath(new URL('../../', import.meta.url));
 
 // The real server and page, with a browser page for the window. What
 // desktop-app/main.swift decides (stay while a task runs, ask before quitting) is
@@ -48,10 +46,8 @@ const support = sandboxSupport();
 test('the sandbox steps of the installed-app check pass on the real server and page', {
   timeout: 120_000, skip: support.kind ? false : `no sandbox on this machine (${support.reason})`,
 }, async t => {
-  await mkdir(join(REPOSITORY, '.tmp'), { recursive: true });
-  const outside = await realpath(await mkdtemp(join(REPOSITORY, '.tmp', 'melo check-')));
-  t.after(() => rm(outside, { recursive: true, force: true }));
   await journey({ entry: 'src/server.js', locale: 'zh-CN', model: sandboxModel().answers }, async ({ melo, openPage }) => {
+    const outside = await sandboxOutside(t, melo.home, join(melo.home, 'workspaces'), '.melo check-');
     await passes(sandboxSteps({ start: browserShell({ melo, openPage }), target: join(outside, 'result.txt') }));
   })(t);
 });

@@ -6,8 +6,9 @@ import UserNotifications
 /// ChatStore says what happened; whether and how it is shown is decided by `ReplyNotifier`.
 struct ReplyNotice: Equatable {
     enum Event: Equatable {
-        /// The answer is saved in its conversation.
-        case completed(text: String)
+        /// A message was persisted. Its text is for foreground speech only.
+        /// Whether the task was delivered comes from the shared receipt.
+        case saved(text: String, outcome: String?)
         /// Stopped before the end with its progress saved. `resumesOnReturn`: it goes on by itself
         /// once Melo is open again; otherwise the person decides in the conversation.
         case paused(resumesOnReturn: Bool)
@@ -111,7 +112,19 @@ private extension ReplyNotice.Event {
     /// Catalog keys. The lock screen shows them, so they never carry conversation content.
     var lockScreenCopy: (title: String, body: String)? {
         switch self {
-        case .completed: return ("Melo 回复已完成", "打开 Melo 查看结果。")
+        case .saved(_, let outcome):
+            switch outcome {
+            case "completed": return ("Melo 回复已完成", "打开 Melo 查看结果。")
+            case "partial": return ("Melo 已完成部分任务", "打开 Melo 查看进度。")
+            case "needs_user": return ("Melo 在等你回答", "打开 Melo 回答问题。")
+            case "budget_exhausted": return ("Melo 已用完本轮预算", "打开 Melo 查看进度。")
+            case "blocked": return ("Melo 任务受阻", "打开 Melo 查看原因。")
+            case "failed": return ("Melo 回复失败了", "打开 Melo 查看原因。")
+            case "interrupted": return ("Melo 回复中断了", "打开 Melo 查看进度。")
+            case "cancelled": return nil
+            // Unverified, missing or a status introduced by a newer core.
+            default: return ("Melo 的结果尚未核实", "打开 Melo 查看结果。")
+            }
         case .paused(let resumesOnReturn): return ("Melo 回复中断了", resumesOnReturn ? "回到 Melo 会接着回复。" : "打开 Melo 查看进度。")
         case .failed: return ("Melo 回复失败了", "打开 Melo 查看原因。")
         case .waitingForApproval: return ("Melo 在等你确认", "打开 Melo 允许或拒绝。")
@@ -120,7 +133,7 @@ private extension ReplyNotice.Event {
     }
     var ended: Bool {
         switch self {
-        case .completed, .failed: return true
+        case .saved, .failed: return true
         default: return false
         }
     }

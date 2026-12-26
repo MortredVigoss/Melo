@@ -86,6 +86,8 @@ class AskUserFlowTest {
             // What a new start of Melo reads: the question, and the work before it.
             val stored = LocalStorage(app).load()
             assertEquals(asked, stored.chats.first { it.id == id }.messages.last())
+            assertEquals(64, stored.askedWork.getValue(id).text("scope").length)
+            assertFalse(stored.askedWork.getValue(id).toString().contains("fixture-local-only"))
             assertEquals(asked.id, stored.askedWork.getValue(id).text("messageId")); assertTrue(stored.askedWork.getValue(id).toString().contains("todo_create"))
             assertFalse("the work stays on this phone", MeloJson.encodeToString(app.repository.snapshot()).contains("askedWork"))
 

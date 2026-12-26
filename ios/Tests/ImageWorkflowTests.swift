@@ -231,8 +231,53 @@ import UniformTypeIdentifiers
         func call(_ tool: PictureTool, _ arguments: String) async -> (PhoneToolOutcome, PhoneToolResult) {
             let result = await tool.run(ResponsesFunctionCall(callID: "c", name: PictureTool.name, arguments: arguments)); return (PhoneToolEnvelope.parse(result.output), result)
         }
+        // The model can return an action outside the declared enum. The executor, not the prompt, limits inspection.
+        var inspections = 0
+        let inspect = PictureTool(library: library, settings: ImageReviewRequest(imageID: photos[0].id, requirements: "").plan, runID: "review", catalog: catalog) { _, _, _ in
+            inspections += 1
+            return ModelReply(text: "unexpected")
+        }
+        let viewed = await call(inspect, #"{"action":"view","pictures":[1]}"#)
+        let edits = await call(inspect, #"{"action":"edit","pictures":[1],"prompt":"retouch"}"#)
+        let creates = await call(inspect, #"{"action":"generate","prompt":"poster"}"#)
+        check(viewed.0.ok && viewed.1.imageJPEG != nil && !edits.0.ok && !creates.0.ok && inspections == 0, "inspection must not make pictures")
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [ImageHTTPFixture.self]
+        let session = URLSession(configuration: config)
+        defer { session.invalidateAndCancel() }
+        func billed(_ store: ImageLibrary) -> PictureTool {
+            PictureTool(library: store, settings: .init(), runID: "lost", catalog: catalog) { plan, prompt, inputs in
+                try await ImageNetwork.reply(prompt: prompt, task: plan, inputs: inputs, endpoint: "https://fixture.invalid/v1", token: "fixture-key", session: session)
+            }
+        }
+        let initial = ImageHTTPFixture.calls, lost = billed(library)
+        let create = #"{"action":"generate","prompt":"landscape"}"#
+        ImageHTTPFixture.status = 200
+        ImageHTTPFixture.disconnect = true
+        let disconnected = await call(lost, create)
+        check(ImageHTTPFixture.calls == initial + 1 && disconnected.0.code == "OPERATION_UNCERTAIN" && !AgentLoop.nothingWritten.contains(disconnected.0.code ?? ""), "unknown picture result is not a refusal")
+        ImageHTTPFixture.disconnect = false
+        let repeated = await call(lost, create)
+        check(repeated.0.code == "OPERATION_UNCERTAIN" && ImageHTTPFixture.calls == initial + 1, "lost response was sent again")
+        ImageHTTPFixture.payload = Data("{}".utf8)
+        let malformed = await call(billed(library), create)
+        check(malformed.0.code == "OPERATION_UNCERTAIN" && ImageHTTPFixture.calls == initial + 2)
+        ImageHTTPFixture.status = 403
+        let denied = await call(billed(library), create)
+        check(denied.0.code == PictureTool.failed && ImageHTTPFixture.calls == initial + 3)
+        // Valid service response, but no directory can be created at this path.
+        let blocked = root.appendingPathComponent("read-only")
+        try data.write(to: blocked)
+        ImageHTTPFixture.status = 200
+        ImageHTTPFixture.payload = try JSONSerialization.data(withJSONObject:["data":[["b64_json":data.base64EncodedString()]]])
+        let failedSave = await call(billed(ImageLibrary(directory: blocked)), create)
+        check(failedSave.0.code == "OPERATION_UNCERTAIN" && failedSave.0.output.contains("local saving failed") && ImageHTTPFixture.calls == initial + 4)
+        let heldByScope = await lost.run(ResponsesFunctionCall(callID: "c", name: PictureTool.name, arguments: create), view: true, allowCreation: false)
+        check(PhoneToolEnvelope.parse(heldByScope.output).code == "CAPABILITY_DENIED" && ImageHTTPFixture.calls == initial + 4)
+        let noView = await lost.run(ResponsesFunctionCall(callID: "v", name: PictureTool.name, arguments: #"{"action":"view","pictures":[1]}"#), view: false, allowCreation: true)
+        check(noView.imageJPEG == nil && PhoneToolEnvelope.parse(noView.output).code == "CAPABILITY_DENIED")
         let one = tool("run-1")
-        for wrong in ["{}", #"{"action":"edit","prompt":"x"}"#, #"{"action":"edit","pictures":[1]}"#, #"{"action":"generate"}"#, #"{"action":"view"}"#, #"{"action":"view","pictures":[1,2]}"#, #"{"action":"edit","pictures":[9],"prompt":"x"}"#] {
+        for wrong in [#"{"action":"edit","pictures":[1.2],"prompt":"retouch"}"#, #"{"action":"edit","pictures":[true],"prompt":"retouch"}"#, #"{"action":"edit","pictures":[1,"2"],"prompt":"retouch"}"#, "{}", #"{"action":"edit","prompt":"x"}"#, #"{"action":"edit","pictures":[1]}"#, #"{"action":"generate"}"#, #"{"action":"view"}"#, #"{"action":"view","pictures":[1,2]}"#, #"{"action":"edit","pictures":[9],"prompt":"x"}"#] {
             let (outcome, _) = await call(one, wrong); check(outcome.code == "INVALID_ARGS", wrong)
         }
         check(sent.isEmpty && progress.isEmpty, "a call that is not complete starts nothing")
@@ -259,6 +304,32 @@ import UniformTypeIdentifiers
         func actions(_ view: Bool, _ make: Bool) -> [String]? { ((PictureTool.definition(view: view, make: make)?.parameters["properties"] as? [String: Any])?["action"] as? [String: Any])?["enum"] as? [String] }
         check(actions(true, true) == ["view", "generate", "edit"] && actions(true, false) == ["view"] && actions(false, true) == ["generate", "edit"] && actions(false, false) == nil)
         check(PhoneCoreTurn.effect(PictureTool.name, arguments: #"{"action":"view"}"#) == "read" && PhoneCoreTurn.effect(PictureTool.name, arguments: #"{"action":"edit"}"#) == "write")
+        // Restart on both sides of the chat write by reopening a staged index.
+        let current = resumed.made, originalBytes = try current.map(library.data)
+        let transfer = "run-1", destination = UUID().uuidString
+        func restart(committed: Bool) throws {
+            let copy = root.appendingPathComponent("staged-" + UUID().uuidString)
+            try FileManager.default.copyItem(at: library.directory, to: copy)
+            let reopened = ImageLibrary(directory: copy)
+            check(reopened.images(for: transfer) == current && reopened.images(for: destination) == current)
+            try reopened.reconcileTransfers(savedMessages: committed ? [destination] : [])
+            let ready = ImageLibrary(directory: copy)
+            check(ready.images(for: committed ? destination : transfer) == current)
+            check(ready.images(for: committed ? transfer : destination).isEmpty && ready.index.pendingTransfers == nil)
+            let persisted = try current.map(ready.data)
+            check(persisted == originalBytes)
+        }
+        do {
+            try library.publish(from: transfer, to: destination) {
+                try restart(committed: false)
+                throw CocoaError(.fileWriteOutOfSpace)
+            }
+            assertionFailure("failed save was not propagated")
+        } catch let failure as CocoaError { check(failure.code == .fileWriteOutOfSpace) }
+        let afterFailure = ImageLibrary(directory: library.directory)
+        check(afterFailure.images(for: transfer) == current && afterFailure.images(for: destination).isEmpty)
+        try library.publish(from: transfer, to: destination) { try restart(committed: true) }
+        check(library.images(for: destination) == current && library.images(for: transfer).isEmpty)
         let permission = CapabilityRequirement.phoneTool(PictureTool.name)
         check(permission.allows(["generateMedia"]) && !permission.allows(["network"]))
     }
@@ -268,12 +339,14 @@ final class ImageHTTPFixture: URLProtocol {
     static var payload=Data()
     static var status=200
     static var calls=0
+    static var disconnect=false
     static var expectedPath="/v1/images/generations"
     static var expectedInput: Data?
     override class func canInit(with request: URLRequest)->Bool{true}
     override class func canonicalRequest(for request: URLRequest)->URLRequest{request}
     override func startLoading(){
         Self.calls += 1
+        if Self.disconnect { client?.urlProtocol(self, didFailWithError: URLError(.networkConnectionLost)); return }
         assert(request.url?.path==Self.expectedPath && request.httpMethod=="POST")
         assert(request.value(forHTTPHeaderField:"Authorization")=="Bearer fixture-key")
         if let input=Self.expectedInput {

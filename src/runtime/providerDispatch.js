@@ -1,3 +1,4 @@
+import { pendingTurnReading, turnNeedsMessage } from './turnAccess.js';
 import { currentRequestContext } from './requestScope.js';
 import { toolForDefinition } from '../tools/toolProtocol.js';
 import { traceProviderPayload, traceEvent } from './loopTrace.js';
@@ -44,8 +45,12 @@ export async function sendModelRequest(fetchImpl, endpoint, init, payload) {
   let request = scopeProviderPayload(payload,policy);
   for (;;) {
     const body = await traceProviderPayload(request);
+    // A reading itself has no tools and must never have to wait for itself.
+    if (request.tools?.length) {
+      for (let pending; (pending = pendingTurnReading(policy, init.signal));) await pending;
+    }
     init.signal?.throwIfAborted();
-    const current = scopeProviderPayload(request,policy);
+    const current = scopeProviderPayload(request, turnNeedsMessage(policy) ? { ...policy, networkUnconfirmed: true } : policy);
     if (current === request) {
       traceEvent('model.transport.started', {source:'provider-wire'});
       return fetchImpl(endpoint,{...init,body});
@@ -57,8 +62,10 @@ export async function sendModelRequest(fetchImpl, endpoint, init, payload) {
 
 // Standalone image calls have no safe text-only equivalent. Check at
 // each provider operation, including a size fallback or subsequent download.
+export const pendingImageReading = signal => pendingTurnReading(currentRequestContext()?.requestToolPolicy, signal);
 export function requireImageAccess() {
-  if (!requestAllowsTool('image_generation',currentRequestContext()?.requestToolPolicy)) {
+  const policy = currentRequestContext()?.requestToolPolicy;
+  if (turnNeedsMessage(policy) || !requestAllowsTool('image_generation',policy)) {
     throw Object.assign(new Error('Image request no longer authorized.'), {code:'REQUEST_TOOL_DENIED'});
   }
 }

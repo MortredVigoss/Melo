@@ -1,6 +1,6 @@
 # Melo 总览：当前事实、功能索引与接手入口
 
-维护日期为 2026 年 12 月 26 日。先看当前事实与功能索引，再按任务查最新交接。历史资料见[原交接索引](docs/handoffs/overview-history-20261019.md)、[12 月专题](docs/handoffs/development-202612.md)和[安装记录](docs/install-history-202612.md)。
+维护日期为 2026 年 12 月 27 日。先看当前事实与功能索引，再按任务查最新交接。历史资料见[原交接索引](docs/handoffs/overview-history-20261019.md)、[12 月专题](docs/handoffs/development-202612.md)和[安装记录](docs/install-history-202612.md)。
 
 ## 1. 先看这里
 
@@ -250,6 +250,10 @@
 基础设施另列 `platform`（`src/state/`、`src/runtime/`、`src/http/` 传输）、`channels`（已归档渠道）、`tooling`（脚本与 gate）。
 
 ## 4. 最新交接
+
+### 2026-12-27 — 主线审计 14 项修复
+
+桌面图片路径受读权限约束，待答资料只回到当前问题和同一授权范围。补充变更会在下一次派发前生效。独立复核无效时保留异议，MCP 未确认写入不重发。iPhone 先保存对话再解除图片的原绑定。定时任务按归属和版本管理，三端通知保留交付状态。基于 `80ad39a8` 的全仓集成 `run-75KOwO` 通过，Linux 专属测试由对应平台核验。见[各项调用链、回归和限制](docs/audit-fixes-20261227.md)及[任务说明](docs/unattended-tasks-20261224.md)。没有覆盖安装。
 
 ### 2026-12-26 — 开发文档与安装回执整理
 

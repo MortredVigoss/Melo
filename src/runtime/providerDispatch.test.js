@@ -51,3 +51,54 @@ test('wire aliases and Anthropic cache copies keep the permissions of the origin
     assert.equal(scopeProviderPayload({tools},{}).tools.length,1);
   }
 });
+
+test('an accepted supplement holds the final image dispatch through cancellation or fresh limits', async t => {
+  const { generateApiImage } = await import('../images/openaiImageEngine.js');
+  const { beginSupplements, readSupplements, addSupplement, endSupplements } = await import('../services/chat/supplements.js');
+  const { limitsFound } = await import('../testSupport/messageReading.js');
+  for (const mode of ['blocked', 'unrelated', 'aborted']) {
+    const run = beginSupplements(mode), first = Promise.withResolvers(), last = Promise.withResolvers(), controller = new AbortController();
+    t.after(() => endSupplements(mode, run));
+    readSupplements(mode, {}, text => text === 'a' ? first.promise : last.promise);
+    assert.ok(addSupplement(mode, 'a'));
+    let calls = 0;
+    const dispatch = runWithRequestContext({ requestToolPolicy: run.access.bind() }, () => generateApiImage({
+      prompt: 'sample', signal: controller.signal,
+      connection: { apiKey: 'fixture', model: 'fixture', baseUrl: 'https://example.invalid/v1' },
+      fetchImpl: async () => { calls++; return new Response('error', { status: 400 }); },
+    }));
+    const result = dispatch.catch(error => error);
+    assert.equal(calls, 0);
+    assert.ok(addSupplement(mode, 'b'));
+    first.resolve(limitsFound('delete'));
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(calls, 0);
+    if (mode === 'aborted') controller.abort();
+    else last.resolve(limitsFound(mode === 'blocked' ? 'noNetwork' : 'move'));
+    const err = await result;
+    if (mode === 'aborted') assert.equal(err.name, 'AbortError');
+    else if (mode === 'blocked') assert.equal(err.code, 'REQUEST_TOOL_DENIED');
+    else assert.match(err.message, /400/);
+    assert.equal(calls, mode === 'unrelated' ? 1 : 0);
+    endSupplements(mode, run);
+  }
+});
+
+test('a reader failure cannot retain hosted search, and an unrelated reading does not remove it', async t => {
+  const { beginSupplements, readSupplements, addSupplement, endSupplements } = await import('../services/chat/supplements.js');
+  const { limitsFound } = await import('../testSupport/messageReading.js');
+  for (const mode of ['failed', 'none', 'allowed']) {
+    const run = beginSupplements(mode), sent = [];
+    t.after(() => endSupplements(mode, run));
+    if (mode !== 'none') readSupplements(mode, {}, async () => {
+      if (mode === 'failed') throw new Error('reader unavailable');
+      return limitsFound('delete');
+    });
+    assert.ok(addSupplement(mode, 'amend'));
+    const body = { tools: [{ type: 'web_search' }], input: 'keep' };
+    await runWithRequestContext({ requestToolPolicy: run.access.bind() }, () =>
+      sendModelRequest(async (_, init) => sent.push(JSON.parse(init.body)), 'fixture', {}, body));
+    assert.deepEqual(sent, mode === 'allowed' ? [body] : [{ input: 'keep' }]);
+    endSupplements(mode, run);
+  }
+});

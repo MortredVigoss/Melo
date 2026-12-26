@@ -233,8 +233,9 @@ export function fitRequestContext({ sections = [], messages = [], totalTokens = 
   const remaining = inputLimit - promptCost() - Math.ceil(selectedRawCost * 4 / 3);
   if (remaining < 0) throw overflow();
 
-  // Optional sections share at most half the remaining room; the other half
-  // is kept for recent turns. Within that share (audit L3):
+  // Ordinarily half the room stays available to recent turns. If compaction
+  // already admitted the entire tail, there is no more history to add: use
+  // that space for the summary and recall. Within that share (audit L3):
   //   • stable reference blocks (`placement: 'system'` — project settings,
   //     profile, the conversation ledger) are bounded by their own maxTokens
   //     only and never draw from the recall budget;
@@ -242,7 +243,7 @@ export function fitRequestContext({ sections = [], messages = [], totalTokens = 
   //     context) shares RECALL_BUDGET_TOKENS, and every lower-priority block
   //     keeps a floor so `memory` is not truncated and `dynamic` not dropped
   //     by a full ledger while the request is far below the input limit.
-  const optionalShare = Math.floor(remaining / 2);
+  const optionalShare = preserveHistory && indices.size === messages.length ? remaining : Math.floor(remaining / 2);
   const optional = unique.filter(section => !section.required).sort((a, b) => (b.priority || 0) - (a.priority || 0));
   const place = (section, allowance) => {
     const text = truncateToTokens(section.text, Math.max(0, Math.floor((allowance - 8) * 3 / 4)));
@@ -255,7 +256,13 @@ export function fitRequestContext({ sections = [], messages = [], totalTokens = 
   const floorOf = section => Math.min(RECALL_SECTION_FLOOR_TOKENS, Math.floor((section.maxTokens || 5000) * 4 / 3));
   // Stable blocks may not eat the recall floors either (a small local budget
   // with a full ledger used to leave nothing for memory and dynamic context).
-  const recallReserve = Math.min(recall.reduce((sum, section) => sum + floorOf(section), 0), Math.floor(optionalShare / 2));
+  // The final tool list can be larger than the one used to size the history
+  // window. Do not give half of a small optional share to lower-priority
+  // recall when it would leave only the heading of the conversation card.
+  const compact = optional.find(section => section.id === 'compact' && section.placement === 'system');
+  const compactFloor = compact ? Math.min(HISTORY_WINDOW_MARGIN, Math.ceil(estimateTextTokens(compact.text) * 4 / 3) + 8) : 0;
+  const recallReserve = Math.min(recall.reduce((sum, section) => sum + floorOf(section), 0), Math.floor(optionalShare / 2),
+    Math.max(0, optionalShare - compactFloor));
   let stableBudget = optionalShare - recallReserve;
   for (const section of optional.filter(section => section.placement === 'system')) {
     stableBudget -= place(section, Math.min(stableBudget, Math.floor((section.maxTokens || 5000) * 4 / 3)));

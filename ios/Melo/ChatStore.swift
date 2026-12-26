@@ -178,6 +178,23 @@ import Combine
         let webEnabled: Bool
         let deviceAccess: [DeviceDataKind: SystemDeviceData.Access]
     }
+    /// Include OS authorization and temporary grants as well as the captured
+    /// recipient. Recheck immediately before sending material from a saved question.
+    private func pendingScope(chatID: String, route: String, capabilities: [String: Bool]) -> String {
+        let agent = agent(for: chatID), projectID = project(for: chatID)?.id
+        let device = DeviceToolPolicy.load()
+        let access = Dictionary(uniqueKeysWithValues: device.enabled.map { ($0.rawValue, SystemDeviceData.shared.access($0) == .granted) })
+        let context = CapabilityContext(runId: runs[chatID]?.runID, projectId: projectID, chatId: chatID)
+        let now = Date().timeIntervalSince1970 * 1000
+        let grants = capabilityBroker.list(agentID: agent.id).filter {
+            CapabilityElevation.grantIsActive($0, agentId: agent.id, context: context, now: now)
+        }
+        var sources = Dictionary(uniqueKeysWithValues: ["memory", "knowledge", "projects"].map { ($0, agent.contextSources?[$0].bool != false) })
+        sources["web"] = UserDefaults.standard.object(forKey: "webSearchEnabled") as? Bool ?? true
+        return PhonePendingWork.scope(route: route, agent: agent.id, project: projectID,
+            permissions: PhoneAgentPermissions.load().allowed(agent.id).map(\.rawValue), grants: grants.map(\.id),
+            access: access, service: capabilities, sources: sources, knowledge: knowledge(for: chatID).map(\.id))
+    }
     private func protectedDataAvailable(_ saved: ReplyCheckpoint) -> Bool {
         saved.cursor.protectedKinds.allSatisfy { name in
             guard let kind = DeviceDataKind(rawValue: name) else { return false }
@@ -297,7 +314,7 @@ import Combine
         let message = ChatMessage(role: "assistant", content: lines.joined(separator: "\n"))
         let before = chats[idx]
         chats[idx].messages.append(message); chats[idx].updatedAt = timestamp()
-        do { try movePictures(runID, to: message.id); try save() } catch { chats[idx] = before; self.error = error.localizedDescription; return }
+        do { try saveWithPictures(runID, to: message.id) } catch { chats[idx] = before; self.error = error.localizedDescription; return }
         executionRecords[scene].messageId = message.id; saveExecutionRecords()
         discardCheckpoint(runID)
     }
@@ -358,6 +375,10 @@ import Combine
                     preferences = next; executionRecords = records
                 }
             } catch { self.error = error.localizedDescription }
+        }
+        if storageReady, imageLibrary.index.pendingTransfers != nil {
+            do { try imageLibrary.reconcileTransfers(savedMessages: Set(chats.flatMap { $0.messages.map(\.id) })) }
+            catch { self.error = error.localizedDescription }
         }
         migrateLegacyReferences()
         recoverDraftHandoffs()
@@ -661,7 +682,6 @@ import Combine
         if runsLoop, video == nil, PhoneAsking.hasRoom(inputTokens: contextBudget.input) {
             asking.definition = PhoneAsking.definition(messages: prospectiveMessages, inputTokens: contextBudget.input)
             asking.suggests = !voiceTurn && (UserDefaults.standard.object(forKey: "melo.suggestNext") as? Bool ?? true)
-            asking.resumed = pendingWork.resumed(prospectiveMessages.filter { !PhoneToolTrace.isTrace($0) }, chatID: chatID)
         }
         if runsLoop { turnParts.append(AgentLoop.finishingRules(ask: asking.definition != nil, next: asking.suggests)) }
         // Live voice call (2026-11-16): this turn only, the same text as the desktop's "voice-turn" section.
@@ -706,6 +726,27 @@ import Combine
                              useChatGPT ? "" : PhoneCoreTurn.fingerprint(key), leadSnapshot.map(\.rawValue).sorted().joined(separator: ","),
                              deviceScope]
         let binding = PhoneCoreTurn.fingerprint(bindingFields.map { String($0.utf8.count) + ":" + $0 }.joined())
+        let priorScope = pendingScope(chatID: chatID, route: binding, capabilities: connectionCapabilities)
+        let recipient = useChatGPT ? account.activeID : nil
+        let sameScope: @MainActor () -> Bool = { [weak self] in
+            guard let self, !priorScope.isEmpty, !useChatGPT || recipient == self.account.activeID else { return false }
+            return self.pendingScope(chatID: chatID, route: binding, capabilities: connectionCapabilities) == priorScope
+        }
+        if runsLoop, let pendingID = PhonePendingWork.pendingID(prospectiveMessages) {
+            // Even a small window can keep the action fingerprints without copying text.
+            let mayCopy = video == nil && PhoneAsking.hasRoom(inputTokens: contextBudget.input)
+            asking.resumed = pendingWork.resumed(prospectiveMessages, chatID: chatID, scope: mayCopy ? priorScope : "")
+            if asking.resumed?["instructions"] is String {
+                asking.workIsCurrent = sameScope
+                asking.workBinding = PhoneCoreTurn.fingerprint(priorScope + ":" + pendingID)
+            }
+        }
+        // Saved observations include earlier work as well as this reply's own.
+        // They must not re-enter through the checkpoint if that scope changed.
+        if let prior = resuming, !prior.cursor.canRestoreWork(asking.workBinding) {
+            fail(InterfaceCopy.localized("恢复前请核对原对话的连接、Agent 和权限。"))
+            return
+        }
         // Compare the same resolved route that will be used below, before
         // saving a question or starting a new request. A profile may have
         // changed keys, grants or endpoint without changing its display name.
@@ -738,7 +779,10 @@ import Combine
             chats[index].messages.append(question)
             if chats[index].messages.count == 1 { chats[index].title = String(clean.prefix(50)) }
             chats[index].updatedAt = timestamp()
-            do { try save() } catch { chats[index] = original; fail(error.localizedDescription); return }
+            do {
+                if let pictures, let superseded { try saveWithPictures(superseded.runID, to: pictures.id) }
+                else { try save() }
+            } catch { chats[index] = original; fail(error.localizedDescription); return }
         }
         if let question = chats[index].messages.last, question.role == "user" {
             let extracted = MobileMemoryExtraction.extract(message: question, chatID: chatID, agentID: selectedAgent.id, projectID: project(for: chatID)?.id)
@@ -1023,17 +1067,17 @@ import Combine
                     catch { stage(record.runId, id: "web:save", name: "保存网页截图", status: "failed", output: String(error.localizedDescription.prefix(300))) }
                 }
                 attachments += imageLibrary.images(for: record.runId)
-                if !attachments.isEmpty { try movePictures(record.runId, to: message.id, all: attachments) }
                 stage(record.runId, id: "reply:save", name: "保存回答", status: "running", output: "写入本机对话记录")
                 // The work comes first: a question without it would only lose the shortcut, but must not claim it.
                 if let work = reply.work {
-                    do { try pendingWork.save(work, messageID: message.id, chatID: chatID) }
+                    do { try pendingWork.save(work, messageID: message.id, chatID: chatID, scope: sameScope() ? priorScope : "") }
                     catch { stage(record.runId, id: "ask:work", name: "保存提问前的进度", status: "failed", output: String(error.localizedDescription.prefix(300))) }
                 }
                 let original = chats[position]
                 chats[position].messages.append(message)
                 chats[position].updatedAt = timestamp()
-                do { try save() } catch { chats[position] = original; throw error }
+                do { try saveWithPictures(record.runId, to: message.id, all: attachments) }
+                catch { chats[position] = original; throw error }
                 if reply.work == nil { pendingWork.clear(chatID) }
                 showReadingPose(chatID)
                 callReplies.send((chatID, attempt, .saved(PhoneAsking.spoken(message))))
@@ -1050,7 +1094,7 @@ import Combine
                     if reply.searched { if preferences.searchedMessages == nil { preferences.searchedMessages = [] }; preferences.searchedMessages?.insert(message.id) }
                 }
                 finishRun(record.runId, event: .commit, message: message, sources: reply.sources, completion: reply.completion)
-                notify(.completed(text: PhoneAsking.spoken(message)), chatID: chatID)
+                notify(.saved(text: PhoneAsking.spoken(message), outcome: reply.completion?.outcome), chatID: chatID)
                 deliveryOutcome = reply.completion?.outcome
                 completed = true
                 replyBackground.finish(runID: record.runId, success: true)
@@ -1107,13 +1151,11 @@ import Combine
         executionRecords[index].imageProgress = progress
         saveExecutionRecords()
     }
-    /// What a reply has made is held under its run until a message can carry it.
-    private func movePictures(_ runID: String, to messageID: String, all: [LocalImage]? = nil) throws {
-        let images = all ?? imageLibrary.images(for: runID)
-        guard !images.isEmpty else { return }
-        try imageLibrary.bind(images, to: messageID)
-        try imageLibrary.removeMessages([runID])
-        imageRevision += 1
+    /// The in-memory chat already contains the new row. On a thrown save the
+    /// caller restores the previous chat; the library retains the run's ownership.
+    private func saveWithPictures(_ runID: String, to messageID: String, all: [LocalImage]? = nil) throws {
+        try imageLibrary.publish(from: runID, to: messageID, attachments: all) { try save() }
+        if imageLibrary.index.messages[messageID] != nil { imageRevision += 1 }
     }
     /// The tool trace of a reply that ended without an answer. It carries the pictures already made: they are shown under it.
     private func toolTrace(_ runID: String, status: String) -> ChatMessage? {
@@ -1123,9 +1165,7 @@ import Combine
         if made > 0, !entries.contains(where: { $0.toolId == PictureTool.name }) { entries.append(.init(toolId: PictureTool.name, digest: "\(made)", status: "ok")) }
         let text = PhoneToolTrace.text(entries, status: status)
         guard !text.isEmpty else { return nil }
-        let message = ChatMessage(role: "assistant", content: text)
-        do { try movePictures(runID, to: message.id) } catch { self.error = error.localizedDescription }
-        return message
+        return ChatMessage(role: "assistant", content: text)
     }
     func armTeam(_ team: PhoneTeamPlan?, chatID: String) { pendingTeams[chatID] = team }
     /// A supplement typed during a reply (desktop parity): the running reply keeps going and
@@ -1224,7 +1264,8 @@ import Combine
         let original = chats[index]
         chats[index].messages.append(trace)
         chats[index].updatedAt = timestamp()
-        do { try save() } catch { chats[index] = original }
+        do { try saveWithPictures(runID, to: trace.id) }
+        catch { chats[index] = original; self.error = error.localizedDescription }
     }
     /// Keeps a studied video as a knowledge note any Agent can use later.
     @discardableResult func saveVideoKnowledge(_ digest: VideoDigest) -> Bool {
@@ -1397,10 +1438,11 @@ import Combine
         }) } : nil
         // The picture tool: looking needs no permission, making one does (and may ask for it on a card).
         let pictures: PictureToolContext? = picture.flatMap { picture in
-            PictureTool.definition(view: picture.view, make: picture.make && visible.contains("generateMedia")).map { definition in PictureToolContext(definition: definition, execute: { [weak self] call in
+            let allowCreation = picture.make && visible.contains("generateMedia")
+            return PictureTool.definition(view: picture.view, make: allowCreation).map { definition in PictureToolContext(definition: definition, execute: { [weak self] call in
                 let makes = PictureTool.makesPicture(call.arguments), id = receiptID("image:\(call.callID)")
                 if makes { self?.phoneOperation(runID, id: id, module: "create", name: "图片 · 生成或修改", status: "running", summary: "") }
-                let result = await picture.tool.run(call), outcome = PhoneToolEnvelope.parse(result.output)
+                let result = await picture.tool.run(call, view: picture.view, allowCreation: allowCreation), outcome = PhoneToolEnvelope.parse(result.output)
                 self?.phoneOperation(runID, id: id, module: makes ? "create" : "tools", name: makes ? "图片 · 生成或修改" : "图片 · 查看", status: Task.isCancelled ? "cancelled" : outcome.ok ? "completed" : "failed",
                                      summary: outcome.ok ? (makes ? "已保存 \(picture.tool.made.count) 张" : result.imageURL) : String(outcome.output.prefix(300)))
                 return result

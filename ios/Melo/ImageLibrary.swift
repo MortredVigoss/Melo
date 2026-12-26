@@ -21,6 +21,8 @@ struct ImageLibraryIndex: Codable {
     var messages: [String: [String]] = [:]
     var requests: [String: ImageTaskPlan] = [:]
     var pendingRemovals: [LocalImage]?
+    /// Destination message -> original run. Both owners are valid until the conversation commits.
+    var pendingTransfers: [String: String]?
 }
 final class ImageLibrary {
     let directory: URL
@@ -80,6 +82,50 @@ final class ImageLibrary {
         if let request { next.requests[message] = request }
         try commit(next)
     }
+    /// Stage the destination in the same atomic index write as the recovery entry.
+    /// Only a durable chat row can retire the source. A failed cleanup is retried on
+    /// next launch; it must never roll back a conversation already on disk.
+    func publish(from run: String, to message: String, attachments: [LocalImage]? = nil, saveConversation: () throws -> Void) throws {
+        let images = attachments ?? images(for: run)
+        guard !images.isEmpty else { return try saveConversation() }
+        let ids = images.map(\.id)
+        guard run != message, index.messages[message] == nil,
+              Set(index.messages[run] ?? []).isSubset(of: ids),
+              ids.allSatisfy({ index.assets[$0] != nil }) else { throw MeloError.message("图片关联已更改，请重新检查。") }
+        var next = index
+        next.messages[run] = ids
+        next.messages[message] = ids
+        if next.pendingTransfers == nil { next.pendingTransfers = [:] }
+        next.pendingTransfers?[message] = run
+        try commit(next)
+        do { try saveConversation() }
+        catch {
+            try? resolveTransfers([message: run], saved: [])
+            throw error
+        }
+        try? resolveTransfers([message: run], saved: [message])
+    }
+
+    func reconcileTransfers(savedMessages: Set<String>) throws {
+        guard let pending = index.pendingTransfers, !pending.isEmpty else { return }
+        try resolveTransfers(pending, saved: savedMessages)
+    }
+
+    private func resolveTransfers(_ pending: [String: String], saved: Set<String>) throws {
+        var next = index
+        for (message, run) in pending {
+            // Never remove image bytes or a binding that has since changed.
+            if saved.contains(message) {
+                if next.messages[run] == next.messages[message] { next.messages[run] = nil }
+            } else {
+                next.messages[message] = nil
+            }
+            next.pendingTransfers?[message] = nil
+        }
+        if next.pendingTransfers?.isEmpty == true { next.pendingTransfers = nil }
+        try commit(next)
+    }
+
     func removeMessages(_ messages: Set<String>, protecting: Set<String> = []) throws {
         var next = index
         var candidates = Set(messages.flatMap { next.messages[$0] ?? [] })
@@ -146,7 +192,17 @@ final class ImageLibrary {
         do { try commit(next) } catch { try? FileManager.default.removeItem(at:file); throw error }
         return asset
     }
-    func store(_ image: CGImage, title: String, references: [String] = [], reportedModel: String = "", revisedPrompt: String = "", jpeg: Bool = false) throws -> LocalImage {
+    /// Keep the returned bytes in memory for one local retry. No provider request
+    /// is repeated, and the new asset and run binding commit together.
+    func storeResult(_ payload: ImagePayload, title: String, references: [String], runID: String) throws -> LocalImage {
+        let decoded = try Self.decoded(payload.data)
+        func writeResult() throws -> LocalImage {
+            try store(decoded, title: title, references: references, reportedModel: payload.reportedModel, revisedPrompt: payload.revisedPrompt, runID: runID)
+        }
+        do { return try writeResult() }
+        catch is CocoaError { return try writeResult() }
+    }
+    func store(_ image: CGImage, title: String, references: [String] = [], reportedModel: String = "", revisedPrompt: String = "", jpeg: Bool = false, runID: String? = nil) throws -> LocalImage {
         let bytes = try Self.encoded(image, jpeg: jpeg)
         guard bytes.count <= ImageLibrary.storedLimit else { throw MeloError.message("处理后的图片超过 64 MB，请缩小尺寸。") }
         let asset = LocalImage(id: UUID().uuidString, width: image.width, height: image.height, mimeType: jpeg ? "image/jpeg" : "image/png", title: title, referenceIDs: references, reportedModel: reportedModel, revisedPrompt: revisedPrompt)
@@ -154,6 +210,7 @@ final class ImageLibrary {
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         let file = try url(asset); try Self.write(bytes, to: file)
         var next = index; next.assets[asset.id] = asset
+        if let runID { next.messages[runID, default: []].append(asset.id) }
         do { try commit(next) } catch { try? FileManager.default.removeItem(at: file); throw error }
         return asset
     }

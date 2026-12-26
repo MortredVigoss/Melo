@@ -320,3 +320,67 @@ test('a message stopped while it is read is saved as it was written', async t =>
     assert.deepEqual([message?.role, message?.content], ['user', content]);
   }
 });
+
+test('each picture waits for consecutive readings, honors a late withdrawal and keeps successful receipts', async t => {
+  const { beginSupplements, addSupplement, endSupplements, readSupplements } = await import('./supplements.js');
+  const { limitsFound } = await import('../../testSupport/messageReading.js');
+  for (const stop of [true, false]) {
+    const f = await fixture(t), id = 'delayed-' + stop;
+    const run = beginSupplements('chat', f.context(id), 'two pictures');
+    t.after(() => endSupplements('chat', run));
+    const first = Promise.withResolvers(), second = Promise.withResolvers();
+    readSupplements('chat', f.context(id), text => text === 'one' ? first.promise : second.promise);
+    const accepted = [];
+    let deferred = false, firstDone = false, secondDone = false;
+    const add = text => accepted.push(!!addSupplement('chat', text, { home: f.home, requestId: id, supplementId: text }));
+    const started = [];
+    const send = () => f.send(id, { content: 'two pictures', imageTask: { action: 'generate', count: 2 },
+      sseEmitter: (kind, event) => {
+        if (event?.kind === 'operation' && event.status === 'running' && event.name === 'image') started.push([firstDone, secondDone]);
+      },
+      onDelta: async () => {
+        if (deferred) return;
+        deferred = true;
+        add('one');
+        setImmediate(() => {
+          add('two');
+          firstDone = true;
+          first.resolve(limitsFound('delete'));
+          setImmediate(() => {
+            secondDone = true;
+            second.resolve(limitsFound(stop ? 'noTools' : 'move'));
+          });
+        });
+      } });
+    const result = await send();
+    assert.deepEqual(accepted, [true, true]);
+    assert.equal(f.requests.length, stop ? 1 : 2);
+    assert.deepEqual(started, stop ? [[false, false]] : [[false, false], [true, true]]);
+    if (stop) {
+      assert.equal(result.outcome, 'partial');
+      assert.equal(result.assistantMessage.metadata.completion.completedSteps, 1);
+      assert.equal((await send()).outcome, 'partial');
+      assert.equal(f.requests.length, 1);
+    }
+    endSupplements('chat', run);
+  }
+});
+
+test('an unread or superseding supplement never silently continues a batch selected before it', async t => {
+  const { beginSupplements, addSupplement, endSupplements, readSupplements } = await import('./supplements.js');
+  const { limitsFound } = await import('../../testSupport/messageReading.js');
+  const changed = limitsFound();
+  changed.modes.authorization = 'model';
+  changed.value.effects = [{ kind: 'generate_media', medium: 'image', verified: true, current: true, confidence: 1 }];
+  for (const [id, reading] of [['no-reader', null], ['unread', { modes: { restrictions: 'model' }, ok: false }], ['changed', changed]]) {
+    const f = await fixture(t), run = beginSupplements('chat', f.context(id), 'two pictures');
+    t.after(() => endSupplements('chat', run));
+    if (reading) readSupplements('chat', f.context(id), async () => reading);
+    const result = await f.send(id, { content: 'two pictures', imageTask: { action: 'generate', count: 2 }, onDelta: async () => {
+      addSupplement('chat', 'change', { home: f.home, requestId: id, supplementId: 'a' });
+    } });
+    assert.equal(f.requests.length, 1, id);
+    assert.equal(result.outcome, 'partial', id);
+    endSupplements('chat', run);
+  }
+});

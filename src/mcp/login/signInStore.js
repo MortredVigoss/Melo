@@ -5,7 +5,9 @@
 // systems have no such place yet; there the file's permissions are the protection, as for the API keys.
 import { createCipheriv, createDecipheriv, randomBytes } from 'node:crypto';
 import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
+import { setTimeout as wait } from 'node:timers/promises';
 import { keychainKey } from './keychain.js';
 
 const seal = (key, name, value) => {
@@ -23,6 +25,29 @@ const open = (key, name, { sealed }) => {
 export class SignInStorageError extends Error {}
 const storage = work => work.catch(error => { throw new SignInStorageError(error.message, { cause: error }); });
 
+const isObject = value => value !== null && typeof value === 'object' && !Array.isArray(value);
+const validEntry = entry => isObject(entry) && (isObject(entry.plain) && entry.sealed === undefined ||
+  typeof entry.sealed === 'string' && entry.sealed.length > 0 && entry.plain === undefined);
+
+// As in serverLock.js, the OS releases this SQLite lock even on a crash.
+// The database contains no login data. Do not block the event loop waiting
+// for another writer that may itself be waiting for an async file write.
+async function withWriter(path, update) {
+  await mkdir(dirname(path), { recursive: true });
+  const lock = new DatabaseSync(path + '.lock.sqlite', { timeout: 0 });
+  try {
+    const deadline = Date.now() + 30_000;
+    for (;;) {
+      try { lock.exec('BEGIN IMMEDIATE'); break; }
+      catch (error) {
+        if (![5, 6].includes(error.errcode) || Date.now() >= deadline) throw error;
+        await wait(20);
+      }
+    }
+    return await update();
+  } finally { lock.close(); }
+}
+
 export class SignInStore {
   #path; #keys; #key = null; #queue = Promise.resolve();
   constructor(home, { keys = process.platform === 'darwin' && process.env.MELO_KEYCHAIN !== '0' ? keychainKey(home) : null } = {}) {
@@ -30,8 +55,15 @@ export class SignInStore {
     this.#keys = keys;
   }
   async #read() {
-    try { return JSON.parse(await readFile(this.#path, 'utf8')).servers || {}; }
-    catch (error) { if (error.code === 'ENOENT' || error instanceof SyntaxError) return {}; throw error; }
+    let raw, document;
+    try { raw = await readFile(this.#path, 'utf8'); }
+    catch (error) { if (error.code === 'ENOENT') return {}; throw error; }
+    // Parse errors can include a fragment of a credential. Never surface it.
+    try { document = JSON.parse(raw); } catch { /* reject below */ }
+    if (document?.version !== 1 || !isObject(document.servers) || !Object.values(document.servers).every(validEntry)) {
+      throw new SignInStorageError('Unreadable MCP sign-ins. The existing file was preserved.');
+    }
+    return document.servers;
   }
   /** What was saved for a server, or null. A record that no longer opens (another Mac, a new Keychain) counts as none. */
   get(name) { return storage(this.#get(name)); }
@@ -45,20 +77,19 @@ export class SignInStore {
   }
   /** Saves `value`, or forgets the server when it is null. */
   set(name, value) {
-    const work = this.#queue.then(async () => {
+    const work = this.#queue.then(() => withWriter(this.#path, async () => {
       const servers = new Map(Object.entries(await this.#read()));
       if (value === null) { if (!servers.delete(name)) return; }
       else {
         if (this.#keys) this.#key ??= await this.#keys.read() ?? await this.#keys.create();
         servers.set(name, this.#keys ? seal(this.#key, name, value) : { plain: value });
       }
-      await mkdir(join(this.#path, '..'), { recursive: true });
       const temporary = `${this.#path}.${process.pid}.${randomBytes(4).toString('hex')}.tmp`;
       try {
         await writeFile(temporary, JSON.stringify({ version: 1, servers: Object.fromEntries(servers) }, null, 2) + '\n', { mode: 0o600, flag: 'wx' });
         await rename(temporary, this.#path);
       } finally { await rm(temporary, { force: true }); }
-    });
+    }));
     this.#queue = work.catch(() => {});
     return storage(work);
   }

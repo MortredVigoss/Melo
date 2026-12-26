@@ -100,9 +100,22 @@ export function renderTaskScopePrompt(entry) {
 // while nobody is there. A refusal reuses tool-permission-deny like the card above.
 function renderSchedulePrompt(entry) {
   const requestId = escapeHtml(entry.requestId);
-  const { title, prompt, when, firstRunAt, commands = [] } = entry.schedule;
+  const { title, prompt, when, firstRunAt, commands = [], action, agentId, status } = entry.schedule;
   const fact = (label, value) => `<p class="approval-fact"><strong>${escapeHtml(label)}</strong> ${escapeHtml(value)}</p>`;
   const ids = `data-request-id="${requestId}" data-tool-id=""`;
+  if (action === 'pause' || action === 'delete') {
+    const removing = action === 'delete';
+    const state = status === 'running' ? t('正在运行') : status === 'paused' ? t('已暂停')
+      : status === 'waiting' ? t('等你处理') : status === 'finished' ? t('已结束') : t('已安排');
+    return approvalCard({
+      requestId: entry.requestId, shell: 'task-scope-prompt-shell', attributes: `data-task-scope-request="${requestId}" data-schedule-request`,
+      title: removing ? t('删除定时任务「{title}」？', { title }) : t('暂停定时任务「{title}」？', { title }),
+      subtitle: `${agentName(agentId)} · ${state}`,
+      body: ui`${fact(t('多久一次：'), `${whenText(when)} · ${when.timeZone}`)}<pre class="tool-permission-args" tabindex="0">${escapeHtml(prompt)}</pre>`,
+      error: entry.confirmError, submitting: entry.submitting,
+      answers: answer(removing ? t('确认删除') : t('暂停'), `data-action="tool-permission-allow-task" ${ids}`) + answer(t('取消'), `data-action="tool-permission-deny" ${ids}`),
+    });
+  }
   return approvalCard({
     requestId: entry.requestId, shell: 'task-scope-prompt-shell', attributes: `data-task-scope-request="${requestId}" data-schedule-request`,
     title: t('创建定时任务「{title}」？', { title }), subtitle: t('到时间后 Melo 会自己做，不再问你。'),

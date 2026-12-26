@@ -266,7 +266,16 @@ struct PhoneReplyCursor: Codable {
     var receipts: [String: String] = [:]
     var protectedKinds = Set<String>()
     var inFlightEffect: String?
+    var pendingWorkBinding: String?
     var member: PhoneMemberCursor?
+    func canRestoreWork(_ current: String?) -> Bool {
+        if let pendingWorkBinding { return pendingWorkBinding == current }
+        // Old checkpoints can contain previous work without recording the
+        // original scope. They may be closed locally, but never redispatched.
+        guard let observations else { return true }
+        guard let rows = try? JSONSerialization.jsonObject(with: observations) as? [[String: Any]] else { return false }
+        return !rows.contains { $0["earlier"] as? Bool == true }
+    }
     func context(memberOffset: Int? = nil) -> String {
         let all = observations.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [[String: Any]] } ?? []
         let rows = all.dropFirst(max(0, memberOffset ?? 0))
@@ -405,7 +414,7 @@ final class AgentLoop: @unchecked Sendable {
     func run() async throws -> AgentLoopOutcome {
         // One reply shares the pages it has read in full (PhonePageCache): a later part of the same page
         // does not load the page again.
-        try await PhoneExecutionScope.$dispatch.withValue(PhoneExecutionScope.dispatch.narrowed(by: hooks.liveToolAllowed)) {
+        try await PhoneExecutionScope.$dispatch.withValue(PhoneExecutionScope.dispatch.narrowed(by: hooks.liveToolAllowed).checkingWork(hooks.asking.workIsCurrent)) {
             try await PhoneExecutionScope.$pageCache.withValue(PhoneExecutionScope.pageCache ?? PhonePageCache()) {
                 try await LoopTrace.withRun(runID: hooks.traceRunID ?? UUID().uuidString, goal: latestUserMessage, outcome: { $0.completion?.outcome ?? "unknown" }) { try await self.runWithTrace() }
             }
@@ -631,6 +640,7 @@ final class AgentLoop: @unchecked Sendable {
                                          name: wire.name, arguments: wire.arguments)
         }
         var cursor = hooks.resumeCursor ?? PhoneReplyCursor()
+        cursor.pendingWorkBinding = hooks.asking.workBinding
         var iteration = cursor.iteration
         // Call ids of the earlier tool rounds of this attempt, as the loop knows them.
         var seenCallIDs = Set<String>()
@@ -1274,6 +1284,13 @@ final class AgentLoop: @unchecked Sendable {
 /// cannot replace it, and retries and child tasks inherit the same checks.
 struct PhoneDispatchGate: @unchecked Sendable {
     private var checks: [@MainActor (String) -> Bool] = []
+    private var workChecks: [@MainActor () -> Bool] = []
+    func checkingWork(_ check: (@MainActor () -> Bool)?) -> Self {
+        guard let check else { return self }
+        var next = self
+        next.workChecks.append(check)
+        return next
+    }
     func narrowed(by check: (@MainActor (String) -> Bool)?) -> Self {
         guard let check else { return self }
         var next = self
@@ -1285,6 +1302,8 @@ struct PhoneDispatchGate: @unchecked Sendable {
     }
     @MainActor func authorize(_ names: [String]) throws {
         try Task.checkCancellation()
+        // The resumed text rides along even on requests that offer no tools.
+        guard workChecks.allSatisfy({ $0() }) else { throw MeloError.message("恢复前请核对原对话的连接、Agent 和权限。") }
         if let denied = names.first(where: { !permits($0) }) {
             throw MeloError.message(denied == "image_generation" ? "已按要求停止后续图片请求。" : "工具权限已变更，已停止本次请求。")
         }

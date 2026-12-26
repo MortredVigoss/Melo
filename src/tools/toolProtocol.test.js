@@ -500,3 +500,19 @@ test('calculator exposes expression syntax without fixed numerical instructions 
   assert.equal(invalid.error,'DATE_FAILED');
   assert.doesNotMatch(invalid.output,/7 days|2 months/);
 });
+
+test('XML catalogs share the parameter legend without dropping tools, required fields or constraints', () => {
+  const entries = Array.from({ length: 24 }, (_, i) => ({ id: 'catalog_item_' + i, description: 'Entry ' + i,
+    parametersSchema: { type:'object', required:['items'], properties:{
+      items:{type:'array', items:{type:'integer'}, minItems:1, maxItems:10, description:'Selected object numbers.'},
+      source:{type:'string',enum:['chat','file'],description:'Where the input came from.'},
+    } } }));
+  const prompt = buildToolsSystemPrompt(entries, {protocol:'xml'});
+  assert.equal((prompt.match(/Parameters:/g) || []).length, 1);
+  for (const entry of entries) {
+    const block = prompt.split('### ' + entry.id + '\n')[1]?.split('\n### ')[0];
+    assert.ok(block?.startsWith(entry.description));
+    assert.match(block,/items.*array.*required.*minItems=1.*maxItems=10.*items=integer.*Selected object numbers/);
+    assert.match(block,/source.*string.*chat.*file.*Where the input came from/);
+  }
+});

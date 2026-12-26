@@ -77,6 +77,7 @@ export class McpConnection {
         try { link = await untilAborted(this.link(), signal); }
         catch (error) { signal?.throwIfAborted(); throw Object.assign(asError(error), { executionStarted: false }); }
         link.calls++;
+        const sessionId = link.client.transport?.sessionId;
         try {
           const result = await link.client.callTool(name, args, signal, { seconds });
           link.answered = true;
@@ -84,7 +85,7 @@ export class McpConnection {
           return result;
         } catch (thrown) {
           signal?.throwIfAborted();
-          const error = asError(thrown), failure = callFailure(error);
+          const error = asError(thrown), failure = callFailure(error, { sessionId });
           if (failure.answered) { link.heard = Date.now(); throw error; }
           if (failure.lost) this.#lose(link);
           if (failure.lost && !again && (!failure.started || readOnly)) continue;

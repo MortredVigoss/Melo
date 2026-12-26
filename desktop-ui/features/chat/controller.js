@@ -1813,6 +1813,13 @@ export function captureThreadBeforeRender() {
   // Save thread scroll position separately — .thread-scroll-region is the actual chat scroller
   const _threadScroller = document.querySelector('.thread-scroll-region');
   const _savedThreadScroll = _threadScroller instanceof HTMLElement ? _threadScroller.scrollTop : -1;
+  // Removing the thinking row can shorten the thread. Its clamped scroll
+  // event may arrive after the answer has grown, looking like an upward swipe.
+  // Only discard distance that was physically unreachable before this render.
+  if (chatState.threadAutoFollow && _savedThreadScroll >= 0 && _savedThreadScroll < chatState.lastKnownScrollTop) {
+    const maxScroll = Math.max(0, _threadScroller.scrollHeight - _threadScroller.clientHeight);
+    chatState.lastKnownScrollTop = Math.min(chatState.lastKnownScrollTop, maxScroll);
+  }
 
   // ── Viz-anchored scroll preservation ──────────────────────────────────────
   // When a message with a Demon viz card is rendered, the viz <div> starts as

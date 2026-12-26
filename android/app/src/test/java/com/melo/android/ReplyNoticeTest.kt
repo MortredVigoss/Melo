@@ -24,6 +24,14 @@ class ReplyNoticeTest {
         assertFalse("the desktop pet says it", due(petAnswers = true))
         assertTrue("the result of phone work is kept as before", due(phoneWork = true, petAnswers = true))
     }
+    @Test fun theNoticePreservesDeliveryAndVerificationStatus() {
+        assertEquals("Melo · 部分完成", PhoneResult.title("partial"))
+        assertEquals("Melo · 结果未核实", PhoneResult.title("unverified"))
+        assertEquals("Melo · 未完成", PhoneResult.title("blocked"))
+        assertEquals("Melo · 本次额度已用完", PhoneResult.title("budget_exhausted"))
+        assertEquals("Melo · 需要你", PhoneResult.title("needs_user"))
+        assertEquals("Melo · 完成", PhoneResult.title("completed"))
+    }
     @Test fun notificationsOfOneConversationDoNotShareATagWithAnother() {
         assertEquals(3, setOf(PhoneResult.notifyTag(null), PhoneResult.notifyTag("a"), PhoneResult.notifyTag("b")).size)
         assertNotEquals(PhoneResult.title("completed"), PhoneResult.title("failed"))

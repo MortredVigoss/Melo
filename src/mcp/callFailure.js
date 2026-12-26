@@ -25,13 +25,21 @@ function neverSent(error) {
  * `started`   the tool may have run: false only when the request cannot have reached it
  * `lost`      the connection has to be opened again before the next call
  */
-export function callFailure(error) {
+export function callFailure(error, { sessionId } = {}) {
   if (error?.executionStarted === false) return { answered: false, started: false, lost: false }; // refused before it was sent on
   if (error instanceof ProtocolError) return { answered: true, started: true, lost: false };
   const status = error instanceof SdkHttpError ? error.status : undefined;
-  // A refusal comes before the tool runs. 404 (and 400 from older servers) is how a server says it no longer
-  // knows this session; 408 is a request it stopped waiting for.
-  if (status >= 400 && status < 500 && status !== 408) return { answered: false, started: false, lost: status === 404 || status === 400 };
+  // Bare 400/404 responses can be business errors after an effect. The
+  // SDK's rejected session has no request id and precedes dispatch.
+  if (status === 404 && sessionId) {
+    let body;
+    try { body = JSON.parse(error.data.text); } catch { /* ordinary HTTP response */ }
+    if (body?.jsonrpc === '2.0' && body.id === null && body.error?.code === -32001 && !('result' in body)) {
+      return { answered: false, started: false, lost: true };
+    }
+  }
+  if (status === 401 || status === 403) return { answered: false, started: false, lost: false };
+  if (status >= 400 && status < 500) return { answered: false, started: true, lost: status === 404 || status === 400 };
   if (neverSent(error)) return { answered: false, started: false, lost: true };
   // The limit on one call says nothing about the connection, and an unreadable answer is still an answer to it.
   return { answered: false, started: true, lost: ![SdkErrorCode.RequestTimeout, SdkErrorCode.InvalidResult].includes(error?.code) };

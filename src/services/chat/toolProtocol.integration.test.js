@@ -75,6 +75,12 @@ function assertRebuildable(result, chat) {
     { id: 'user-2', role: 'user', content: '继续', createdAt: new Date().toISOString() }] };
   assert.deepEqual(buildModelMessagesFromChat(persisted).map(m => m.role), ['user', 'assistant', 'user'], 'history stays prose-only by default');
   const ids = toolChain.turns[0].toolCalls.map(c => c.id);
+  const pending = { ...persisted, messages: persisted.messages.map(m => m.role === 'assistant'
+    ? { ...m, choices: { kind: 'question', question: 'Which?', options: [{label:'One'},{label:'Two'}] } } : m) };
+  for (const protocol of ['responses','anthropic','xml','chat-completions']) {
+    const reopened = buildModelMessagesFromChat(pending, { toolChainProtocol: protocol });
+    assert.deepEqual(reopened.map(m => m.role), ['user','assistant','user'], 'pending results may only come from the scoped record');
+  }
   const responses = buildModelMessagesFromChat(persisted, { toolChainProtocol: 'responses' });
   assert.deepEqual(responses[1].responseItems.filter(i => i.type === 'function_call').map(i => i.call_id), ids);
   assert.deepEqual(responses[2].functionCallOutputs.map(o => o.call_id), ids);

@@ -1,4 +1,7 @@
 import { join } from 'node:path';
+import { createHash } from 'node:crypto';
+import { questionOf } from '../../../shared/agent/choices.js';
+import { TOOL_TRACE_PREFIX } from './toolTraceReplay.js';
 import { readFile, rm } from 'node:fs/promises';
 import { atomicWriteJson } from '../../storage.js';
 import { resumedWork } from '../../../shared/agent/askUser.js';
@@ -20,15 +23,49 @@ export async function clearPendingWork(home, chatId) {
   if (path) await rm(path, { force: true });
 }
 
-/** The saved work for the message the user sends now, or null. An unreadable file only costs the shortcut. */
-export async function readPendingWork(home, chat) {
+// Only recipient and grant metadata go into this local key. Never include
+// credentials, human-readable answers, volatile run ids, or tool output.
+export function pendingWorkScope({ chat, agentId, agent, connection, capabilityScope, location, project, audience, grants = [] }) {
+  const identity = [chat.id, chat.projectId, agentId, audience, chat.contextArtifactIds, project?.knowledgeIds, project?.workspacePath,
+    connection.activeLlmProfileId, connection.authMode, connection.apiProtocol, connection.baseUrl, connection.model,
+    capabilityScope?.legacy, capabilityScope?.capabilities, capabilityScope?.allowedToolIds,
+    agent?.contextSources, agent?.enabledMcpServerIds, agent?.enabledConnectorIds, location !== false, [...grants].sort()];
+  return createHash('sha256').update(JSON.stringify(identity)).digest('hex');
+}
+
+// The answering user message is already committed. Match its direct parent
+// against that snapshot, then wait for model routing to select the recipient.
+export async function readPendingWork(home, chat, answerId) {
+  const answer = chat.messages.at(-1);
+  if (!answerId || answer?.id !== answerId || answer.role !== 'user') return null;
+  // A local provider failure leaves a user row and an error row. Only
+  // skip a matched pair on an exact text retry, never a synced answer,
+  // attachment change, or a failed turn from a different sender.
+  let index = chat.messages.length - 2;
+  const previous = () => {
+    while (index >= 0) {
+      const row = chat.messages[index--];
+      if (row.role !== 'assistant' || (row.kind !== 'tool-trace' && !row.content?.startsWith?.(TOOL_TRACE_PREFIX))) return row;
+    }
+    return null;
+  };
+  let parent = previous();
+  while (parent?.role === 'assistant' && parent.metadata?.executionError) {
+    const prior = previous();
+    if (prior?.role !== 'user' || !prior.metadata?.runId || prior.metadata.runId !== parent.metadata.runId ||
+        prior.content !== answer.content || prior.attachments?.length || answer.attachments?.length ||
+        prior.senderId !== answer.senderId) return null;
+    parent = previous();
+  }
+  if (!questionOf(parent) || !parent.id) return null;
   const path = fileOf(home, chat.id);
   if (!path) return null;
   let record;
   try { record = JSON.parse(await readFile(path, 'utf8')); }
   catch (error) {
-    if (error.code !== 'ENOENT') console.warn(`[question.work] ${error.message}`);
+    if (error.code !== 'ENOENT') console.warn('[question.work] unreadable pending record', error.code || error.name);
     return null;
   }
-  return chat.messages.some(message => message.id === record?.messageId) ? resumedWork(record) : null;
+  if (record?.version !== 1 || record.messageId !== parent.id) return null;
+  return scope => resumedWork(record, { scope, questionId: parent.id });
 }

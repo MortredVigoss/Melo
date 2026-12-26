@@ -86,7 +86,7 @@ function parameterConstraints(def) {
   const limits = keys.filter(key => def[key] !== undefined)
     .map(key => key + '=' + JSON.stringify(def[key]));
   if (def.items?.type) limits.push('items=' + def.items.type);
-  return limits.length ? ' [' + limits.join(', ') + ']' : '';
+  return limits.length ? ' [' + limits.join(',') + ']' : '';
 }
 
 function formatParameterSchema(schema) {
@@ -99,7 +99,7 @@ function formatParameterSchema(schema) {
     const req = required.has(key) ? ' (required)' : '';
     const type = def.type || 'any';
     const desc = def.description ? ` — ${def.description}` : '';
-    parts.push(`  - \`${key}\`: ${type}${req}${parameterConstraints(def)}${desc}`);
+    parts.push(`- ${key}:${type}${req}${parameterConstraints(def)}${desc}`);
   }
 
   return parts.join('\n');
@@ -112,10 +112,7 @@ function formatTool(tool, { includeExamples = false } = {}) {
   ];
 
   const params = formatParameterSchema(tool.parametersSchema);
-  if (params) {
-    lines.push('**Parameters:**');
-    lines.push(params);
-  }
+  if (params) lines.push(params);
 
   // Example calls are available on explicit request for documentation.
   // Agent, member and skill sessions use the schema alone by default.
@@ -152,7 +149,10 @@ export function buildToolsSystemPrompt(tools, options = {}) {
     byCategory.get(cat).push(tool);
   }
 
-  const sections = [TOOL_INSTRUCTION_HEADER];
+  // Local models carry this whole catalog as text. Explain the shape once,
+  // leaving room for actual input even after the router adds its tools.
+  const sections = [TOOL_INSTRUCTION_HEADER,
+    'Parameters: name:type (required) [constraints] — description. Unmarked fields are optional.'];
 
   for (const [category, categoryTools] of byCategory) {
     const catLabel = category.charAt(0).toUpperCase() + category.slice(1);

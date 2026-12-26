@@ -1,3 +1,4 @@
+import { imageCapability } from '../../../shared/agent/retrieval/toolNeeds.js';
 import { networkToolId } from '../../../shared/agent/retrieval/requestPolicy.js';
 import { shippedConnector } from '../../../shared/agent/media/connectorTraits.js';
 import { AGENT_LOOP_CONTRACT as C } from '../../../shared/agent/loopContract.js';
@@ -122,11 +123,7 @@ export function toolCapabilityAllowed(id, capabilities, args, tool) {
     const remote=Object.values(args).some(v=>typeof v==='string'&&/^https?:\/\//i.test(v));
     return (read?c.readFiles:c.writeFiles) && (!remote||c.network) && (read||['write','structured','from_spec'].includes(args.action)||c.readFiles);
   }
-  if (id==='image') {
-    if (!args) return true;
-    if (args.action==='view') return !args.path||c.readFiles;
-    return ['info','ocr'].includes(args.action)?c.readFiles: c.generateMedia && (!args.output||c.writeFiles) && (args.action!=='process'||c.readFiles&&c.writeFiles);
-  }
+  if (id==='image') return !args || capabilityRequirementAllowed(imageCapability(args), c);
   return false; // New/plugin tool identifiers need an explicit mapping, never trust self-declared permissions.
 }
 export const filterToolsByCapabilities = (tools,capabilities) => tools.filter(t=>t.id!=='agent' && (t.id!=='delegate'||capabilities?.delegate===true) && toolCapabilityAllowed(t.id,capabilities,undefined,t));

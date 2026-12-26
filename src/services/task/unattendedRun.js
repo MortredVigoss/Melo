@@ -1,7 +1,8 @@
+import { createHash } from 'node:crypto';
 import { realpath } from 'node:fs/promises';
 import { createRequestContext } from '../../runtime/requestContext.js';
 import { createRunBudget } from '../../runtime/runBudget.js';
-import { approveCommand, claimDueRun, claimRun, pauseTask, resumeTask, settleRun, taskError } from '../../reminders/taskRecord.js';
+import { approveCommand, claimDueRun, claimRun, pauseTask, resumeTask, settleRun, taskError, taskVersion } from '../../reminders/taskRecord.js';
 import { commandInputs } from '../../safety/commandInputs.js';
 import { createUnattendedAuthority } from '../../safety/unattended.js';
 import { createChatRecord } from '../../state/conversation.js';
@@ -25,6 +26,22 @@ export function createUnattendedRunner({ home, store, send = sendChatMessage, up
   let stopping = false;
   // The real path, as the file tools and the shell see the folder.
   const folder = async task => chatWorkspacePath(await realpath(home), task.chatId);
+
+  // Only expose changed file names and an opaque snapshot to the page. Recheck
+  // the inputs inside the write queue, and again at actual execution as usual.
+  const inputVersion = (task, command, inputs) => createHash('sha256')
+    .update(JSON.stringify([taskVersion(task), command, inputs])).digest('hex');
+
+  async function reviewCommand(task, command) {
+    try {
+      const inputs = await commandInputs(command, await folder(task));
+      const previous = task.commands.find(row => row.command === command);
+      const before = new Map(previous?.inputs), after = new Map(inputs);
+      const files = [...new Set([...before.keys(), ...after.keys()])].filter(name => before.get(name) !== after.get(name));
+      return { status: !previous ? 'missing' : files.length ? 'changed' : 'allowed',
+        files, version: inputVersion(task, command, inputs) };
+    } catch { return { status: 'unavailable' }; }
+  }
 
   async function openConversation(task) {
     await update(state => {
@@ -74,10 +91,11 @@ export function createUnattendedRunner({ home, store, send = sendChatMessage, up
     const { inputTokens, rawInputTokens = inputTokens, outputTokens = 0 } = budget.used;
     let settled = null;
     try {
-      settled = await store.changeTask(taskId, (record, now) => settleRun(record, { requestId: run.requestId, outcome, tokens: rawInputTokens + outputTokens,
+      settled = await store.changeTask(taskId, (record, now) => settleRun(record, { requestId: run.requestId, outcome, limitReason: metadata?.completion?.limitReason, tokens: rawInputTokens + outputTokens,
         waiting: authority?.waiting() || [], error: failure?.message || metadata?.executionError || null }, now));
     } finally {
-      live?.finish({ error: failure, result: receipt, failed: ['failed', 'budget_exhausted'].includes(outcome), needsUser: settled?.status === 'waiting', stopped: ['cancelled', 'interrupted'].includes(outcome) });
+      live?.finish({ error: failure, result: receipt, failed: !settled || ['failed', 'blocked', 'budget_exhausted'].includes(outcome),
+        partial: ['partial', 'unverified'].includes(outcome), needsUser: settled?.status === 'waiting', stopped: ['cancelled', 'interrupted'].includes(outcome) });
     }
     return { requestId: run.requestId, chatId: task.chatId, outcome, waiting: authority?.waiting() || [], assistantMessage: receipt?.assistantMessage || null };
   }
@@ -95,11 +113,17 @@ export function createUnattendedRunner({ home, store, send = sendChatMessage, up
     /** null when the task's conversation is free, otherwise a promise for the moment to look again. */
     busy: task => chatBusy({ home, chatId: task.chatId }),
     /** The user approved this exact command, in the task's own folder as it is now. */
-    async approveCommand(taskId, command) {
-      const task = await stored(taskId);
+    reviewCommand,
+    async approveCommand(taskId, command, expected) {
       if (typeof command !== 'string' || !command.trim()) throw taskError('INVALID_COMMAND', 'A command is required.');
-      const inputs = await commandInputs(command, await folder(task));
-      return store.changeTask(taskId, (record, now) => approveCommand(record, { command, inputs }, now));
+      return store.changeTask(taskId, async (record, now) => {
+        const inputs = await commandInputs(command, await folder(record));
+        // Only creation on the original card comes without a separate page snapshot.
+        if (expected !== undefined && inputVersion(record, command, inputs) !== expected) {
+          throw taskError('COMMAND_CHANGED', 'The task or its files changed. Review the latest version.');
+        }
+        approveCommand(record, { command, inputs }, now);
+      });
     },
     /** The user looked at what waited, or at the pause, and lets the task run again. */
     resume: taskId => store.changeTask(taskId, resumeTask),

@@ -788,6 +788,7 @@ test('L4/U2: local model — history is compacted against the effective window i
     assert.ok(systemPrompts.length >= 1);
     assert.match(systemPrompts[0], /=== Previous Conversation Summary/, 'the prompt was rebuilt after compaction');
     assert.match(systemPrompts[0], /早期讨论/);
+    assert.ok(systemPrompts[0].includes('端口 5000 [#h0]'), 'the first actual model request includes the fact and its source, not just the summary title');
     assert.ok(diagnostics.inputTokens <= budget.inputLimit);
     // U2: the compact stage reaches a terminal status; after the scene finishes nothing is left running.
     const scene = createExecutionScene({ runId: 'r', chatId: chat.id, query: question });

@@ -536,7 +536,10 @@ export function buildMcpTool(serverName, mcpTool, client, managed = false, built
   const toolId = formatMcpToolId(serverName, mcpTool?.name);
   // Normalise the MCP inputSchema to our parametersSchema format
   const parametersSchema = mcpTool.inputSchema || { type: 'object', properties: {} };
-  const readOnly = builtinMedia || managed || mcpTool.annotations?.readOnlyHint === true;
+  // Only Melo-owned readers are known safe to replay. A service's hint is
+  // useful for display but is not authority to send the same request twice.
+  const replaySafe = builtinMedia || managed;
+  const readOnly = replaySafe || mcpTool.annotations?.readOnlyHint === true;
 
   return {
     id: toolId,
@@ -546,7 +549,7 @@ export function buildMcpTool(serverName, mcpTool, client, managed = false, built
     functionName: mcpFunctionName(serverName, mcpTool?.name),
     description: (mcpTool.description || `MCP tool from ${serverName}`) + (managed && mcpTool.name.startsWith('search_') ? ' Search results are candidates; open get_feed_detail or get_video_detail before citing the content.' : managed ? ' A video description is not a transcript. If the post needs a sign-in, report that limit.' : ''),
     category: 'mcp',
-    readOnly,
+    readOnly, replaySafe,
     ...((managed || builtinMedia || client?.network===true) ? {capability:'network'} : client?.network===false ? {localOnly:true} : {}),
     ...((managed || builtinMedia) ? {searchDiscovery:mcpTool.name.startsWith('search_')} : {}),
     parametersSchema,
@@ -572,7 +575,7 @@ export function buildMcpTool(serverName, mcpTool, client, managed = false, built
       }
       // Explicit XHS comment expansion bypasses the caption-only public shortcut.
       let raw;
-      try { raw=await client.callTool(mcpTool.name,args,context.signal,{readOnly,chatId:context.chatId}); }
+      try { raw=await client.callTool(mcpTool.name,args,context.signal,{readOnly:replaySafe,chatId:context.chatId}); }
       catch(error){context.signal?.throwIfAborted();
         if(!managed && error instanceof SignInRequired) return {ok:false,error:'MCP_SIGN_IN_REQUIRED',meta:{executionStarted:false},
           output:`Nothing was done. ${error.message} Tell the user to sign in to "${serverName}" in Melo: 自定义 → 高级 → MCP 服务 → 登录. Do not ask for a password or a token in the chat.`};

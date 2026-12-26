@@ -145,7 +145,7 @@ test('the user can pause, stop, run now and delete', async () => {
   let task = await b.one();
   assert.deepEqual([task.run, task.runs[0].outcome, task.status], [null, 'cancelled', 'ready']);
   await b.tasks().runNow(id);
-  await b.tasks().remove(id);
+  await b.tasks().remove(id, (await b.tasks().list({ reviewCommands: true }))[0].version);
   assert.deepEqual(b.file.saved, []);
 });
 
@@ -194,4 +194,50 @@ test('a run that cannot be recorded does not start, and is tried again later', a
   b.file.fail = false;
   await b.pass(MINUTE);
   assert.equal(b.runs.length, 1);
+});
+
+test('manual starts share automatic places and release them on stop and rejected starts', async () => {
+  const b = bench({ hold: true });
+  await b.open();
+  const a = await b.add({ kind: 'once', at: START + MINUTE });
+  const second = await b.add({ kind: 'once', at: START + MINUTE });
+  const c = await b.add({ kind: 'once', at: START + MINUTE * 30 });
+  await b.pass(MINUTE);
+  assert.equal(b.runs.length, 2);
+  await assert.rejects(b.tasks().runNow(c.id), { code: 'TASK_RUN_LIMIT' });
+  assert.equal((await b.tasks().list()).find(t => t.id === c.id).usage.tokens, 0);
+  await b.tasks().stopRun(a.id);
+  await b.tasks().pause(a.id);
+  await assert.rejects(b.tasks().runNow(a.id), { code: 'TASK_NOT_READY' });
+  await b.tasks().runNow(c.id);
+  await b.tasks().stopRun(second.id);
+  await b.finish();
+  assert.equal(b.runs.length, 3);
+  assert.deepEqual(b.errors, []);
+});
+
+test('three manual starts in the same tick reserve only two places', async () => {
+  const b = bench({ hold: true });
+  await b.open();
+  const tasks = await Promise.all([1, 2, 3].map(() => b.add({ kind: 'interval', everyMinutes: 60 })));
+  const result = await Promise.allSettled(tasks.map(t => b.tasks().runNow(t.id)));
+  assert.deepEqual(result.map(r => r.reason?.code || r.status), ['fulfilled', 'fulfilled', 'TASK_RUN_LIMIT']);
+  assert.equal(b.runs.length, 2);
+  await b.finish();
+  await b.tasks().runNow(tasks[2].id);
+  await b.finish();
+  assert.equal(b.runs.length, 3);
+});
+
+test('old delete confirmations cannot remove or stop a newer scheduled run', async () => {
+  const b = bench({ hold: true });
+  await b.open();
+  const { id } = await b.add({ kind: 'once', at: START + MINUTE });
+  const before = (await b.tasks().list({ reviewCommands: true }))[0];
+  await b.pass(MINUTE);
+  await assert.rejects(b.tasks().remove(id, before.version), { code: 'TASK_CHANGED' });
+  const [now] = await b.tasks().list({ reviewCommands: true });
+  assert.ok(now.run);
+  await b.tasks().remove(id, now.version);
+  assert.deepEqual(b.file.saved, []);
 });

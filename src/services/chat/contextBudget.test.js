@@ -209,3 +209,26 @@ test('current user corrections and required instructions survive optional recall
   assert.deepEqual(fitRequestContext({ ...request, sections, messages }).messages, messages);
   assert.throws(() => fitRequestContext({ ...request, sections, messages: [...messages, correction] }), { code: 'CONTEXT_BUDGET_EXCEEDED' });
 });
+
+test('after compaction, space for history already admitted can carry the summary, including the facts', () => {
+  const messages = [
+    { role: 'user', content: '讨论'.repeat(115) }, { role: 'assistant', content: '回复'.repeat(115) },
+    { role: 'user', content: '方案'.repeat(115) }, { role: 'assistant', content: '收到'.repeat(115) },
+    { role: 'user', content: 'Which port?' },
+  ];
+  const summary = '=== Previous Conversation Summary ===\n' + '旧讨论'.repeat(34) + '\nFacts: port 5019 [#c1]';
+  const sections = [
+    { id: 'instructions', required: true, text: 'Policy. '.repeat(200) },
+    { id: 'compact', text: summary, priority: 100, placement: 'system' },
+    { id: 'dynamic', text: 'lower priority '.repeat(200), priority: 50, placement: 'turn' },
+  ];
+  const maximum = 3000, outputReserve = 512;
+  for (const detail of ['File', 'File. Requires path and separate read permission.']) {
+    const toolDefinitions = [{ name: 'read_doc', description: detail, parameters: { type: 'object' } }];
+    const fit = fitRequestContext({ sections, messages, totalTokens: maximum, outputReserve, toolDefinitions, preserveHistory: true });
+    assert.deepEqual(fit.messages, messages);
+    assert.ok(fit.systemPrompt.includes(summary), JSON.stringify(fit.diagnostics));
+    assert.ok(fit.diagnostics.inputTokens + outputReserve <= maximum);
+    assert.equal(fit.diagnostics.droppedMessages, 0);
+  }
+});
