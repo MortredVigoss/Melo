@@ -220,3 +220,100 @@ test('authorizing one version never allows a newer file to be edited',async t=>{
   assert.equal(f.contents(),'new\nscene\n');
   assert.equal(f.approvals.length,1);
 });
+
+test('model receives concise exact readback of new text, never old content, private paths or version tokens',async t=>{
+  const {createFunctionCallingSession}=await import('../functionCalling.js');
+  const session=createFunctionCallingSession({authMode:'codex'},[fileWriteTool,fileEditTool]);
+  const f=fixture(t,'private prior text\n');
+  const text='cat 🐈\r\ndog\r\n';
+  const result=await f.write({content:text});
+  await verified(f,result,text);
+  assert.match(result.output,/reopen/i);
+  assert.match(result.output,/verified/i);
+  assert.ok(result.output.includes(JSON.stringify(text)));
+  assert.ok(!result.output.includes(f.ws));
+  assert.ok(!result.output.includes(result.meta.fileVersion));
+  assert.ok(!result.output.includes(result.meta.verification.sha256));
+  assert.ok(result.output.length<192);
+  for(const turn of [{text:'',responseItems:[]},{text:''}]){
+    const pairs=[{call:{id:'c1',name:'file_write'},result}];
+    const wire=JSON.stringify(session.append([],turn,pairs));
+    assert.match(wire,/cat 🐈/);
+    assert.doesNotMatch(wire,/private prior text/);
+  }
+});
+test('edit proof includes the replacement only, and does not suppress a separate file read',async t=>{
+  const f=fixture(t,'do not expose\nkey=old\nprivate neighbor\n');
+  const changed=await f.edit({old_string:'key=old',new_string:'key=new'});
+  assert.equal(changed.ok,true);
+  assert.match(changed.output,/key=new/);
+  assert.doesNotMatch(changed.output,/key=old|private neighbor|do not expose/);
+  fs.writeFileSync(f.path,'different version');
+  const read=await f.read();
+  assert.match(read.output,/different version/);
+  assert.notEqual(changed.meta.fileVersion,read.meta.fileVersion);
+});
+test('a write-only range edit never echoes unchanged lines and oversized or secret values stay out',async t=>{
+  const f=fixture(t,'hidden header\nprevious data\nhidden footer\n');
+  const v=(await f.read()).meta.fileVersion;
+  const result=await f.edit({start_line:2,end_line:2,expected_version:v,new_string:'change'});
+  assert.equal(result.ok,true);
+  assert.match(result.output,/change/);
+  assert.doesNotMatch(result.output,/hidden|previous/);
+  for(const content of ['large-section-'.repeat(800),'Authorization: Bearer aaaaaaaaaaaaaaaaaaaaaaaaaaaa']){
+    const written=await f.write({content});
+    assert.equal(written.ok,true);
+    assert.doesNotMatch(written.output,/large-section|aaaaaaaaa/);
+    assert.ok(written.output.length<180);
+  }
+});
+test('an identical replacement, concurrent mutation or late revocation invalidates the verified result',async t=>{
+  const originalDiscard=_raw.discardAt;
+  let after;
+  t.mock.method(_raw,'discardAt',(...args)=>{
+    const v=originalDiscard(...args);
+    queueMicrotask(after);
+    return v;
+  });
+  for(const kind of ['new inode','same size','revoked']){
+    const f=fixture(t,'original-private-marker');
+    after=()=>{
+      if(kind==='revoked') f.controller.abort();
+      else if(kind==='new inode'){
+        fs.renameSync(f.path,f.path+'.previous');
+        fs.writeFileSync(f.path,'committed');
+      }else fs.writeFileSync(f.path,'different');
+    };
+    const result=await f.write({content:'committed'});
+    assert.equal(result.ok,false,kind);
+    assert.equal(result.error,'FILE_OUTCOME_UNKNOWN',kind);
+    assert.equal(result.meta.verified,false);
+    assert.equal(result.meta.executionStarted,true);
+    assert.equal(result.meta.verification,undefined);
+    assert.ok(result.meta.backupOperationId);
+    assert.doesNotMatch(result.output,/committed|different|original-private-marker|verified/i);
+    assert.equal(f.contents(),kind==='same size'?'different':'committed');
+  }
+});
+
+test('switching the lexical target after readback cannot confirm a different file or expose its text',async t=>{
+  const f=fixture(t,'old bytes');
+  const other=join(f.ws,'other.txt'), link=join(f.ws,'alias');
+  fs.writeFileSync(other,'private second file');
+  fs.symlinkSync(f.path,link);
+  const discard=_raw.discardAt;
+  t.mock.method(_raw,'discardAt',(...args)=>{
+    const result=discard(...args);
+    queueMicrotask(()=>{
+      fs.unlinkSync(link);
+      fs.symlinkSync(other,link);
+    });
+    return result;
+  });
+  const result=await f.write({path:link,content:'new bytes'});
+  assert.equal(result.error,'FILE_OUTCOME_UNKNOWN');
+  assert.equal(result.meta.verified,false);
+  assert.doesNotMatch(result.output,/old bytes|new bytes|private second file/);
+  assert.equal(f.contents(),'new bytes');
+  assert.equal(fs.readFileSync(link,'utf8'),'private second file');
+});

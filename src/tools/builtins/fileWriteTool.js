@@ -33,11 +33,7 @@ export function buildDiffPreview(oldText, newText) {
 export const fileWriteTool = {
   id: 'file_write',
   name: 'File Write',
-  description:
-    'Create or replace a complete UTF-8 file after approval. The parent must exist. ' +
-    'Use expected_version from file_read for a guarded overwrite, or missing for create only. ' +
-    'For appending lines use file_edit. Success proves a fresh full disk read matched every byte. ' +
-    'This covers readback verification. Use file_read separately only to inspect more content or when a separate call is required.',
+  description: 'Create or replace UTF-8 after approval. Parent must exist. Then reopens and verifies all bytes. This completes readback. Read again only for more content or an explicitly separate call. Use file_edit for append.',
   category: 'filesystem',
   requiresPermission: true,
   permissionGate: 'file-safety', // One operation-specific prompt; executor still enforces explicit deny rules.
@@ -52,15 +48,9 @@ export const fileWriteTool = {
   parametersSchema: {
     type: 'object',
     properties: {
-      path: {
-        type: 'string',
-        description: 'Absolute or workspace-relative path to write.',
-      },
-      expected_version: { type: 'string', description: 'Version from file_read, or missing for creation only.' },
-      content: {
-        type: 'string',
-        description: 'Full file content to write.',
-      },
+      path: { type: 'string' },
+      expected_version: { type: 'string', description: 'file_read version or "missing" for create only.' },
+      content: { type: 'string' },
     },
     required: ['path', 'content'],
   },

@@ -282,7 +282,8 @@ async function runSubAgentLoop({
     if (coreTurn.update('request') !== 'running') break;
     iterations = coreTurn.routingProgress.rounds;
     const searches = searchesNow();
-    const allowedTools = initialTools.filter(tool => requestAllowsTool(tool,currentRequestContext().requestToolPolicy) && !(searches.ownPutAway && tool.id === 'web_search'));
+    const allowedTools = initialTools.filter(tool => (tool!==shared?.tool || tool.available()) &&
+      requestAllowsTool(tool,currentRequestContext().requestToolPolicy) && !(searches.ownPutAway && tool.id === 'web_search'));
     const functionSession = createFunctionCallingSession(providerConfig, allowedTools, callIdScope);
     const systemPrompt = instructionsFor(memberPrompt(allowedTools, functionSession));
     const fitted = fitMemberRequest({ systemPrompt, messages: loopMessages, toolDefinitions: functionSession.definitions, contextBudget, started: iteration > 0 });

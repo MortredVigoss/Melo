@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {lstatSync} from 'node:fs';
-import {mkdtemp,writeFile,realpath,rm} from 'node:fs/promises';
+import {mkdir,mkdtemp,writeFile,realpath,rm} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {createRequestContext} from '../runtime/requestContext.js';
@@ -133,44 +133,167 @@ test('team prior results carry authorized IDs only to a teammate allowed to read
  assert.doesNotMatch(seen[2],/private summary|r_[a-f0-9]{24}/);
 }));
 
-test('main chat graph only advertises results after an observation and reads through its real tool dispatcher',async t=>{
- const home=await realpath(await mkdtemp(join(tmpdir(),'melo-results-graph-')));
+const call=(name,args,id)=>'<tool_call>'+JSON.stringify({name,arguments:args,id})+'</tool_call>';
+const calculate=call('calculator',{action:'math',expression:'930+4'},'calc1');
+const route=call('route_task',{scope:'step',role:'calculate',task:'Check the subtotal.',
+ benefit:{kind:'specialized_context',reason:'Use the calculation specialist.'}},'route1');
+const offers=request=>JSON.stringify([request.systemPrompt,request.messages,request.functionTools]).includes(RESULT_TOOL);
+
+async function graph(t,createReply,{useFile=false,native=false}={}) {
+ const base=await realpath(await mkdtemp(join(tmpdir(),'melo-results-graph-')));
+ const home=join(base,'home'),rootPath=join(base,'work');
  const {waitForLoopTraceWrites}=await import('../runtime/loopTrace.js');
  const {drainPostTurnTasks}=await import('../runtime/postTurnTasks.js');
- t.after(async()=>{await drainPostTurnTasks(home);await waitForLoopTraceWrites(home);await rm(home,{recursive:true,force:true});});
+ t.after(async()=>{await drainPostTurnTasks(home);await waitForLoopTraceWrites(home);await rm(base,{recursive:true,force:true});});
+ await Promise.all([mkdir(home),mkdir(rootPath)]);
  const {runChatAgentExecutionGraph}=await import('../services/chat/chatExecutionRunner.js');
- let calls=0,round=0;
+ let calls=0;
  registerTool({...calculatorTool,run:async()=>{calls++;return {ok:true,output:'value is 934'};}});
  t.after(()=>unregisterTool('calculator'));
- const content='Compute 930+4 with the calculator.';
+ if(useFile){
+   const {fileReadTool}=await import('../tools/builtins/fileReadTool.js');
+   registerTool({...fileReadTool,run:async(...args)=>{calls++;return fileReadTool.run(...args);}});
+   t.after(()=>unregisterTool('file_read'));
+   await writeFile(join(rootPath,'sample.txt'),'value is 934\n');
+ }
+ const content=useFile?'Read sample.txt.':'Compute 930+4 with the calculator.';
  const chat={id:'thread',mode:'chat',agentId:'main',projectId:null,messages:[{role:'user',content}],sessionMemory:[]};
  const ctx={...createRequestContext({home,chatId:chat.id,env:{MELO_MEMORY_RUNTIME:'0',MELO_DREAMING_ENABLED:'0'}}),capabilityScope:scope('main')};
  const state={projects:[],chats:[chat],tasks:[],approvals:[],artifacts:[],commandRuns:[],externalConnectors:[],
   agentProfiles:{main:{id:'main',name:'main',model:'fixture',capabilities:caps,tools:['local-files'],skills:[],channels:{}}},
   projectAgentOverrides:{},settings:{selectedChatId:chat.id,selectedAgentId:'main',activeMode:'chat',promptHistory:[]}};
- const result=await runChatAgentExecutionGraph({context:ctx,config:{...config,replyLanguage:'en'},state,chat,
-  workspace:{rootPath:home,exists:true,entries:[],filePaths:[]},skills:[],connectors:[],agentId:'main',latestUserMessage:content,
-  _dependencies:{getEmbedding:async()=>null,createReply:async options=>{
-    round++;
-    if(round===1){
-      assert.doesNotMatch(JSON.stringify([options.systemPrompt,options.messages]),/read_task_result/);
-      return '<tool_call>{"id":"calc1","name":"calculator","arguments":{"action":"math","expression":"930+4"}}</tool_call>';
-    }
-    if(round===2){
-      assert.ok(JSON.stringify([options.systemPrompt,options.messages]).includes(RESULT_TOOL),'offer the reader only with evidence');
-      return '<tool_call>{"id":"list1","name":"read_task_result","arguments":{}}</tool_call>';
-    }
-    const messages=JSON.stringify(options.messages);
-    if(round===3) {
-      const found=messages.match(/r_[a-f0-9]{24}/);
-      assert.ok(found,messages.slice(-420));
-      return '<tool_call>'+JSON.stringify({name:RESULT_TOOL,id:'read1',arguments:{id:found[0],limit:5}})+'</tool_call>';
-    }
-    assert.match(messages,/next.{1,6}5/);
-    return '934';
-  }}});
- assert.equal(round,4);assert.equal(calls,1);
+ const connection=native?{authMode:'codex',model:'fixture'}:config;
+ const result=await runChatAgentExecutionGraph({context:ctx,config:{...connection,replyLanguage:'en'},state,chat,
+  workspace:{rootPath,exists:true,entries:[],filePaths:[]},skills:[],connectors:[],agentId:'main',latestUserMessage:content,
+  _dependencies:{getEmbedding:async()=>null,searchCapability:{status:'unknown'},createReply}});
+ assert.equal(calls,1);
  assert.equal(result.normalizedReply.content,'934');
+}
+
+for (const useFile of [false,true]) test('the lead does not pay for a results reader after its own '+(useFile?'file read':'calculation'),async t=>{
+ let rounds=0;
+ await graph(t,async request=>{
+   if(!rounds++){
+     assert.equal(offers(request),false);
+     return useFile?call('file_read',{path:'sample.txt'},'file1'):calculate;
+   }
+   assert.match(JSON.stringify(request.messages),/value is 934/);
+   assert.equal(offers(request),false,'direct result is already in the same context');
+   return '934';
+ },{useFile});
+ assert.equal(rounds,2);
+});
+
+test('a direct file read keeps the native tool definitions identical on the next request',async t=>{
+ const definitions=[];
+ await graph(t,async request=>{
+   assert.equal(request.toolProtocol,'responses');
+   definitions.push(request.functionTools);
+   if(definitions.length===1)return {protocol:'responses',text:'',responseItems:[{
+     type:'function_call',id:'file1',call_id:'file1',name:'file_read',arguments:JSON.stringify({path:'sample.txt',start_line:null,end_line:null})
+   }]};
+   assert.match(JSON.stringify(request.messages),/value is 934/);
+   return {protocol:'responses',text:'934',responseItems:[]};
+ },{useFile:true,native:true});
+ assert.equal(definitions.length,2);
+ assert.ok(definitions[0].some(tool=>tool.name==='file_read'));
+ assert.ok(definitions.every(set=>!set.some(tool=>tool.name===RESULT_TOOL)));
+ assert.deepEqual(definitions[1],definitions[0]);
+});
+
+test('own results remain unadvertised until a real ref is inherited, and a stale ref does not keep the reader',async t=>setup(t,async({view,advance})=>{
+ view.hosted([{url:'https://example.test/source'}],'hosted finding');
+ view.collect([webpage()]);
+ assert.equal(view.tool.available(),false);
+ assert.equal(view.inherit(['r_'+'0'.repeat(24)]),false);
+ assert.equal(view.tool.available(),false);
+ const other=taskResultsFor({allowedToolIds:['fetch_url']});
+ assert.equal(other.tool.available(),true);
+ const {items}=await read(other.tool);
+ assert.equal(items.length,1);
+ assert.equal(items[0].tool,'fetch_url');
+ assert.equal(view.inherit([items[0].id]),true);
+ assert.equal(view.tool.available(),true);
+ assert.equal((await read(view.tool,{id:items[0].id})).text,'observed value');
+ assert.equal(view.tool.available(),true,'a fragment may be followed by another fragment');
+ view.collect([webpage('new version')]);
+ assert.equal(view.tool.available(),false);
+ assert.equal(other.tool.available(),true);
+ advance(301000);
+ assert.equal(other.tool.available(),false);
+}));
+
+test('the member stops offering a reader once only its own calculation remains',async t=>setup(t,async({ctx,view,advance})=>{
+ view.collect([webpage()]);
+ let rounds=0;
+ registerTool({...calculatorTool,run:async()=>({ok:true,output:'fresh arithmetic'})});
+ t.after(()=>unregisterTool('calculator'));
+ const result=await runSubAgent({task:'Calculate the sum',config,chatId:ctx.chatId,
+  allowedToolIds:['calculator','fetch_url'],replyFn:async request=>{
+    if(!rounds++){
+      assert.ok(offers(request));
+      advance(301000);
+      return calculate;
+    }
+    assert.match(JSON.stringify(request.messages),/fresh arithmetic/);
+    assert.equal(offers(request),false);
+    return '934';
+  }});
+ assert.equal(result.output,'934');
+ assert.equal(rounds,2);
+}));
+
+test('the lead can discover, list and read an actual routed handoff without repeating a calculation',async t=>{
+ let main=0,member=0,ref;
+ await graph(t,async request=>{
+   const messages=JSON.stringify(request.messages);
+   if(request.systemPrompt.includes('You are the internal calculate specialist')){
+     if(!member++)return calculate;
+     assert.match(messages,/value is 934/);
+     return 'Computed 934.';
+   }
+   main++;
+   if(main===1){assert.equal(offers(request),false);return route;}
+   assert.ok(offers(request),'lead needs the reader after the handoff');
+   if(main===2) {
+     ref=messages.match(/r_[a-f0-9]{24}/)?.[0];
+     assert.ok(ref,'the member actually handed off a reference');
+     return call(RESULT_TOOL,{},'list1');
+   }
+   if(main===3){
+     assert.match(messages,/member_report/);
+     return call(RESULT_TOOL,{id:ref,limit:5},'read1');
+   }
+   assert.match(messages,/next.{1,6}5/);
+   return '934';
+ });
+ assert.deepEqual([main,member],[4,2]);
+});
+
+test('a later authorized member can consume what the lead did even when the lead never received a reader',async t=>{
+ let main=0,member=0;
+ await graph(t,async request=>{
+   const messages=JSON.stringify(request.messages);
+   if(request.systemPrompt.includes('You are the internal calculate specialist')){
+     member++;
+     assert.ok(offers(request),'the new reader should be offered at member entry');
+     if(member===1)return call(RESULT_TOOL,{},'available');
+     if(member===2){
+       const ref=messages.match(/r_[a-f0-9]{24}/)?.[0];
+       assert.ok(ref,'the authorized member received a real result');
+       return call(RESULT_TOOL,{id:ref},'reuse');
+     }
+     assert.match(messages,/value is 934/);
+     return 'Checked 934.';
+   }
+   main++;
+   if(main===1)return calculate;
+   if(main===2){assert.equal(offers(request),false);return route;}
+   assert.ok(offers(request));
+   assert.match(messages,/Checked 934/);
+   return '934';
+ });
+ assert.deepEqual([main,member],[3,3]);
 });
 
 test('downstream handoffs inherit dependencies even if no further tool ran',async t=>setup(t,async({ctx,view})=>{

@@ -7,7 +7,8 @@ import { basename, isAbsolute, resolve } from 'node:path';
 import { FileIdentityOwner, atomicOpenLeaf, C } from './dirfdOps.js';
 import { commitOperation, precheckHardBlockedWrite, requestEdit, requestWrite, OP_KIND } from './fileSafetyGate.js';
 import { recordAfterDiff, snapshotBeforeWrite } from './backup.js';
-import { isPublicationStage, publishApprovedFile } from './atomicPublication.js';
+import { redactSecretsInText } from '../tools/secretRedaction.js';
+import { assertPublicationCurrent, isPublicationStage, publicationUnknown, publishApprovedFile } from './atomicPublication.js';
 
 export const fileStamp = stat => [stat.dev,stat.ino,stat.size,stat.mtimeNs,stat.ctimeNs].join(':');
 const hash = bytes => createHash('sha256').update(bytes).digest('hex');
@@ -62,6 +63,23 @@ function publicationFailure(error,backupOperationId) {
   return refused(code,error.message,{backupOperationId,raceKind});
 }
 
+// Only the caller's own submitted text can be echoed. Readback proves
+// equality of the whole file; write permission does not grant read access
+// to the old contents, unrelated lines, or a symlink's resolved target.
+// The full hash and version stay in the host receipt, outside the prompt.
+function readbackSummary(path,edit,submitted,applied,bytes,lines) {
+  const quote=(value,limit)=>{
+    if (typeof value!=='string' || value.length>limit || redactSecretsInText(value)!==value) return '';
+    const quoted=JSON.stringify(value);
+    return Buffer.byteLength(quoted)<=limit ? quoted : '';
+  };
+  const label=quote(basename(path),64);
+  const text=submitted===applied ? quote(submitted,128) : '';
+  const proof='Reopened '+(label||'file')+' and verified exact byte match ('+
+    bytes+' B, '+lines+(lines===1?' line).':' lines).');
+  return text ? proof+(edit?' Replacement: ':' Text: ')+text : proof;
+}
+
 /** prepare runs on the exact pre-approval snapshot and returns an edit
  * description or a refusal. No source changes precede the single publish. */
 export async function fileTransaction(args,context,{edit=false,prepare,afterApproval}) {
@@ -70,7 +88,7 @@ export async function fileTransaction(args,context,{edit=false,prepare,afterAppr
   if (!path || typeof path!=='string' || path.includes('\0')) return refused('INVALID_PATH','Expected a file path.');
   const lexicalPath=isAbsolute(path)?path:resolve(workspacePath,path);
   const owner=new FileIdentityOwner();
-  let backupOperationId;
+  let backupOperationId, publishedTarget;
   try {
     const check=await precheckHardBlockedWrite(lexicalPath);
     if (check.blocked) return refused('DENIED',check.denyReason,{denied:true,category:check.category});
@@ -130,20 +148,23 @@ export async function fileTransaction(args,context,{edit=false,prepare,afterAppr
     const fresh=await precheckHardBlockedWrite(lexicalPath);
     if(fresh.blocked || fresh.realPath!==realPath || fresh.exists===isCreate)return stale();
     const {current,sha256}=publishApprovedFile(identity,bytes,committed.assertActive);
+    publishedTarget=realPath;
 
     const nextVersion=fileVersion(realPath,current,bytes);
     const before=plan.before??text,after=plan.after??content;
     const verification={method:'readback',sha256,bytes:bytes.length};
+    const output=readbackSummary(path,edit,edit?args.new_string:args.content,after,bytes.length,lines.length);
     if(diffPreview)await recordAfterDiff(backupOperationId,diffPreview).catch(()=>{});
-    return {ok:true,
-      output:[edit?'Edited':'Written',realPath,'—',lines.length,'line(s),',bytes.length,'bytes.',
-        'Read back and verified all published bytes.','version='+nextVersion].join(' '),
+    assertPublicationCurrent(identity,lexicalPath,current,committed.assertActive);
+    return {ok:true,output,
       meta:{...plan.details,path:realPath,lexicalPath,backupOperationId,wasCreate:isCreate,
         lines:lines.length,bytes:bytes.length,lineEnding,endsWithNewline,executionStarted:true,verified:true,readBack:true,
         verification,fileVersion:nextVersion,fileStamp:fileStamp(current),
         change:{kind:edit?'replacement':isCreate?'created':'overwrite',path:realPath,
           before:before.slice(0,8000),after:after.slice(0,8000),truncated:before.length>8000||after.length>8000}}};
   } catch(error) {
-    return publicationFailure(error,backupOperationId);
+    // A late change or cancellation cannot turn a completed rename into
+    // an unstarted operation, or authorize replay of the write.
+    return publicationFailure(publishedTarget ? publicationUnknown(error,undefined,publishedTarget) : error,backupOperationId);
   } finally { owner.close(); }
 }

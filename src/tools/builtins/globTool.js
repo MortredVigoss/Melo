@@ -198,13 +198,7 @@ async function walkDirfd(parentFd, parentRelDir, baseDir, regex, results, signal
 export const globTool = {
   id: 'glob',
   name: 'Glob',
-  description:
-    'Find files matching a glob pattern under a base directory. ' +
-    'The base directory is gated by FileSafetyGate (workspace-internal silent; ' +
-    'outside-benign prompts once; sensitive — system / credential / $MELO_HOME — prompts per call). ' +
-    'During the walk, sensitive subtrees (e.g. ~/.ssh, /etc) are silently skipped so their ' +
-    'paths never leak into the result; meta.skippedSensitive reports how many. ' +
-    'Returns matching paths relative to the base directory. Supports *, **, ?, and {a,b} patterns.',
+  description: 'Find relative paths matching *, **, ? or {a,b}. Directory access is gated. Sensitive subtrees are skipped.',
   category: 'filesystem',
   // Round 13 Phase 2B follow-up #1 (Codex 🟡): FileSafetyGate owns
   // path-level approval; toolId-level requiresPermission would
@@ -217,15 +211,15 @@ export const globTool = {
     properties: {
       pattern: {
         type: 'string',
-        description: 'Glob pattern, e.g. "src/**/*.js", "**/*.{ts,tsx}".',
+        description: 'Glob such as src/**/*.js.',
       },
       cwd: {
         type: 'string',
-        description: 'Base directory to search in (default: workspace root).',
+        description: 'Default workspace.',
       },
       max_results: {
         type: 'number',
-        description: 'Maximum number of results to return (default: 200).',
+        description: 'Default 200.',
       },
     },
     required: ['pattern'],

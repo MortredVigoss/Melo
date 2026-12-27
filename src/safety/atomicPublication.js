@@ -85,6 +85,21 @@ function verifyPublished(parent,leaf,bytes,expected) {
   } finally { fs.closeSync(fd); }
 }
 
+// Saving the backup diff can yield after readback. Before exposing any
+// verified result, check both the requested path and the exact reopened
+// version. This is an identity check, not a second content read.
+export function assertPublicationCurrent(identity,lexicalPath,current,assertActive) {
+  assertActive();
+  if (fs.realpathSync.native(lexicalPath)!==identity.path) throw stale();
+  const parent=openParentDirFd(identity.parent);
+  try {
+    identity.assertParent(parent);
+    const entry=inspectEntry(parent,identity.leaf);
+    if (!unchanged(entry,current) || entry.ctimeNs!==current.ctimeNs || entry.nlink!==1n) throw stale();
+    assertActive();
+  } finally { fs.closeSync(parent); }
+}
+
 export function publishApprovedFile(identity,bytes,assertActive) {
   const {parent:parentPath,leaf,original:expected,assertEntry:checkParent}=identity;
   if (!leaf || leaf.includes('/') || leaf.includes('\0') || ['.','..'].includes(leaf) ||

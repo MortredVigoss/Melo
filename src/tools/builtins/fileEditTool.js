@@ -63,10 +63,7 @@ function prepareEdit(original,args) {
 export const fileEditTool = {
   id: 'file_edit',
   name: 'File Edit',
-  description:
-    'Edit an existing UTF-8 file after approval. Use exact old_string, or a version from a full file_read with ' +
-    'start_line/end_line or append. Line edits preserve original line endings. Success proves a fresh full disk read matched every byte. ' +
-    'This covers readback verification. Use file_read separately only to inspect more content or when a separate call is required.',
+  description: 'Edit UTF-8 after approval. Use exact old_string, or a full-read version with an inclusive line range or append. Then reopens and verifies all bytes. This completes readback. Read again only for more content or an explicitly separate call.',
   category: 'filesystem',
   requiresPermission: true,
   permissionGate: 'file-safety', // One operation-specific prompt; executor still enforces explicit deny rules.
@@ -82,25 +79,19 @@ export const fileEditTool = {
   parametersSchema: {
     type: 'object',
     properties: {
-      path: {
-        type: 'string',
-        description: 'Absolute or workspace-relative path to the file.',
-      },
-      expected_version: { type: 'string', description: 'Full-read version. Required for line edits and append.' },
-      start_line: { type: 'integer', minimum: 1, description: 'First line to replace, 1-based.' },
-      end_line: { type: 'integer', minimum: 1, description: 'Last line to replace, inclusive.' },
-      append: { type: 'boolean', description: 'Append new lines. Separating newline is automatic.' },
-      old_string: {
-        type: 'string',
-        description: 'Exact text to find and replace.',
-      },
+      path: { type: 'string' },
+      expected_version: { type: 'string', description: 'Version from file_read.' },
+      start_line: { type: 'integer', minimum: 1, description: '1-based.' },
+      end_line: { type: 'integer', minimum: 1 },
+      append: { type: 'boolean', description: 'Adds a line break if needed.' },
+      old_string: { type: 'string' },
       new_string: {
         type: 'string',
-        description: 'Replacement or appended text. Empty deletes the selected text or lines.',
+        description: 'Empty deletes selected text.',
       },
       replace_all: {
         type: 'boolean',
-        description: 'Replace every occurrence of old_string instead of requiring a unique match. Useful for renaming variables/identifiers. Default: false.',
+        description: 'Default false requires one match.',
       },
     },
     required: ['path', 'new_string'],

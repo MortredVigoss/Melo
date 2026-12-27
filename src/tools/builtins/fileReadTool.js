@@ -126,12 +126,7 @@ function readLineRangeFd(fd, size, startLine, endLine) {
 export const fileReadTool = {
   id: 'file_read',
   name: 'File Read',
-  description:
-    'Read numbered text. The full UTF-8 result includes a version for file_edit and file_write. Line numbers are not file content. ' +
-    'Paths may be absolute or relative to the workspace root. ' +
-    'Workspace-internal files are read silently; sensitive paths (system, credential, $MELO_HOME) ' +
-    'always require user approval per call (no session-wide grant). ' +
-    'External-but-benign files prompt once with optional file/dir grant.',
+  description: 'Read numbered text, optionally a 1-based inclusive range. A full read gives the edit version. Ignore line numbers when editing. Sensitive reads require approval each time.',
   category: 'filesystem',
   // Round 13 Phase 2B follow-up #1 (Codex 🟡): FileSafetyGate owns
   // path-level approval (workspace silent / external prompt /
@@ -151,15 +146,15 @@ export const fileReadTool = {
     properties: {
       path: {
         type: 'string',
-        description: 'Absolute or workspace-relative path to the file.',
+        description: 'Workspace-relative or absolute.',
       },
       start_line: {
         type: 'number',
-        description: 'First line to return (1-based, inclusive). Omit to start from line 1.',
+        description: 'Default 1.',
       },
       end_line: {
         type: 'number',
-        description: 'Last line to return (1-based, inclusive). Omit to read to end of file.',
+        description: 'Default EOF.',
       },
     },
     required: ['path'],
