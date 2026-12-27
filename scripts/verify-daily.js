@@ -105,32 +105,59 @@ if(preview) {
   const runner=await createStageRunner({root,env:{...env,MELO_HOME:home,MELO_TEST_MODE:'1',MELO_TEST_NESTED:'1',MELO_TEST_BASELINE_LOAD:String(load.samples.at(-1)??0)}});
   const summary={version:1,tier:plan.tier,base:plan.base,reason:plan.reason,reasons:plan.reasons||[],selected:plan.files.length,total:files.length,integrationRequired:Boolean(plan.integrationRequired),platform:{name:platform,skipped:platformSkipped},browserNotRun,
     planned,stages:[],notRun:[],js:null,flaky:null,lock:{waitedMs:lock.waitedMs,acquired:lock.acquired},load:{atStart:load.samples.at(-1),waitedMs:load.waitedMs,exceeded:load.exceeded},ok:false,elapsedSeconds:0,directory:runner.directory};
-  const writeSummary=async()=>{
+  let apple,ios,appleTools,dailyFinished,preparationMs=0;
+  const abort=new AbortController();
+  const interrupt=()=>abort.abort(new Error('本机验证已取消'));
+  const updateSummary=async()=>{
     summary.notRun=planned.filter(label=>!summary.stages.some(stage=>stage.label===label));
     if(summary.notRun.length)console.error('前序停止，尚未执行 '+summary.notRun.join('、'));
-    summary.elapsedSeconds=Number(((Date.now()-started)/1000).toFixed(1));
+    // Preserve the daily timing boundary. The Apple build blocks the main
+    // branch; only the UI runs may overlap. End-to-end time is reported below.
+    summary.elapsedSeconds=Number((((dailyFinished??Date.now())-started-preparationMs)/1000).toFixed(1));
     if (evidence) summary.evidence={...evidence,after:await reviewSnapshot({root}),finishedAt:Date.now()};
-    await writeFile(join(runner.directory,'summary.json'),JSON.stringify(summary,null,2)+'\n');};
+  };
+  const writeSummary=async()=>{
+    if(apple)summary.apple=appleTools.appleTiming(runner.records,{started,preparationMs,parallel:Boolean(ios),ok:summary.ok});
+    await writeFile(join(runner.directory,'summary.json'),JSON.stringify(summary,null,2)+'\n');
+  };
   const record=stage=>summary.stages.push({label:stage.label,code:stage.code,seconds:Number(stage.seconds.toFixed(2)),log:stage.log});
+  const runStage=stage=>runner.run(stage.label,stage.command,stage.args,{
+    allowFailure:true,signal:apple?abort.signal:undefined,
+    activeUI:stage.label==='JS 回归'?ios?.activeDirectory:undefined,
+  });
   try {
-    let apple;
     if(!nested&&evidence?.base&&platform==='darwin'&&process.platform==='darwin'&&!platformFlag&&!env.MELO_TEST_PLATFORM) {
-      const {beginApple}=await import('./ci-apple-receipt.js');
-      apple=await beginApple({root,plan,files,excluded,evidence,started});
+      appleTools=await import('./ci-apple-receipt.js');
+      apple=await appleTools.beginApple({root,plan,files,excluded,evidence,started});
+      if(apple) {
+        process.on('SIGINT',interrupt);
+        process.on('SIGTERM',interrupt);
+      }
     }
     for(const [path,entry] of Object.entries(excluded))console.log(`QUARANTINED ${path}: ${entry.reason} (expires ${entry.expires})`);
     // Neighbouring stages of one group run together (see test-stages.js). The
     // group is recorded whole before a failure in it stops the run.
     for(const batch of stageBatches(stages)) {
+      abort.signal.throwIfAborted();
+      ios?.check();
+      if(apple&&!platformSkipped.length&&batch[0].label==='JS 回归'&&appleTools.canOverlapUI(apple,{lock,load,env})) {
+        const before=Date.now();
+        try {
+          ios=await appleTools.startIOS(apple,{root,runner,signal:abort.signal});
+        } finally {preparationMs=Date.now()-before;}
+      }
       if(batch.length>1) {
-        const results=await Promise.all(batch.map(stage=>runner.run(stage.label,stage.command,stage.args,{allowFailure:true})));
+        const batchResults=await Promise.allSettled(batch.map(runStage));
+        const results=batchResults.filter(r=>r.status==='fulfilled').map(r=>r.value);
         for(const result of results)record(result);
+        const exception=batchResults.find(r=>r.status==='rejected');
+        if(exception)throw exception.reason;
         const failed=results.find(result=>result.code);
         if(failed) {console.log(failed.tail);throw Error(`${failed.label} failed (${failed.code})`);}
         continue;
       }
       const stage=batch[0];
-      const result=await runner.run(stage.label,stage.command,stage.args,{allowFailure:true});
+      const result=await runStage(stage);
       record(result);
       if(stage.label!=='JS 回归') {
         if(result.code) {console.log(result.tail);throw Error(stage.label+' failed ('+result.code+')');}
@@ -150,36 +177,45 @@ if(preview) {
         await writeFile(cache,JSON.stringify(known)+'\n').catch(()=>{});
       }
       if(!result.code)continue;
+      await ios?.stop();
+      abort.signal.throwIfAborted();
       // One isolated rerun, only when every failure is timeout class (load),
       // recorded as its own stage. A real failure stops here.
       const rerun=env.MELO_TEST_NO_RERUN==='1'?null:isolatedRerunFiles(tap,root);
       if(!rerun) {console.log(result.tail);throw Error(`${stage.label} failed (${result.code})`);}
       console.log(`⚠ ${rerun.length} 个测试文件只有超时类失败（负载 ${loadavg()[0].toFixed(1)}），串行隔离复测一次：${rerun.join(', ')}`);
-      const again=await runner.run('JS 隔离复测',process.execPath,['--test','--test-concurrency=1','--test-timeout=120000',...rerun],{allowFailure:true});
+      const again=await runStage({label:'JS 隔离复测',command:process.execPath,args:['--test','--test-concurrency=1','--test-timeout=120000',...rerun]});
       record(again);
       const retap=parseTapSummary(await readFile(again.log,'utf8'));
       summary.flaky={files:rerun,loadAtFailure:Number(loadavg()[0].toFixed(2)),passed:!again.code,failures:describeFailures(retap,root)};
       if(again.code) {console.log(again.tail);throw Error(`JS 隔离复测 failed (${again.code})：超时类失败在空载下仍复现`);}
       console.log(`⚠ 隔离复测通过；首轮失败记为负载超时（见 summary.json flaky），不代表这些测试没有真实问题时也会通过`);
     }
+    dailyFinished=Date.now();
+    await updateSummary();
     summary.ok=true;
-    await writeSummary();
+    if(apple) {
+      abort.signal.throwIfAborted();
+      await appleTools.finishApple(apple,{root,runner,summary,ios,signal:abort.signal,writeSummary});
+    } else await writeSummary();
     console.log(`日常选定范围通过 (${summary.elapsedSeconds}s)。${platformSkipped.length?`本平台未执行：${platformSkipped.join("、")}。`:""}${plan.tier==='quick'?'快速档只证明显式任务范围；集成档每批只跑一次，走 PR 时由 CI 执行，不走 PR 才在本地运行 npm test -- --base <ref>。':taskFiles?'仅证明显式任务范围；共享树集成另验。':''}完整验证 npm run test:full 与发布验收 npm run release:verify 只在用户要求时运行。`);
     if(browserNote)console.log(browserNote);
     console.log(`摘要：${join(runner.directory,'summary.json')}`);
-    if(apple) {
-      const {finishApple}=await import('./ci-apple-receipt.js');
-      try {await finishApple(apple,{root,runner,summary});}
-      catch(error) {
-        console.error('Apple 补验未完成，不生成免跑回执：'+error.message);
-        process.exitCode=1;
-      }
-    }
+    if(apple)console.log(`本机含 Apple 补验 ${summary.apple.totalSeconds}s，UI 与日常测试重叠 ${summary.apple.overlapSeconds}s`);
   } catch(error) {
+    summary.ok=false;
+    dailyFinished??=Date.now();
+    await ios?.stop();
+    await updateSummary();
     await writeSummary();
     if(summary.js?.failures?.length)for(const line of summary.js.failures)console.error(`  ✗ ${line}`);
     console.error(error.message);
     console.error(`摘要：${join(runner.directory,'summary.json')}`);
     process.exitCode=1;
-  } finally {lock.release();await rm(home,{recursive:true,force:true});}
+  } finally {
+    await ios?.stop();
+    process.off('SIGINT',interrupt);
+    process.off('SIGTERM',interrupt);
+    lock.release();await rm(home,{recursive:true,force:true});
+  }
 }

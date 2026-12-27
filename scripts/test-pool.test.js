@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
+import { rmSync } from 'node:fs';
 import { mkdtemp, mkdir, writeFile, readFile, access, rm } from 'node:fs/promises';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
@@ -82,6 +83,27 @@ function fakeSpawn(log, { durations = {}, exit = {}, output = {} } = {}) {
     return child;
   };
 }
+
+test('device work limits only heavy files, respects lower limits and releases capacity during a run',async t=>{
+  const root=await mkdtemp(join(tmpdir(),'melo-device-pool-'));
+  t.after(()=>rm(root,{recursive:true,force:true}));
+  const files=Array.from({length:7},(_,i)=>i===6?'light.test.js':i+'.browser.test.js');
+  await Promise.all(files.map(name=>writeFile(join(root,name),'')));
+  for(const [limit,release,expected] of [[3,false,2],[1,false,1],[3,true,3]]) {
+    const log=[],dir=await mkdtemp(join(root,'ui-')), spawn=fakeSpawn(log);
+    const {code,results}=await runTestPool({root,files,browser:'any',limits:{slots:4,heavyCost:1,heavyMax:limit},
+      env:{MELO_TEST_ACTIVE_UI:dir},write(){},spawnTest:(command,args,opts)=>{
+        assert.ok(!('MELO_TEST_ACTIVE_UI' in opts.env));
+        const child=spawn(command,args,opts);
+        if(release&&log.length===1)child.prependOnceListener('close',()=>rmSync(dir,{recursive:true}));
+        return child;
+      }});
+    assert.equal(code,0);
+    assert.equal(log[Math.min(limit,2)].file,'light.test.js');
+    assert.equal(Math.max(...log.map(row=>row.heavyRunning)),expected);
+    assert.deepEqual(results.map(row=>row.file).sort(),[...files].sort());
+  }
+});
 
 test('every file runs exactly once, never more heavy files than the limit, never more than the slots', async t => {
   const root = await mkdtemp(join(tmpdir(), 'melo-pool-')); t.after(() => rm(root, { recursive: true, force: true }));

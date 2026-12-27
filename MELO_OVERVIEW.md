@@ -253,11 +253,17 @@
 
 ## 4. 最新交接
 
+### 2026-12-27 — 本机 Apple 补验并行
+
+本地从 3ed4b469 调整 verify-daily、ci-apple-receipt、test-stage-runner、test-pool 和 iPhone UI 脚本。通过资源检查时先编译，再与 JS 同时执行 UI，重任务最多两个，结束恢复原上限。回执仍需全部通过。相同 48 文件与 iOS 验收专项从 607.716 秒降到 481.309 秒，实测少 20.8%，JS 单独耗时增加。9 项快查及 88 项定向回归通过，未跑完整基准推送或重新触发 GitHub。[数据与限制](docs/ci-apple-parallel-20261227.md)
+
 ### 2026-12-27 — iPhone 个人团队续签
 
 常规安装与 RSI 发布共用个人团队续签检查。签发未更新、剩余时间不足 167 小时、设备或权限不匹配时停止安装。真机原位更新已验证新签发的七天有效期和数据保留。[机制和验收](docs/iphone-renewal.md)
 
 ### 2026-12-27 — 方案 B 的自动回执与推送
+
+上轮推送核验时，远端与本机 master 同为 `3ed4b469`。本机 run-Zp3vxt 集成 504.6 秒，含补验 932.392 秒，7 项自动同步并复用。[GitHub 首轮](https://github.com/MortredVigoss/Melo/actions/runs/52089165601) 7 项执行，6 通过，Android 模拟器 14/15，AskUserFlowTest 第 146 行期望自行车而看到火车。相较 f03e694a，云端等待 968 → 671 秒，累计作业 3462 → 2410 秒。保留失败，未重排。相同提交另在全新本机 Android 16 模拟器跑 15/15，11 项回放与 Node 一致。云端失败原因仍待查。本机排队、早期缺素材及 SQLite 锁复测不计入正式单轮，证据在 `.tmp/ci-auto-1227/`。
 
 在 26bcc740 上接通 verify-daily.js、ci-apple-receipt.js、ci-apple-pre-push.mjs 和共享的 check-ui-receipts.py。已在本机 Melo 仓库启用。启动、同步或读回失败会阻止推送，待验回执已通过拦截实测。只有真实 Git 更新的基准、源码、集成计划和逐项结果匹配才复用。62 项定向回归、9 项快查通过，另验钩子 5 项通过，随后在隔离检出执行推送前集成。检查本批实际用时需分开核对本机 summary.json、apple.json 和 GitHub 作业。[机制和测量边界](docs/ci-b-20261227.md)
 

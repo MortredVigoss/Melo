@@ -1,12 +1,14 @@
 // Opt-in on a developer Mac. Keep verification local until an actual master push.
 import {execFileSync} from 'node:child_process';
-import {readFile,writeFile,rename,stat,mkdtemp,rm} from 'node:fs/promises';
+import {openSync,closeSync,readFileSync,renameSync,unlinkSync} from 'node:fs';
+import {randomUUID} from 'node:crypto';
+import {readFile,writeFile,stat,mkdtemp,rm} from 'node:fs/promises';
 import {resolve,join,dirname} from 'node:path';
-import {tmpdir} from 'node:os';
+import {cpus,tmpdir,totalmem} from 'node:os';
 import {reviewSnapshot} from './review-evidence.mjs';
 import {meloOrigin} from './ci-apple-pre-push.mjs';
 import {parseTapSummary} from './test-tap-summary.js';
-import {poolFileTimes} from './test-pool.js';
+import {poolFileTimes,poolLimits} from './test-pool.js';
 import {appleChecks,cloudSelection,selectionDigest,needsPhoneUI,NATIVE_SHELL_TESTS} from './ci-test-plan.js';
 
 const read=path=>readFile(path,'utf8');
@@ -44,10 +46,21 @@ export function validIntegration(summary,source,base) {
     !summary.js?.fail&&!summary.js?.cancelled&&proof?.base===base&&proof.before===source&&proof.after===source);
 }
 
-async function save(file,value) {
-  const next=file+'.'+process.pid;
-  await writeFile(next,JSON.stringify(value),{flag:'wx',mode:0o600});
-  await rename(next,file);
+// The runner lock can time out. Serialize just the final replacement, and
+// compare the attempt ID under that lock, so an old worker cannot publish over
+// a new pending run. No asynchronous work in the critical section.
+async function save(file,value,guard) {
+  const next=file+'.'+randomUUID(),mutex=file+'.writing';
+  let fd;
+  try {
+    await writeFile(next,JSON.stringify(value),{flag:'wx',mode:0o600});
+    fd=openSync(mutex,'wx',0o600);
+    guard?.();
+    renameSync(next,file);
+  } finally {
+    if(fd!==undefined){closeSync(fd);unlinkSync(mutex);}
+    await rm(next,{force:true});
+  }
 }
 
 export async function beginApple({root,plan,files,excluded,evidence,started}) {
@@ -63,8 +76,9 @@ export async function beginApple({root,plan,files,excluded,evidence,started}) {
   if(!required.mac.length&&!required.iphone.length)return;
   const path=join(common,'melo-apple',base+'-'+source+'.json');
   // A new Apple attempt supersedes an old success even if interrupted.
-  await save(path,{status:'pending',started});
-  return {path,started,source,base,cloud,jobs,required};
+  const attempt=randomUUID();
+  await save(path,{status:'pending',started,attempt});
+  return {path,started,source,base,cloud,jobs,required,attempt};
 }
 
 async function assessMac({root,runner,summary,cloud,jobs,started,run}) {
@@ -94,42 +108,102 @@ async function assessMac({root,runner,summary,cloud,jobs,started,run}) {
   }
 }
 
-export async function finishApple(context,{root,runner,summary}) {
-  const {path,source,base,cloud,jobs,required,started}=context;
-  if(!validIntegration(summary,source,base))throw Error('集成缺项、复测或源码不一致，不能声明通过');
-  const checks={};
-  const run=(label,cmd,args)=>runner.run(label,cmd,args);
-  const mark=names=>{for(const name of names)checks[name]='passed';};
+// Only use spare capacity. Keep the JS pool's own limits, the original
+// per-test timeouts and the order of Swift tests relative to compilers.
+export function canOverlapUI({required},{lock,load,env,cores=cpus().length,bytes=totalmem()}) {
+  if(!required.iphone.length||!lock.acquired||load.exceeded||env.MELO_APPLE_SERIAL==='1')return false;
+  const busy=load.samples.at(-1);
+  if(!Number.isFinite(busy)||bytes<16*1024**3)return false;
+  const {slots}=poolLimits({env:{...env,MELO_TEST_BASELINE_LOAD:String(busy)},cores,load:busy});
+  return cores-Math.floor(busy)-slots>=2;
+}
+
+export function appleTiming(records,{started,preparationMs,parallel,ok,now=Date.now()}) {
+  // Both lanes are internally sequential. Intersect actual execution intervals,
+  // never add overlapping durations or include setup in the overlap.
+  const daily=records.filter(r=>['JS 回归','设置浏览器验收'].includes(r.label));
+  const ui=records.filter(r=>r.label.startsWith('Apple · test'));
+  let overlap=0;
+  for(const a of daily)for(const b of ui)
+    overlap+=Math.max(0,Math.min(a.finished,b.finished)-Math.max(a.started,b.started));
+  return {ok,parallel,preparationSeconds:preparationMs/1000,overlapSeconds:overlap/1000,totalSeconds:(now-started)/1000};
+}
+
+// Build before either timing-sensitive workload starts. Two boots are still
+// necessary for isolation, but both launches use the same fresh build.
+export async function startIOS({required},{root,runner,signal}) {
   const derived=await mkdtemp(join(tmpdir(),'melo-apple-'));
+  const cancel=new AbortController();
+  const active=signal?AbortSignal.any([signal,cancel.signal]):cancel.signal;
+  const uiArgs=['MELO_UI_DERIVED_DATA='+join(derived,'ui'),'python3','ios/scripts/test-connection-save-ui.py'];
+  const cleanup=()=>rm(derived,{recursive:true,force:true});
+  const run=(label,cmd,args)=>{
+    active.throwIfAborted();
+    return runner.run('Apple · '+label,cmd,args,{signal:active,ownsDevice:cmd==='env'});
+  };
   try {
     if(required.mac.includes('iosBuild')||required.iphone.length) {
-      await run('Apple · iOS 无签名构建','xcodebuild',['-project','ios/Melo.xcodeproj','-scheme','Melo',
+      await run('iOS 无签名构建','xcodebuild',['-project','ios/Melo.xcodeproj','-scheme','Melo',
         '-configuration','Debug','-sdk','iphonesimulator','-destination','generic/platform=iOS Simulator',
         '-derivedDataPath',join(derived,'app'),'CODE_SIGNING_ALLOWED=NO','build']);
-      mark(['iosBuild']);
     }
-    if(required.mac.length) {
-      await assessMac({root,runner,summary,cloud,jobs,started,run});
-      mark(required.mac);
+    if(required.iphone.length)await run('编译 UI 测试','env',[...uiArgs,'--prepare']);
+    signal?.throwIfAborted();
+  } catch(error) {await cleanup();throw error;}
+  let stopped=false,failure;
+  async function execute() {
+    if(!required.iphone.length)return;
+    const dirs=[];
+    for(const name of required.iphone.filter(key=>key!=='iosBuild')) {
+      if(stopped)return;
+      const result=await run(name,'env',[...uiArgs,'--prepared','--only',name]);
+      const dir=(await read(result.log)).split('\n',1)[0];
+      if(dirname(dir)!==join(root,'.tmp/key-save-ui-results'))throw Error('未找到本次 iPhone 回执');
+      dirs.push(dir);
     }
-    if(required.iphone.length) {
-      const dirs=[];
-      for(const name of required.iphone.filter(key=>key!=='iosBuild')) {
-        const result=await run('Apple · '+name,'env',['MELO_UI_DERIVED_DATA='+join(derived,'ui'),
-          'python3','ios/scripts/test-connection-save-ui.py','--only',name]);
-        const dir=(await read(result.log)).split('\n',1)[0];
-        if(dirname(dir)!==join(root,'.tmp/key-save-ui-results'))throw Error('未找到本次 iPhone 回执');
-        dirs.push(dir);
-      }
-      await run('Apple · 两条 UI 回执','python3',['ios/scripts/check-ui-receipts.py',...dirs]);
-      mark(required.iphone);
-    }
-    if((await reviewSnapshot({root}))!==source||JSON.parse(await read(path)).started!==started)
-      throw Error('验证期间源码或本次记录发生变化');
-    const record={version:1,base,source,selection:selectionDigest(cloud,jobs),checks,platform:'darwin',
-      status:'passed',started,completed:Date.now()};
-    await save(join(runner.directory,'apple.json'),record);
-    await save(path,record);
-    console.log('Apple 验证完成，推送时自动核对并同步 '+Object.keys(checks).length+' 项，含补验共 '+Math.round((record.completed-started)/1000)+' 秒');
-  } finally {await rm(derived,{recursive:true,force:true});}
+    if(!stopped)await run('两条 UI 回执','python3',['ios/scripts/check-ui-receipts.py',...dirs]);
+  }
+  // Observe rejection immediately, even while the main runner is busy. Never
+  // kill the Python owner of a device before its shutdown/delete finally runs.
+  const done=execute().finally(cleanup).catch(error=>{failure=error;});
+  const check=()=>{
+    signal?.throwIfAborted();
+    if(failure)throw failure;
+    if(stopped)throw Error('Apple 验证已中止');
+  };
+  return {
+    check,activeDirectory:derived,
+    async join(){await done;check();},
+    async stop(){stopped=true;cancel.abort();await done;},
+  };
+}
+
+export async function finishApple(context,{root,runner,summary,ios,signal,writeSummary}) {
+  const {path,source,base,cloud,jobs,required,started,attempt}=context;
+  if(!validIntegration(summary,source,base))throw Error('集成缺项、复测或源码不一致，不能声明通过');
+  const device=ios??await startIOS(context,{root,runner,signal});
+  await device.join();
+  const run=(label,cmd,args)=>{
+    signal?.throwIfAborted();
+    return runner.run(label,cmd,args,{signal});
+  };
+  if(required.mac.length)await assessMac({root,runner,summary,cloud,jobs,started,run});
+  const checks=Object.fromEntries([...required.mac,...required.iphone].map(key=>[key,'passed']));
+  if((await reviewSnapshot({root}))!==source)throw Error('验证期间源码或本次记录发生变化');
+  const checkOwner=()=>{
+    device.check();
+    const current=JSON.parse(readFileSync(path,'utf8'));
+    if(!attempt||current.status!=='pending'||current.attempt!==attempt||current.started!==started)
+      throw Error('本次记录已被新验证取代');
+  };
+  checkOwner();
+  const record={version:1,base,source,selection:selectionDigest(cloud,jobs),checks,platform:'darwin',
+    status:'passed',started,completed:Date.now()};
+  await writeSummary();
+  const local=join(runner.directory,'apple.json');
+  await save(local,record,checkOwner);
+  try {await save(path,record,checkOwner);}
+  catch(error){await rm(local,{force:true});throw error;}
+  console.log('Apple 验证完成，推送时自动核对并同步 '+Object.keys(checks).length+' 项，含补验共 '+Math.round((record.completed-started)/1000)+' 秒');
+  return record;
 }

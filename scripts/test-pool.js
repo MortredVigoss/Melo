@@ -20,7 +20,7 @@
 // ten cores the 41 heavy files alone took 87 s three at a time and 111 s two
 // at a time, all passing in both runs.
 import { spawn } from 'node:child_process';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, rmSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { cpus, loadavg, tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -113,16 +113,22 @@ export async function runTestPool({ root = process.cwd(), files, env = { ...proc
   const totals = { tests: 0, pass: 0, fail: 0, cancelled: 0, skipped: 0, todo: 0 };
   const results = [];
   let used = 0, running = 0, heavyRunning = 0, failed = false;
+  // The UI runner owns a fresh per-run directory and removes it only after
+  // device cleanup. Restore the normal limit as soon as that work is done.
+  const {MELO_TEST_ACTIVE_UI:activeUI,...testEnv}=env;
+  const shared={...limits,heavyMax:Math.min(2,limits.heavyMax??Infinity)};
   write(`# pool ${files.length} files (${heavy.size} heavy), ${limits.slots} slots, heavy cost ${limits.heavyCost}, at most ${limits.heavyMax ?? 'any number of'} heavy at once\n`);
+  if(activeUI)write(`# at most ${shared.heavyMax} heavy while iPhone UI is running\n`);
   await new Promise(done => {
     const start = () => {
+      const current=activeUI&&existsSync(activeUI)?shared:limits;
       for (;;) {
-        const index = nextJob(queue, heavy, used, limits, heavyRunning);
+        const index = nextJob(queue, heavy, used, current, heavyRunning);
         if (index < 0) break;
         const [file] = queue.splice(index, 1), isHeavy = heavy.has(file), cost = isHeavy ? limits.heavyCost : 1, began = Date.now();
         used += cost; running++; if (isHeavy) heavyRunning++;
         const chunks = [];
-        const child = spawnTest(process.execPath, ['--test', `--test-timeout=${timeoutMs}`, file], { cwd: root, env, stdio: ['ignore', 'pipe', 'pipe'] });
+        const child = spawnTest(process.execPath, ['--test', `--test-timeout=${timeoutMs}`, file], { cwd: root, env:testEnv, stdio: ['ignore', 'pipe', 'pipe'] });
         // A file that never exits would hold its slot for ever; `--test-timeout`
         // already bounds every test, so this only fires for a hung process.
         const watchdog = setTimeout(() => { chunks.push(Buffer.from(`\nnot ok 1 - ${file}\n  ---\n  failureType: 'testTimeoutFailure'\n  error: 'the test file did not exit within ${Math.round(watchdogMs / 1000)} s and was stopped'\n  ...\n`)); child.kill('SIGKILL'); }, watchdogMs);

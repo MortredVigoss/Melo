@@ -10,6 +10,7 @@ import json
 import os
 from pathlib import Path
 import re
+import signal
 import ssl
 import subprocess
 import sys
@@ -335,7 +336,20 @@ def run_tests(run, device, selected, rerun=False):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('--only', action='append', default=[], metavar='TEST', help='run this test of ConnectionSaveTests; repeatable')
-    selected = parser.parse_args().only
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument('--prepare', action='store_true', help='build once in an empty per-run MELO_UI_DERIVED_DATA')
+    mode.add_argument('--prepared', action='store_true', help='use this run’s prepared build on a new simulator')
+    args = parser.parse_args()
+    selected = args.only
+    if args.prepare or args.prepared:
+        derived = Path(os.environ.get('MELO_UI_DERIVED_DATA', ''))
+        if not derived.is_absolute() or derived.is_symlink():
+            parser.error('A dedicated absolute MELO_UI_DERIVED_DATA is required')
+        if args.prepare and (selected or derived.exists()):
+            parser.error('--prepare needs a new directory and no test selection')
+        if args.prepared and len(selected) != 1:
+            parser.error('--prepared runs one selected flow per simulator')
+        marker = derived/'melo-ui-ready'
     known = set(re.findall(r'func (test\w+)\(', (ROOT/'ios/UITests/ConnectionSaveTests.swift').read_text()))
     if set(selected) - known:
         parser.error(f'unknown test: {", ".join(sorted(set(selected)-known))}')
@@ -347,15 +361,37 @@ def main():
                 # The newest one, or the one named: a new simulator of another version can take twice the disk space.
                 and r['version'].startswith(os.environ.get('MELO_UI_IOS_VERSION',''))]
     runtime = max(runtimes, key=lambda r:tuple(map(int,r['version'].split('.'))))['identifier']
+    if args.prepared and (not marker.is_file() or marker.read_text() != runtime):
+        parser.error('No completed UI build for this simulator runtime')
+    # For interruptible local runs, finish obtaining the device ID before
+    # unwinding, and never interrupt shutdown/delete halfway through.
+    managed = args.prepare or args.prepared
+    creating = True
+    cancelled = False
+    def cancel(signum, frame):
+        nonlocal cancelled
+        cancelled = True
+        if not creating:
+            raise SystemExit(128 + signum)
+    if managed:
+        signal.signal(signal.SIGTERM, cancel)
+        signal.signal(signal.SIGINT, cancel)
     device = sim('create','Melo isolated connection save UI','iPhone 17',runtime)
     try:
+        creating = False
+        if cancelled:
+            raise SystemExit('UI validation cancelled')
         # Boot after compiling: side by side, a three-core CI Mac took two to three times as long.
-        with step('Build app and UI tests'):
-            try:
-                xcodebuild(run,'build.log','build-for-testing',device)
-            except subprocess.SubprocessError as error:
-                report(run, selected, cut_off(error))
-                raise
+        if not args.prepared:
+            with step('Build app and UI tests'):
+                try:
+                    xcodebuild(run,'build.log','build-for-testing',device)
+                except subprocess.SubprocessError as error:
+                    report(run, selected, cut_off(error))
+                    raise
+            if args.prepare:
+                marker.write_text(runtime)
+                return
         try:
             run_tests(run, device, selected, rerun=True)
         except ScreenReadTimeout as error:
@@ -379,12 +415,16 @@ def main():
             again.mkdir()
             run_tests(again, device, error.tests)
     finally:
-        # The result stands whatever happens here.
-        for action in ['shutdown','delete']:
+        if managed:
+            signal.signal(signal.SIGTERM, signal.SIG_IGN)
+            signal.signal(signal.SIGINT, signal.SIG_IGN)
+        for action in (['delete'] if args.prepare else ['shutdown','delete']):
             try:
                 sim(action,device)
             except subprocess.SubprocessError as error:
                 print(f'Simulator clean-up: {error}', flush=True)
+                if managed and action == 'delete':
+                    raise
 
 if __name__ == '__main__':
     main()

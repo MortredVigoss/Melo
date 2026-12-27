@@ -1,6 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {verifiedFiles,swiftPassed,validIntegration} from './ci-apple-receipt.js';
+import {verifiedFiles,swiftPassed,validIntegration,canOverlapUI,appleTiming,startIOS,finishApple} from './ci-apple-receipt.js';
+import {mkdtemp,writeFile,readFile,stat,rm} from 'node:fs/promises';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import {execFileSync} from 'node:child_process';
+import {reviewSnapshot} from './review-evidence.mjs';
 import {pushTarget,publicReceipt,publish} from './ci-apple-pre-push.mjs';
 import {cloudSelection,appleChecks,cloudTargets,testedProof,selectionDigest} from './ci-test-plan.js';
 import {planTests} from './test-plan.js';
@@ -9,6 +14,121 @@ import {discoverRunnableTests} from './test-discovery.js';
 const base='a'.repeat(40),head='b'.repeat(40),tree='c'.repeat(40),source='d'.repeat(64);
 const repository='MortredVigoss/Melo',origin=new URL(repository+'.git','https://github.com').href;
 const update='HEAD '+head+' refs/heads/master '+base+'\n';
+
+test('overlap requires a selected device, real lock and capacity beyond the existing JS pool',()=>{
+  const context={required:{iphone:['iosBuild','one','two']}};
+  const options={lock:{acquired:true},load:{samples:[3.47],exceeded:false},env:{},cores:10,bytes:16*1024**3};
+  assert.equal(canOverlapUI(context,options),true);
+  for(const change of [{lock:{acquired:false}},{load:{samples:[1],exceeded:true}},{load:{samples:[]}},
+    {load:{samples:[9]}},{cores:4},{bytes:8*1024**3},{env:{MELO_TEST_CONCURRENCY:'7'}},{env:{MELO_APPLE_SERIAL:'1'}}])
+    assert.equal(canOverlapUI(context,{...options,...change}),false);
+  assert.equal(canOverlapUI({required:{iphone:[]}},options),false);
+});
+
+test('timing counts only simultaneous UI and daily test intervals, excluding compiler time and gaps',()=>{
+  const records=[
+    ['Apple · 编译 UI 测试',0,1500],['Apple · testOne',1500,5500],['Apple · testTwo',6500,9100],
+    ['JS 回归',2000,7000],['设置浏览器验收',8000,9200],
+  ].map(([label,started,finished])=>({label,started,finished}));
+  assert.deepEqual(appleTiming(records,{started:0,preparationMs:1500,parallel:true,ok:true,now:9500}),
+    {ok:true,parallel:true,preparationSeconds:1.5,overlapSeconds:5.1,totalSeconds:9.5});
+});
+
+async function fixture(t) {
+  const root=await mkdtemp(join(tmpdir(),'melo-ui-overlap-'));
+  t.after(()=>rm(root,{recursive:true,force:true}));
+  const calls=[],first=Promise.withResolvers(),controller=new AbortController();
+  const required={mac:['iosBuild'],iphone:['iosBuild','testOne','testTwo']};
+  const context={source,base,started:11,required,path:join(root,'attempt.json'),cloud:{files:[]},jobs:{}};
+  const summary={ok:true,tier:'integration',platform:{name:'darwin',skipped:[]},planned:['JS 回归'],
+    stages:[{label:'JS 回归',code:0}],notRun:[],browserNotRun:[],evidence:{base,before:source,after:source}};
+  await writeFile(context.path,JSON.stringify({status:'pending',started:11}));
+  const runner={directory:root,async run(label,command,args){
+    calls.push({label,command,args});
+    if(label==='Apple · testOne')await first.promise;
+    const log=join(root,calls.length+'.log');
+    await writeFile(log,join(root,'.tmp/key-save-ui-results','run-'+calls.length)+'\n');
+    return {log};
+  }};
+  return {context,params:{root,runner,summary,signal:controller.signal},controller,calls,first};
+}
+
+test('no second boot until the first finishes, no early publication and no receipt after source drift',async t=>{
+  const {context,params,calls,first}=await fixture(t);
+  const ios=await startIOS(context,params);
+  assert.deepEqual(calls.map(c=>c.label),['Apple · iOS 无签名构建','Apple · 编译 UI 测试','Apple · testOne']);
+  assert.ok(calls[1].args.includes('--prepare'));
+  const dir=calls[0].args[calls[0].args.indexOf('-derivedDataPath')+1];
+  const completion=finishApple(context,{...params,ios});
+  assert.equal(JSON.parse(await readFile(context.path)).status,'pending');
+  assert.equal(calls.length,3);
+  first.resolve();
+  await assert.rejects(completion,/源码或本次记录/);
+  assert.deepEqual(calls.slice(3).map(c=>c.label),['Apple · testTwo','Apple · 两条 UI 回执']);
+  assert.ok(calls.slice(2,4).every(c=>c.args.includes('--prepared')&&c.args[0]===calls[1].args[0]));
+  assert.notEqual(calls[4].args.at(-1),calls[4].args.at(-2));
+  await assert.rejects(stat(join(dir,'..')),{code:'ENOENT'});
+  assert.equal(JSON.parse(await readFile(context.path)).status,'pending');
+});
+
+test('failure, cancellation or a stopped main lane prevent later launches and wait for device cleanup',async t=>{
+  for(const mode of ['cancel','stop','ui']) {
+    const {context,params,calls,first,controller}=await fixture(t);
+    const ios=await startIOS(context,params);
+    let drained=false;
+    const cleanup=mode==='stop'?ios.stop().then(()=>{drained=true;}):null;
+    if(mode==='cancel')controller.abort();
+    assert.equal(drained,false);
+    if(mode==='ui')first.reject(Error('test failed'));else first.resolve();
+    if(cleanup)await cleanup;
+    await assert.rejects(ios.join(),/aborted|中止|test failed/);
+    await ios.stop();
+    assert.equal(calls.length,3);
+    assert.equal(JSON.parse(await readFile(context.path)).status,'pending');
+    await assert.rejects(stat(join(calls[0].args[calls[0].args.indexOf('-derivedDataPath')+1],'..')),{code:'ENOENT'});
+  }
+});
+
+test('only the current attempt publishes after the UI and durable summary, including on serial fallback',async t=>{
+  for(const mode of ['overlap','serial','newer','cancel','summary error']) {
+    const {context,params,calls,first,controller}=await fixture(t);
+    const {root,summary}=params;
+    execFileSync('git',['init','-q'],{cwd:root});
+    // Keep generated results private to the temporary repository.
+    await writeFile(join(root,'.git','info','exclude'),'*.log\nattempt.json\napple.json*\n');
+    await writeFile(join(root,'source.js'),'verified');
+    context.source=await reviewSnapshot({root});
+    assert.ok(context.source);
+    summary.evidence.before=summary.evidence.after=context.source;
+    context.attempt='first';
+    const pending={started:context.started,status:'pending',attempt:context.attempt};
+    await writeFile(context.path,JSON.stringify(pending));
+    const ios=mode==='serial'?null:await startIOS(context,params);
+    let wrote=false;
+    const writeSummary=async()=>{
+      assert.equal(calls.at(-1).label,'Apple · 两条 UI 回执');
+      assert.equal(JSON.parse(await readFile(context.path)).status,'pending');
+      if(mode==='summary error')throw Error('disk full');
+      if(mode==='newer')await writeFile(context.path,JSON.stringify({...pending,attempt:'second'}));
+      if(mode==='cancel')controller.abort();
+      wrote=true;
+    };
+    first.resolve();
+    const operation=finishApple(context,{...params,ios,writeSummary});
+    if(mode==='serial'||mode==='overlap') {
+      const record=await operation;
+      assert.ok(wrote);
+      assert.equal(record.status,'passed');
+      assert.deepEqual(JSON.parse(await readFile(context.path)),record);
+      assert.deepEqual(JSON.parse(await readFile(join(root,'apple.json'))),record);
+      assert.equal(calls.length,5);
+    } else {
+      await assert.rejects(operation,/新验证|aborted|disk full/);
+      assert.equal(JSON.parse(await readFile(context.path)).status,'pending');
+      await assert.rejects(stat(join(root,'apple.json')),{code:'ENOENT'});
+    }
+  }
+});
 
 test('publish only for one real update of the expected upstream primary branch',()=>{
   assert.deepEqual(pushTarget('origin',origin,update),{head,base});
@@ -78,12 +198,9 @@ test('only allowlisted checks leave the Mac, with the same proof the push plan e
 });
 
 test('the real hook blocks a pending result, without invoking the publisher',async t=>{
-  const {execFileSync,spawnSync}=await import('node:child_process');
+  const {spawnSync}=await import('node:child_process');
   const {fileURLToPath}=await import('node:url');
-  const {mkdtemp,writeFile,mkdir,rm}=await import('node:fs/promises');
-  const {tmpdir}=await import('node:os');
-  const {join}=await import('node:path');
-  const {reviewSnapshot}=await import('./review-evidence.mjs');
+  const {mkdir}=await import('node:fs/promises');
   const root=await mkdtemp(join(tmpdir(),'melo-hook-'));
   t.after(()=>rm(root,{recursive:true,force:true}));
   const git=(...args)=>execFileSync('git',args,{cwd:root,encoding:'utf8',stdio:'pipe'}).trim();

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {mkdtemp,readFile,rm} from 'node:fs/promises';
+import {mkdtemp,readFile,rm,mkdir,stat} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {createStageRunner} from './test-stage-runner.js';
@@ -37,4 +37,58 @@ test('two stages started together keep their own logs and both are recorded',asy
     const [bad,good]=await Promise.all([runner.run('bad',process.execPath,['-e','process.exit(3)'],{allowFailure:true}),runner.run('good',process.execPath,['-e','0'],{allowFailure:true})]);
     assert.deepEqual([bad.code,good.code],[3,0]);
   } finally {await rm(root,{recursive:true,force:true});}
+});
+
+test('the final report contains all simultaneous completions with intervals and no partial writes',async t=>{
+  const root=await mkdtemp(join(tmpdir(),'melo-stage-'));
+  t.after(()=>rm(root,{recursive:true,force:true}));
+  const runner=await createStageRunner({root,emit:()=>{}});
+  const stages=Array.from({length:6},(_,i)=>runner.run('job '+i,process.execPath,['-e','console.log(1)']));
+  await Promise.all(stages);
+  const {records}=JSON.parse(await readFile(join(runner.directory,'report.json'),'utf8'));
+  assert.equal(new Set(records.map(row=>row.log)).size,stages.length);
+  assert.ok(records.every(row=>row.started>0&&row.finished>=row.started&&row.seconds===(row.finished-row.started)/1000));
+  await assert.rejects(stat(join(runner.directory,'report.json.tmp')),{code:'ENOENT'});
+});
+
+test('only the overlapping pool receives the private device directory',async t=>{
+  const root=await mkdtemp(join(tmpdir(),'melo-stage-'));
+  t.after(()=>rm(root,{recursive:true,force:true}));
+  const runner=await createStageRunner({root,env:{},emit:()=>{}});
+  const args=['-e','console.log(process.env.MELO_TEST_ACTIVE_UI ?? "none")'];
+  const [pool,other]=await Promise.all([
+    runner.run('JS 回归',process.execPath,args,{activeUI:root}),
+    runner.run('other',process.execPath,args),
+  ]);
+  assert.equal((await readFile(pool.log,'utf8')).trim(),root);
+  assert.equal((await readFile(other.log,'utf8')).trim(),'none');
+});
+
+test('a report write error is not hidden and does not prevent recording later results',async t=>{
+  const root=await mkdtemp(join(tmpdir(),'melo-stage-'));
+  t.after(()=>rm(root,{recursive:true,force:true}));
+  const runner=await createStageRunner({root,emit:()=>{}});
+  const file=join(runner.directory,'report.json');
+  await mkdir(file);
+  await assert.rejects(runner.run('first',process.execPath,['-e','0']));
+  await rm(file,{recursive:true});
+  await runner.run('second',process.execPath,['-e','0']);
+  assert.deepEqual(JSON.parse(await readFile(file)).records.map(r=>r.label),['first','second']);
+});
+
+test('cancelling a device owner waits for cleanup and records failure even if the child exits cleanly',async t=>{
+  const root=await mkdtemp(join(tmpdir(),'melo-stage-'));
+  t.after(()=>rm(root,{recursive:true,force:true}));
+  const runner=await createStageRunner({root,emit:()=>{}});
+  const cancel=new AbortController();
+  const job=runner.run('device',process.execPath,['-e',`
+    const fs=require('node:fs');
+    process.on('SIGTERM',()=>setTimeout(()=>{fs.writeFileSync('cleaned','yes');process.exit(0)},50));
+    fs.writeFileSync('ready','yes');setTimeout(()=>process.exit(2),10000);
+  `],{allowFailure:true,signal:cancel.signal,ownsDevice:true});
+  for(let i=0;i<200&&!await stat(join(root,'ready')).catch(()=>false);i++)await new Promise(done=>setTimeout(done,20));
+  cancel.abort();
+  const result=await job;
+  assert.notEqual(result.code,0);
+  if(process.platform!=='win32')assert.equal(await readFile(join(root,'cleaned'),'utf8'),'yes');
 });
