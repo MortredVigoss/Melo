@@ -4,8 +4,16 @@ set -euo pipefail
 cd "${0:A:h}/../.."
 python3 ios/scripts/build-scene.py
 python3 ios/scripts/generate-project.py
-xcodebuild -project ios/Melo.xcodeproj -scheme Melo -configuration Release \
-  -destination 'generic/platform=iOS' -derivedDataPath ios/build-signed build
+# Freeze the selected project and destination for the exported IPA.
+# Only renew-personal.py --install may explicitly initiate an overwrite.
+for flag in "$@"; do
+  case "$flag" in
+    --original-app|--device-file|--build) ;;
+    -*) echo "Use only --original-app, --device-file and --build here." >&2; exit 2 ;;
+  esac
+done
+python3 -IB ios/scripts/renew-personal.py "$@"
+python3 -IB ios/scripts/renew-personal.py --verify-only "$@"
 codesign --verify --deep --strict ios/build-signed/Build/Products/Release-iphoneos/Melo.app
 python3 - <<'PY'
 from pathlib import Path

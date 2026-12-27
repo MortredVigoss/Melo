@@ -52,13 +52,26 @@ def protected(snapshot):
             and k != 'Library/Application Support/Melo/runtime-events.json'}
 
 
-def deploy(folder, req, cfg, app, stage):
+def check_install_profile(app, old, device, digest):
+    from build import check_signed_update
+    from common import seal
+    from datetime import datetime
+    path = app.parent/'renewal.json'
+    require(path.is_file() and not path.is_symlink(), '缺少本次签发记录，请重新准备')
+    proof = read(path)
+    require(proof['digest'] == digest == seal(app), '签名版本已改变，请重新准备')
+    dates = check_signed_update(app,old,device,datetime.fromisoformat(proof['started']))
+    require(all(proof.get(k) == v for k,v in dates.items()), '签发记录与候选不符')
+    return dates
+
+
+def deploy(folder, req, cfg, app, stage, *, original=None):
     from build import phone_identity
     device, bundle = req['device'], cfg['iphoneBundle']
     phone_identity(app,device)
     intent = folder/'install-intent.json'
-    old = Path(read(intent)['oldApp']) if intent.exists() else baseline(cfg,device)
-    require(phone_identity(old,device)[:2] == phone_identity(app,device)[:2], '原包与新版签名身份不符')
+    old = Path(read(intent)['oldApp']) if intent.exists() else (original or baseline(cfg,device))
+    require(phone_identity(old,device,previous=True)[:2] == phone_identity(app,device)[:2], '原包与新版签名身份不符')
     previous = plist(old/'Info.plist')
     new = plist(app/'Info.plist')
     versions = lambda d: (d['version'],d['bundleVersion'])
@@ -70,6 +83,7 @@ def deploy(folder, req, cfg, app, stage):
         require(intent.exists() and read(intent)['digest'] == req['digest'] and record.exists(), '手机上已有此版本，但没有本次覆盖回执')
     else:
         require(versions(current) == bundle_version(previous), '原签名包版本与当前 iPhone 不一致，请重新登记当前版本')
+        check_install_profile(app,old,device,req['digest'])
         stage('backing_up')
         quiesce(device,current,previous['CFBundleExecutable'])
         root = Path(tempfile.mkdtemp(prefix='iphone-backup-',dir=folder))
@@ -77,6 +91,10 @@ def deploy(folder, req, cfg, app, stage):
         second = capture(device,bundle,root/'verification')
         require(first == second, '两次容器回读不一致，退出手机 Melo 后重试')
         save(record,{'path':str(root/'original'),'files':first})
+        require(versions(installed(device,bundle)) == versions(current), '备份期间手机版本已变更')
+        # Approval and two transfers can consume the remaining allowance.
+        # Reconcile a completed installation without performing a second one.
+        check_install_profile(app,old,device,req['digest'])
         save(intent,{'digest':req['digest'],'device':device,'previous':versions(current),'oldApp':str(old)})
         stage('installing')
         ctl(device,'install','app',str(app),timeout=360)
@@ -94,7 +112,8 @@ def deploy(folder, req, cfg, app, stage):
     after = capture(device,bundle,evidence/'launched')
     require(protected(before) == protected(after), '首启后用户数据发生变化，请核对备份')
     save(ROOT/'phones'/(device+'-accepted.json'),{'path':str(app)})
-    return {'build':new['CFBundleVersion'],'files':len(before),'retained':True}
+    return {'build':new['CFBundleVersion'],'files':len(before),'retained':True,
+            'profileExpires':read(app.parent/'renewal.json')['expires']}
 
 
 def rollback(folder, req):

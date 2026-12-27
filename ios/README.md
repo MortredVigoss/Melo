@@ -205,7 +205,11 @@ ChatGPT 模式默认启用搜索，实时问题要求实际工具调用；缺少
 
 该脚本使用 Xcode target 构建，避免当前机器 scheme destination 报缺失 iOS 平台组件的问题。签名归档前如出现平台错误，先在 Xcode Settings → Components 完成 iOS 平台安装。
 
-## 账号就绪后导出个人测试安装包
+## 免费个人团队的七天续签
+
+每次用 `ios/scripts/renew-personal.py` 构建并核对实际签发日期。加入 `--install` 才会进入指定手机的备份和原位安装流程。导出 IPA 可运行 `zsh ios/scripts/build-personal.sh`。续签失败或不足 167 小时不安装。操作、验收及恢复见[签名与覆盖说明](../docs/iphone-renewal.md)。
+
+## 付费开发者账号就绪后导出安装包
 
 1. 在 Xcode → Settings → Accounts 登录已经加入付费 Apple Developer Program 的账号。
 2. 连接并信任 iPhone，按 Xcode 提示启用开发者模式，登记设备。
