@@ -1574,19 +1574,15 @@
       "note": "同一纯 JS Core 打包供 Android JavaScriptSandbox 与 iOS JavaScriptCore；Node 直接导入源码"
     },
     {
-      "id": "ci-workflow-selection",
+      "id": "local-apple-verification",
       "kind": "source-reading-test",
       "reads": [
-        ".github/workflows/verification.yml",
-        ".github/workflows/file-safety.yml",
-        ".github/workflows/android.yml",
-        ".github/workflows/ios-ui.yml",
         "ios/scripts/check-ui-receipts.py"
       ],
       "tests": [
         "scripts/ci-test-plan.test.js"
       ],
-      "note": "CI must plan before expensive jobs and fail closed when planning fails."
+      "note": "Local iPhone evidence requires two independent runs and authenticated responses."
     },
     {
       "id": "gen-interface-catalog",

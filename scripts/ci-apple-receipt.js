@@ -1,15 +1,14 @@
-// Opt-in on a developer Mac. Keep verification local until an actual master push.
+// Opt-in on a developer Mac. Keep results on this machine.
 import {execFileSync} from 'node:child_process';
 import {openSync,closeSync,readFileSync,renameSync,unlinkSync} from 'node:fs';
 import {createHash,randomUUID} from 'node:crypto';
 import {readFile,writeFile,stat,mkdtemp,rm,mkdir,lstat} from 'node:fs/promises';
-import {resolve,join,dirname} from 'node:path';
+import {join,dirname} from 'node:path';
 import {cpus,tmpdir,totalmem} from 'node:os';
 import {reviewSnapshot} from './review-evidence.mjs';
-import {meloOrigin} from './ci-apple-pre-push.mjs';
 import {parseTapSummary} from './test-tap-summary.js';
 import {poolFileTimes,poolLimits} from './test-pool.js';
-import {appleChecks,cloudSelection,selectionDigest,needsPhoneUI,NATIVE_SHELL_TESTS} from './ci-test-plan.js';
+import {localApplePlan,selectionDigest,NATIVE_SHELL_TESTS} from './ci-test-plan.js';
 
 const read=path=>readFile(path,'utf8');
 const git=(root,...args)=>execFileSync('git',args,{cwd:root,encoding:'utf8',stdio:'pipe'}).trim();
@@ -65,27 +64,23 @@ async function save(file,value,guard) {
 
 export async function beginApple({root,plan,files,excluded,evidence,started,lock,env}) {
   if(!evidence?.base||!evidence.before||evidence.all||process.platform!=='darwin')return;
-  const common=resolve(root,git(root,'rev-parse','--git-common-dir'));
   if(git(root,'config','--local','--get','--default','false','melo.appleReceipts')!=='true')return;
-  if(!meloOrigin(git(root,'remote','get-url','--push','origin')))return;
   const {base,before:source}=evidence;
   const {quickChecks,...integration}=plan;
-  const {plan:cloud,jobs}=cloudSelection(integration,files,excluded);
-  jobs.iphone=needsPhoneUI(plan.changed);
-  const required=appleChecks(jobs);
+  const {local,jobs,required}=localApplePlan(integration,files,excluded);
   if(!required.mac.length&&!required.iphone.length)return;
-  const path=join(common,'melo-apple',base+'-'+source+'.json');
+  const path=join(root,'.tmp','test-runs','apple-'+base+'-'+source+'.json');
   // A new Apple attempt supersedes an old success even if interrupted.
   const attempt=randomUUID();
   await save(path,{status:'pending',started,attempt});
-  return {path,started,source,base,cloud,jobs,required,attempt,
+  return {path,started,source,base,local,jobs,required,attempt,
     incremental:lock?.acquired===true&&env?.MELO_APPLE_CLEAN!=='1',env};
 }
 
-async function assessMac({root,runner,summary,cloud,jobs,started,run}) {
+async function assessMac({root,runner,summary,local,jobs,started,run}) {
   const logFor=label=>summary.stages.find(stage=>stage.label===label)?.log;
   if(jobs.suites) {
-    const suites=cloud.swiftSuites??Object.keys(JSON.parse(execFileSync('python3',['ios/scripts/test.py','--list-suites'],{cwd:root,encoding:'utf8'})));
+    const suites=local.swiftSuites??Object.keys(JSON.parse(execFileSync('python3',['ios/scripts/test.py','--list-suites'],{cwd:root,encoding:'utf8'})));
     if(!swiftPassed(await read(logFor('Swift 回归')),suites))throw Error('Swift 套件未齐');
   }
   if(jobs.replay&&jobs.swift) {
@@ -94,7 +89,7 @@ async function assessMac({root,runner,summary,cloud,jobs,started,run}) {
     if(report.host!=='JavaScriptCore'||(await stat(path)).mtimeMs<started)throw Error('未找到本次 JavaScriptCore 报告');
     await run('Apple · 任务回放',process.execPath,['scripts/eval-agent-tasks.js','--compare',path,'--out',join(runner.directory,'apple-node.json')]);
   }
-  const required=cloud.files.filter(file=>NATIVE_SHELL_TESTS.includes(file)||
+  const required=local.files.filter(file=>NATIVE_SHELL_TESTS.includes(file)||
     (jobs.safety&&(/^src\/safety\/[^/]+\.test\.js$/.test(file)||file==='src/tools/builtins/phase2a.fileTools.test.js')));
   if(!required.length)return;
   const log=logFor('JS 回归')?await read(logFor('JS 回归')):'';
@@ -214,7 +209,7 @@ export async function startIOS({required,incremental,env},{root,runner,signal}) 
 }
 
 export async function finishApple(context,{root,runner,summary,ios,signal,writeSummary}) {
-  const {path,source,base,cloud,jobs,required,started,attempt}=context;
+  const {path,source,base,local,jobs,required,started,attempt}=context;
   if(!validIntegration(summary,source,base))throw Error('集成缺项、复测或源码不一致，不能声明通过');
   const device=ios??await startIOS(context,{root,runner,signal});
   await device.join();
@@ -222,7 +217,7 @@ export async function finishApple(context,{root,runner,summary,ios,signal,writeS
     signal?.throwIfAborted();
     return runner.run(label,cmd,args,{signal});
   };
-  if(required.mac.length)await assessMac({root,runner,summary,cloud,jobs,started,run});
+  if(required.mac.length)await assessMac({root,runner,summary,local,jobs,started,run});
   const checks=Object.fromEntries([...required.mac,...required.iphone].map(key=>[key,'passed']));
   if((await reviewSnapshot({root}))!==source)throw Error('验证期间源码或本次记录发生变化');
   const checkOwner=()=>{
@@ -232,13 +227,13 @@ export async function finishApple(context,{root,runner,summary,ios,signal,writeS
       throw Error('本次记录已被新验证取代');
   };
   checkOwner();
-  const record={version:1,base,source,selection:selectionDigest(cloud,jobs),checks,platform:'darwin',
+  const record={version:1,base,source,selection:selectionDigest(local,jobs),checks,platform:'darwin',
     status:'passed',started,completed:Date.now()};
   await writeSummary();
-  const local=join(runner.directory,'apple.json');
-  await save(local,record,checkOwner);
+  const receipt=join(runner.directory,'apple.json');
+  await save(receipt,record,checkOwner);
   try {await save(path,record,checkOwner);}
-  catch(error){await rm(local,{force:true});throw error;}
-  console.log('Apple 验证完成，推送时自动核对并同步 '+Object.keys(checks).length+' 项，含补验共 '+Math.round((record.completed-started)/1000)+' 秒');
+  catch(error){await rm(receipt,{force:true});throw error;}
+  console.log('Apple 本机验证完成，已在本机记录 '+Object.keys(checks).length+' 项，含补验共 '+Math.round((record.completed-started)/1000)+' 秒');
   return record;
 }

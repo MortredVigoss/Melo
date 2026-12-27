@@ -6,15 +6,7 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {execFileSync} from 'node:child_process';
 import {reviewSnapshot} from './review-evidence.mjs';
-import {pushTarget,publicReceipt,publish} from './ci-apple-pre-push.mjs';
-import {cloudSelection,appleChecks,cloudTargets,testedProof,selectionDigest} from './ci-test-plan.js';
-import {planTests} from './test-plan.js';
-import {discoverRunnableTests} from './test-discovery.js';
-
-const base='a'.repeat(40),head='b'.repeat(40),tree='c'.repeat(40),source='d'.repeat(64);
-const repository='MortredVigoss/Melo',origin=new URL(repository+'.git','https://github.com').href;
-const update='HEAD '+head+' refs/heads/master '+base+'\n';
-
+const base='a'.repeat(40),head='b'.repeat(40),source='d'.repeat(64);
 test('incremental Xcode artifacts are local to the checkout, matching inputs and toolchain',async t=>{
   const root=await mkdtemp(join(tmpdir(),'melo-xcode-cache-'));
   t.after(()=>rm(root,{recursive:true,force:true}));
@@ -73,7 +65,7 @@ async function fixture(t) {
   t.after(()=>rm(root,{recursive:true,force:true}));
   const calls=[],first=Promise.withResolvers(),controller=new AbortController();
   const required={mac:['iosBuild'],iphone:['iosBuild','testOne','testTwo']};
-  const context={source,base,started:11,required,path:join(root,'attempt.json'),cloud:{files:[]},jobs:{}};
+  const context={source,base,started:11,required,path:join(root,'attempt.json'),local:{files:[]},jobs:{}};
   const summary={ok:true,tier:'integration',platform:{name:'darwin',skipped:[]},planned:['JS 回归'],
     stages:[{label:'JS 回归',code:0}],notRun:[],browserNotRun:[],evidence:{base,before:source,after:source}};
   await writeFile(context.path,JSON.stringify({status:'pending',started:11}));
@@ -125,7 +117,7 @@ test('failure, cancellation or a stopped main lane prevent later launches and wa
   }
 });
 
-test('only the current attempt publishes after the UI and durable summary, including on serial fallback',async t=>{
+test('only the current attempt records local results after the UI and durable summary, including on serial fallback',async t=>{
   for(const mode of ['overlap','serial','newer','cancel','summary error']) {
     const {context,params,calls,first,controller}=await fixture(t);
     const {root,summary}=params;
@@ -166,16 +158,6 @@ test('only the current attempt publishes after the UI and durable summary, inclu
   }
 });
 
-test('publish only for one real update of the expected upstream primary branch',()=>{
-  assert.deepEqual(pushTarget('origin',origin,update),{head,base});
-  for(const text of ['',update+update,update.replace('master','next'),update.replace(head,'0'.repeat(40)),
-    update.replace(base,'0'.repeat(40)),update.replace(head,base),update.trim()+' extra'])
-    assert.equal(pushTarget('origin',origin,text),null);
-  for(const url of [origin+'/other',origin.replace('github.com','github.com.invalid'),origin.replace('https','http'),origin+'?wrong=1'])
-    assert.equal(pushTarget('origin',url,update),null);
-  assert.equal(pushTarget('fork',origin,update),null);
-});
-
 test('only a completed stable Mac integration can create local evidence',()=>{
   const input={tier:'integration',ok:true,platform:{name:'darwin',skipped:[]},flaky:null,notRun:[],browserNotRun:[],
     planned:['Swift 回归'],stages:[{label:'Swift 回归',code:0}],evidence:{base,before:source,after:source}};
@@ -199,61 +181,4 @@ test('TAP verification recognizes only the actual Linux-only assertion and rejec
   assert.equal(swiftPassed(swift,['main','Other']),true);
   for(const text of [swift.replace('Other','main'),swift.replace('2 Swift','1 Swift'),'2 Swift suites ready; not run'])
     assert.equal(swiftPassed(text,['main','Other']),false);
-});
-
-test('only allowlisted checks leave the Mac, with the same proof the push plan expects',async()=>{
-  const {files}=await discoverRunnableTests();
-  const {plan,jobs}=cloudSelection(planTests(['package.json'],files),files);
-  jobs.iphone=true;
-  const required=appleChecks(jobs);
-  const checks=Object.fromEntries([...required.mac,...required.iphone].map(key=>[key,'passed']));
-  const now=Date.now(),identity={head,tree,base,source};
-  const record={base,source,platform:'darwin',version:1,status:'passed',completed:now,selection:selectionDigest(plan,jobs),
-    checks:{...checks,unexpected:'passed'},directory:'local path'};
-  const data=publicReceipt(record,identity,now);
-  assert.deepEqual(data.checks,checks);
-  assert.equal(data.proof,testedProof(tree,plan,jobs));
-  assert.equal(JSON.stringify(data).includes('local path'),false);
-  const env={GITHUB_REF:'refs/heads/master',GITHUB_EVENT_NAME:'push',GITHUB_SHA:head,GITHUB_REPOSITORY:repository,MELO_APPLE_VERIFICATION:JSON.stringify(data)};
-  const params={env,event:{before:base,after:head},head,tree,parents:[base],jobs,proof:testedProof(tree,plan,jobs),knownRange:true,now};
-  assert.deepEqual(cloudTargets(params),{merge:false,mac:false,iphone:false});
-  for(const patch of [{source:null},{base:head},{completed:now+1},{completed:now-86400001},{status:'pending'},{selection:'bad'},{platform:'linux'},{checks:{}}])
-    assert.equal(publicReceipt({...record,...patch},identity,now),null);
-  const calls=[];
-  publish(data,(cmd,args,{input})=>{calls.push([cmd,args,input]);return JSON.stringify(data)+'\n';});
-  assert.equal(calls.length,2);
-  assert.equal(calls[0][2],JSON.stringify(data));
-  assert.equal(calls[0][1].at(-1),'github.com/'+repository);
-  assert.equal(calls[1][0],'gh');
-  assert.throws(()=>publish(data,()=>''),/readback/);
-  let attempts=0;
-  assert.throws(()=>publish(data,()=>{attempts++;throw Error('offline');}),/offline/);
-  assert.equal(attempts,1,'never automatically resend a write with unknown status');
-  assert.deepEqual(appleChecks({swift:true,nativeShell:false,suites:true}),{mac:['swift','iosBuild'],iphone:[]});
-  assert.deepEqual(appleChecks({swift:true,nativeShell:true,suites:false}),{mac:['nativeShell','iosBuild'],iphone:[]});
-});
-
-test('the real hook blocks a pending result, without invoking the publisher',async t=>{
-  const {spawnSync}=await import('node:child_process');
-  const {fileURLToPath}=await import('node:url');
-  const root=await mkdtemp(join(tmpdir(),'melo-hook-'));
-  t.after(()=>rm(root,{recursive:true,force:true}));
-  const git=(...args)=>execFileSync('git',args,{cwd:root,encoding:'utf8',stdio:'pipe'}).trim();
-  git('init');git('config','user.name','Fixture');git('config','user.email','fixture@example.invalid');
-  git('config','melo.appleReceipts','true');
-  git('commit','--allow-empty','-m','base');
-  const old=git('rev-parse','HEAD');
-  await writeFile(join(root,'example.js'),'test');
-  git('add','example.js');git('commit','-m','candidate');
-  const next=git('rev-parse','HEAD'),digest=await reviewSnapshot({root,ref:next});
-  const hook=fileURLToPath(new URL('./ci-apple-pre-push.mjs',import.meta.url));
-  const run=()=>spawnSync(process.execPath,[hook,'origin',origin],{cwd:root,encoding:'utf8',
-    input:'HEAD '+next+' refs/heads/master '+old+'\n'});
-  assert.equal(run().status,0,'unrelated pushes remain eligible for full CI');
-  const dir=join(root,'.git','melo-apple');
-  await mkdir(dir);
-  await writeFile(join(dir,old+'-'+digest+'.json'),JSON.stringify({status:'pending'}));
-  const result=run();
-  assert.equal(result.status,1);
-  assert.match(result.stderr,/Push stopped/);
 });

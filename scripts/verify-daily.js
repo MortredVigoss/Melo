@@ -18,7 +18,7 @@ import { acquireTestLock, waitForLoad } from './test-run-guards.js';
 // public boundaries widen). `--full` forces the integration tier for `--files`,
 // `--quick` the quick tier for a range. A quick result never certifies the
 // shared tree: the summary says `integrationRequired`, and the integration tier
-// runs once per batch, in the pull request's CI or here when there is none.
+// runs locally once per batch.
 const env = {...process.env};
 const root = process.cwd();
 const args = process.argv.slice(2);
@@ -76,7 +76,7 @@ const tierLabel=(plan.tier==='quick'?'快速档（只证明改动影响面）':'
 console.log(`日常回归 · ${tierLabel}：${plan.files.length}/${files.length} 个 JS 测试文件；${plan.base}；${plan.reason}`);
 for(const reason of plan.reasons||[])console.log(`  · ${reason}`);
 console.log(`浏览器：${plan.browsers?'设置':'无'}；渲染：${plan.renderer?'是':'否'}；Swift：${plan.swift?(plan.swiftSuites===null?'全部':plan.swiftSuites.join(', ')):'无'}`);
-if(plan.integrationRequired)console.log('  ⚠ 快速档结果不代表共享树；集成档每批只跑一次，走 PR 时由 CI 执行，不走 PR 才在本地运行 npm test -- --base <该批开始前的提交>');
+if(plan.integrationRequired)console.log('  ⚠ 快速档结果不代表共享树；集成档每批只跑一次，在本地运行 npm test -- --base <该批开始前的提交>');
 const {stages:platformOnly,skipped:platformSkipped}=platformStages(plan,platform);
 // The pool leaves browser tests out where there is no browser. They are listed
 // with what this platform skipped, so a receipt with a gap never counts as complete.
@@ -198,7 +198,7 @@ if(preview) {
       abort.signal.throwIfAborted();
       await appleTools.finishApple(apple,{root,runner,summary,ios,signal:abort.signal,writeSummary});
     } else await writeSummary();
-    console.log(`日常选定范围通过 (${summary.elapsedSeconds}s)。${platformSkipped.length?`本平台未执行：${platformSkipped.join("、")}。`:""}${plan.tier==='quick'?'快速档只证明显式任务范围；集成档每批只跑一次，走 PR 时由 CI 执行，不走 PR 才在本地运行 npm test -- --base <ref>。':taskFiles?'仅证明显式任务范围；共享树集成另验。':''}完整验证 npm run test:full 与发布验收 npm run release:verify 只在用户要求时运行。`);
+    console.log(`日常选定范围通过 (${summary.elapsedSeconds}s)。${platformSkipped.length?`本平台未执行：${platformSkipped.join("、")}。`:""}${plan.tier==='quick'?'快速档只证明显式任务范围；集成档每批只跑一次，在本地运行 npm test -- --base <ref>。':taskFiles?'仅证明显式任务范围；共享树集成另验。':''}完整验证 npm run test:full 与发布验收 npm run release:verify 只在用户要求时运行。`);
     if(browserNote)console.log(browserNote);
     console.log(`摘要：${join(runner.directory,'summary.json')}`);
     if(apple)console.log(`本机含 Apple 补验 ${summary.apple.totalSeconds}s，UI 与日常测试重叠 ${summary.apple.overlapSeconds}s`);

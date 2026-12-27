@@ -4,6 +4,7 @@
 
 ## 1. 先看这里
 
+- 2026-12-27 用户明确取消 GitHub 测试。只做本机验证，不创建、触发或重排 GitHub 测试，不上传回执。
 - 用户于 2026-12-04 要求每次覆盖安装前单独确认设备和本次版本。日常改动先交预览；之前对其他版本的许可不沿用。
 - 从实际产品仓库运行命令。先用 `git rev-parse --show-toplevel` 确认检出，主目录、隔离工作树和外部项目各自维护。
 - 本文保存当前事实、功能索引、架构边界、跨线程登记和最新交接；`PROGRESS.md` 保存意图时间线；专项文档保存详细证据；Git 保存代码历史；`architecture/modules.json` 是生成的功能地图。`codex.md` 是自动生成快照，不手改。
@@ -84,7 +85,7 @@
 
 - **计算向量时退出** 服务端收到停止信号（#40）或遇到未捕获异常（#44）、命令行收到 Ctrl-C 或结束信号（#43）后，只等正在计算的一条，最多 5 秒，不再崩溃。已算完的保留，其余下次补算。入口 `src/index.js`、`src/server.js:shutdown` 与 `_emergencyExit`。macOS 未实测，记录见 [PROGRESS.md](PROGRESS.md)。
 
-- **端到端测试** 12-22 #34 至 #40 已合入 master。桌面三条、iPhone 一条和 Android 13 条核心流程由 CI 运行，共用底座在 `src/testSupport/e2e/`。真实模型和实体手机未验。[流程、时间与未覆盖](docs/e2e-journeys-20261222.md)。
+- **端到端测试** 12-22 #34 至 #40 已合入 master。桌面、iPhone 和 Android 流程改为本机验收，共用底座在 `src/testSupport/e2e/`。真实模型和实体手机未验。[流程、时间与未覆盖](docs/e2e-journeys-20261222.md)。
 
 - **回合解读** 回答前先用一个小请求读一遍用户的话。检索、限制、授权、续做、交付五类默认这样做，只对评测过的读取模型生效（ChatGPT 连接上的 `gpt-6-luna`）。其他连接和手机不单独读，由回答的模型自己理解，也可以在自定义 → 高级 → 意图判断里逐类选择。12-26 起没有“旧规则”可退：没读出来时同样由回答的模型理解，限制和授权没读出来时，联网或生图前先问。设了用量上限的连接和回复中途补充的话也这样读。[开关、链路与边界](docs/interpretation-20261222.md)。
 
@@ -227,7 +228,7 @@
 | Android 桌宠 | 10-22 分支 `feature/android-desktop-pet`（0.8.0 (17)）：「系统 → 桌宠」开关后金冬天 / 大肥鱼以自有前台服务常驻其他 App 之上，窗口只按当前动作的不透明包围盒布局；拖动贴边、单击换动作、双击系统语音识别 → 专用「桌宠」对话 → 朗读与气泡、长按菜单；自动动作沿用桌面「优先待机、动作后休息 30–60 秒」；素材不进 Git，`assets/pet/catalog.json` 记录 hash 与 Release `android-pet-assets-1`，Gradle `preparePetAssets` 构建时校验 / 下载 | [android/README.md → 桌宠](android/README.md)、[verification.md](android/verification.md)；JVM 144、Lint 零 Error、Debug / R8、Emulator `PetOverlayFlowTest` 2/2 通过；Fold6 真机（朋友测试）、三星省电、真实语音未验，PR 待用户决定合入 |
 | 远程渠道 | Telegram（10-16）、Discord（10-17）按用户决定归档，配置与历史保留 | [Telegram 归档](docs/telegram-archive-20261016.md)、[Discord 归档](docs/discord-archive-20261017.md) |
 | 架构维护 | B2 执行节点、B3 自定义页与桌面 token 已合入；当前拆分质量与剩余 B4/B5 见[10-21 核对](docs/architecture-split-review-20261021.md)。方案已获批执行 P0–P2；P0 已交付：生成的功能地图、`npm run scope`、`npm run boundaries`、纯文档选组纠正与本总览重整；P1 项目 / Agent 提交回执已交付；P2 完成：P2a 记忆页、项目页拆入 `desktop-ui/features/` 并补齐 `bootstrapError` 重新拉取；P2b Agent 设置；P2c 聊天状态 / 事件与其余 CSS，`render()` 只调功能钩子，共享请求层为 `sharedApi.js` | [方案与第 8 节执行修订](docs/architecture-maintainability-plan-20261019.md)；P1 / P2 状态以最新交接为准；[独立审计](docs/claude-architecture-review-20261019.md)确认的提交后刷新失败回归已在 `46554b2` 修复，日常选定范围通过 |
-| 发布 gate | 12-27 主线与 PR 共用选组，本机记录缺失时按影响范围执行云端 Apple 检查，见[方案 B](docs/ci-b-20261227.md)。12-26 修好主线 CI 的四处失败，CI 的 iPhone 编译用 Xcode 26.6（Swift 6.3.3），比本机旧，本机能编译不代表 CI 能过，见 [PROGRESS.md](PROGRESS.md)。12-22 Linux 检查分到三台机器，Android 改为核心流程加每晚全量，iPhone 新增模拟器流程，见[端到端测试整理](docs/e2e-journeys-20261222.md)。12-22 快速档改选直接相关的测试，集成档每批一次、走 PR 时由 CI 执行，见[检测规则](docs/testing-workflow.md)。12-25 `--files` 先跑约 2 秒的快查（审计清单、生成文件，`scripts/check-quick.js`），本机跑不了的列为未验，不阻挡合并。云端没有 Chrome 时运行 `node scripts/install-test-browser.js`，浏览器测试会自己找到它，没有浏览器时写明没跑。11-14 检测提速已本地提交（`c5ee2c6b` 起）：快速档不再因生成产物、Android 混改、功能地图没登记的文件、验收脚本扩大到全量；Android 与 Swift 并行、Swift 并行编译并清理缓存、JS 测试池按机器余量取 4–8 个位置且重文件最多 3 个，见[记录第 6 节](docs/dead-code-cleanup-20261114.md)。10-21 降本已本地提交 `8304aab`：[实现与校准](docs/test-cost-camera-plan-20261021.md)；纯文档 CI 先计划并省去重型任务，局部 UI 按整组和实际依赖选取，Swift 复用编译但每次执行测试；日常按功能、反向依赖、隐式边与平台选组；任务 `--files` / 集成 `--base` / 强制 `--all`；先预检、JS / 资源 / Swift 去重；公共 / 未知边界保留扩大，发布完整 gate 保留 | [统一检测规则](docs/testing-workflow.md)（AGENTS / CLAUDE 共用）、[实施验证](docs/test-selection-implementation-20261020.md)：最终工具 29/29，隔离完整日常、两项浏览器与 32 Swift 通过；本地模型资源项补测 3/3 |
+| 发布 gate | 12-27 按用户要求只做本机验证，移除 GitHub 自动及手动测试和回执上传。此前方案见[历史记录](docs/ci-b-20261227.md)。12-26 修好主线 CI 的四处失败，CI 的 iPhone 编译用 Xcode 26.6（Swift 6.3.3），比本机旧，本机能编译不代表 CI 能过，见 [PROGRESS.md](PROGRESS.md)。12-22 Linux 检查分到三台机器，Android 改为核心流程加每晚全量，iPhone 新增模拟器流程，见[端到端测试整理](docs/e2e-journeys-20261222.md)。12-22 快速档改选直接相关的测试，集成档每批一次，现仅本机执行，见[检测规则](docs/testing-workflow.md)。12-25 `--files` 先跑约 2 秒的快查（审计清单、生成文件，`scripts/check-quick.js`），本机跑不了的列为未验，不阻挡合并。云端没有 Chrome 时运行 `node scripts/install-test-browser.js`，浏览器测试会自己找到它，没有浏览器时写明没跑。11-14 检测提速已本地提交（`c5ee2c6b` 起）：快速档不再因生成产物、Android 混改、功能地图没登记的文件、验收脚本扩大到全量；Android 与 Swift 并行、Swift 并行编译并清理缓存、JS 测试池按机器余量取 4–8 个位置且重文件最多 3 个，见[记录第 6 节](docs/dead-code-cleanup-20261114.md)。10-21 降本已本地提交 `8304aab`：[实现与校准](docs/test-cost-camera-plan-20261021.md)；纯文档 CI 先计划并省去重型任务，局部 UI 按整组和实际依赖选取，Swift 复用编译但每次执行测试；日常按功能、反向依赖、隐式边与平台选组；任务 `--files` / 集成 `--base` / 强制 `--all`；先预检、JS / 资源 / Swift 去重；公共 / 未知边界保留扩大，发布完整 gate 保留 | [统一检测规则](docs/testing-workflow.md)（AGENTS / CLAUDE 共用）、[实施验证](docs/test-selection-implementation-20261020.md)：最终工具 29/29，隔离完整日常、两项浏览器与 32 Swift 通过；本地模型资源项补测 3/3 |
 
 ## 3. 功能索引
 
@@ -252,6 +253,10 @@
 基础设施另列 `platform`（`src/state/`、`src/runtime/`、`src/http/` 传输）、`channels`（已归档渠道）、`tooling`（脚本与 gate）。
 
 ## 4. 最新交接
+
+### 2026-12-27 — 仅本机验证
+
+2026-12-27 用户要求不再在 GitHub 测试。已停用全部 7 个远端测试工作流，核查队列为 0，最后一轮在操作前已结束。移除 5 份工作流文件、回执上传钩子、远端变量及旧选组规则。保留本机 Apple 补验、并行优化和本机回执。9 项快查、71 项定向回归通过，另在没有远端的临时仓库核对本机登记。未新增推送。[本机验证规则](docs/testing-workflow.md)
 
 ### 2026-12-27 — Apple 增量编译与启动限流
 

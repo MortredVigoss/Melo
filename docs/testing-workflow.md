@@ -9,13 +9,13 @@
 | 档 | 什么时候 | 命令 | 选测规则 | 证明什么 |
 | --- | --- | --- | --- | --- |
 | **快速档** | 一处改动完成后跑一次，不在每个小步骤重跑 | `npm test -- --files <本任务全部改动文件>`（`--files` 默认即快速档） | 直接相关的测试（导入改动文件的、读取其源码的；没有测试直接导入时，沿导入方逐层上溯到第一层有测试的；这些测试都不在同目录时，再补上溯途中的同目录测试；与它同名的测试）+ 界面改动的所属界面组 + 跨端契约；**受保护边界**（状态、持久化、安全、审批、能力权限、工具执行与注册、共享协议与核心、手机同步）再加同目录全部测试；**公共运行边界**（状态、权限、执行核心、共享协议、config / server / openai）再加**所有启动真实服务的 HTTP / 浏览器测试**（从测试源码里检测 `src/server.js`，不是手工名单）；功能地图过期 / 登记不完整 → 只跑预检并立刻失败（先 `npm run generate:module-map`），不再用 4500 个测试替代修地图 | 本次改动的影响面；输出里带 `⚠ 快速档结果不代表共享树` |
-| **集成档** | 一批改动合并前跑**一次**。走 PR 时由 CI 执行，本地不重复，合并不等它跑完（见[开发规范](../MELO_DEVELOPMENT_STANDARD.md) §5）；不经 PR 直接推送或用户要求 `git pp` 时在本地跑 | `npm test -- --base <该批开始前的提交>`（`git pp` 用上游提交）、无参数 `npm test`、`npm test -- --all`；或 `npm test -- --files … --full` | 2026-10-20 的完整规则：公共 / 未知边界、地图过期、动态依赖无法确定一律扩大到全部 | 共享树在这一批改动后仍成立 |
+| **集成档** | 本机按批执行一次，见[开发规范](../MELO_DEVELOPMENT_STANDARD.md) §5 | `npm test -- --base <该批开始前的提交>`（`git pp` 用上游提交）、无参数 `npm test`、`npm test -- --all`；或 `npm test -- --files … --full` | 2026-10-20 的完整规则：公共 / 未知边界、地图过期、动态依赖无法确定一律扩大到全部 | 共享树在这一批改动后仍成立 |
 | **完整验证** | 完整验证 | `npm run test:full` | 全部测试、容器隔离、构建及夹具冒烟；不安装正式应用 | 完整验证通过 |
 | **发布档** | 明确授权发版 | `npm run release:verify` | 完整验证后安装及正式启动检查；前置检查必须全部 GREEN | 可发布 |
 
 2026-12-22 按用户要求再次收窄快速档：最近 300 次提交里有 195 次改了代码，按测试源码静态计数，收窄前快速档选中的用例中位数是 2,415 条（全部 5,375 条），收窄后是 512 条；单独改一个源码文件时，中位数从 1,407 条降到 88 条。这些数字只含 JS 用例，Swift 套件和设置浏览器验收的选择没有变。隔着两层以上导入的测试、所属功能里不直接相关的测试，以及动态导入目标无法确定的测试，只在集成档运行。
 
-两档永远不替代彼此：快速档窄是为了快，集成档全是为了兜底"改 A 顺手弄坏 B"。门禁自身（`scripts/test-*.js`、`run-test-pool.js`、`verify-daily.js`、`verify-red-green.js`、`run-unit-tests.js`、`check-syntax.js`、Swift 测试运行器、CI 工作流）和删除 / 改名在两档都扩大到全部。功能地图没登记的路径只在集成档扩大；快速档按「选择范围的规则」里"功能地图没登记的文件"一行选测（2026-11-14：此前有记录的 122 次快速档里 76 次因此跑了全量）。`--quick` 可对 `--base` 范围使用快速档（只在排查时用）；`--all` 永远是集成档。
+两档永远不替代彼此：快速档窄是为了快，集成档全是为了兜底"改 A 顺手弄坏 B"。门禁自身（`scripts/test-*.js`、`run-test-pool.js`、`verify-daily.js`、`verify-red-green.js`、`run-unit-tests.js`、`check-syntax.js`、Swift 测试运行器）和删除 / 改名在两档都扩大到全部。功能地图没登记的路径只在集成档扩大；快速档按「选择范围的规则」里"功能地图没登记的文件"一行选测（2026-11-14：此前有记录的 122 次快速档里 76 次因此跑了全量）。`--quick` 可对 `--base` 范围使用快速档（只在排查时用）；`--all` 永远是集成档。
 
 **机器守卫**：同一台机器同一时刻只跑一套（`os.tmpdir()/melo-test-runner.lock`，等待至多 10 分钟，死进程留下的锁自动接手）；1 分钟负载高于 1.5 × 核数时先等（至多 5 分钟）再开始，等完仍高会照常跑并写明。`MELO_TEST_LOCK_WAIT_MS` / `MELO_TEST_LOAD_MAX` / `MELO_TEST_LOAD_WAIT_MS` 可调；`MELO_TEST_NESTED=1`（门禁自己的夹具、CI）跳过守卫。
 
@@ -23,7 +23,7 @@
 
 **平台限制（2026-10-26）**：`--platform darwin|linux`（默认按运行机器，`MELO_TEST_PLATFORM` 可覆盖）。Linux 没有 Xcode 和 JDK，Swift 与 Android 阶段会打印"本平台不执行"并写进 `summary.json` 的 `platform.skipped`，不计通过、不计失败。隔离开发容器里的 `npm test` 自动走 linux 模式，所以容器里的绿只代表 JS / 浏览器 / 渲染预检，**不是 Mac / iPhone / Android 验收**；这些阶段在 PR 和汇报中列为未验，不阻挡合并。
 
-**浏览器测试用哪个浏览器（2026-12-25）**：依次用 `MELO_TEST_CHROME`、本机的 Google Chrome、`node scripts/install-test-browser.js` 装的测试浏览器。Linux 云端没有 Chrome 时先运行一次这个脚本（只支持 x64，从 npm 下载约 76 MB，放在 `~/.cache/melo/test-browser/`，不进依赖和应用）。它是无界面的 Chromium 158，和真实 Chrome 略有差别：版本比 CI 的旧一版，没有内置的 PDF 查看器，图形由软件渲染。一个浏览器都没有时，浏览器测试写明“没跑”并记进 `summary.json` 的 `browserNotRun`，不算通过也不算失败；GitHub 上直接报错。
+**浏览器测试用哪个浏览器（2026-12-25）**：依次用 `MELO_TEST_CHROME`、本机的 Google Chrome、`node scripts/install-test-browser.js` 装的测试浏览器。本机 Linux 没有 Chrome 时先运行一次这个脚本（只支持 x64，从 npm 下载约 76 MB，放在 `~/.cache/melo/test-browser/`，不进依赖和应用）。它是无界面的 Chromium 158，和真实 Chrome 略有差别：没有内置的 PDF 查看器，图形由软件渲染。一个浏览器都没有时，浏览器测试写明“没跑”并记进 `summary.json` 的 `browserNotRun`，不算通过也不算失败。
 
 **给代理读的摘要**：每次运行在 `.tmp/test-runs/run-*/summary.json` 写入档位、基准、选测数 / 总数、各阶段退出码与日志路径、JS 通过 / 失败 / 取消数、失败测试一行一个（类别 + 文件:行 + 名称 + 首行错误 + 期望值与实际值）、复测记录、锁等待与负载。终端末尾打印摘要路径；失败时直接列出失败行。代理不要去读几万行 TAP 日志，看 `summary.json` 和阶段日志尾部即可。
 
@@ -32,7 +32,7 @@
 1. 按 [AGENTS.md](../AGENTS.md) 接手，看实际 diff，确认本任务文件及其他线程 WIP。
 2. `npm run scope -- <文件...>` 显示选组策略、功能、跨端和隐式依赖说明。只想看会选中哪些测试时用 `npm run test:plan -- --files <本任务文件...>`，不必每次先跑。
 3. 一处改动完成后运行一次 `npm test -- --files <本任务文件...>`。改动过程中只用 `node scripts/run-focused-tests.js <测试文件...>` 复测相关文件。必须列出本任务全部运行时、测试、生成物、配置及文档改动，不可只挑修改过的测试文件冒充功能验收。新增 / 改名 / 删除也须包含。
-4. 一批功能完成后开 PR，由 CI 跑一次集成档，失败时只读失败行并在本地复测对应文件。不经 PR 直接推送，或用户要求 `git pp` 时，在本地运行一次 `npm test -- --base <该批开始前的提交>`，`git pp` 的基准见下文。计划显示已扩大到全部时（检测机制、删除、改名），本地只跑 `node scripts/check-quick.js` 和直接相关的测试文件，全量留给 CI。
+4. 直推或用户要求 `git pp` 时，在本机执行一次 `npm test -- --base <该批开始前的提交>`。检测机制、删除或改名扩大到全部时，开发阶段只跑快查和直接相关的测试文件。
 5. 记录基准、选组原因、实际通过 / 失败 / 跳过及未验证层级；同步总览、短进度与 `npm run progress:codex`。日常、真实模型、实体设备和完整发布验收分别报告。
 
 | 命令 | 含义 |
@@ -74,7 +74,7 @@
 | 后端普通功能 | 集成档：整个所属功能组，加反向调用、动态 import、源码读取、共享契约相关测试。快速档：直接相关的测试加共享契约；没有任何测试经由导入覆盖到它时，回退到所属功能组（2026-12-22） |
 | 手机场景资源 | JS 桥接 / 渲染与 manifest；不编译无关 Swift |
 | Swift 文件 | 按真实编译输入选 suite；共享契约补对应测试；未纳入独立编译组的原生源码扩大 Swift |
-| 桌面宠物 `desktop-pet/` | 整个 `desktop-pet` 测试组（`desktop-pet/tests/*.test.js`，CommonJS）加 `DesktopPet.swift` ↔ `main.cjs` 原生桥接测试；`node_modules/`、`runtime/`、皮肤动画与大肥鱼 WebM 是构建输入，不选测试。金冬天包与关键帧审计只在本机（`npm run import:pet-skin`）与发布 gate 校验，CI 没有这些媒体时 `winter-pack` 记为显式跳过 |
+| 桌面宠物 `desktop-pet/` | 整个 `desktop-pet` 测试组（`desktop-pet/tests/*.test.js`，CommonJS）加 `DesktopPet.swift` ↔ `main.cjs` 原生桥接测试；`node_modules/`、`runtime/`、皮肤动画与大肥鱼 WebM 是构建输入，不选测试。金冬天包与关键帧审计只在本机（`npm run import:pet-skin`）与发布 gate 校验 |
 | Android 本地 `.kt` / 资源 `.xml` | JVM、Lint、Debug；Manifest、构建配置、Core 或混合平台集成仍跑 Release/R8 |
 | Android 路径与其它文件一起改 | Android 阶段照常；其它文件按各自规则选测，不再因为"混合"退回全量（2026-11-14） |
 | 已登记生成器的产物（例如 `ios/Melo/AgentCore/**`） | 该生成器的一致性检查；手机载入的产物再加全部 Swift 组。JS 选测由生成器的输入文件决定（2026-11-14） |
@@ -125,34 +125,14 @@ Swift suite 的输入列表只在 `ios/scripts/test.py` 定义。`--list-suites`
 
 审计背景：[选组与重复执行审计](test-selection-audit-20261020.md)。实施证据：[2026-10-20 实施与验证](test-selection-implementation-20261020.md)。
 
-## CI 门禁（2026-12-27）
+## 仅本机验证（2026-12-27 用户指定）
 
-| Gate | 环境与执行 | 证据边界 |
-| --- | --- | --- |
-| File safety | Linux / macOS，Node 22.22.2，本机编译 dirfd addon；全部 safety 与文件工具回归；Ubuntu 并入 Linux 分片，macOS 在 Swift 作业中执行，单独手动入口仍可用 | 两个平台的真实临时文件系统；不安装产品 |
-| Linux Node / HTTP / Browser | 新 checkout；Node、Python、Ruby、FFmpeg/ffprobe、ripgrep、CJK 字体、UTF-8；固定 Playwright 版本的 Chromium；带校验的内置 embedding 模型；计划选中的 JS，公共/未知边界执行全部；选中的浏览器和真实服务测试达到 9 个时分到 3 台机器，JS 以外的检查只在第 1 台跑 | 模型/外网多数使用夹具；内置 embedding 是实际本地推理；不依赖开发机 Chrome 路径 |
-| macOS Swift | 计划选中的 Swift 套件（公共/未知边界全部）、共用渲染、相关 JavaScriptCore Replay、unsigned iOS Simulator App 编译、native shell shutdown | 编译及本机夹具，不等于 iPhone 设备/账号验收 |
-| Android | 主线与 PR 将 Core 的 JS 和 Android 报告测试并入 Linux。另两项并行验证 Core 生成物、JVM、Lint、Debug/R8 和 Android 16 模拟器上的 `@CoreFlow` 核心流程。全部模拟器测试每晚跑一次（UTC 15:20），也可手动选 `full` | 与共享 Core 变更联动；失败的测试名和错误写在日志与运行摘要里；不等于 Fold6 真机通过 |
-| iPhone UI flow | `ios/`（不含 `ios/Tests/` 和 Markdown）、`desktop-ui/opening/` 或该工作流本身有改动时，分别新建两台模拟器，共用编译产物。验证保存连接、冷启动和聊天，以及重启后续答、保留草稿和附条件发送。服务使用回环夹具 | 其余 UI 测试仍要在 Mac 上手动跑；不等于实体 iPhone 或真实模型通过 |
+取消所有 GitHub 测试。推送、PR、定时和手动均不触发测试，不新建临时工作流，不重新排队，不上传本机回执。未在本机完成的检查列为未验。保留本机选组、Apple 设备隔离和验证结果。历史 CI 结果只供复核。
 
-端到端测试用 `src/testSupport/e2e/journey.js`：真实服务、本机假模型，需要时加真实浏览器页面。页面报错、意外的模型请求和服务崩溃都算失败，证据存在 `.tmp/e2e/`。同一个文件里的流程共用一份时限，到 100 秒会自行收尾并报失败；启动服务的测试要在自己的源码里写出 `src/server.js`，选组靠它识别。现有流程和写法见[端到端测试整理](e2e-journeys-20261222.md)。
+验收边界为仓库工作流、GitHub 已登记工作流及当前队列、Git 推送钩子、自动回执变量、开发规范和本机测试入口。按 F04、F09、F10 确认不会外传，设备检查不因删除上传端而丢失。不改历史记录、账号、产品逻辑或用户数据。
 
-主线由 `.github/workflows/verification.yml` 统一选组，调用同提交的 `android.yml` 和 `ios-ui.yml`。独立 `file-safety.yml` 仅供手动验证。环境准备与 preflight 单列：缺依赖先修环境，产品断言失败保留红色；不增加 continue-on-error、不对失败测试静默重试。macOS job 先跑几十秒的原生壳测试和文件安全，再跑 Swift；前面失败也继续跑后面的，等一次 Mac 就能看到全部问题。iPhone 流程只在系统没能按时交出屏幕内容（XCTest 的 `Timed out while evaluating UI query`）时，抹掉模拟器再跑一次，并留下警告和两次的证据，其他失败直接红。所有 job 输出日志保留 7 天，iPhone 流程只在失败、取消或重跑时上传证据。失败的测试名写在 job 日志末尾和运行页面上。平台专用测试只在对应系统运行，Linux 不执行的原生 Swift 壳测试在 macOS 明确运行。`desktop-ui/localSettings.launchAtLogin.test.js` 与 `scripts/desktop-install-paths.test.js` 里有只在 macOS 执行的用例，CI 目前会跳过，改到对应源码时由 Mac 本机的快速档覆盖。
+保留本机 `npm test -- --files`、`npm test -- --base`、`node scripts/check-quick.js` 及平台专项。已开启的 Mac 继续运行[本机 Apple 补验](ci-apple-parallel-20261227.md)。`melo.appleReceipts` 是本机开关，只在本地测试目录保存证据，不安装推送钩子或同步仓库变量。推送、PR 和定时任务不另跑测试。
 
-跨平台 UI 夹具需要中文字体与 UTF-8 locale；流式补充回归由受控事件释放模型响应，不假定浏览器能在固定 4 秒内完成动作。工作流不运行 `test:full`，不打包安装桌面/iPhone 应用，也不访问用户账号与数据。
+### 审计基线
 
-### 云端选组和同版本验证
-
-1. 主线 push 比较 `before..HEAD`，PR 比较与基准的合并起点到 HEAD，重命名看两端。缺少基准或历史、手动运行都保守扩大。计划失败或输出不全时由 Ubuntu 直接报错，不分配产品测试机器。纯文档检查链接，审计和依赖扫描各自维持原触发条件。后续执行环境按同一提交的选择器还原计划。
-2. `scripts/ci-test-plan.js` 先用现有本机选组，再对所涉 Ubuntu 文件安全、Android 共享核心及报告测试取并集。相关组缺失会报错。先去重再分片，保留每组特有的环境检查、Mac 文件安全、Android 生成物与原生验证。Android 专用分支、手动和夜间仍有独立入口。主线每次运行单独完成，同一 PR 只保留最新运行。
-3. 普通单父直推省去 PR 查找。双父合并按第二父提交查 PR 的 `tested-<Git 文件树>-<选组摘要>`。Linux、Mac、Android、iPhone 分组查验具名作业，全部相关作业成功才能复用。缺失、跳过、取消、失败、内容不匹配、查询异常或 50 分钟超时都回到原检查。只有查询作业额外读取 Actions。成功复用 Mac 后不再为预热缓存重跑，后续 PR 可能需要冷编译。
-4. PR、手动和定时运行不接受本机豁免。每周六 UTC 16:37 自动验证完整的 Mac 与 iPhone 两条流程，Android 保留每天 UTC 15:20 的模拟器全量。Mac 仍按[开发规范第 5 节](../MELO_DEVELOPMENT_STANDARD.md#5-按影响范围验证)以同版本本机结果交付，不另行排队补绿。
-5. 仅 master 单父直推可以按[同版本验证记录](ci-b-20261227.md)逐组免跑。没有可信记录就按影响范围执行。已授权的 Mac 在正常 `--base` 集成时可将[本机 iPhone 验收与 JS 回归并行](ci-apple-parallel-20261227.md)。原生编译和 Swift 回归结束后再做通用构建、一次 UI 编译。两条 UI 顺序运行，每条使用全新设备。与 JS 重叠的只有已编译的 UI 运行。全部完成并核对证据后才能生成回执。推送钩子按实际目标自动同步，未配置的机器保持原流程。
-
-需要执行的 Swift 作业只复用编译缓存和 DerivedData，按操作系统、架构、Xcode、源文件和依赖标识隔离。CI 设 `MELO_SWIFT_COMPILE_JOBS=3`（托管 Mac 只有 3 核，默认算出来是一次一组）；iOS 应用编译成功就保存缓存，测试失败也保存。当前选组对比（相同源码基线，JS 文件数，非耗时承诺）：customize/view.js 103 → 26，chat/controller.js 98 → 40，chat.css 80 → 22。证据见 `.tmp/test-cost-camera-20261021/selection-after.json`；专项和完整校准结果见 [本轮计划与验收](test-cost-camera-plan-20261021.md)。
-
-### 审计基线（2026-10-26）
-
-每批运行 `node scripts/audit-inventory.mjs --baseline docs/audit/inventory-2026-10-26.json`，复核增量后随修复提交新的 inventory 与台账。CI 独立 audit job 加 `--check` 并把输出写入 `.tmp/ci/audit/`，任何新增命中（含重复行）都失败；它同时比较当前基线和目标分支 / push 前的基线，不能通过同 PR 抬高基线豁免新增。
-
-`docs/audit/inventory-YYYY-MM-DD.json` 与 `diff.json` 只触发脚本测试组，不作为未知产品运行时边界迫使每批全量；其他未知 JSON 仍保守扩大。扫描器 / CI 工作流本身改动仍需完整校准。规则数字减少仅表示扫描项关闭，功能探针与行为回归另外验收。
+本机快查核对生成文件及审计增量。保留审计和依赖扫描工具，不自动上传结果或在云端运行。

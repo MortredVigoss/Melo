@@ -4649,9 +4649,9 @@
       },
       "implicit": [
         "bridge-ios-scene",
-        "ci-workflow-selection",
         "gen-interface-languages",
         "gen-ios-scene",
+        "local-apple-verification",
         "source-tests-agent-core",
         "source-tests-cross-module",
         "tooling-ios-tests"
@@ -5457,12 +5457,12 @@
         "bridge-process-shutdown",
         "bridge-run-monitor",
         "bridge-stale-server",
-        "ci-workflow-selection",
         "gen-agent-core",
         "gen-interface-catalog",
         "gen-interface-languages",
         "gen-module-map",
         "gen-visual-palette",
+        "local-apple-verification",
         "source-tests-desktop-shell-lifecycle",
         "source-tests-directory-scan",
         "source-tests-ios-notification-copy",
@@ -7208,19 +7208,15 @@
       ]
     },
     {
-      "id": "ci-workflow-selection",
+      "id": "local-apple-verification",
       "kind": "source-reading-test",
       "reads": [
-        ".github/workflows/verification.yml",
-        ".github/workflows/file-safety.yml",
-        ".github/workflows/android.yml",
-        ".github/workflows/ios-ui.yml",
         "ios/scripts/check-ui-receipts.py"
       ],
       "tests": [
         "scripts/ci-test-plan.test.js"
       ],
-      "note": "CI must plan before expensive jobs and fail closed when planning fails.",
+      "note": "Local iPhone evidence requires two independent runs and authenticated responses.",
       "features": [
         "iphone",
         "tooling"

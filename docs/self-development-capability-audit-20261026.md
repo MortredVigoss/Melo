@@ -74,7 +74,7 @@
 
 现有 [`taskAcceptance.js`](../src/services/task/taskAcceptance.js) 会根据工具失败和人工勾选限制“任务验收”，是有效的通用保护；但它没有连接到 Git merge。目标完成检查 [`goal.js`](../shared/agent/goal.js) 校验任务证据，也不是 commit 级测试证明。开发者用的 [`codex-review.sh`](../scripts/codex-review.sh) 是外部 CLI 脚本，需要明确调用，本轮没有运行，不能视为 Melo 自动拥有的内部能力。
 
-远端 2026-10-26 只读核对：`master.protected=false`，传统分支保护返回 `Branch not protected`，仓库 rulesets 和 master 适用规则均为空。已有 [GitHub Actions](../.github/workflows/verification.yml) 会执行验证，但目前没有配置“必需检查通过才能合并”的远端门禁。本轮没有修改它们。
+远端 2026-10-26 只读核对：`master.protected=false`，传统分支保护返回 `Branch not protected`，仓库 rulesets 和 master 适用规则均为空。已有 GitHub Actions（历史工作流 `verification.yml`） 会执行验证，但目前没有配置“必需检查通过才能合并”的远端门禁。本轮没有修改它们。
 
 建议：新增合并服务，只有它可以写主线；记录并核对 `baseSha/headSha/treeSha`、测试计划/实际退出码/报告哈希、审查版本与批准状态。测试后再改文件、主线前进、证据缺失或测试脚本被改，都必须使旧验收失效。合并在最新主线形成的候选树上验证；最终更新引用时再次核对基线。测试与门禁自身的变更须特别复核，不能让待测改动自己删检查再报告全绿。远端同时启用必需 CI/审查及适合该流程的主线保护。
 
@@ -90,7 +90,7 @@
 
 - [`bashTool`](../src/tools/builtins/bashTool.js) 自身默认 30 秒、参数最大 120 秒；[`executor.js`](../src/tools/executor.js) 第 223 行另有默认 60 秒外层上限，`bashTool` 没有更长的 `tool.timeout`。因此正常入口的单条命令不能靠把参数设成 120 秒就完整跑完数分钟的组合构建。
 - shell 标准输入为 `ignore`，不能当作可持续交互的终端；每次新进程，`cd` 等状态不跨调用保留。
-- [`BackgroundRunner`](../src/tasks/backgroundRunner.js) 支持长命令和停止；HTTP 入口在 [`server.js`](../src/server.js) 第 815–909 行。它没有注册成 Agent 的 start/status/wait/cancel 工具，运行记录放内存 Map；HTTP 入口没有提供完整开发作业持久化，默认保留完成任务 30 分钟、最多 20 个。
+- `BackgroundRunner`（当时位于 `src/tasks/backgroundRunner.js`） 支持长命令和停止；HTTP 入口在 [`server.js`](../src/server.js) 第 815–909 行。它没有注册成 Agent 的 start/status/wait/cancel 工具，运行记录放内存 Map；HTTP 入口没有提供完整开发作业持久化，默认保留完成任务 30 分钟、最多 20 个。
 - [`taskRunLifecycle.js`](../src/services/task/taskRunLifecycle.js) 第 30 行起对重启中的任务标为中断/受阻并要求检查，不会自动重放副作用。这是正确的谨慎恢复，但还不是可从测试/审查阶段继续的持久作业。
 - 当前普通回合默认 10 个循环、20 分钟/400000 输入 token/120 工具调用；成员默认 8 个循环、3 分钟。预算上限保护已有，但不能把一次普通聊天当成持续数小时的开发调度器。
 
