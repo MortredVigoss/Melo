@@ -407,3 +407,187 @@ test('unknown server outcome never becomes a missing output that is safe to retr
   await assert.rejects(f.send('again',{imageTask:{action:'generate',count:1,retryOf:first.runId}}),/重试/);
   assert.equal(f.requests.length,1);
 });
+
+test('scene API projects only unclaimed, verified image retries and never persists the grant',async t=>{
+  const {handleExecutionRoutes}=await import('../../http/executionRoutes.js');
+  const f=await fixture(t,n=>n===2?{status:400}:n===4?{status:500}:{bytes:blue});
+  const first=await f.send('batch',{content:'逐张调亮这些照片',imageTask:{action:'edit',count:2,separately:true},
+    attachments:[red,blue].map((bytes,i)=>({id:'source'+i,kind:'image',url:dataUrl(bytes)}))});
+  async function sceneFor(runId) {
+    let payload;
+    await runWithRequestContext(f.scope,()=>handleExecutionRoutes({method:'GET'},
+      {writeHead(code){assert.equal(code,200)},end(data){payload=JSON.parse(data)}},
+      new URL('http://localhost/api/chat/scenes?chatId=chat&runId='+runId),f.home));
+    return payload.scenes[0];
+  }
+  const before=await sceneFor(first.runId);
+  assert.equal(before.imageTask.count,2);
+  assert.equal(before.imageRetryCount,1);
+  assert.equal((await f.scene(first.runId)).imageRetryCount,undefined);
+  await f.send('fill',{imageTask:{action:'edit',count:1,retryOf:first.runId}});
+  const claimed=await sceneFor(first.runId);
+  assert.equal(claimed.imageRetryCount,0);
+  assert.equal(claimed.imageRetryClaimed,true);
+  const unknown=await f.send('unknown');
+  assert.equal((await sceneFor(unknown.runId)).imageRetryCount,0);
+  assert.equal(f.requests.length,4);
+});
+
+test('an initial image ordinal selects one input without becoming a paid output count', async t=>{
+  const f=await fixture(t);
+  const originals=[blue,red,await png('#00ff00')];
+  const attachments=originals.map((bytes,i)=>({id:'upload'+i,kind:'image',url:dataUrl(bytes)}));
+  for(const [id,content] of [['past','只调亮第五张照片'],['unknown','请编辑第2或第3张照片']]) {
+    await assert.rejects(f.send(id,{content,attachments,imageTask:{action:"edit"}}),{code:'IMAGE_SELECTION_UNRESOLVED'});
+    assert.equal(f.requests.length,0);
+  }
+  const options={content:'只调亮第二张照片',attachments,imageTask:{action:"edit"}};
+  const result=await f.send('one',options);
+  assert.equal(result.assistantMessage.metadata.completion.completedSteps,1);
+  assert.equal((await f.send('one',options)).replayed,true);
+  assert.equal(f.requests.length,1);
+  assert.ok(f.requests[0].images.length===1 && f.requests[0].images[0].equals(red));
+});
+
+test('retrying a selected subset cannot reapply ordinals to the smaller set of pending inputs',async t=>{
+  const f=await fixture(t,n=>n===2?{status:400}:{bytes:blue});
+  const originals=[red,await png('#00ff00'),blue];
+  const attachments=originals.map((bytes,i)=>({id:'input'+i,kind:'image',url:dataUrl(bytes)}));
+  const initial=await f.send('selected',{content:'请逐张调亮第1、3张图片',imageTask:{action:'edit',count:2,separately:true},attachments});
+  assert.equal(f.requests.length,2);
+  await f.send('retry-subset',{content:'retry',imageTask:{action:'edit',count:1,retryOf:initial.runId}});
+  assert.equal(f.requests.length,3);
+  [red,blue,blue].forEach((bytes,i)=>assert.ok(f.requests[i].images.length===1 && f.requests[i].images[0].equals(bytes)));
+});
+
+test('selection from recent uploads cannot renumber a previously restricted set',async t=>{
+  const f=await fixture(t);
+  const {updateStateAtomically}=await import('../../state/stateStore.js');
+  const attachments=[red,blue].map((bytes,i)=>({id:i?'c':'a',kind:'image',url:dataUrl(bytes)}));
+  await runWithRequestContext(f.scope,()=>updateStateAtomically(state=>{
+    state.chats[0].messages.push({id:'source',role:'user',content:'只分析第一张和第三张照片',attachments,
+      metadata:{imageSelection:{order:['a','b','c'],ids:['a','c']}}});
+  },{home:f.home}));
+  await assert.rejects(f.send('other',{content:'只调亮第二张照片',imageTask:{action:'edit'}}),{code:'IMAGE_SELECTION_UNRESOLVED'});
+  await assert.rejects(f.send('read-other',{content:'只分析第二张照片',imageTask:null}),{code:'IMAGE_SELECTION_UNRESOLVED'});
+  assert.equal(f.requests.length,0);
+  await f.send('allowed',{content:'只调亮第三张照片',imageTask:{action:'edit'}});
+  assert.equal(f.requests.length,1);
+  assert.ok(f.requests[0].images.length===1 && f.requests[0].images[0].equals(blue));
+});
+
+test('image plans reject truncated and malformed batches before dispatch, never skip a missing input',async t=>{
+  const f=await fixture(t,undefined,{MELO_CONTEXT_BUDGET_TOKENS:'65536'});
+  const all=Array.from({length:9},(_,i)=>({id:'photo'+i,kind:'image',url:dataUrl(i%2?blue:red)}));
+  const send=(id,attachments)=>f.send(id,{content:'逐张调整这些照片的亮度',imageTask:{action:"edit",count:8,separately:true},attachments});
+  const low=await fixture(t,undefined,{MELO_CONTEXT_BUDGET_TOKENS:'4096'});
+  const blocked=await low.send('limited',{content:'逐张调整这些照片的亮度',imageTask:{action:"edit",count:8,separately:true},attachments:all.slice(0,8)});
+  assert.notEqual(blocked.outcome,'completed');
+  assert.equal(low.requests.length,0);
+  for(const [id,attachments] of [
+    ['overflow',all],['gap',[all[0],{...all[1],url:''},all[2]]],
+    ['mixed',[{id:'other',kind:'link',url:'data:application/pdf;base64,YQ=='},...all.slice(0,8)]],
+  ]) {
+    await assert.rejects(send(id,attachments),{code:'IMAGE_INPUTS_INCOMPLETE'});
+    assert.equal(f.requests.length,0);
+  }
+  const ok=await send('fits',all.slice(0,8));
+  assert.equal(f.requests.length,8,ok.assistantMessage?.content?.slice(0,220));
+  assert.equal(ok.assistantMessage.metadata.completion.completedSteps,8);
+});
+
+test('a group confirmation cannot change upload positions or authorize a smaller replacement batch', async t=>{
+  const {beginSupplements,addSupplement,endSupplements,readSupplements}=await import('./supplements.js');
+  const {parseInterpretation}=await import('../../../shared/agent/interpretation/parse.js');
+  const content='只逐张调亮第一张和第三张照片';
+  for (const [id,text,count] of [['same','仍然只处理第一张和第三张照片',2],['narrow','只处理第一张照片',1]]) {
+    const f=await fixture(t,n=>{
+      if(n===1)assert.ok(addSupplement('chat',text,{home:f.home,requestId:id,supplementId:'amendment'}));
+      return {bytes:blue};
+    });
+    const run=beginSupplements('chat',f.context(id),content);
+    t.after(()=>endSupplements('chat',run));
+    // Even an erroneous model confirmation must be unable to rebind the images.
+    readSupplements('chat',f.context(id),async message=>({text:message,modes:{authorization:'model',restrictions:'model'},
+      ...parseInterpretation(JSON.stringify({taskType:'creative',risk:'normal',restrictions:[],needsCurrentData:false,
+        continuesPrevious:true,replyLanguage:'zh-CN',refersToPreviousAttachment:false,linksToRead:[],
+        requestedEffects:[{kind:'generate_media',medium:'image',revises:true,target:message,
+          imageGrouping:'each',imagePlanUpdate:'confirm',confidence:0.98}]}),{text:message})}));
+    const originals=[blue,await png('#00ff00'),red];
+    const attachments=originals.map((bytes,i)=>({id:'source'+i,kind:'image',url:dataUrl(bytes)}));
+    const sent=await f.send(id,{content,imageTask:{action:'edit',separately:true,count:2},attachments});
+    assert.equal(f.requests.length,count,id);
+    f.requests.forEach((r,i)=>assert.deepEqual(r.images,[originals[i*2]]));
+    assert.equal(sent.assistantMessage.metadata.completion.reason,count===1?'IMAGE_PLAN_CHANGED':'IMAGE_SAVED');
+  }
+});
+
+test('a mask cannot follow a different subject of the same size',async t=>{
+  const f=await fixture(t);
+  const attachments=[blue,red].map((bytes,i)=>({id:'photo'+i,kind:'image',url:dataUrl(bytes)}));
+  const task={action:'edit',mask:dataUrl(blue),maskSourceId:'photo0'};
+  for(const [id,fields] of [['swap',{references:[{role:'subject',attachmentId:'photo1'}]}],['wrong-source',{maskSourceId:'photo1'}]]){
+    await assert.rejects(f.send(id,{content:'Adjust this region',attachments,imageTask:{...task,...fields}}),{code:'IMAGE_MASK_SOURCE_CHANGED'});
+    assert.equal(f.requests.length,0);
+  }
+});
+
+test('a narrower scope still stops a batch when the supplement requests no new effect',async t=>{
+  const {beginSupplements,addSupplement,endSupplements,readSupplements}=await import('./supplements.js');
+  const {limitsFound}=await import('../../testSupport/messageReading.js');
+  for(const [id,note,reason] of [['limit','总共只要一张','IMAGE_PLAN_CHANGED'],
+    ['stop','不要再修改照片','IMAGE_PERMISSION_REVOKED'],['same','逐张继续','IMAGE_SAVED']]){
+    const f=await fixture(t,n=>{
+      if(n===1)assert.ok(addSupplement('chat',note,{home:f.home,requestId:id,supplementId:'update'}));
+      return {bytes:blue};
+    });
+    const run=beginSupplements('chat',f.context(id),'edit both individually');
+    t.after(()=>endSupplements('chat',run));
+    readSupplements('chat',f.context(id),async()=>limitsFound());
+    const attachments=[blue,red].map((bytes,i)=>({id:'source'+i,kind:'image',url:dataUrl(bytes)}));
+    const result=await f.send(id,{attachments,imageTask:{action:'edit',count:2,separately:true}});
+    assert.equal(f.requests.length,id==='same'?2:1);
+    assert.equal(result.assistantMessage.metadata.completion.reason,reason);
+  }
+});
+
+test('retry eligibility is bound to the original account and exact source bytes', async t=>{
+  const f=await fixture(t,n=>n===2?{status:400}:{bytes:blue});
+  const {imageRetryCount}=await import('./imageTurnState.js');
+  const {getResolvedConfig}=await import('../../config.js');
+  const uploads=[red,blue].map((bytes,i)=>({id:'source'+i,kind:'image',url:dataUrl(bytes)}));
+  const first=await f.send('edits',{content:'Increase exposure',imageTask:{action:'edit',count:2,separately:true},attachments:uploads});
+  const config=await runWithRequestContext(f.scope,()=>getResolvedConfig());
+  const original=(await f.state()).chats[0].messages.find(m=>m.role==='user'&&m.metadata.runId===first.runId);
+  assert.equal(imageRetryCount(original,config),1);
+  const changed=structuredClone(config);
+  changed.llmProfiles.fixture.apiKey='fixture-other';
+  assert.equal(imageRetryCount(original,changed),0);
+  const swapped=structuredClone(original);
+  swapped.attachments[1].url=dataUrl(red);
+  assert.equal(imageRetryCount(swapped,config),0);
+  assert.equal(f.requests.length,2);
+});
+
+test('a different inspection connection invalidates a rejected edit before another provider can see it',async t=>{
+  const f=await fixture(t,()=>({status:400}));
+  const {imageRetryCount}=await import('./imageTurnState.js');
+  const {getResolvedConfig}=await import('../../config.js');
+  const {readFile}=await import('node:fs/promises');
+  const path=join(f.home,'config.json'), saved=JSON.parse(await readFile(path,'utf8'));
+  saved.llmProfiles.viewer={...saved.llmProfiles.fixture,id:'viewer',name:'viewer',model:'vision-test',apiKey:'viewer-test-key'};
+  saved.imageSettings.visionProfileId='viewer';
+  await writeFile(path,JSON.stringify(saved));
+  const result=await f.send('one-edit',{content:'Increase exposure',attachments:[{id:'small',kind:'image',url:dataUrl(red)}],
+    imageTask:{action:'edit',count:1,inspect:true}});
+  const config=await runWithRequestContext(f.scope,()=>getResolvedConfig());
+  const source=(await f.state()).chats[0].messages.find(m=>m.role==='user'&&m.metadata.runId===result.runId);
+  assert.equal(imageRetryCount(source,config),1);
+  for(const [key,value] of [['baseUrl','https://fixture.invalid'],['model','other'],['apiKey','another-credential']]){
+    const changed=structuredClone(config);
+    changed.llmProfiles.viewer[key]=value;
+    assert.equal(imageRetryCount(source,changed),0,key);
+    assert.throws(()=>restoreImageRetry({messages:[source]},{retryOf:result.runId,count:1},changed),{code:'IMAGE_PLAN_CLOSED'});
+  }
+  assert.equal(f.requests.length,1);
+});

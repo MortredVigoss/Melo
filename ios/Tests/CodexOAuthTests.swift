@@ -164,6 +164,9 @@ final class CodexFixture: URLProtocol, @unchecked Sendable {
         var stream=ChatGPTStream(acceptImageCompletion:true)
         try stream.accept(String(decoding:json(["type":"response.created","response":["tools":[["type":"image_generation","model":"gpt-image-2-codex"]]]]),as:UTF8.self))
         try stream.accept(String(decoding:json(imageEvent),as:UTF8.self))
+        assert(!stream.completed && stream.images.isEmpty)
+        let imageTerminal:[String:Any]=["type":"response.completed","response":["status":"completed","output":[imageEvent["item"]!]]]
+        try stream.accept(String(decoding:json(imageTerminal),as:UTF8.self))
         assert(stream.completed && stream.images.count==1 && stream.images[0].reportedModel=="gpt-image-2-codex")
         var regular=ChatGPTStream();try regular.accept(String(decoding:json(imageEvent),as:UTF8.self));assert(!regular.completed)
         var partial=ChatGPTStream(acceptImageCompletion:true)
@@ -245,6 +248,24 @@ final class CodexFixture: URLProtocol, @unchecked Sendable {
         CodexFixture.handler={_ in imageRequests+=1;return (400,try json(["error":["code":"unsupported_tool"]]))}
         do { _=try await refreshing.picture(task,prompt:"改背景",inputs:[input],model:"gpt-6.1-sol");fatalError("400 admitted") } catch { assert(error.localizedDescription.contains("unsupported_tool")) }
         assert(imageRequests==2) // No automatic regeneration or API fallback.
+        // A legacy single frame is provisional until clean EOF. If a failure
+        // follows it, return no image and never start a second paid request.
+        CodexFixture.handler={ _ in
+            imageRequests += 1
+            let failure = try json(["type":"response.failed","response":["status":"failed"]])
+            return (200,Data((imageSSE + "data: " + String(decoding:failure,as:UTF8.self) + "\n\n").utf8))
+        }
+        do { _ = try await refreshing.picture(task,prompt:"改背景",inputs:[input],model:"gpt-6.1-sol"); fatalError("Failed image response was accepted") }
+        catch { assert(imageRequests == 3) }
+        CodexFixture.handler={ request in
+            let posted = try JSONSerialization.jsonObject(with:CodexFixture.body(request)) as! [String:Any]
+            assert(!AgentLoopRequest.toolNames(posted).contains("image_generation"))
+            imageRequests += 1
+            let terminal = "data: " + String(decoding:try json(imageTerminal),as:UTF8.self) + "\n\n"
+            return (200,Data((imageSSE + terminal).utf8))
+        }
+        do { _ = try await refreshing.reply(messages:[ChatMessage(role:"user",content:"Explain a sunset")],model:"gpt-6.1-sol",instructions:"",allowWebSearch:false); fatalError("Undeclared image was accepted") }
+        catch { assert(imageRequests == 4) }
         // Phone data tool loop: round 1 asks for a function call; Melo executes it
         // once and replays reasoning + call + output; round 2 answers in text.
         func sse(_ output: [[String:Any]]) throws -> Data {

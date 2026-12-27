@@ -61,7 +61,8 @@ function stageBytes(fd,bytes,previous,original) {
 }
 
 function discardStaged(parent,stage,fd,info) {
-  _raw.discardAt(parent,stage,fd,info.ctimeNs);
+  if (info.isSymbolicLink()) _raw.discardAt(parent,stage,fd,info.ctimeNs,true);
+  else _raw.discardAt(parent,stage,fd,info.ctimeNs);
 }
 
 // Reopen the actual directory entry after publication. The staged descriptor
@@ -100,39 +101,70 @@ export function assertPublicationCurrent(identity,lexicalPath,current,assertActi
   } finally { fs.closeSync(parent); }
 }
 
-export function publishApprovedFile(identity,bytes,assertActive) {
-  const {parent:parentPath,leaf,original:expected,assertEntry:checkParent}=identity;
+function publish({parentPath,leaf,bytes,symlinkTarget,expected,checkParent,assertActive,verifyOriginal,beforePublish}) {
+  const link = symlinkTarget !== undefined;
+  if (link && (bytes!==undefined || typeof symlinkTarget!=='string' || !symlinkTarget || symlinkTarget.includes('\0'))) throw stale();
   if (!leaf || leaf.includes('/') || leaf.includes('\0') || ['.','..'].includes(leaf) ||
-      !Buffer.isBuffer(bytes) || typeof checkParent !== 'function') throw stale();
+      (!link && !Buffer.isBuffer(bytes)) || typeof checkParent !== 'function') throw stale();
   const parent = openParentDirFd(parentPath);
   const stage = '.melo-publish-'+randomUUID()+'.tmp';
   let original, staged, published=false;
   try {
-    assertActive();
+    assertActive?.();
     checkParent(parent);
     // Permission to rename in the containing directory is not permission
     // to write a read-only file. Keep the original writable fd through swap.
     try {
-      original = _raw.openat(parent,leaf,C.O_RDWR | C.O_NONBLOCK | C.O_NOFOLLOW);
+      // Only a link restore may replace a link. Never open its referent.
+      original = link && expected?.isSymbolicLink() ? _raw.openIdentityAt(parent,leaf) :
+        _raw.openat(parent,leaf,C.O_RDWR | C.O_NONBLOCK | C.O_NOFOLLOW);
     } catch (error) {
       if (expected || error.code !== 'ENOENT') throw error;
     }
     const previous = original == null ? null : stat(original);
-    if (previous ? !expected || !previous.isFile() || previous.nlink !== 1n ||
+    if (previous ? !expected || !(previous.isFile() || (link && previous.isSymbolicLink())) || previous.nlink !== 1n ||
         !unchanged(previous,expected) || previous.ctimeNs !== expected.ctimeNs : expected !== null) throw stale();
-    staged = _raw.openat(parent,stage,C.O_RDWR | C.O_CREAT | C.O_EXCL | C.O_NOFOLLOW,0o600);
-    const prepared = stageBytes(staged,bytes,previous,original);
+    verifyOriginal?.(original);
+    let prepared;
+    if (link) {
+      _raw.symlinkat(symlinkTarget,parent,stage);
+      const pin = _raw.openIdentityAt(parent,stage);
+      try {
+        prepared = stat(pin);
+        if (!prepared.isSymbolicLink() || prepared.nlink!==1n || _raw.readlinkat(parent,stage)!==symlinkTarget) throw stale();
+        staged = pin;
+      } finally {
+        if (staged==null) fs.closeSync(pin);
+      }
+    } else {
+      staged = _raw.openat(parent,stage,C.O_RDWR | C.O_CREAT | C.O_EXCL | C.O_NOFOLLOW,0o600);
+      prepared = stageBytes(staged,bytes,previous,original);
+    }
     assertParent(parent,parentPath);
     checkParent(parent);
-    assertActive();
+    assertActive?.();
+    if (beforePublish) {
+      beforePublish(stage);
+      assertParent(parent,parentPath);
+      checkParent(parent);
+      assertActive?.();
+    }
     try {
       _raw.publishAt(parent,parentPath,stage,staged,prepared.ctimeNs,leaf,original ?? -1,previous?.ctimeNs ?? 0n);
       published=true;
     } catch (error) {
       // A rename can take effect before its acknowledgement is lost. Never
       // discard the displaced original or advise another write in that case.
-      try { published = same(inspectEntry(parent,leaf),prepared); } catch {}
-      if (!published) {
+      let rejectedBeforeSwap = false;
+      try {
+        const current = inspectEntry(parent,leaf);
+        published = same(current,prepared);
+        // Native validation also rejects a swapped-out stage. An untouched
+        // original proves that losing that stage was not a successful swap.
+        rejectedBeforeSwap = error.code === 'ESTALE' && previous && unchanged(current,previous) &&
+          current.ctimeNs === previous.ctimeNs && current.nlink === 1n;
+      } catch {}
+      if (!published && !rejectedBeforeSwap) {
         // A replacement at the final path could already have displaced
         // our successful create. Without our own staging entry there is
         // no longer proof that publication did not happen.
@@ -148,7 +180,13 @@ export function publishApprovedFile(identity,bytes,assertActive) {
     // Another writer can still hold the old inode while fsync blocks.
     // Keep their edits recoverable, and do not acknowledge a replaced leaf.
     assertParent(parent,parentPath);
-    const verified=verifyPublished(parent,leaf,bytes,prepared);
+    let verified;
+    if (link) {
+      const current = inspectEntry(parent,leaf);
+      if (!unchanged(current,prepared) || current.nlink !== 1n ||
+          _raw.readlinkat(parent,leaf)!==symlinkTarget || !same(inspectEntry(parent,leaf),current)) throw stale();
+      verified = {current};
+    } else verified=verifyPublished(parent,leaf,bytes,prepared);
     assertParent(parent,parentPath);
     if (previous) discardStaged(parent,stage,original,displaced);
     return verified;
@@ -170,4 +208,20 @@ export function publishApprovedFile(identity,bytes,assertActive) {
       try { fs.closeSync(fd); } catch { /* Already fsynced. Never retry close on a reused descriptor. */ }
     }
   }
+}
+
+// The desktop workspace consumes the stat. File tools also retain the
+// post-publication hash for their own readback receipt.
+export function publishFile(options) {
+  return publish(options).current;
+}
+
+export function publishApprovedFile(identity,bytes,assertActive,verifyOriginal,beforePublish) {
+  return publish({parentPath:identity.parent,leaf:identity.leaf,bytes,expected:identity.original,
+    checkParent:identity.assertEntry,assertActive,verifyOriginal,beforePublish});
+}
+
+export function publishApprovedEntry(identity,{bytes,symlinkTarget},assertActive,verifyOriginal,beforePublish) {
+  return publishFile({parentPath:identity.parent,leaf:identity.leaf,bytes,symlinkTarget,
+    expected:identity.original,checkParent:identity.assertEntry,assertActive,verifyOriginal,beforePublish});
 }

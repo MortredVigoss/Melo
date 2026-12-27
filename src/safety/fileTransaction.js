@@ -85,7 +85,7 @@ function readbackSummary(path,edit,submitted,applied,bytes,lines) {
 export async function fileTransaction(args,context,{edit=false,prepare,afterApproval}) {
   const {workspacePath,signal,chatId,sseEmitter}=context;
   const {path,expected_version:expected}=args;
-  if (!path || typeof path!=='string' || path.includes('\0')) return refused('INVALID_PATH','Expected a file path.');
+  if (!validText(path) || !path.trim()) return refused('INVALID_PATH','Expected a valid UTF-8 file path.');
   const lexicalPath=isAbsolute(path)?path:resolve(workspacePath,path);
   const owner=new FileIdentityOwner();
   let backupOperationId, publishedTarget;

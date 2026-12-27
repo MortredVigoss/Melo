@@ -7,10 +7,10 @@
 //
 // This module owns:
 //   - APPROVAL_STATUSES — valid `status` values (pending / running /
-//     approved / rejected)
+//     approved / rejected / uncertain / failed)
 //   - MAX_APPROVALS — completed-history cap; unresolved approvals are retained
 //   - normalizeApproval(raw) — shape-coerce one record; legacy/partial
-//     blobs round-trip safely (unknown status falls back to "pending")
+//     blobs round-trip safely (unrecognized status requires review)
 //   - normalizeApprovals(list) — newest-first, bounded completed history
 //   - summarizeApproval(approval) — decorate with human createdLabel +
 //     updatedLabel for the UI; never mutates the stored approval
@@ -22,7 +22,7 @@
 import { randomUUID } from 'node:crypto';
 import { coerceIso, formatUpdatedAt } from '../../shared/helpers.js';
 
-export const APPROVAL_STATUSES = ['pending', 'running', 'uncertain', 'approved', 'rejected'];
+export const APPROVAL_STATUSES = ['pending', 'running', 'uncertain', 'approved', 'rejected', 'failed'];
 export const MAX_APPROVALS = 24;
 
 export function normalizeApproval(approval) {
@@ -31,7 +31,8 @@ export function normalizeApproval(approval) {
     kind: typeof approval?.kind === 'string' ? approval.kind : 'command',
     title: approval?.title || 'Pending approval',
     description: typeof approval?.description === 'string' ? approval.description : '',
-    status: APPROVAL_STATUSES.includes(approval?.status) ? approval.status : 'pending',
+    status: APPROVAL_STATUSES.includes(approval?.status) ? approval.status : 'uncertain',
+    ...(typeof approval?.connectorBinding === 'string' && {connectorBinding:approval.connectorBinding}),
     projectId: approval?.projectId || null,
     chatId: approval?.chatId || null,
     payload:
@@ -56,9 +57,11 @@ export function normalizeApprovals(approvals) {
     .filter(approval => ['pending', 'running', 'uncertain'].includes(approval.status) || completedCount++ < MAX_APPROVALS);
 }
 
-export function summarizeApproval(approval) {
+export function summarizeApproval({ connectorBinding, payload, ...approval }) {
+  const {fileBinding,...visible} = payload || {};
   return {
     ...approval,
+    payload: visible,
     createdLabel: formatUpdatedAt(approval.createdAt),
     updatedLabel: formatUpdatedAt(approval.updatedAt),
   };

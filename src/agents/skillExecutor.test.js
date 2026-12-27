@@ -13,7 +13,14 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
 import {buildSkillTool} from './skillExecutor.js';
-import {runSkill} from '../testSupport/directAgentFixture.js';
+import { mkdtemp } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { runSkill, runSubAgent, withLegacyAgentFixture } from '../testSupport/directAgentFixture.js';
+import { removeTraceFixtureHome } from '../testSupport/traceFixtureHome.js';
+import { createRequestContext } from '../runtime/requestContext.js';
+import { createTurnEffects } from '../runtime/turnEffects.js';
+import { listTaskOperations } from '../services/task/operationLedger.js';
 import { registerTool, unregisterTool } from '../tools/registry.js';
 
 function makeFakeReply() {
@@ -390,4 +397,30 @@ test('a result too large for a small model is condensed and the skill goes on, a
     assert.deepEqual([reads, result.output], [1, 'done']);
     assert.match(JSON.stringify(reply.callLog[1].messages), /condensed to fit the context budget/);
   } finally { unregisterTool('big_read'); }
+});
+
+for (const kind of ['skill', 'role']) test(kind + ' loops isolate local call IDs while sharing actual writes', async t => {
+  const home = await mkdtemp(join(tmpdir(), 'melo-child-calls-'));
+  t.after(() => removeTraceFixtureHome(home));
+  const { tool, calls } = makeRecordingTool('fixture_publish');
+  tool.effect = 'write';
+  tool.parametersSchema.properties.target = { type: 'string' };
+  registerTool(tool);
+  t.after(() => unregisterTool(tool.id));
+  const context = { ...createRequestContext({ home, chatId:'chat' }), turnEffects: createTurnEffects(),
+    turnBinding: { role:'main', project:null, taskId:'task' } };
+  const run = target => {
+    const replyFn = makeFakeReply();
+    const call = { id:'call_1', name:tool.id, arguments:{ target } };
+    replyFn.queue.push('<tool_call>' + JSON.stringify(call) + '</tool_call>', 'done');
+    const options = { task:'publish', config:validConfig(), workspacePath:home, allowedToolIds:[tool.id], replyFn };
+    return withLegacyAgentFixture(() => kind === 'skill'
+      ? runSkill({ ...options, skill:executableSkill() })
+      : runSubAgent({ ...options, roleId:'helper' }), context);
+  };
+  await run('first');
+  await run('second');
+  await run('first');
+  assert.deepEqual(calls.map(c => c.args.target), ['first','second']);
+  assert.equal(listTaskOperations('task',home).length, 2);
 });

@@ -1,3 +1,4 @@
+import { recoveryReceipt } from '../../domain/activity/activityLog.js';
 import {normalizeHandoff} from '../../agents/handoff.js';
 /**
  * src/services/chat/toolResultProjection.js
@@ -82,6 +83,7 @@ export function projectToolResultForPersist(call, result, record = null) {
     toolCallId: typeof record?.callId === 'string' && record.callId ? record.callId : typeof call?.id === 'string' ? call.id : '',
     toolName: typeof record?.toolId === 'string' && record.toolId ? record.toolId : typeof call?.name === 'string' ? call.name : '',
     ok: result?.ok !== false,
+    ...recoveryReceipt(result?.meta),
   };
   if (typeof record?.argsHash === 'string' && /^[0-9a-f]{8,64}$/.test(record.argsHash)) entry.argsHash = record.argsHash;
   if (Number.isFinite(record?.durationMs) && record.durationMs >= 0) entry.durationMs = Math.round(record.durationMs);
@@ -90,8 +92,8 @@ export function projectToolResultForPersist(call, result, record = null) {
   }
   if (result?.meta?.handoff) entry.handoff=normalizeHandoff(result.meta.handoff);
   if (result?.meta?.member) entry.member={agentId:String(result.meta.member.agentId),name:String(result.meta.member.name),memberId:String(result.meta.member.memberId),durationMs:Number(result.meta.member.durationMs)||0};
-  if (result?.meta?.backupOperationId) entry.backupOperationId = result.meta.backupOperationId;
-  if (result?.meta?.path) entry.path = String(result.meta.path);
+  if (!entry.outcome && result?.meta?.backupOperationId) entry.backupOperationId = result.meta.backupOperationId;
+  if (!entry.outcome && result?.meta?.path) entry.path = String(result.meta.path);
   if (Number.isInteger(result?.meta?.exitCode)) entry.exitCode = result.meta.exitCode;
   if (result?.meta?.replayed) entry.replayed = true;
   const errorCode = deriveUnifiedErrorCode(call, result) || (result?.ok === false
@@ -104,7 +106,9 @@ export function projectToolResultForPersist(call, result, record = null) {
   // tool call found (design 1D-5); the full output never enters history.
   // Bug audit T6: the summary enters persisted history, so secret values
   // (Bearer …, ?token=, KEY=…) are redacted first.
-  const summary = typeof result?.output === 'string' ? redactSecretsInText(result.output.replace(/\s+/g, ' ').trim()).slice(0, 200) : '';
+  const summary = entry.outcome==='uncertain'
+    ? [errorCode,entry.operationId,entry.path,entry.recoveryPath].filter(Boolean).join(' ').slice(0,200)
+    : typeof result?.output === 'string' ? redactSecretsInText(result.output.replace(/\s+/g, ' ').trim()).slice(0, 200) : '';
   if (summary) entry.summary = summary;
   if (errorCode) {
     entry.errorCode = errorCode;

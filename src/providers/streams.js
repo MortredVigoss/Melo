@@ -1,3 +1,4 @@
+import { assertWireArguments } from '../tools/toolProtocol.js';
 import { payloadAppearance } from '../shared/reasoningAppearance.js';
 import { observeNativeItem } from '../tools/executionObservation.js';
 import { requestEnvironment } from '../runtime/requestScope.js';
@@ -24,7 +25,7 @@ function resolveStreamIdleTimeoutMs() {
     : DEFAULT_STREAM_IDLE_TIMEOUT_MS;
 }
 
-function parseCodexSseEvent(block) {
+function parseCodexSseEvent(block, strict = false) {
   const lines = block
     .split(/\r?\n/)
     .map(line => line.trimEnd());
@@ -52,11 +53,12 @@ function parseCodexSseEvent(block) {
   try {
     return JSON.parse(payload);
   } catch {
+    if (strict) throw new Error('Malformed model stream event.');
     return null;
   }
 }
 
-function parseChatCompletionsSseEvent(block) {
+function parseChatCompletionsSseEvent(block, strict = false) {
   const lines = block
     .split(/\r?\n/)
     .map(line => line.trimEnd());
@@ -77,6 +79,7 @@ function parseChatCompletionsSseEvent(block) {
   try {
     return JSON.parse(payload);
   } catch {
+    if (strict) throw new Error('Malformed model stream event.');
     return null;
   }
 }
@@ -157,6 +160,7 @@ async function readSseStream(
     missingBodyMessage,
     idleTimeoutMs = resolveStreamIdleTimeoutMs(),
     processEventBlock,
+    signal,
   },
 ) {
   if (!response.body) {
@@ -164,6 +168,11 @@ async function readSseStream(
   }
 
   const reader = response.body.getReader();
+  const consume = async block => {
+    signal?.throwIfAborted();
+    await processEventBlock(block);
+    signal?.throwIfAborted();
+  };
   const decoder = new TextDecoder();
   let buffer = '';
   let lastActivityAt = Date.now();
@@ -184,7 +193,9 @@ async function readSseStream(
 
   try {
     while (true) {
+      signal?.throwIfAborted();
       const { done, value } = await reader.read();
+      signal?.throwIfAborted();
       if (done) {
         // The watchdog stops a stalled stream with reader.cancel(), and a
         // cancelled read is FULFILLED with `done: true`; it never rejects.
@@ -202,7 +213,7 @@ async function readSseStream(
       buffer += decoder.decode(value, { stream: true });
       handlingEvent = true;
       try {
-        buffer = await drainSseBuffer(buffer, processEventBlock);
+        buffer = await drainSseBuffer(buffer, consume);
       } finally {
         handlingEvent = false;
         lastActivityAt = Date.now();
@@ -210,7 +221,7 @@ async function readSseStream(
     }
 
     buffer += decoder.decode();
-    buffer = await drainSseBuffer(buffer, processEventBlock, { includeTrailing: true });
+    buffer = await drainSseBuffer(buffer, consume, { includeTrailing: true });
   } catch (error) {
     if (stalled && !normalCompletion) {
       throw buildStreamStalledError(idleTimeoutMs);
@@ -230,6 +241,7 @@ export async function readCodexSseResponse(
     onDelta,
     onReasoningDelta,
     onNativeSearch,
+    signal,
     onExecutionEvent,
     onModelMetadata,
     returnToolResponse = false,
@@ -239,7 +251,7 @@ export async function readCodexSseResponse(
   let deltaText = '';
   const summaries = createReasoningSummaryCollector();
   let completedResponse = null;
-  const responseItems = createResponseItemCollector();
+  const responseItems = createResponseItemCollector({ requireCompletion: returnToolResponse });
   const observedSearchIds = new Set();
   const observedItems = new Set();
   const observeItem = (item, status) => {
@@ -259,7 +271,7 @@ export async function readCodexSseResponse(
   };
 
   const processEventBlock = async block => {
-    const event = parseCodexSseEvent(block);
+    const event = parseCodexSseEvent(block, returnToolResponse);
     if (!event) {
       return;
     }
@@ -322,6 +334,7 @@ export async function readCodexSseResponse(
   };
 
   await readSseStream(response, {
+    signal,
     missingBodyMessage: 'Codex OAuth request returned no response body.',
     idleTimeoutMs,
     processEventBlock,
@@ -349,6 +362,13 @@ export async function readCodexSseResponse(
   throw completedResponse?.status === 'incomplete' ? new Error(silent) : emptyFailure(silent);
 }
 
+// A transport ending (EOF or [DONE]) is not a decision to invoke tools.
+// Use the same receipt contract for complete JSON and assembled SSE replies.
+export function validateChatCompletion(finishReason, hasCalls) {
+  if (hasCalls ? finishReason === 'tool_calls' : !finishReason || finishReason === 'stop') return;
+  throw new Error(`Provider response incomplete (finish_reason: ${String(finishReason ?? 'missing').slice(0, 60)}).`);
+}
+
 // Tool protocol (design audit E1): with `returnToolResponse` the streamed
 // `delta.tool_calls` fragments are accumulated by `index` (id / function.name
 // arrive on the first fragment, `function.arguments` is concatenated) and the
@@ -356,7 +376,7 @@ export async function readCodexSseResponse(
 // tool_calls? } }`; `finish_reason:'tool_calls'` then counts as completion.
 export async function readChatCompletionsSseResponse(
   response,
-  { onDelta, onModelMetadata, idleTimeoutMs = resolveStreamIdleTimeoutMs(), returnToolResponse = false } = {},
+  { onDelta, signal, onModelMetadata, idleTimeoutMs = resolveStreamIdleTimeoutMs(), returnToolResponse = false } = {},
 ) {
   let fullText = '';
   let metadata = {};
@@ -364,11 +384,19 @@ export async function readChatCompletionsSseResponse(
   const toolCallsByIndex = new Map();
   const accumulateToolCalls = event => {
     const fragments = event.choices?.[0]?.delta?.tool_calls;
-    if (!Array.isArray(fragments)) return;
+    if (fragments == null) return;
+    if (!Array.isArray(fragments)) throw new Error('Malformed tool fragments.');
     for (const fragment of fragments) {
-      if (!fragment || typeof fragment !== 'object') continue;
-      const index = Number.isInteger(fragment.index) ? fragment.index : toolCallsByIndex.size;
+      if (!fragment || typeof fragment !== 'object' || (fragment.type && fragment.type !== 'function'))
+        throw new Error('Invalid streamed tool call.');
+      if (fragment.index != null && (!Number.isSafeInteger(fragment.index) || fragment.index < 0) ||
+          (fragment.function?.arguments != null && typeof fragment.function.arguments !== 'string'))
+        throw new Error('Malformed tool fragment.');
+      const index = fragment.index ?? toolCallsByIndex.size;
       const current = toolCallsByIndex.get(index) || { id: '', type: 'function', function: { name: '', arguments: '' } };
+      if ((current.id && fragment.id && current.id !== fragment.id) ||
+          (current.function.name && fragment.function?.name && current.function.name !== fragment.function.name))
+        throw new Error('Conflicting streamed tool identity.');
       if (typeof fragment.id === 'string' && fragment.id) current.id = fragment.id;
       if (typeof fragment.type === 'string' && fragment.type) current.type = fragment.type;
       if (typeof fragment.function?.name === 'string' && fragment.function.name) current.function.name = fragment.function.name;
@@ -382,9 +410,11 @@ export async function readChatCompletionsSseResponse(
   const processEventBlock = async block => {
     if (block.split(/\r?\n/).some(line => /^data:\s*\[DONE\]\s*$/.test(line))) {
       completed = true;
+      // A finish_reason may be followed by a separate usage event. Wait for
+      // [DONE] (or the existing EOF path), not just the final choice.
       return;
     }
-    const event = parseChatCompletionsSseEvent(block);
+    const event = parseChatCompletionsSseEvent(block, returnToolResponse);
     if (!event) {
       return;
     }
@@ -396,17 +426,25 @@ export async function readChatCompletionsSseResponse(
     if (effort) metadata.reasoningAppearance = effort;
     if (event.model) metadata = { ...metadata, reportedModel: event.model, responseId: event.id || '' };
     if (event.usage) metadata.usage = event.usage;
-    if (returnToolResponse) accumulateToolCalls(event);
-    const finishReason = event.choices?.[0]?.finish_reason;
-    if (finishReason) metadata.finishReason = finishReason;
-    const toolFinish = returnToolResponse && finishReason === 'tool_calls' && toolCallsByIndex.size > 0;
-    if (effort || event.model || event.usage || finishReason) onModelMetadata?.({ ...metadata, responseStatus: finishReason ? (finishReason === 'stop' || toolFinish ? 'completed' : 'incomplete') : 'in_progress' });
-    if (finishReason && finishReason !== 'stop' && !toolFinish) {
-      // Partial text must not be saved as a successful reply after a token
-      // limit, content filter or unsupported native tool-only completion.
-      throw new Error(`Provider response incomplete (finish_reason: ${String(finishReason).slice(0, 60)}).`);
+    const choice = event.choices?.[0];
+    const finishReason = choice?.finish_reason;
+    // Usage-only trailers can follow a terminal choice. Never append or
+    // substitute tool arguments after the provider has closed that choice.
+    if (returnToolResponse && completed && (finishReason || Object.keys(choice?.delta || {}).length)) {
+      throw new Error('Provider response incomplete (data after terminal choice).');
     }
-    if (finishReason === 'stop' || toolFinish) completed = true;
+    if (returnToolResponse) accumulateToolCalls(event);
+    if (finishReason) {
+      metadata.finishReason = finishReason;
+      try {
+        validateChatCompletion(finishReason, toolCallsByIndex.size > 0);
+      } catch (error) {
+        onModelMetadata?.({ ...metadata, responseStatus:'incomplete' });
+        throw error;
+      }
+      completed = true;
+    }
+    if (effort || event.model || event.usage || finishReason) onModelMetadata?.({ ...metadata, responseStatus: completed ? 'completed' : 'in_progress' });
 
     const delta = extractChatCompletionDelta(event);
     if (delta) {
@@ -421,6 +459,7 @@ export async function readChatCompletionsSseResponse(
   };
 
   await readSseStream(response, {
+    signal,
     missingBodyMessage: 'Streaming request returned no response body.',
     idleTimeoutMs,
     processEventBlock,
@@ -428,10 +467,13 @@ export async function readChatCompletionsSseResponse(
 
   if (!completed) throw streamFailure('Provider stream ended before a completion event; the reply is incomplete.');
   if (returnToolResponse) {
+    validateChatCompletion(metadata.finishReason, toolCallsByIndex.size > 0);
     const toolCalls = assembledToolCalls();
+    assertWireArguments(toolCalls);
     const text = fullText.trim();
     if (!text && !toolCalls.length) throw emptyFailure('Streaming request completed without returning a final reply.');
     onModelMetadata?.({ ...metadata, responseStatus: 'completed' });
+    signal?.throwIfAborted();
     return { protocol: 'chat-completions', text, message: { role: 'assistant', content: fullText, ...(toolCalls.length ? { tool_calls: toolCalls } : {}) } };
   }
   if (fullText.trim()) {

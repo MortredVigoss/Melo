@@ -36,9 +36,11 @@ import {
   readdir,
   open,
 } from 'node:fs/promises';
-import { readFileSync, writeSync, ftruncateSync, closeSync as closeFdSync, fstatSync } from 'node:fs';
+import { serverText } from '../shared/serverText.js';
+import { checkRestoreRecord, publishRestore, readRestoreFile, readRestoreRecord, readRestoreSource, requireRestoreVersion } from './restoreIntegrity.js';
+import { readFileSync } from 'node:fs';
 import { constants as fsConstants } from 'node:fs';
-import { basename, dirname, join, sep } from 'node:path';
+import { basename, join, sep } from 'node:path';
 
 const { O_RDONLY, O_NOFOLLOW } = fsConstants;
 
@@ -46,11 +48,8 @@ import { getMeloHome } from '../config.js';
 import { isHardBlockedWrite, classifyPath } from './sensitivePaths.js';
 import { safeResolvePath } from './pathResolver.js';
 import {
-  atomicOpenLeaf,
   unlinkatChecked,
-  openParentDirFd,
   splitParentLeaf,
-  C as DC,
 } from './dirfdOps.js';
 
 const BACKUP_DIR_NAME = '.melo-backups';
@@ -334,14 +333,9 @@ export async function listBackups() {
   const out = [];
   for (const entry of entries) {
     if (!entry.isDirectory()) continue;
-    const manifestPath = join(root, entry.name, 'manifest.json');
     try {
-      const raw = await readFile(manifestPath, 'utf8');
-      const manifest = JSON.parse(raw);
-      out.push({
-        opDir: join(root, entry.name),
-        ...manifest,
-      });
+      const record = readRestoreRecord(root,entry.name);
+      if (record.operationId===entry.name) out.push(record);
     } catch {
       // Skip orphan / corrupt entries.
     }
@@ -376,13 +370,13 @@ export async function restoreFromBackup(operationId, opts = {}) {
   try {
     assertValidOperationId(operationId);
 
+    const meloHome = getMeloHome();
     const list = await listBackups();
     const target = list.find(b => b.operationId === operationId);
     if (!target) {
       throw new Error(`No backup with operationId=${operationId}.`);
     }
 
-    const meloHome = getMeloHome();
     const root = backupRoot(meloHome);
     await assertWithinRoot(target.opDir || join(root, operationId), root);
 
@@ -402,7 +396,16 @@ export async function restoreFromBackup(operationId, opts = {}) {
       );
     }
 
+    checkRestoreRecord(target,opts.preview?.recordVersion);
+    if (typeof target.wasMissing!=='boolean' || (target.wasMissing && (target.size!==null || target.sha256!==null))) {
+      throw new Error(serverText('restoreRecordMissing'));
+    }
     const identity = identityOwner.capture(target.originalPath);
+    const source = target.wasMissing ? null : readRestoreSource(join(target.opDir,'before'),target,basename(target.originalPath));
+    if (opts.preview) {
+      requireRestoreVersion(source?.version,opts.preview.sourceVersion);
+      requireRestoreVersion(readRestoreFile(target.originalPath,{missing:true}).version,opts.preview.currentVersion);
+    }
 
     // Codex ⚪ round 4 (2026-05-03): test-only seam — fired AFTER the
     // sensitivity check but BEFORE the commit. Lets integration tests
@@ -414,32 +417,6 @@ export async function restoreFromBackup(operationId, opts = {}) {
         originalPath: target.originalPath,
         expectedReal: realOriginal,
       });
-    }
-
-    // Round 13 (2026-05-03): parent-dir is bound through a dirfd via
-    // dirfdOps. We capture parent {dev, ino} once, then reopen the
-    // dirfd right before the fs op and cross-check {dev, ino} match.
-    // Combined with the fact that the fs op uses *at() syscalls bound
-    // to that dirfd, no parent-dir swap during the approval window
-    // can redirect us.
-    const parentDir = dirname(target.originalPath);
-    let parentDevAtPrecheck;
-    let parentInoAtPrecheck;
-    {
-      let probefd;
-      try {
-        probefd = openParentDirFd(parentDir);
-        const st = fstatSync(probefd);
-        parentDevAtPrecheck = st.dev;
-        parentInoAtPrecheck = st.ino;
-      } catch (err) {
-        throw new Error(
-          `Refusing to restore to ${target.originalPath}: cannot open parent ` +
-          `${parentDir}: ${err.message}.`,
-        );
-      } finally {
-        if (probefd != null) try { closeFdSync(probefd); } catch {}
-      }
     }
 
     // Layer (c) + (d): atomic approval-and-commit. Codex C round 5
@@ -469,18 +446,14 @@ export async function restoreFromBackup(operationId, opts = {}) {
       resolvedTarget = await _commitRestore(target.originalPath, realOriginal);
     }
 
-    // Final fs op: atomicOpenLeaf opens parent + openat leaf — kernel
-    // resolves the leaf relative to the dirfd's INODE, not its path.
-    // Cross-check parent dirfd {dev, ino} against precheck snapshot
-    // (catches "parent dir was rmdir'd + new dir mkdir'd at same path",
-    // which would have a different inode).
+    // The live identity holds the pre-approval parent and original inode.
     const [resolvedParent, resolvedLeaf] = splitParentLeaf(resolvedTarget);
 
     if (target.wasMissing) {
-      if ('expectedCurrentHash' in opts) {
-        const bytes = await readFile(resolvedTarget).catch(error => { if (error.code === 'ENOENT') return null; throw error; });
-        if ((bytes ? createHash('sha256').update(bytes).digest('hex') : null) !== opts.expectedCurrentHash) throw new Error('文件在恢复前发生变化，请重新预览。');
-      }
+      checkRestoreRecord(target);
+      const current = readRestoreFile(resolvedTarget,{missing:true});
+      if (opts.preview) requireRestoreVersion(current.version,opts.preview.currentVersion);
+      if ('expectedCurrentHash' in opts) requireRestoreVersion(current.hash,opts.expectedCurrentHash);
       // Round 13 follow-up #5 (Codex 🔴): undo-create unlink uses
       // unlinkatChecked so the {dev, ino} probe and the unlinkat
       // syscall happen on the SAME dirfd. Bare atomicUnlink would
@@ -498,53 +471,14 @@ export async function restoreFromBackup(operationId, opts = {}) {
         }
       }
     } else {
-      const beforePath = join(target.opDir, 'before', basename(target.originalPath));
-      const buf = await readFile(beforePath);
-      // atomicOpenLeaf with O_WRONLY|O_CREAT|O_TRUNC|O_NOFOLLOW (added
-      // automatically). Parent dirfd is opened atomically inside; cross-
-      // check parent {dev, ino} against precheck.
-      let openLeaf;
-      try {
-        assertActive();
-        openLeaf = await atomicOpenLeaf(
-          resolvedParent,
-          resolvedLeaf,
-          DC.O_RDWR | DC.O_CREAT,
-          0o644,
-          identity,
-        );
-      } catch (err) {
-        if (err.code === 'ELOOP') {
-          throw new Error(
-            `Refusing to restore over symlink at ${resolvedTarget} ` +
-            `(kernel ELOOP via O_NOFOLLOW).`,
-          );
-        }
-        throw err;
-      }
-      try {
-        if (
-          openLeaf.parentDev !== parentDevAtPrecheck ||
-          openLeaf.parentIno !== parentInoAtPrecheck
-        ) {
-          throw new Error(
-            `Parent ${resolvedParent} was replaced (inode/device changed) ` +
-            `between approval and restore — kernel-level race detected.`,
-          );
-        }
+      if (resolvedTarget !== identity.path) throw new Error('Restore target changed after approval.');
+      assertActive();
+      publishRestore({record:target,identity,source,assertActive,verifyOriginal:fd=>{
         if ('expectedCurrentHash' in opts) {
-          const current = readFileSync(openLeaf.leafFd);
-          const hash = createHash('sha256').update(current).digest('hex');
-          if (hash !== opts.expectedCurrentHash && !(opts.expectedCurrentHash === null && current.length === 0)) throw new Error('文件在恢复前发生变化，请重新预览。');
+          const hash=fd==null ? null : createHash('sha256').update(readFileSync(fd)).digest('hex');
+          if (hash!==opts.expectedCurrentHash) throw new Error('文件在恢复前发生变化，请重新预览。');
         }
-        // A missing target was already created by openat. Finish that
-        // creation, but recheck an existing target before its first change.
-        if (identity.existed) assertActive();
-        ftruncateSync(openLeaf.leafFd, 0);
-        writeSync(openLeaf.leafFd, buf, 0, buf.length, 0);
-      } finally {
-        openLeaf.closeLeaf();
-      }
+      }});
     }
 
     if (opts.purgeAfterRestore !== false) {

@@ -81,3 +81,221 @@ test('chat files, explicit deletion decisions and management actions work throug
  await assert.rejects(access(marker),{code:'ENOENT'},'no program named in a request body was started');
  assert.deepEqual(errors,[]);
 });
+
+test('approval responses preserve unrelated and newer workspace edits', {timeout:75000},async t=>{
+ const home=await mkdtemp(join(tmpdir(),'melo-approval-draft-'));
+ let browser;
+ const child=spawn(process.execPath,['src/server.js','--host','127.0.0.1','--port','0'],{env:{...process.env,MELO_HOME:home,MELO_TEST_MODE:'1',MELO_MEMORY_RUNTIME:'0',MELO_DREAMING_ENABLED:'0'},stdio:['ignore','pipe','pipe']});
+ const closed=once(child,'exit');
+ let attempts=0;
+ const connector=createServer(async(req,res)=>{
+   for await (const part of req)void part;
+   if(req.url==='/invoke'){attempts++;res.destroy();return;}
+   res.setHeader('content-type','application/json');
+   res.end(JSON.stringify({tools:[{name:'write'}]}));
+ });
+ connector.listen(0,'127.0.0.1');await once(connector,'listening');
+ t.after(()=>{connector.closeAllConnections();connector.close();});
+ const held=Promise.withResolvers(),release=Promise.withResolvers();
+ t.after(async()=>{release.resolve();try{await browser?.close();}finally{child.kill('SIGTERM');await closed;await rm(home,{recursive:true,force:true});}});
+ const base=await new Promise((resolve,reject)=>{
+   let log='';const timer=setTimeout(()=>reject(Error('Startup timeout')),15000);
+   child.stdout.on('data',chunk=>{log+=chunk;const m=log.match(/listening at (http:\/\/127\.0\.0\.1:\d+)/);if(m){clearTimeout(timer);resolve(m[1]);}});
+ });
+ const post=async(path,body)=>{const response=await fetch(base+path,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(body)});assert.equal(response.status,200,path);return response.json();};
+ const chatId=(await post('/api/chats',{projectId:null,mode:'code'})).activeChat.id;
+ const root=join(home,'workspaces','chats',chatId);
+ await mkdir(root,{recursive:true}); await writeFile(join(root,'draft.txt'),'original');
+ await writeFile(join(root,'other.txt'),'other');
+ const connected=await post('/api/connectors/external',{name:'Dropped receipt',endpoint:'http://127.0.0.1:'+connector.address().port});
+ const connectorId=connected.settings.selectedConnectorId;
+ await post('/api/connectors/external/ping',{connectorId});
+ await post('/api/approvals',{kind:'external-tool',title:'Lost receipt',projectId:null,payload:{connectorId,toolName:'write'}});
+ const other=await post('/api/workspace/citation-preview',{chatId,filePath:'other.txt'});
+ await post('/api/approvals',{kind:'file-save',title:'Other file',chatId,projectId:null,payload:{filePath:'other.txt',fileVersion:other.fileVersion,content:'new other'}});
+ await post('/api/settings',{selectedChatId:chatId,activeView:'chat',activeMode:'code',selectedFilePath:'draft.txt'});
+ await post('/api/settings/local',{preferences:{interfaceLanguage:'zh-CN'}});
+ for(const [title,payload] of [['command success',{templateId:'pwd'}],['command failure',{templateId:'search-text',searchMode:'regex',query:'['}]]){
+   await post('/api/approvals',{kind:'command',title,chatId,projectId:null,payload});
+ }
+ browser=await launchTestChrome(chromium);
+ const page=await browser.newPage({viewport:{width:1320,height:920}});
+ page.setDefaultTimeout(8000);
+ await page.goto(base);
+ const inspector=page.locator('[data-action=toggle-code-inspector]');
+ await inspector.waitFor();
+ if(await inspector.getAttribute('aria-expanded')!=='true')await inspector.click();
+ await page.locator('[data-action=start-edit-file]').click();
+ const editor=page.locator('#selected-file-editor');
+ await editor.fill('unsaved');
+ const card=title=>page.locator('.run-card').filter({hasText:title});
+ for(const [title,label] of [['command success','已执行'],['command failure','失败']]){
+   await card(title).locator('[data-action=execute-approval]').click();
+   await card(title).filter({hasText:label}).waitFor();
+   assert.equal(await editor.count(),1);
+   assert.equal(await editor.inputValue(),'unsaved');
+ }
+ await card('Lost receipt').locator('[data-action=execute-approval]').click();
+ await card('Lost receipt').filter({hasText:'结果待核对'}).waitFor();
+ assert.equal(await card('Lost receipt').locator('[data-action=execute-approval]').count(),0);
+ assert.equal(attempts,1);
+ assert.equal(await editor.inputValue(),'unsaved');
+ await card('Other file').locator('[data-action=execute-approval]').click();
+ await card('Other file').filter({hasText:'已执行'}).waitFor();
+ await page.locator('[data-action=select-file][data-file-path="draft.txt"]').click();
+ await editor.waitFor();
+ assert.equal(await editor.inputValue(),'unsaved');
+ await page.locator('#file-save-form button[type=submit]').click();
+ await card('保存文件：draft.txt').locator('[data-action=execute-approval]').waitFor();
+ await page.route('**/api/approvals/execute',async route=>{
+   const response=await route.fetch();
+   held.resolve();await release.promise;await route.fulfill({response});
+ },{times:1});
+ await card('保存文件：draft.txt').locator('[data-action=execute-approval]').click();
+ await held.promise;
+ // Queuing a file save returns the form to read-only. Edit again while
+ // the approval response is deliberately held by the fixture.
+ await page.locator('#file-save-form [data-action=form-settings-edit]').click();
+ await editor.fill('typed while waiting');
+ release.resolve();
+ await card('保存文件：draft.txt').filter({hasText:'已执行'}).waitFor();
+ assert.equal(await editor.inputValue(),'typed while waiting');
+ assert.equal(await readFile(join(root,'draft.txt'),'utf8'),'unsaved');
+ await page.setViewportSize({width:880,height:640});
+ assert.equal(await editor.inputValue(),'typed while waiting');
+ await page.locator('#file-save-form button[type=submit]').click();
+ await card('保存文件：draft.txt').locator('[data-action=execute-approval]').click();
+ await editor.waitFor({state:'detached'});
+ assert.equal(await readFile(join(root,'draft.txt'),'utf8'),'typed while waiting');
+});
+
+test('workspace editor keeps the exact reviewed bytes and path through the real approval API',{timeout:60000},async t=>{
+  const home=await mkdtemp(join(tmpdir(),'melo-file-publication-'));
+  const child=spawn(process.execPath,['src/server.js','--host','127.0.0.1','--port','0'],{
+    env:{...process.env,MELO_HOME:home,MELO_TEST_MODE:'1',MELO_MEMORY_RUNTIME:'0',MELO_DREAMING_ENABLED:'0'},
+    stdio:['ignore','pipe','pipe'],
+  });
+  const closed=once(child,'exit');
+  let browser;
+  t.after(async()=>{try{await browser?.close();}finally{child.kill('SIGTERM');await closed;await rm(home,{recursive:true,force:true});}});
+  const base=await new Promise((resolve,reject)=>{
+    let log='';
+    const timer=setTimeout(()=>reject(Error('Startup timeout')),15000);
+    child.stdout.on('data',chunk=>{
+      log+=chunk;
+      const m=log.match(/listening at (http:\/\/127\.0\.0\.1:\d+)/);
+      if(m){clearTimeout(timer);resolve(m[1]);}
+    });
+  });
+  const post=async(path,body)=>{
+    const response=await fetch(base+path,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(body)});
+    assert.equal(response.status,200,path);
+    return response.json();
+  };
+  const chatId=(await post('/api/chats',{projectId:null,mode:'code'})).activeChat.id;
+  const root=join(home,'workspaces','chats',chatId);
+  const name=' notes.txt ';
+  const secondId=(await post('/api/chats',{projectId:null,mode:'code'})).activeChat.id;
+  const secondRoot=join(home,'workspaces','chats',secondId);
+  await mkdir(secondRoot,{recursive:true});
+  await writeFile(join(secondRoot,name),'other chat');
+  await mkdir(root,{recursive:true});
+  await writeFile(join(root,'needle.txt'),'search fallback');
+  const readonly=[['partial.txt',Buffer.from('tail'.repeat(5000))],['binary',Buffer.from([1,0,3,255])]];
+  for (const [file,bytes] of [...readonly,[name,'\r\nfirst\r\n'],[name.trim(),'sibling']]) await writeFile(join(root,file),bytes);
+  await post('/api/settings',{selectedChatId:chatId,activeView:'chat',activeMode:'code',selectedFilePath:'notes.txt'});
+  await post('/api/settings/local',{preferences:{interfaceLanguage:'zh-CN'}});
+  browser=await launchTestChrome(chromium);
+  const page=await browser.newPage({viewport:{width:1320,height:920}});
+  const errors=[];
+  page.on('pageerror',error=>errors.push(error.message));
+  page.setDefaultTimeout(10000);
+  await page.goto(base);
+  const inspector=page.locator('[data-action=toggle-code-inspector]');
+  await inspector.waitFor();
+  if(await inspector.getAttribute('aria-expanded')!=='true')await inspector.click();
+  async function select(file){
+    const pending=page.waitForResponse(r=>r.url().endsWith('/api/workspace/select-file'));
+    await page.locator('[data-action=select-file][data-file-path="'+file+'"]').click();
+    const response=await (await pending).json();
+    const workspace=response.set?.workspace ?? response.workspace ?? (await (await fetch(base+'/api/bootstrap')).json()).workspace;
+    assert.equal(workspace.selectedFile.path,file);
+    await page.locator('[data-action=select-file].is-active[data-file-path="'+file+'"]').waitFor();
+    return workspace.selectedFile;
+  }
+  const edit=page.locator('[data-action=start-edit-file]');
+  const editor=page.locator('#selected-file-editor');
+  const submit=page.locator('#file-save-form button[type=submit]');
+  const proof=process.env.MELO_FILE_UI_PROOF;
+  for(const [file,bytes] of readonly) {
+    const opened=await select(file);
+    assert.equal(opened.fileVersion,null);
+    assert.equal(await edit.count(),0);
+    assert.equal(await editor.count(),0);
+    assert.deepEqual(await readFile(join(root,file)),bytes);
+    if(proof) await page.screenshot({path:join(proof,'files-'+file+'.png')});
+  }
+  const original=await select(name);
+  await edit.click();
+  assert.equal(await editor.inputValue(),'\nfirst\n');
+  await editor.fill('\nupdated\n');
+  await select(name.trim());
+  await edit.click();
+  await editor.fill('independent draft');
+  await select(name);
+  assert.equal(await editor.count(),1);
+  assert.equal(await editor.inputValue(),'\nupdated\n');
+  await select(name.trim());
+  assert.equal(await editor.inputValue(),'independent draft');
+  await page.locator('#file-save-form [data-action=form-settings-cancel]').click();
+  assert.equal(await editor.count(),0);
+  await select(name);
+  assert.equal(await editor.inputValue(),'\nupdated\n');
+  const switchChat=async id=>{
+    await page.locator('[data-action=open-chat][data-chat-id="'+id+'"]').first().click();
+    await page.locator('[data-action=open-chat-files][data-chat-id="'+id+'"]').waitFor({state:'attached'});
+    if(await inspector.getAttribute('aria-expanded')!=='true')await inspector.click();
+    await select(name);
+  };
+  await switchChat(secondId);
+  await edit.click();
+  assert.equal(await editor.inputValue(),'other chat');
+  await editor.fill('independent chat');
+  await switchChat(chatId);
+  assert.equal(await editor.inputValue(),'\nupdated\n');
+  await page.locator('[data-view=search]').first().click();
+  await page.locator('#global-search').fill('needle');
+  await page.locator('[data-action=open-search-result]').filter({hasText:'needle.txt'}).first().click();
+  await page.locator('[data-action=select-file].is-active[data-file-path="needle.txt"]').waitFor();
+  await select(name);
+  assert.equal(await editor.inputValue(),'\nupdated\n');
+  const pending=page.waitForRequest(r=>r.url().endsWith('/api/approvals'));
+  await submit.click();
+  const payload=(await pending).postDataJSON().payload;
+  assert.equal(payload.filePath,name);
+  assert.equal(payload.fileVersion,original.fileVersion);
+  assert.equal(payload.content,'\r\nupdated\r\n');
+  assert.equal(await readFile(join(root,name),'utf8'),'\r\nfirst\r\n');
+  await page.locator('[data-action=execute-approval]').click();
+  await editor.waitFor({state:'detached'});
+  assert.equal(await readFile(join(root,name),'utf8'),'\r\nupdated\r\n');
+  assert.equal(await readFile(join(root,name.trim()),'utf8'),'sibling');
+  assert.equal(await readFile(join(secondRoot,name),'utf8'),'other chat');
+  await switchChat(secondId);
+  assert.equal(await editor.inputValue(),'independent chat');
+  await switchChat(chatId);
+  assert.equal(await editor.count(),0);
+  await page.setViewportSize({width:880,height:640});
+  await edit.click();
+  await editor.fill('keep draft');
+  await writeFile(join(root,name),'outside change');
+  const rejected=page.waitForResponse(r=>r.url().endsWith('/api/approvals'));
+  await submit.click();
+  assert.equal((await rejected).status(),409);
+  await page.locator('#file-save-form [role=alert]').waitFor();
+  assert.equal(await editor.inputValue(),'keep draft');
+  assert.equal(await readFile(join(root,name),'utf8'),'outside change');
+  assert.equal(await page.locator('[data-action=execute-approval]').count(),0);
+  if(proof) await page.screenshot({path:join(proof,'files-conflict.png')});
+  assert.deepEqual(errors,[]);
+});

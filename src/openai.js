@@ -14,7 +14,8 @@ import { requestAnthropicReply } from './providers/anthropic.js';
 import { DEFAULT_MODEL_CATALOGS, codexReasoningEffort, normalizeReasoningEffort } from './shared/modelCatalog.js';
 import { reasoningLevels } from './shared/reasoningLevel.js';
 import { readCodexModelCatalog } from './providers/codexModels.js';
-import { readCodexSseResponse, readChatCompletionsSseResponse } from './providers/streams.js';
+import { assertWireArguments } from './tools/toolProtocol.js';
+import { readCodexSseResponse, readChatCompletionsSseResponse, validateChatCompletion } from './providers/streams.js';
 export { readCodexSseResponse } from './providers/streams.js';
 import { normalizeMessageContent, extractAssistantText, extractProviderErrorMessage } from './providers/responseText.js';
 import { requestEnvironment } from './runtime/requestScope.js';
@@ -635,6 +636,7 @@ export async function createCodexResponsesReply({
   }
 
   return readCodexSseResponse(response, {
+    signal,
     onModelMetadata,
     onDelta,
     onReasoningDelta,
@@ -683,7 +685,7 @@ export async function createApiResponsesReply({ baseUrl, apiKey, model, systemPr
     try { body = JSON.parse(raw); detail = extractProviderErrorMessage(body, raw); } catch {}
     throw httpFailure(`Responses request failed (${response.status}): ${detail}`, response, body);
   }
-  return readCodexSseResponse(response, { onDelta, onReasoningDelta, onExecutionEvent,
+  return readCodexSseResponse(response, { signal, onDelta, onReasoningDelta, onExecutionEvent,
     onModelMetadata: metadata => onModelMetadata?.({ ...metadata, transport: 'responses' }),
     returnToolResponse: Array.isArray(functionTools),
   });
@@ -962,12 +964,13 @@ async function requestOpenAICompatibleReply({
 
   const responseType = response.headers.get('content-type') || '';
   if (typeof onDelta === 'function' && responseType.includes('text/event-stream')) {
-    return readChatCompletionsSseResponse(response, { onDelta, onModelMetadata, returnToolResponse: chatTools });
+    return readChatCompletionsSseResponse(response, { signal, onDelta, onModelMetadata, returnToolResponse: chatTools });
   }
 
   const json = await response.json();
   onModelMetadata?.({ ...(payloadAppearance(json) ? { reasoningAppearance: payloadAppearance(json) } : {}), reportedModel: json.model || '', responseId: json.id || '', usage: json.usage, finishReason: json.choices?.[0]?.finish_reason });
-  if (chatTools) return chatCompletionsToolReply(json, { onDelta });
+  if (json?.error != null) throw new Error('Provider completion reported an error. No tool calls were executed.');
+  if (chatTools) return chatCompletionsToolReply(json, { onDelta, signal });
   const assistantText = extractAssistantText(json);
   if (typeof onDelta === 'function') {
     await onDelta({
@@ -981,16 +984,16 @@ async function requestOpenAICompatibleReply({
 // Non-streaming chat-completions reply in the tool protocol: `{ protocol:
 // 'chat-completions', text, message }` where `message` is the assistant
 // message exactly as the provider returned it (echoed back in history).
-async function chatCompletionsToolReply(json, { onDelta } = {}) {
+async function chatCompletionsToolReply(json, { onDelta, signal } = {}) {
   const choice = json?.choices?.[0];
   const message = choice?.message && typeof choice.message === 'object' ? choice.message : null;
   const toolCalls = Array.isArray(message?.tool_calls) ? message.tool_calls : [];
-  const finishReason = choice?.finish_reason;
-  if (finishReason && finishReason !== 'stop' && !(finishReason === 'tool_calls' && toolCalls.length)) {
-    throw new Error(`Provider response incomplete (finish_reason: ${String(finishReason).slice(0, 60)}).`);
-  }
+  if (message?.tool_calls != null && !Array.isArray(message.tool_calls)) throw new Error('Malformed tool calls.');
+  validateChatCompletion(choice?.finish_reason, toolCalls.length > 0);
+  assertWireArguments(toolCalls);
   const text = normalizeMessageContent(message?.content);
   if (!text && !toolCalls.length) throw emptyFailure('Provider returned an empty response without a final reply.');
   if (typeof onDelta === 'function' && text) await onDelta({ delta: text, text });
+  signal?.throwIfAborted();
   return { protocol: 'chat-completions', text, message: { ...message, role: 'assistant' } };
 }

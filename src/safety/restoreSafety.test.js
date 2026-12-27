@@ -526,3 +526,28 @@ test('restoreFromTrash uses commit-issued resolvedTarget per file (returned rest
     assert.deepEqual(result.restored.sort(), [realA, realB].sort());
   });
 });
+
+for (const kind of ['backup','trash']) for(const damage of ['truncate','replace','substitute']) {
+  test('restoration source '+kind+' rejects '+damage+' after approval starts',async()=>{
+    await withSplitHomeAndWorkspace(async ws=>{
+      const path=join(ws,'proof.dat');
+      await writeFile(path,Buffer.from([1,0,2,3]));
+      const backup=kind==='backup';
+      const store=await (backup?freshBackup():freshTrash());
+      const snap=backup?await store.snapshotBeforeWrite(path):await deleteToTrash(await freshGate(),store,[path]);
+      const row=JSON.parse(await readFile(snap.manifestPath,'utf8'));
+      const source=backup?snap.beforePath:join(snap.opDir,'files',row.files[0].trashedAs);
+      await writeFile(path,'keep');
+      const content=damage==='truncate'?[1]:damage==='replace'?[1,0,3,2]:[1,0,2,3];
+      store._setRestoreSwapHookForTests(async()=>{
+        if(damage==='substitute') await rm(source);
+        await writeFile(source,Buffer.from(content));
+      });
+      const restore=backup?store.restoreFromBackup:store.restoreFromTrash;
+      try {await assert.rejects(restore(snap.operationId,{overwrite:true}));}
+      finally {store._setRestoreSwapHookForTests(null);}
+      assert.equal(await readFile(path,'utf8'),'keep');
+      assert.deepEqual(await readFile(source),Buffer.from(content));
+    });
+  });
+}

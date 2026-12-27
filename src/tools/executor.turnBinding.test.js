@@ -45,3 +45,21 @@ test('task repair runs observe changed files and can rebuild after a known failu
   assert.match((await run('third')).output,/newer output/);
   assert.equal((await run('third')).meta.replayed,true);
 });
+
+test('a task replay returns its original receipt and a changed payload cannot dispatch',async t=>{
+  const {createTurnEffects}=await import('../runtime/turnEffects.js');
+  const home=await mkdtemp(join(tmpdir(),'melo-identity-'));
+  t.after(()=>rm(home,{recursive:true,force:true}));
+  const requestContext={...createRequestContext({home,chatId:'example'}),turnEffects:createTurnEffects(),
+    turnBinding:{role:'main',project:null,taskId:'task'}};
+  let hits=0;
+  const tool={id:'fixture_publish',effect:'write',requiresPermission:false,
+    run:async()=>({ok:true,output:'sent '+ ++hits})};
+  const send=(toolCallId,n)=>executeTool(tool,{n},{requestContext,workspacePath:home,toolCallId});
+  assert.equal((await send('one',1)).ok,true);
+  assert.equal((await send('one',1)).meta.replayed,true);
+  assert.equal((await send('one',2)).error,'OPERATION_ID_CONFLICT');
+  assert.equal(hits,1);
+  assert.equal((await send('two',2)).ok,true);
+  assert.equal(hits,2);
+});

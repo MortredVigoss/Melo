@@ -1,11 +1,15 @@
 // A transport and its tool can each report an error. Keep interruption
 // information even when the other layer reports a generic failure.
 const INTERRUPTED = new Set(['TIMEOUT','TOOL_TIMEOUT','ABORTED','DEADLINE_EXCEEDED','BUDGET_EXHAUSTED','OPERATION_UNCERTAIN','FILE_OUTCOME_UNKNOWN']);
+const UNCONFIRMED = new Set(['ECONNRESET','ETIMEDOUT','EPIPE','UND_ERR_SOCKET','CONNECTOR_OUTCOME_UNKNOWN']);
 export function interruptionCode(result) {
   if (!result || result.ok) return undefined;
   if (result.meta?.timedOut) return 'TIMEOUT';
   if (result.meta?.aborted) return 'ABORTED';
-  return [result.code, result.error, result.meta?.code].find(code => INTERRUPTED.has(code));
+  const codes = [result.code, result.error, result.meta?.code];
+  return codes.find(code => INTERRUPTED.has(code)) ||
+    (codes.some(code => UNCONFIRMED.has(code)) || (result.meta?.executionStarted === true && result.meta?.denied === true)
+      ? 'OPERATION_UNCERTAIN' : undefined);
 }
 
 // Shared turn contract. The durable run, the delivered answer, and the
@@ -85,11 +89,39 @@ export function toolSettlement(input = {}) {
     executed, hold: outcome === 'uncertain' || outcome === 'partial',
     effectState: !executed ? 'not_started' : unknown ? 'unknown' : outcome === 'succeeded' ? 'returned' : 'error_returned',
   };
+
+}
+
+// Recovery is a projection of a durable checkpoint, never a grant. Only
+// evidence verified by the host belongs in the delivered set. An operation
+// that might already have left the device is not eligible for dispatch.
+function recover({items, bindingMatches, authorized, explicitResume}) {
+  const invalid = {decision:'hold',completedIds:[],resumeIds:[],reviewIds:[]};
+  if (!Array.isArray(items) || !items.length || items.length > 128) return invalid;
+  const seen = new Set(), completedIds = [], resumeIds = [], reviewIds = [];
+  const resume = bindingMatches === true && authorized === true && explicitResume === true;
+  for (const item of items) {
+    const id = item?.id;
+    if (typeof id !== 'string' || id.length > 128 || !id || id.trim() !== id || seen.has(id) ||
+        !['pending','dispatched','saved','unknown','failed','cancelled'].includes(item.status) ||
+        (item.verified !== undefined && typeof item.verified !== 'boolean') ||
+        (item.verified && item.status !== 'saved')) return invalid;
+    seen.add(id);
+    if (item.status === 'saved' && item.verified === true) completedIds.push(id);
+    else if (item.status === 'pending') {
+      if (resume) resumeIds.push(id);
+    } else reviewIds.push(id);
+  }
+  const decision = completedIds.length === items.length ? 'complete'
+    : resumeIds.length ? 'resume' : reviewIds.length ? 'review' : 'hold';
+  return {decision,completedIds,resumeIds,reviewIds};
 }
 
 export function turnLifecycle(input = {}) {
   switch (input.action) {
     case 'toolResult': return toolSettlement(input);
+
+    case 'recover': return recover(input);
     case 'admit': return {decision: admission(input)};
     case 'transition': {
       const { status, event } = input;

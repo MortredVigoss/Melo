@@ -278,6 +278,19 @@ func json(_ text: String) -> [String: Any] { (try? JSONSerialization.jsonObject(
             assert(ordinary.text == "读到了" && performed.map(\.callID) == ["call_s"], reason)
         }
 
+        // Whole-batch validation also applies to compatible JSON replies. The first
+        // call never reaches authorization if its sibling or envelope is corrupt.
+        for payload in [
+            #"{"choices":[{"finish_reason":"stop","message":{"tool_calls":[{"id":"a","function":{"name":"open_url","arguments":"{}"}},{"id":"b","function":{"name":"open_url","arguments":"[]"}}]}}]}"#,
+            #"{"choices":[{"finish_reason":"tool_calls","message":{"tool_calls":[{"id":"a","function":{"name":"open_url","arguments":"{}"}},{"id":"a","function":{"name":"open_url","arguments":"{}"}}]}}]}"#,
+            #"{"error":{"code":"failed"},"choices":[{"finish_reason":"tool_calls","message":{"tool_calls":[{"id":"a","function":{"name":"open_url","arguments":"{}"}}]}}]}"#
+        ] {
+            MockProtocol.anthropic = false; MockProtocol.requestBodies = []; performed = []
+            MockProtocol.payloads = [payload]
+            do { _ = try await Network.reply(messages: [ChatMessage(role: "user", content: "x")], endpoint: "https://example.invalid/chat", model: "fixture", token: "test-key", tools: toolSet, session: session); fatalError("Invalid batch accepted") }
+            catch { assert(performed.isEmpty && MockProtocol.requestBodies.count == 1) }
+        }
+
         // 2026-11-10: a server that sends tool calls without ids, in two successive rounds. Such a call
         // used to be dropped and the reply ended as "模型未完成回复（tool_calls）". Each one is given an id
         // that is unique within the reply (counted across the rounds, as on the desktop), the call runs,
@@ -294,9 +307,10 @@ func json(_ text: String) -> [String: Any] { (try? JSONSerialization.jsonObject(
         assert(echoedIDs == ["call_1", "call_2"] && resultIDs == ["call_1", "call_2"], "each result follows its own call: \(echoedIDs) \(resultIDs)")
         // Ids the server gave are kept, and a made-up one never repeats one of them.
         var usedIDs: Set<String> = []
-        let mixed = Network.identifiedToolCalls(["tool_calls": [["function": ["name": "a"]], ["id": "call_1", "function": ["name": "b"]], ["id": " ", "function": ["name": "c"]]]], used: &usedIDs)
+        let mixed = Network.identifiedToolCalls(["tool_calls": [["function": ["name": "a", "arguments": "{}"]], ["id": "call_1", "function": ["name": "b", "arguments": "{}"]], ["id": " ", "function": ["name": "c", "arguments": "{}"]]]], used: &usedIDs)
         assert((mixed["tool_calls"] as? [[String: Any]])?.map { $0["id"] as? String } == ["call_2", "call_1", "call_3"], "\(String(describing: mixed["tool_calls"]))")
-        assert(usedIDs == ["call_1", "call_2", "call_3"] && Network.chatToolCalls(mixed).map(\.name) == ["a", "b", "c"])
+        let mixedCalls = try Network.chatToolCalls(mixed)
+        assert(usedIDs == ["call_1", "call_2", "call_3"] && mixedCalls.map(\.name) == ["a", "b", "c"])
 
         // Audit I12: the echoed assistant row carries only role/content/tool_calls (+ reasoning_content when sent).
         MockProtocol.anthropic = false; MockProtocol.requestBodies = []; performed = []

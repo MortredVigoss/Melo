@@ -1,8 +1,16 @@
+import { serverText } from '../../shared/serverText.js';
 import { normalizeEndpointBase, normalizeConnectorPath, maskSecret, normalizeManifestEntries, normalizeExternalConnectorManifest, normalizeExternalConnector } from '../../domain/connector/externalConnector.js';
 export { normalizeEndpointBase, normalizeConnectorPath, maskSecret, normalizeManifestEntries, normalizeExternalConnectorManifest, normalizeExternalConnector };
 
 function externalConnectorUrl(connector, pathValue) {
   return `${normalizeEndpointBase(connector.endpoint)}${normalizeConnectorPath(pathValue, '/')}`;
+}
+
+export function connectorFailure(confirmed, status) {
+  const message = serverText(confirmed ? 'connectorFailed' : 'connectorUnknown');
+  return Object.assign(new Error(Number.isInteger(status) ? message + ' (HTTP ' + status + ')' : message), {
+    code: confirmed ? 'CONNECTOR_REPORTED_FAILURE' : 'CONNECTOR_OUTCOME_UNKNOWN', statusCode:502,
+  });
 }
 
 export async function requestExternalConnectorJson(connector, pathValue, options = {}) {
@@ -12,6 +20,7 @@ export async function requestExternalConnectorJson(connector, pathValue, options
 
   const response = await fetch(externalConnectorUrl(connector, pathValue), {
     method: options.method || 'GET',
+    ...(options.toolInvocation && { redirect:'error' }),
     headers: {
       'content-type': 'application/json',
       ...(connector.authToken ? { authorization: `Bearer ${connector.authToken}` } : {}),
@@ -21,6 +30,12 @@ export async function requestExternalConnectorJson(connector, pathValue, options
     signal: AbortSignal.timeout(15000),
   });
 
+  // An accepted job or a partial representation is not the final receipt.
+  // Never copy a transport diagnostic (possibly containing credentials) to the action log.
+  if (options.toolInvocation && (!response.ok || [202,206].includes(response.status))) {
+    void response.body?.cancel().catch(()=>{});
+    throw connectorFailure([400,401,403,404,405,415,422].includes(response.status),response.status);
+  }
   if (!response.ok) {
     const errorText = await response.text().catch(() => response.statusText);
     throw new Error(

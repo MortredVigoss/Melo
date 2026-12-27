@@ -120,6 +120,35 @@ test('unconfirmed publication cannot be cleared by a generic no-effect click',as
   assert.doesNotMatch(JSON.stringify([row,replay]),/private|secret/);
 });
 
+test('uncertain file receipts survive a fresh reservation without exposing evidence to another member',async t=>{
+  const operationId='787e5253-32f4-4722-a249-6b89df209987';
+  const recoveryPath='notes/.melo-publish-'+operationId+'.tmp';
+  const base={...await fixture(t),tool:{id:'file_restore',requiresPermission:true},args:{operationId},
+    invocationId:'direct:one',receiptScope:['chat','lead',{role:'main',workspace:{inode:'111'}},'member-A']};
+  const ticket=reserveTaskOperation(base);
+  ticket.finish({ok:false,error:'FILE_OUTCOME_UNKNOWN',meta:{
+    outcome:'uncertain',executionStarted:false,operationId,published:true,path:'notes/current',recoveryPath}});
+  const replay=reserveTaskOperation({...base,invocationId:'direct:two'}).result;
+  assert.equal(replay.meta.operationId,operationId);
+  assert.equal(replay.meta.taskOperationId,ticket.operationId);
+  assert.equal(replay.meta.recoveryPath,recoveryPath);
+  assert.equal(replay.meta.published,true);
+  assert.equal(replay.meta.replayed,true);
+  assert.ok(replay.output.includes(recoveryPath));
+  for (const receiptScope of [undefined,[...base.receiptScope.slice(0,3),'member-B'],
+    ['chat','lead',{role:'main',workspace:{inode:'222'}},'member-A']]) {
+    const other=reserveTaskOperation({...base,receiptScope}).result;
+    assert.equal(other.error,'OPERATION_UNCERTAIN');
+    assert.equal(other.meta.executionStarted,false);
+    assert.doesNotMatch(JSON.stringify(other),/787e5253|notes|member-/);
+  }
+  const rows=listTaskOperations(base.taskId,base.home);
+  assert.equal(rows.length,1);
+  assert.equal(rows[0].retryAllowed,false);
+  assert.equal(rows[0].operationId,operationId);
+  assert.doesNotMatch(JSON.stringify(rows),/member-|inode|owner/);
+});
+
 test('cancelled waiter cannot release an adapter that ignores cancellation, and a late success is not dispatched again',async t=>{
   const {executeTool}=await import('../../testSupport/directAgentFixture.js');
   const {createRequestContext}=await import('../../runtime/requestContext.js');

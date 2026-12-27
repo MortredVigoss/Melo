@@ -6,10 +6,12 @@ import { validateImagePrompt, IMAGE_REVIEW_INSTRUCTIONS, parseImageReview, forma
 import sharp from 'sharp';
 import { mkdir, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { randomUUID } from 'node:crypto';
+import { basename } from 'node:path';
+import { randomUUID, createHash } from 'node:crypto';
 import {
   imageSettings,
   imageConnection,
+  checkMaskSource,
   visionConnection,
   validateImageTask,
 } from '../../images/imageSettings.js';
@@ -105,6 +107,7 @@ export async function runImageTaskWithReceipt({
   home,
   dependencies = {},
   imageAllowed = () => true,
+  imagePlanChanged = () => false,
 }) {
   if (!task || task.action === 'analyze') return null;
   task = validateImageTask(task);
@@ -152,6 +155,7 @@ export async function runImageTaskWithReceipt({
   if (inputs.length && !['codex-oauth', 'openai-api'].includes(engine))
     throw new Error('当前引擎未接入参考图，请选择 Codex OAuth 或图像 API。');
   const originals = attachments.filter(a => a.kind === 'image');
+  checkMaskSource(task,originals);
   if (task.action === 'edit' && originals.length && !task.references.length)
     inputs = originals.map(a => ({ type:'image_url', image_url:{url:a.url} }));
   if (task.action === 'edit' && task.references.length) {
@@ -211,6 +215,7 @@ export async function runImageTaskWithReceipt({
   let reviewIncomplete = false;
   const links = [],
     artifacts = [],
+    proofs = [],
     failures = [],
     reviews = [];
   let revoked = false;
@@ -365,7 +370,11 @@ export async function runImageTaskWithReceipt({
         outputMessageId: 'output.imageSaved', outputMessageParams: {requestedModel: requestModel, model: result.reportedModel || {messageId:'value.unreported'}, quality:settings.quality,reportedQuality:result.reportedQuality || {messageId:'value.unreported'}},
         artifacts: [artifact],
       });
-      await onImageProgress?.({artifacts:[...artifacts],count:jobs.length});
+      if (onImageProgress) {
+        proofs.push({id:artifact.id,name:basename(saved.path),url:saved.url,
+          sha256:createHash('sha256').update(saved.buffer).digest('hex')});
+        await onImageProgress({artifacts:[...artifacts],count:jobs.length,proofs:[...proofs]});
+      }
       if (typeof onDelta === 'function')
         try {
           await onDelta({ delta: `\n\n${links.at(-1)}\n\n`, text: links.join('\n\n') });
@@ -465,12 +474,13 @@ export async function runImageTaskWithReceipt({
       observe('failed', { output: message, errorCode: 'IMAGE_GENERATION_FAILED' });
     }
   }
-  if (revoked) reviews.push(runtimeMessage('imagePermissionRevoked', config.replyLanguage || 'zh'));
+  const regrouped=revoked && imagePlanChanged() && imageAllowed(engine!=='sdcpp');
+  if (revoked) reviews.push(runtimeMessage(regrouped?'imagePlanChanged':'imagePermissionRevoked', config.replyLanguage || 'zh'));
   const reply = [...links, separately ? `已逐张修改 ${links.length}/${jobs.length} 张。` : `已成功生成 ${links.length}/${task.count} 张。`, ...reviews, ...failures].join(
     '\n\n',
   );
   sseEmitter?.('reply_text', { text: reply, final: true });
   const completion = imageCompletion(artifacts.map(row => row.id), jobs.length, revoked || reviewIncomplete || failures.length > 0);
-  if (revoked) completion.reason = 'IMAGE_PERMISSION_REVOKED';
+  if (revoked) completion.reason = regrouped?'IMAGE_PLAN_CHANGED':'IMAGE_PERMISSION_REVOKED';
   return { reply, completion };
 }

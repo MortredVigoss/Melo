@@ -11,6 +11,69 @@ export const SERVER_TEXT = {
     "ko": "먼저 작업이 적용되지 않았는지 확인하세요.",
     "es": "Confirma primero que la operación no surtió efecto."
   },
+  "restoreChanged": {
+    "zh": "恢复记录、文件或备份内容已修改，未写入。请重新核对。",
+    "en": "The recovery record, file or backup changed. Nothing was written. Check the files again.",
+    "ja": "復元記録、ファイルまたはバックアップが変更されました。書き込んでいません。再確認してください。",
+    "ko": "복원 기록, 파일 또는 백업이 변경되었습니다. 기록하지 않았습니다. 다시 확인하세요.",
+    "es": "El registro de recuperación, el archivo o la copia han cambiado. No se escribió nada. Vuelve a comprobarlos."
+  },
+  "restoreUnknown": {
+    "zh": "文件发布结果待核对，勿重复写入。请只读检查以下文件。",
+    "en": "The write outcome is unknown. Do not write again. Inspect the following files in read-only mode.",
+    "ja": "書き込み結果が不明です。再度書き込まず、次のファイルを読み取り専用で確認してください。",
+    "ko": "파일 기록 결과를 알 수 없습니다. 다시 쓰지 말고 다음 파일을 읽기 전용으로 확인하세요.",
+    "es": "Se desconoce el resultado de la escritura. No vuelvas a escribir. Revisa estos archivos en modo de solo lectura."
+  },
+  "restoreRecordMissing": {
+    "zh": "恢复记录不完整。",
+    "en": "The recovery record is incomplete.",
+    "ja": "復元記録が不完全です。",
+    "ko": "복원 기록이 불완전합니다.",
+    "es": "El registro de recuperación está incompleto."
+  },
+  "connectorReceiptUnstored": {
+    "zh": "连接器已返回成功，本地回执保存失败。请核对外部服务记录，勿重复执行。",
+    "en": "The connector reported success, but the receipt could not be saved. Check the service records. Do not repeat the action.",
+    "ja": "コネクタは成功を返しましたが、記録を保存できませんでした。サービスの履歴を確認し、再実行しないでください。",
+    "ko": "커넥터가 성공을 반환했지만 결과를 저장하지 못했습니다. 서비스 기록을 확인하세요. 다시 실행하지 마세요.",
+    "es": "El conector indicó que la acción se completó, pero no se pudo guardar el comprobante. Consulta el registro del servicio. No repitas la acción."
+  },
+  "connectorRetired": {
+    "zh": "连接器、权限或请求内容已变化，当前审批未执行。请重新发起审批。",
+    "en": "The connector, authorization or request changed. No action was taken. Request a new approval.",
+    "ja": "コネクタの認証が失効したため、保留中の操作は実行されませんでした。",
+    "ko": "커넥터 인증이 만료되어 대기 중인 작업이 실행되지 않았습니다.",
+    "es": "La autorización del conector caducó. No se ejecutó la acción pendiente."
+  },
+  "approvalOutcomeUnknown": {
+    "zh": "操作已启动，结果或记录尚未确认。请先核对文件或命令结果，勿重复执行。",
+    "en": "The action started but its result or receipt is unconfirmed. Check the file or command output before doing anything else.",
+    "ja": "操作は開始されましたが、結果または記録を確認できませんでした。再実行せず、まずファイルやコマンドの結果を確認してください。",
+    "ko": "작업이 시작되었지만 결과나 기록을 확인하지 못했습니다. 다시 실행하지 말고 파일이나 명령 결과를 확인하세요.",
+    "es": "La acción se inició, pero no se pudo confirmar el resultado o el registro. Comprueba el archivo o la salida del comando antes de repetirla."
+  },
+  "approvalNotPermitted": {
+    "zh": "当前请求已限制此操作，未创建审批。",
+    "en": "This turn no longer permits the action. No approval was created.",
+    "ja": "現在のリクエストではこの操作は許可されていないため、承認を作成しませんでした。",
+    "ko": "현재 요청에서 이 작업을 허용하지 않아 승인을 생성하지 않았습니다.",
+    "es": "La solicitud actual ya no permite esta acción. No se creó ninguna aprobación."
+  },
+  "connectorUnknown": {
+    "zh": "连接器请求的结果尚未确认。请核对外部服务记录，不会自动重发。",
+    "en": "The connector outcome is unknown. Check the service records. Melo will not resend the request.",
+    "ja": "コネクタの処理結果が不明です。サービスの履歴を確認してください。自動で再送されることはありません。",
+    "ko": "커넥터 요청 결과를 확인할 수 없습니다. 서비스 기록을 확인하세요. 자동으로 다시 보내지 않습니다.",
+    "es": "No se pudo confirmar el resultado del conector. Consulta el historial del servicio. Melo no volverá a enviar la solicitud."
+  },
+  "connectorFailed": {
+    "zh": "连接器报告操作失败。请核对服务记录。",
+    "en": "The connector reported a failure. Check the service records.",
+    "ja": "コネクタが失敗を報告しました。サービスの履歴を確認してください。",
+    "ko": "커넥터에서 오류를 보고했습니다. 서비스 기록을 확인하세요.",
+    "es": "El conector informó de un fallo. Consulta el historial del servicio."
+  },
   "agentMigration": {
     "zh": "请先在桌面完成 Agent「{name}」的能力迁移，再启动协作。",
     "en": "Complete the capability migration for Agent “{name}” on the desktop before starting collaboration.",
@@ -187,9 +250,9 @@ export const SERVER_TEXT = {
     "es": "No se guardó la autorización. La conexión puede haber cambiado o el servicio no estar disponible. Vuelve a Melo e inténtalo otra vez."
   }
 };
-export function serverText(id, params = {}, locale) {
+export function serverText(id, params = {}, locale, fallback = 'en') {
   const context = currentRequestContext();
-  const language = normalizeLocale(locale || context?.replyLocale || context?.config?.replyLanguage || context?.interfaceLanguage);
+  const language = normalizeLocale(locale || context?.replyLocale || context?.config?.replyLanguage || context?.interfaceLanguage, fallback);
   if (RUNTIME_MESSAGES[id]) return runtimeMessage(id, language, params);
   const row = SERVER_TEXT[id];
   return (row?.[language] || row?.en || id).replace(/\{(\w+)\}/g, (match, key) => Object.hasOwn(params, key) ? String(params[key]) : match);

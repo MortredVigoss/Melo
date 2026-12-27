@@ -114,6 +114,62 @@ function argumentString(value) {
   try { return JSON.stringify(value); } catch { return ''; }
 }
 
+// Reject ambiguous batches before the first call can reach authorization.
+// Missing chat IDs are handled by the adapter's session-unique allocator.
+function checkIds(ids) {
+  const seen = new Set();
+  for (const id of ids) {
+    if (typeof id !== 'string' || !id.trim() || seen.has(id)) {
+      throw new Error('Missing or duplicate function call_id. No calls in this batch were executed.');
+    }
+    seen.add(id);
+  }
+}
+export function assertWireArguments(calls) {
+  for (const call of calls) {
+    const fn = call?.type === 'function_call' ? call : call?.function;
+    const raw = fn?.arguments;
+    if (typeof fn?.name !== 'string' || !fn.name.trim() || typeof raw !== 'string' || raw.length > 256 * 1024)
+      throw new Error('Invalid tool arguments. No calls in this batch were executed.');
+    let value;
+    try { value = raw.trim() ? JSON.parse(raw) : {}; } catch { /* truncated JSON */ }
+    if (!value || typeof value !== 'object' || Array.isArray(value))
+      throw new Error('Invalid tool arguments. No calls in this batch were executed.');
+  }
+}
+
+// A tool block is provisional until its enclosing reply confirms it.
+// The transport and the tool admission boundary both use this contract.
+export function assertResponsesOutput(items) {
+  if (!Array.isArray(items) || items.some(item => !item || typeof item !== 'object' || Array.isArray(item))) {
+    throw new Error('Invalid Responses output collection.');
+  }
+  checkIds(items.filter(item => item.type === 'function_call').map(item => item.call_id));
+  // An absent per-item status is supported by compatible providers. Any
+  // supplied value must positively confirm completion before batch admission.
+  if (items.some(item => item.type === 'function_call' && Object.hasOwn(item, 'status') && item.status !== 'completed')) {
+    throw new Error('Responses contains an unfinished function call.');
+  }
+}
+
+export function assertAnthropicCompletion(content, reason, allowTools) {
+  if (!['end_turn', 'stop_sequence', 'tool_use'].includes(reason)) {
+    throw new Error(`模型未完成回复（${String(reason || '缺少结束状态').slice(0, 60)}）。`);
+  }
+  if (!Array.isArray(content) || content.some(block => !block || typeof block !== 'object' || Array.isArray(block)))
+    throw new Error('模型回复缺少内容块。');
+  const calls = content.filter(block => block?.type === 'tool_use');
+  checkIds(calls.map(item=>item.id));
+  if (calls.length && !allowTools) throw new Error('模型返回了未请求的工具调用。');
+  if ((reason === 'tool_use') !== (calls.length > 0)) throw new Error('模型工具内容和结束状态不一致，未执行。');
+  for (const { name, input } of calls) {
+    if (typeof name !== 'string' || !name.trim() || !input || typeof input !== 'object' ||
+        Array.isArray(input) || JSON.stringify(input).length > 256 * 1024) {
+      throw new Error('模型工具名称或参数无效，未执行。');
+    }
+  }
+}
+
 /**
  * Parse a provider reply object into `{ text, toolCalls:[{ id, name, arguments, raw }] }`.
  * Throws when the reply does not carry the requested protocol.
@@ -126,7 +182,7 @@ export function parseAssistantResponse(raw, protocol, { synthesizeId } = {}) {
   // generator) instead of failing the whole turn.
   const idFor = (id, index) => (typeof id === 'string' && id ? id : typeof synthesizeId === 'function' ? synthesizeId(index) : `call_${index + 1}`);
   if (protocol === 'responses') {
-    if (!Array.isArray(raw.responseItems)) throw new Error('Invalid model tool response.');
+    assertResponsesOutput(raw.responseItems);
     const toolCalls = raw.responseItems.filter(item => item?.type === 'function_call')
       .map(item => ({ id: item.call_id, name: item.name, arguments: argumentString(item.arguments), raw: item }));
     return { text, toolCalls, responseItems: raw.responseItems };
@@ -134,16 +190,20 @@ export function parseAssistantResponse(raw, protocol, { synthesizeId } = {}) {
   if (protocol === 'chat-completions') {
     const message = raw.message && typeof raw.message === 'object' ? raw.message : null;
     if (!message) throw new Error('Invalid model tool response.');
+    if (message.tool_calls != null && (!Array.isArray(message.tool_calls) ||
+        message.tool_calls.some(call=>!call || (call.type && call.type !== 'function'))))
+      throw new Error('Invalid model tool response.');
     const toolCalls = (Array.isArray(message.tool_calls) ? message.tool_calls : [])
       .filter(item => item && (item.type === 'function' || !item.type))
       .map((item, index) => {
         const id = idFor(item.id, index);
         return { id, name: item.function?.name, arguments: argumentString(item.function?.arguments), raw: item.id === id ? item : { ...item, id } };
       });
+    checkIds(toolCalls.map(call=>call.id));
     return { text, toolCalls, message };
   }
   if (protocol === 'anthropic') {
-    if (!Array.isArray(raw.content)) throw new Error('Invalid model tool response.');
+    assertAnthropicCompletion(raw.content, raw.stopReason, true);
     const toolCalls = raw.content.filter(block => block?.type === 'tool_use')
       .map(block => ({ id: block.id, name: block.name, arguments: argumentString(block.input), raw: block }));
     return { text, toolCalls, content: raw.content };

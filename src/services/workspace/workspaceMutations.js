@@ -1,6 +1,7 @@
 import {workspaceForTool} from './toolWorkspace.js';
 import {chatWorkspaceStatus} from './chatWorkspaceFiles.js';
-import {readWorkspaceFile} from './workspaceFiles.js';
+import {checkFileApproval} from '../approval/fileAuthority.js';
+import {readWorkspaceFile, writeBoundWorkspaceFile} from './workspaceFiles.js';
 import {requireProjectWorkspace} from './workspacePolicy.js';
 import { createRequestContext } from '../../runtime/requestContext.js';
 import { currentRequestContext, runWithRequestContext } from '../../runtime/requestScope.js';
@@ -74,23 +75,54 @@ export async function readWorkspaceFilePreview(params = {}) {
   });
 }
 
-export async function saveWorkspaceFile({ filePath, content, projectId, chatId } = {}) {
+// Serialize final permission checks and the local write with settings and
+// project mutations. Resolve all authority from the running claim, never
+// from caller-supplied paths, file contents or a new UI selection.
+async function commitFileApproval(kind, payload, approvalId, observed) {
+  const home = currentRequestContext().home;
+  let publishedVersion,publishedPath;
+  await updateStateAtomically(async state => {
+    if (kind === 'artifact-apply' && !state.artifacts.some(a=>a.id===payload.artifactId && !a.deletedAt)) {
+      throw new Error('Artifact not found.');
+    }
+    const claim = state.approvals.find(a=>a.id===approvalId);
+    if (claim?.kind !== kind || claim.status !== 'running' || !payload.fileBinding ||
+        claim.payload.fileBinding !== payload.fileBinding) {
+      throw Object.assign(new Error('审批内容已变化，请重新确认。'),{code:'APPROVAL_CHANGED',statusCode:409});
+    }
+    const {target,content} = await checkFileApproval(state,claim,home);
+    const {projectId,chatId,payload:{filePath,fileVersion}} = claim;
+    const deps = {
+      resolveProject: () => ({id:projectId,workspacePath:target.root}),
+      writeFile: () => {
+        publishedVersion=writeBoundWorkspaceFile(target,content,fileVersion);
+        publishedPath=filePath;
+        observed?.();
+      },
+    };
+    if (kind === 'file-save') {
+      await saveWorkspaceFileContentService({filePath,content,projectId,fileVersion},deps);
+    } else {
+      await applyArtifactContentToWorkspaceService({artifactContent:content,targetFilePath:filePath,projectId,fileVersion},deps);
+    }
+    if (chatId && !projectId) state.chats.find(c=>c.id===chatId).workspacePath = target.root;
+    const selected = state.settings.selectedChatId;
+    const sameWorkspace = chatId ? selected === chatId :
+      !selected && (!state.settings.selectedProjectId || state.settings.selectedProjectId === projectId);
+    if (sameWorkspace) {
+      state.settings.selectedFilePath = filePath;
+      state.settings.activeMode = 'code';
+      state.settings.activeView = 'chat';
+    }
+    const project = findProjectById(state,projectId);
+    if (project) project.updatedAt = nowIso();
+  },{home});
+  return {...await getDesktopBootstrap(),publishedVersion,publishedPath};
+}
+
+export async function saveWorkspaceFile(payload = {}, approvalId, observed) {
   if (!currentRequestContext()) return runWithRequestContext(createRequestContext(), () => saveWorkspaceFile(...arguments));
-  const state = ensureSelectedEntities(await loadState());
-  const { project, relativeFilePath } = await saveWorkspaceFileContentService(
-    { filePath, content, projectId },
-    { resolveProject: buildWorkspaceProjectResolver(state,chatId) },
-  );
-
-  await updateStateAtomically(latest => {
-    latest.settings.selectedFilePath = relativeFilePath;
-    latest.settings.activeMode = 'code';
-    latest.settings.activeView = 'chat';
-    const currentProject = findProjectById(latest, project.id);
-    if (currentProject) currentProject.updatedAt = nowIso();
-  });
-
-  return getDesktopBootstrap();
+  return commitFileApproval('file-save',payload,approvalId,observed);
 }
 
 export async function createArtifact({ title, content, language, projectId, kind = 'note' }) {
@@ -317,40 +349,12 @@ export async function purgeStaleSoftDeletes({ olderThanDays = 7, nowMs = Date.no
   return { purged };
 }
 
-export async function applyArtifactToWorkspaceFile({ artifactId, filePath, projectId, chatId } = {}) {
+export async function applyArtifactToWorkspaceFile(payload = {}, approvalId, observed) {
   if (!currentRequestContext()) return runWithRequestContext(createRequestContext(), () => applyArtifactToWorkspaceFile(...arguments));
-  const state = ensureSelectedEntities(await loadState());
-  const artifact = state.artifacts.find(entry => entry.id === artifactId);
-  // Reject stale ids that point at a soft-deleted row — writing
-  // tombstoned content back to the workspace would be an obvious data
-  // surprise (Codex 2026-04-27 audit).
-  if (!artifact || artifact.deletedAt) {
-    throw new Error('Artifact not found.');
-  }
-
-  // Resolve explicit project membership before handing off to the service. The "target path
-  // empty? fall back to selected file" rule is also a state-machine call.
-  const { project, targetPath } = await applyArtifactContentToWorkspaceService(
-    {
-      artifactContent: artifact.content,
-      targetFilePath: filePath || state.settings.selectedFilePath,
-      projectId: chatId ? projectId : projectId || artifact.projectId,
-    },
-    { resolveProject: buildWorkspaceProjectResolver(state,chatId) },
-  );
-
-  await updateStateAtomically(latest => {
-    latest.settings.selectedFilePath = targetPath;
-    latest.settings.activeMode = 'code';
-    latest.settings.activeView = 'chat';
-    const currentProject = findProjectById(latest, project.id);
-    if (currentProject) currentProject.updatedAt = nowIso();
-  });
-
-  return getDesktopBootstrap();
+  return commitFileApproval('artifact-apply',payload,approvalId,observed);
 }
 
-export async function runLocalCommand({ templateId, query, projectId, chatId }) {
+export async function runLocalCommand({ templateId, query, projectId, chatId }, onEffect) {
   if (!currentRequestContext()) return runWithRequestContext(createRequestContext(), () => runLocalCommand(...arguments));
   const state = ensureSelectedEntities(await loadState());
   const project = await buildWorkspaceProjectResolver(state,chatId)(projectId);
@@ -384,8 +388,12 @@ export async function runLocalCommand({ templateId, query, projectId, chatId }) 
       maxBuffer: 1024 * 1024,
     });
     success = true;
+    onEffect?.();
     output = `${stdout || ''}${stderr || ''}`.trim() || '(no output)';
   } catch (error) {
+    // A signal, timeout or truncated process stream is not an exit verdict.
+    // A known nonzero exit or spawn failure is still a definite failure.
+    if (error.killed || error.signal || error.code === 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER') onEffect?.();
     output = `${error.stdout || ''}${error.stderr || ''}`.trim() || error.message;
     const refused = launch.policy && refusedPaths(output, { policy: launch.policy, cwd: workspacePath });
     if (refused) output += `\n\nThe system sandbox refused part of this command${refused.length ? `: ${refused.join(', ')}` : ''}. Ask for the command in the chat to run it once outside the sandbox.`;

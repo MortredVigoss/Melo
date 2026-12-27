@@ -15,6 +15,7 @@
     "check:agent-core": "node scripts/build-agent-core.mjs --check",
     "verify:execution": "node scripts/verify-execution-contracts.mjs",
     "test:agent-core": "node scripts/run-focused-tests.js 'shared/agent/*.test.js' 'shared/agent/interpretation/*.test.js'",
+    "verify:contracts": "node scripts/verify-contracts.js",
     "build:android": "node scripts/android.mjs build",
     "test:android": "node scripts/android.mjs test",
     "check:android": "node scripts/android.mjs check",

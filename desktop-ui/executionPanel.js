@@ -12,6 +12,7 @@ import { createWarRoom } from './warRoom.js';
 const statusNames = { get idle() { return t('无调用记录'); }, get recorded() { return t('仅引用记录'); }, get queued() { return t('排队'); }, get running() { return t('执行中'); }, get waiting() { return t('等待许可'); }, get completed() { return t('已完成'); }, get failed() { return t('失败'); }, get cancelled() { return t('已取消'); }, get interrupted() { return t('已中断'); } };
 const scenes = new Map(), views = new Map(), delivered = new Set();
 const presentations = new Map();
+const checkingImages = new Set();
 const historyCursors = new Map();
 const attemptedVisibleScenes = new Set(), observedMessages = new WeakMap();
 let replayObserver;
@@ -174,15 +175,28 @@ function renderSearchTrail(scene) {
   const ops = (scene?.operations || []).filter(op => op.module === 'search');
   return ui`<div class="execution-search-trail" aria-label="真实检索调用">${ops.map(op => ui`<button data-execution-action="inspect" data-operation="${escapeHtml(op.id)}" title="${escapeHtml(`${op.input || ''}\n${op.resultSummary || op.status}`)}"><b>${escapeHtml(op.provider === 'iPhone' ? runtimeStageName(op) : sceneLabel(op.provider) || op.name)}</b> · ${escapeHtml((sceneLabel(op.provider) === 'iPhone' ? runtimeStageOutput(op) : op.resultSummary) || statusNames[op.status])}</button>`).join('')}</div>`;
 }
+function retryCount(scene) {
+  const count = scene?.imageRetryCount;
+  return sceneFinished(scene) && Number.isSafeInteger(count) && count > 0 &&
+    count <= scene.imageTask?.count ? count : 0;
+}
+
 function renderCandidates(scene) {
   const artifacts = scene?.artifacts || [];
   const stages = moduleActivity(scene, 'create').operations;
   const delivery = ui`<div class="execution-pipeline" aria-label="模型与交付记录">${stages.map(stage => ui`<button data-execution-action="inspect" data-operation="${escapeHtml(stage.id)}" data-stage-status="${escapeHtml(stage.status)}"><strong>${escapeHtml(runtimeStageName(stage, currentLanguage()))}</strong><span>${escapeHtml(statusNames[stage.status] || stage.status)}</span><small>${escapeHtml(runtimeStageOutput(stage) || stage.input || t("等待返回"))}</small>${stage.api ? ui`<small class="execution-api-line">${escapeHtml(executionApiLine(stage))}</small>` : ''}</button>`).join('')}</div>`;
   const previews = (scene?.previews || []).filter(p => !artifacts.some(a=>a.operationId===p.operationId));
   const previewCards = previews.map(p => ui`<article class="execution-candidate execution-preview"><img src="${escapeHtml(p.url)}" alt="服务返回的生成预览"><p>${sceneFinished(scene)?t('生成未完成的预览'):t('生成中的预览')} · 非最终成果</p></article>`).join('');
-  const missing = scene?.imageTask?.retryable || 0;
-  const retry = imageRetryHandler && sceneFinished(scene) && missing ? ui`<button class="execution-image-retry" data-execution-action="retry-images">重试缺少的 ${missing} 张 · 发起新请求</button>` : '';
-  if (!artifacts.length) return stages.length || previews.length ? ui`<div class="execution-outcomes">${delivery}<div class="execution-candidates">${previewCards}</div>${retry}</div>` : ui`<div class="execution-empty"><strong>还没有模型与交付记录</strong>旧任务未记录的接收、整理与保存过程不会补造</div>`;
+  const missing = Math.max(0,(scene?.imageTask?.count || 0)-artifacts.filter(a=>a.kind==='image').length);
+  const count = retryCount(scene);
+  let retry = '';
+  if (imageRetryHandler && sceneFinished(scene)) {
+    if (checkingImages.has(scene.runId)) retry = ui`<p role="status">正在核对补图记录…</p>`;
+    else if (count) retry = ui`<button type="button" class="execution-image-retry" data-run="${escapeHtml(scene.runId)}" data-execution-action="retry-images">重试缺少的 ${count} 张 · 发起新请求</button>`;
+    else if (scene.imageRetryClaimed) retry = ui`<p role="status">已发起补图，请查看后续任务。</p>`;
+    else if (missing) retry = ui`<p role="status">无法直接补图，请先核对现有图片和费用。</p>`;
+  }
+  if (!artifacts.length) return stages.length || previews.length || retry ? ui`<div class="execution-outcomes">${delivery}<div class="execution-candidates">${previewCards}</div>${retry}</div>` : ui`<div class="execution-empty"><strong>还没有模型与交付记录</strong>旧任务未记录的接收、整理与保存过程不会补造</div>`;
   const images = artifacts.filter(a => a.kind === 'image'), selected = scene.selectedImageIds || [];
   return ui`<div class="execution-outcomes"><details class="execution-delivery-details"><summary>查看 ${stages.length} 条执行记录</summary>${delivery}</details>${retry}<div class="execution-candidates">${previewCards}${artifacts.map(artifact => ui`<article class="execution-candidate" data-selected="${selected.includes(artifact.id)}">
     <a href="${escapeHtml(artifact.url)}" data-external-url="${escapeHtml(artifact.url)}" target="_blank" rel="noopener noreferrer">${artifact.kind === 'image' ? ui`<img src="${escapeHtml(artifact.url)}" alt="${escapeHtml(sceneLabel(artifact.title))}" loading="lazy">` : escapeHtml(sceneLabel(artifact.title))}</a>
@@ -327,12 +341,17 @@ export function cancelLiveScene(runId, { chatId = null, delays = [800, 2500] } =
   if (!target) return;
   for (const delay of delays) setTimeout(() => { void loadScenes(target); }, delay);
 }
-export function receiveExecutionScene(scene) {
+export function receiveExecutionScene(scene, fromHistory = false) {
   if (!scene?.runId || scene.version !== 1) return;
   const previous = scenes.get(scene.runId);
   if (previous && previous.sequence > scene.sequence) return;
   scene = projectPhoneToolStages(scene);
   scenes.set(scene.runId, scene);
+  // A live SSE scene has no authority to retry. Fetch the server projection
+  // once when the local record is durable, just as for a historical view.
+  if (!fromHistory && scene.chatId === currentChat && imageRetryHandler && sceneFinished(scene) &&
+      scene.imageTask && scene.imageTask?.retryable && scene.imageRetryCount === undefined)
+    void loadScenes(scene.chatId,{runId:scene.runId});
   if (scene.chatId !== currentChat) return;
   if (!sceneFinished(scene) && autoRun !== scene.runId) { autoRun = scene.runId; chooseRun(scene.runId); }
   reconcilePrompts(scene);
@@ -349,13 +368,14 @@ async function loadScenes(chatId, { runId, before } = {}) {
     if (!response.ok) return;
     const payload = await response.json();
     if (!runId) historyCursors.set(chatId, payload.nextCursor || null);
-    for (const scene of payload.scenes || []) receiveExecutionScene(scene);
+    for (const scene of payload.scenes || []) receiveExecutionScene(scene,true);
     if (chatId !== currentChat) return;
     if (!currentRun) {
       const latest = [...scenes.values()].filter(s => s.chatId === chatId).sort((a, b) => b.startedAt.localeCompare(a.startedAt))[0];
       if (latest) chooseRun(latest.runId);
     }
     paint(); refreshChat();
+    return payload.scenes?.find(scene=>scene.runId===runId && scene.chatId===chatId);
   } catch {}
 }
 export function syncExecutionPanel({ chat, still = false, onImageRetry = null, onSelectionChanged = () => {}, leadName: lead = '', hostManaged: managed = false } = {}) {
@@ -433,8 +453,31 @@ document.addEventListener('click', async event => {
   } else if (action === 'inspect') { if (!opened) setOpen(true, { focus: true }); warRoom?.showRecord(trigger.dataset.operation); }
   else if (action === 'close-inspector') warRoom?.back();
   else if (action === 'retry-images') {
-    const scene=selectedScene(), count=scene?.imageTask?.retryable || 0;
-    if (sceneFinished(scene) && count) imageRetryHandler?.({chatId:scene.chatId,query:scene.query,task:{...scene.imageTask,count,retryOf:scene.runId}});
+    const scene = selectedScene(), count = retryCount(scene);
+    if (!count || !imageRetryHandler || trigger.dataset.run !== scene.runId || checkingImages.has(scene.runId)) return;
+    const {runId,chatId} = scene;
+    checkingImages.add(runId); renderNote = ''; paint();
+    try {
+      // Recheck after a history view sat open or another window claimed the job.
+      const fresh = await loadScenes(chatId,{runId});
+      if (currentChat !== chatId || currentRun !== runId || !imageRetryHandler) return;
+      if (!fresh || retryCount(fresh) !== count || retryCount(selectedScene()) !== count) {
+        renderNote = t('暂时无法补图，请稍后重新查看任务记录。');
+        return;
+      }
+      const sent = await imageRetryHandler({chatId,query:fresh.query,task:{...fresh.imageTask,count,retryOf:runId}});
+      if (sent === false && currentRun === runId) renderNote = t('暂时无法补图，请稍后重新查看任务记录。');
+      else {
+        // Even if the refresh fails, do not leave the old button active.
+        const prior = scenes.get(runId);
+        if (prior) scenes.set(runId,{...prior,imageRetryCount:0});
+        await loadScenes(chatId,{runId});
+      }
+    } catch {
+      if (currentRun === runId) renderNote = t('暂时无法补图，请稍后重新查看任务记录。');
+    } finally {
+      checkingImages.delete(runId); paint();
+    }
   } else if (action === 'select-image' && !selectionBusy) {
     const scene = selectedScene(); if (!scene) return;
     selectionError = ''; selectionBusy = true; paint();

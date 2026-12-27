@@ -29,7 +29,7 @@ struct RuntimeDiagnosticsView: View {
                 ForEach(RuntimeDiagnostics.journal.events.reversed()) { event in
                     VStack(alignment: .leading, spacing: 5) {
                         HStack { Text(InterfaceCopy.localized(ReplySchedulerEvent(rawValue: event.kind).flatMap { backgroundLabels[$0] } ?? labels[event.kind] ?? event.kind))
-                            if let code = event.schedulerErrorCode { Text(verbatim: "(\(code))").monospacedDigit() }
+                            if let code = event.schedulerErrorCode { Text(code, format: .number.grouping(.never)).monospacedDigit() }
                             Spacer(); if event.requestActive { Text("请求进行中").font(.caption).foregroundStyle(meloGold) } }
                         Text(event.time).font(.caption2).foregroundStyle(.secondary)
                     }

@@ -62,7 +62,7 @@ test('readWorkspaceFilePreview rejects when project has no workspace', async () 
   );
 });
 
-test('readWorkspaceFilePreview passes trimmed relative path to readFile primitive', async () => {
+test('readWorkspaceFilePreview passes exact relative path to readFile primitive', async () => {
   let receivedRoot = null;
   let receivedPath = null;
   const result = await readWorkspaceFilePreview(
@@ -77,7 +77,7 @@ test('readWorkspaceFilePreview passes trimmed relative path to readFile primitiv
     },
   );
   assert.equal(receivedRoot, '/var/ws');
-  assert.equal(receivedPath, 'notes.md');
+  assert.equal(receivedPath, '  notes.md  ');
   assert.equal(result.content, 'hello');
 });
 
@@ -105,9 +105,9 @@ test('saveWorkspaceFileContent returns { project, relativeFilePath } on success'
       },
     },
   );
-  assert.deepEqual(writes, [{ root: '/tmp/ws', path: 'notes.md', content: 'hello' }]);
+  assert.deepEqual(writes, [{ root: '/tmp/ws', path: '  notes.md  ', content: 'hello' }]);
   assert.equal(out.project, proj); // same reference — caller needs to mutate updatedAt
-  assert.equal(out.relativeFilePath, 'notes.md');
+  assert.equal(out.relativeFilePath, '  notes.md  ');
 });
 
 test('saveWorkspaceFileContent rejects when project has no workspace', async () => {
@@ -145,7 +145,7 @@ test('applyArtifactContentToWorkspace rejects non-string artifact content', asyn
 test('applyArtifactContentToWorkspace writes to target and returns path info', async () => {
   const writes = [];
   const out = await applyArtifactContentToWorkspace(
-    { artifactContent: 'payload', targetFilePath: 'out/draft.md' },
+    { artifactContent: 'payload', targetFilePath: ' out/draft.md ' },
     {
       resolveProject: async () => fakeProject(),
       writeFile: async (root, path, content) => {
@@ -153,8 +153,8 @@ test('applyArtifactContentToWorkspace writes to target and returns path info', a
       },
     },
   );
-  assert.deepEqual(writes, [{ root: '/tmp/ws', path: 'out/draft.md', content: 'payload' }]);
-  assert.equal(out.targetPath, 'out/draft.md');
+  assert.deepEqual(writes, [{ root: '/tmp/ws', path: ' out/draft.md ', content: 'payload' }]);
+  assert.equal(out.targetPath, ' out/draft.md ');
   assert.equal(out.project.id, 'proj-1');
 });
 

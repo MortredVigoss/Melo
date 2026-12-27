@@ -29,13 +29,14 @@ import { announceStandIn } from '../../search/requestSearches.js';
 // are destructured under their original names; none is reassigned inside the
 // node (checked by scope analysis before the move), so this is equivalent to
 // the closure it replaces.
-import { scopeAllowsTool, nativeFeaturesForScope } from '../../../domain/agent/capabilityScope.js';
+import { scopeAllowsTool, nativeFeaturesForScope, liveCapabilityScope } from '../../../domain/agent/capabilityScope.js';
+import { turnRecovery } from '../../../runtime/turnEffects.js';
 import { recordMemoryFeedback } from '../../../memory/store.js';
 import { confirmTurn } from '../../../tools/permissions.js';
 import { runAgentTeam } from '../../../agents/team.js';
 import { requestAllowsTool } from '../../../../shared/agent/retrieval/requestPolicy.js';
 import { denialKey } from '../../../../shared/agent/retrieval/toolNeeds.js';
-import { captureUnreadSupplements, takeSupplements, supplementMessage, supplementPolicy, supplementReadings, settleSupplementReadings } from '../supplements.js';
+import { bindImageBatch, captureUnreadSupplements, takeSupplements, supplementMessage, supplementPolicy, supplementReadings, settleSupplementReadings } from '../supplements.js';
 import { forgetTaskDenials } from '../../../safety/fileSafetyGate.js';
 import { readTurnSupplements } from '../interpretation/supplementReading.js';
 import { budgetExhausted, budgetExhaustedReply, recordUsage, remainingMs } from '../../../runtime/runBudget.js';
@@ -55,7 +56,7 @@ import { buildToolInvocationRecord, appendToolInvocationRecord, noteToolInvocati
 import { inferImageTask, runImageTaskWithReceipt, imageCompletion } from '../imageTask.js';
 import { withCodexRecipient } from '../../../codexAuth.js';
 import { pendingWorkScope } from '../pendingQuestion.js';
-import { latestPictures } from '../conversationPictures.js';
+import { latestPictures, picturesOf } from '../conversationPictures.js';
 import { messagesHaveInputImages } from '../../../openai.js';
 import { visionConnection, imageSettings, validateImageTask } from '../../../images/imageSettings.js';
 import { prepareVisionInputs } from '../../../media/visionInputs.js';
@@ -161,7 +162,7 @@ export function createInvokeModelNode(turn) {
     if (!imageAllowed()) task = null;
     if (task && taskMessage) {
       taskMessage.metadata = {...taskMessage.metadata,imageTask:task};
-      await onImageTaskResolved?.(task);
+      await onImageTaskResolved?.(task,undefined,attachments,selectedModel);
       if (!imageAllowed()) task = null;
     }
     // The window asks before it sends a changed message again when a picture may already have been paid for.
@@ -174,7 +175,8 @@ export function createInvokeModelNode(turn) {
       if (!(await confirmImage())) return { reply: runtimeMessage(openTopics().at(-1) + 'Unconfirmed', config.replyLanguage), next: 'finalize',
         completionForReply: () => ({ ...imageCompletion([], task.count), reason: 'IMAGE_PERMISSION_DENIED' }) };
       const { reply, completion } = await runImageTaskWithReceipt({task,config,imageAllowed,messages:graphState.modelMessages,attachments,workspace,signal,sseEmitter,onDelta,onImageProgress,selectedModel,home,
-        onJobs: slots => onImageTaskResolved?.(task, slots)});
+        imagePlanChanged:bindImageBatch(chat.id,context,task,attachments,taskMessage?.metadata?.imageSelection?.order),
+        onJobs: slots => onImageTaskResolved?.(task, slots,attachments,selectedModel)});
       return { reply, completionForReply: () => completion, next: 'finalize' };
     }
     if (task?.action === 'analyze') {
@@ -203,7 +205,8 @@ export function createInvokeModelNode(turn) {
     // The pictures of this conversation, for the image tool.
     const pictures = Object.freeze({
       visible: turnTools.protocol !== 'xml' && (vision !== null || !imageSettings(config).visionProfileId) && answerCapabilities.vision !== false,
-      find: name => latestPictures({ chat, home, name }),
+      find: name => taskMessage?.metadata?.imageSelection
+        ? picturesOf(taskMessage,{chat,home,name}) : latestPictures({ chat, home, name }),
       edit: async ({ prompt, pictures: originals, signal: stopped }) => {
         let artifact = null;
         const { reply } = await runImageTaskWithReceipt({ task: { action: 'edit', count: 1 }, config, imageAllowed, workspace, signal: stopped || signal, selectedModel, home,
@@ -721,14 +724,13 @@ export function createInvokeModelNode(turn) {
           tc.rejectedResult = { ok: outcome.ok, output: outcome.report, meta: { executionStarted: false } };
         }
       }
+      const visibleTool = name => {
+        const tool = skillToolsById.get(name) || mcpToolsByName.get(name) || getTool(name);
+        if (!tool || !isVisible(tool.id) || (tool.id?.startsWith('mcp:') && !allowedDispatchTools.has(tool.id))) return null;
+        return tool;
+      };
       const executableCalls = toolCalls.map(tc => {
-        let tool = tc.rejectedResult ? null : skillToolsById.get(tc.name) || mcpToolsByName.get(tc.name) || getTool(tc.name);
-        if (tool && !isVisible(tool.id)) {
-          tool = null;
-        }
-        if (tool && tool.id?.startsWith('mcp:') && !allowedDispatchTools.has(tool.id)) {
-          tool = null;
-        }
+        const tool = tc.rejectedResult ? null : visibleTool(tc.name);
         return { id: tc.id, tool, args: tc.arguments, callRef: tc };
       });
 
@@ -769,7 +771,21 @@ export function createInvokeModelNode(turn) {
       for(const execution of execResults) if(execution.result?.meta?.receipts) modelResponses.push(...execution.result.meta.receipts);
       // Also handle unresolved tool names (not in registry)
       const allResults = toolCalls.map(tc => {
-        if (tc.rejectedResult) return { call: tc, result: tc.rejectedResult };
+        if (tc.rejectedResult) {
+          // A sibling call in this batch may have left an uncertain effect.
+          // Return only its scoped receipt, never a second dispatch.
+          const denial = coreTurn.rejection(tc.id);
+          if (denial === tc.rejectedResult.error && ['ALREADY_ATTEMPTED','REPEATED_FAILURE'].includes(denial)) {
+            const tool = visibleTool(tc.name);
+            if (tool && !isRestricted(tool.id) &&
+                scopeAllowsTool(liveCapabilityScope(dispatchContext.capabilityScope),tool,tc.arguments) &&
+                requestAllowsTool(tool,currentPolicy(),tc.arguments)) {
+              const recovery = turnRecovery(dispatchContext,tool.id,tc.arguments,workspace?.rootPath);
+              if (recovery) return {call:tc,result:recovery};
+            }
+          }
+          return { call: tc, result: tc.rejectedResult };
+        }
         const found = resultsById.get(tc.id);
         if (found) return { call: tc, result: found.result };
         return {

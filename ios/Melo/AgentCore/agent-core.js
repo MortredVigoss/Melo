@@ -1505,7 +1505,23 @@ function maskQuotations(value = '', replace = blank) {
   return String(value).replace(QUOTED, replace);
 }
 
-return { maskQuotations };
+// Consumers see one negative operator. Only use this for interpretation:
+// neither the provider's copy nor quoted operands may be rewritten.
+const PROHIBITION = /不要|不用|不必|无需|禁止|不需要|严禁|切勿|不得(?!不)|不允许|不准|不可以|不许|请勿|不同意|不希望|不想|不(?=操作手机|使用浏览器|开启导航)|(?<!能)不能(?!不)|(?<![分识区特])别(?!人|的|处)|\b(?:do not|don['’]t|never|without|no need to|cannot|can['’]t)\b/giu;
+const REMINDER = /(?:别|不要|切勿|请勿)忘(?:了|记)?|\b(?:do not|don['’]t|never) forget to\b/giu;
+function normalizeDenials(masked = '') {
+  return masked.replace(REMINDER, '').replace(PROHIBITION, '禁止');
+}
+
+// Each coordinated term inherits the denial in its own clause. Preserve
+// the intact clause for multi-word objects. Consumers retain their own
+// action predicates, not separate lists of conjunctions or example verbs.
+function coordinatedActions(clause) {
+  const parts = clause.split(/(?:、|以及|或者|并且|还有|或|和|与|及|并|\b(?:and|or)\b)/iu);
+  return parts.length < 2 ? [clause] : [clause, ...parts.map(s=>s.trim()).filter(Boolean)];
+}
+
+return { maskQuotations, normalizeDenials, coordinatedActions };
 })();
 
 modules["shared/agent/locale.js"] = (() => {
@@ -1640,6 +1656,7 @@ function interpretationSchema() {
       medium: { enum: MEDIUMS, description: describe('medium', POLICY.mediums) },
       revises: { type: 'boolean', description: describe('revises') },
       imageGrouping: { enum: ['each', 'together', 'unspecified'], description: 'For image edits only: each if the user explicitly requests one independent edit per input; together for a base and references or a composition. Otherwise unspecified. Never infer each from the number of attachments.' },
+      imagePlanUpdate: { enum: ['confirm','revise','unspecified'], description: 'For an active image batch only. Confirm requires an explicit continuation without any changes to the subjects, input selection, edit instructions, grouping, quantity or settings. Use revise for any change. Otherwise unspecified.' },
       confidence: { type: 'number', minimum: 0, maximum: 1, description: describe('confidence') },
     }), describe('requestedEffects', POLICY.effectKinds)),
     needsCurrentData: { type: 'boolean', description: describe('needsCurrentData') },
@@ -1738,6 +1755,13 @@ const RUNTIME_MESSAGES = {
     "ja": "回答を生成できませんでした。もう一度お試しください。",
     "ko": "답변을 생성하지 못했습니다. 다시 시도해 주세요.",
     "es": "No se pudo generar una respuesta. Inténtalo de nuevo."
+  },
+  "imagePlanChanged": {
+    "zh": "图片处理要求已变更，原计划已暂停。请确认新的处理范围后再继续。",
+    "en": "The image request changed. The original plan is paused. Confirm the new scope to continue.",
+    "ja": "画像処理のご要望が変わったため、元の処理を一時停止しました。新しい対象をご確認ください。",
+    "ko": "이미지 요청이 변경되어 기존 작업을 일시 중지했습니다. 새 작업 범위를 확인해 주세요.",
+    "es": "La solicitud de imágenes ha cambiado. El plan anterior está en pausa. Confirma el nuevo alcance para continuar."
   },
   "imagePermissionRevoked": {
     "zh": "已按你的最新要求停止后续图片请求。",
@@ -1981,6 +2005,13 @@ const RUNTIME_MESSAGES = {
     "ja": "この操作には作業フォルダが必要です。",
     "ko": "이 작업에는 작업 폴더가 필요합니다.",
     "es": "Esta operación necesita una carpeta de trabajo."
+  },
+  "operationIdentityConflict": {
+    "zh": "这次调用的内容已改变，未执行。请核对原请求和回执。",
+    "en": "This call changed. Check the original request and receipt. No new action ran.",
+    "ja": "呼び出し内容が変更されました。元の要求と記録を確認してください。追加の操作は実行していません。",
+    "ko": "호출 내용이 변경되었습니다. 이전 요청과 기록을 확인하세요. 추가 작업을 실행하지 않았습니다.",
+    "es": "La llamada cambió. Comprueba la solicitud y el comprobante originales. No se ejecutó otra acción."
   },
   "operationReplay": {
     "zh": "复用同一次调用的执行记录；当前效果仍需核对。",
@@ -2997,6 +3028,8 @@ function readEffects(value, input, resumes, denied) {
     // can ask for an effect. Anything older may have been ended since.
     const verified = source === 'message' || (source === 1 && resumes === true);
     rows.push({ kind: row.kind, medium: oneOf(row.medium, MEDIUMS), revises: flag(row.revises),
+      ...(source==='message' && row.kind==='generate_media' && row.medium==='image' &&
+        ['confirm','revise'].includes(row.imagePlanUpdate) ? {imagePlanUpdate:row.imagePlanUpdate} : {}),
       ...(verified && row.kind === 'generate_media' && ['each','together'].includes(row.imageGrouping) ? {imageGrouping:row.imageGrouping} : {}), target: verified ? row.target.trim() : '', confidence, verified, current: source === 'message', denied: denied.includes(row.kind) });
   }
   return rows;
@@ -3047,6 +3080,19 @@ const requestsPicture = interpretation => requestedEffects(interpretation).some(
 /** The same, asked for in this very message and not in one before it. */
 const requestsPictureNow = interpretation => requestedEffects(interpretation).some(row => row.current && asksForPicture(row));
 
+// A confirmation can only preserve an existing edit batch. It cannot grant a
+// new operation or change the inputs of an already dispatched request.
+function imageBatchChange(reading, grouping) {
+  if (!requestsPictureNow(reading)) return null;
+  const [effect] = requestedEffects(reading);
+  if (reading.effects.length !== 1 || !effect || effect.imagePlanUpdate === 'revise' ||
+      (effect.imageGrouping && effect.imageGrouping !== grouping)) return 'changed';
+  if (reading.effectsComplete===true && !reading.truncated && !reading.clipped &&
+      grouping && effect.imageGrouping === grouping && effect.imagePlanUpdate === 'confirm' &&
+      effect.revises === true && reading.continuesPrevious === true && !reading.urlsToRead?.length) return null;
+  return 'unconfirmed';
+}
+
 function requestsEffect(interpretation, kinds) {
   const wanted = Array.isArray(kinds) ? kinds : [kinds];
   return requestedEffects(interpretation).some(row => wanted.includes(row.kind));
@@ -3058,7 +3104,7 @@ function mayRequestEffect(interpretation, kinds) {
   return !requestsEffect(interpretation, wanted) && possibleEffects(interpretation).some(row => wanted.includes(row.kind));
 }
 
-return { parseInterpretation, possibleEffects, requestedEffects, requestsPicture, requestsPictureNow, requestsEffect, mayRequestEffect };
+return { parseInterpretation, possibleEffects, requestedEffects, requestsPicture, requestsPictureNow, imageBatchChange, requestsEffect, mayRequestEffect };
 })();
 
 modules["shared/agent/interpretation/delivery.js"] = (() => {
@@ -4684,11 +4730,15 @@ modules["shared/agent/turnLifecycle.js"] = (() => {
 // A transport and its tool can each report an error. Keep interruption
 // information even when the other layer reports a generic failure.
 const INTERRUPTED = new Set(['TIMEOUT','TOOL_TIMEOUT','ABORTED','DEADLINE_EXCEEDED','BUDGET_EXHAUSTED','OPERATION_UNCERTAIN','FILE_OUTCOME_UNKNOWN']);
+const UNCONFIRMED = new Set(['ECONNRESET','ETIMEDOUT','EPIPE','UND_ERR_SOCKET','CONNECTOR_OUTCOME_UNKNOWN']);
 function interruptionCode(result) {
   if (!result || result.ok) return undefined;
   if (result.meta?.timedOut) return 'TIMEOUT';
   if (result.meta?.aborted) return 'ABORTED';
-  return [result.code, result.error, result.meta?.code].find(code => INTERRUPTED.has(code));
+  const codes = [result.code, result.error, result.meta?.code];
+  return codes.find(code => INTERRUPTED.has(code)) ||
+    (codes.some(code => UNCONFIRMED.has(code)) || (result.meta?.executionStarted === true && result.meta?.denied === true)
+      ? 'OPERATION_UNCERTAIN' : undefined);
 }
 
 // Shared turn contract. The durable run, the delivered answer, and the
@@ -4768,11 +4818,39 @@ function toolSettlement(input = {}) {
     executed, hold: outcome === 'uncertain' || outcome === 'partial',
     effectState: !executed ? 'not_started' : unknown ? 'unknown' : outcome === 'succeeded' ? 'returned' : 'error_returned',
   };
+
+}
+
+// Recovery is a projection of a durable checkpoint, never a grant. Only
+// evidence verified by the host belongs in the delivered set. An operation
+// that might already have left the device is not eligible for dispatch.
+function recover({items, bindingMatches, authorized, explicitResume}) {
+  const invalid = {decision:'hold',completedIds:[],resumeIds:[],reviewIds:[]};
+  if (!Array.isArray(items) || !items.length || items.length > 128) return invalid;
+  const seen = new Set(), completedIds = [], resumeIds = [], reviewIds = [];
+  const resume = bindingMatches === true && authorized === true && explicitResume === true;
+  for (const item of items) {
+    const id = item?.id;
+    if (typeof id !== 'string' || id.length > 128 || !id || id.trim() !== id || seen.has(id) ||
+        !['pending','dispatched','saved','unknown','failed','cancelled'].includes(item.status) ||
+        (item.verified !== undefined && typeof item.verified !== 'boolean') ||
+        (item.verified && item.status !== 'saved')) return invalid;
+    seen.add(id);
+    if (item.status === 'saved' && item.verified === true) completedIds.push(id);
+    else if (item.status === 'pending') {
+      if (resume) resumeIds.push(id);
+    } else reviewIds.push(id);
+  }
+  const decision = completedIds.length === items.length ? 'complete'
+    : resumeIds.length ? 'resume' : reviewIds.length ? 'review' : 'hold';
+  return {decision,completedIds,resumeIds,reviewIds};
 }
 
 function turnLifecycle(input = {}) {
   switch (input.action) {
     case 'toolResult': return toolSettlement(input);
+
+    case 'recover': return recover(input);
     case 'admit': return {decision: admission(input)};
     case 'transition': {
       const { status, event } = input;

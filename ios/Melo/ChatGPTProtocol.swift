@@ -81,6 +81,8 @@ struct ChatGPTStream {
     // Function calls are executed only after the response completes; the
     // canonical output (or finished streamed items) is replayed next round.
     private(set) var outputItems: [[String: Any]] = []
+    private var unsealed = Set<Int>()
+    private var provisionalImages: [(index: Int?, item: [String: Any])] = []
     private var streamedItems: [Int: [String: Any]] = [:]
     var functionCalls: [ResponsesFunctionCall] {
         outputItems.compactMap { item in
@@ -88,15 +90,62 @@ struct ChatGPTStream {
             return ResponsesFunctionCall(callID: callID, name: name, arguments: item["arguments"] as? String ?? "{}")
         }
     }
+    // The provider can retract previously finished items. Only absence
+    // permits the compatibility fallback. Null and other invalid values are
+    // neither an empty collection nor evidence that an earlier call is valid.
+    private func completedOutput(_ response: [String: Any]) throws -> [[String: Any]] {
+        let output: [[String: Any]]
+        if let value = response["output"] {
+            guard let supplied = value as? [[String: Any]] else { throw MeloError.message("模型响应格式无效。") }
+            // Hosted search sometimes returns [] after sending the answer and citations.
+            // Recover only those display items, never reintroduce a withdrawn tool call.
+            output = supplied.isEmpty ? streamedItems.keys.sorted().compactMap { streamedItems[$0] }.filter {
+                ["message", "web_search_call"].contains($0["type"] as? String ?? "")
+            } : supplied
+        } else {
+            guard unsealed.isEmpty else { throw MeloError.message("工具调用尚未完成。") }
+            output = streamedItems.keys.sorted().compactMap { streamedItems[$0] }
+        }
+        var seen = Set<String>()
+        for item in output where item["type"] as? String == "function_call" {
+            guard let id = item["call_id"] as? String, seen.insert(id).inserted,
+                  let name = item["name"] as? String else { throw MeloError.message("模型工具身份无效。") }
+            try Network.validateToolInput(id:id, name:name, raw:item["arguments"])
+            if (item["status"] != nil && item["status"] as? String != "completed") ||
+                (item["error"] != nil && !(item["error"] is NSNull)) {
+                throw MeloError.message("模型返回了未完成的工具调用，未执行任何操作。")
+            }
+        }
+        return output
+    }
     mutating func accept(_ json: String) throws {
         if json == "[DONE]" { return }
         guard let data = json.data(using: .utf8), let event = try JSONSerialization.jsonObject(with: data) as? [String: Any], let type = event["type"] as? String else { throw MeloError.message("模型响应格式无效。") }
+        if completed {
+            // Delayed progress cannot reopen the call. A second terminal
+            // receipt is contradictory, so never hand off its tools.
+            if ["response.completed","response.failed","response.incomplete","error"].contains(type) {
+                throw MeloError.message("模型返回了重复的结束状态。")
+            }
+            return
+        }
+        if type == "response.completed" {
+            // A success label cannot override a wire error. Null is the
+            // ordinary absence marker on compatible Responses endpoints.
+            let response = event["response"] as? [String:Any]
+            for error in [event["error"],response?["error"]] where error != nil && !(error is NSNull) {
+                throw MeloError.message("模型返回的错误与结束状态冲突，未执行。")
+            }
+        }
         observation.accept(event)
         if let response = event["response"] as? [String:Any], let tools = response["tools"] as? [[String:Any]],
            let model = tools.first(where: { $0["type"] as? String == "image_generation" })?["model"] as? String {
             reportedImageModel = model
         }
-        if type.hasPrefix("response.image_generation_call.") || (event["item"] as? [String: Any])?["type"] as? String == "image_generation_call" {
+        if acceptImageCompletion && (type.hasPrefix("response.image_generation_call.") || (event["item"] as? [String: Any])?["type"] as? String == "image_generation_call") {
+            if ["response.image_generation_call.failed","response.image_generation_call.cancelled","response.image_generation_call.incomplete"].contains(type) {
+                throw MeloError.message("图片未获服务确认，请先核对生成记录。")
+            }
             generatingImage = true
             observation.stage("image:generate", name: "处理图片", status: "running", output: "图片服务正在生成结果")
         }
@@ -112,42 +161,41 @@ struct ChatGPTStream {
         if type == "response.output_text.delta", let delta = event["delta"] as? String { text += delta }
         // What the model said on the way, before it searched, makes room for its answer.
         if type == "response.output_item.added", let item = event["item"] as? [String: Any], item["type"] as? String == "message", item["phase"] as? String == "final_answer" { text = "" }
-        if type == "response.output_item.done", let index = event["output_index"] as? Int, let item = event["item"] as? [String: Any] { streamedItems[index] = item }
-        // Codex can deliver the complete image before the response tail. Only a
-        // completed image tool item qualifies; partial images/text never do.
+        if let index = event["output_index"] as? Int {
+            if type == "response.output_item.added" {
+                guard index >= 0, streamedItems[index] == nil, unsealed.insert(index).inserted else {
+                    throw MeloError.message("模型返回了重复的输出项。")
+                }
+            }
+            if type == "response.output_item.done", let item = event["item"] as? [String: Any] {
+                guard index >= 0, streamedItems[index] == nil else { throw MeloError.message("模型返回了重复的输出项。") }
+                streamedItems[index] = item; unsealed.remove(index)
+            }
+        }
         if acceptImageCompletion, type == "response.output_item.done", let item = event["item"] as? [String:Any],
-           item["type"] as? String == "image_generation_call", item["status"] as? String == "completed" {
-            images = [try ImagePayload.decode(base64:item["result"] as? String,model:item["model"] as? String ?? reportedImageModel,prompt:item["revised_prompt"] as? String ?? "")]
-            observation.stage("image:generate",name:"处理图片",status:"completed",output:"已收到完整图片")
-            if let index = observation.pipeline.firstIndex(where: { $0.id == "image:generate" }) { observation.pipeline[index].returnedModel = images.first?.reportedModel.isEmpty == false ? images.first?.reportedModel : nil }
-            generatingImage=false; completed=true
+           item["type"] as? String == "image_generation_call" {
+            guard provisionalImages.count < 4, item["status"] as? String == "completed",
+                  item["error"] == nil || item["error"] is NSNull,
+                  event["error"] == nil || event["error"] is NSNull,
+                  item["id"] == nil || item["id"] is String,
+                  event["output_index"] == nil || event["output_index"] is Int,
+                  let result = item["result"] as? String, !result.isEmpty else {
+                throw MeloError.message("图片项目未完成，请先核对生成记录。")
+            }
+            provisionalImages.append((event["output_index"] as? Int, item))
         }
         if type == "response.completed" {
             guard let response = event["response"] as? [String: Any], response["status"] as? String == "completed" else { throw MeloError.message("模型未完成回复。") }
-            // After a hosted search the service closes with an empty list although it has sent the items one by
-            // one (seen 2026-12-26); some transports leave the list out. What was received counts then, with
-            // its citations.
-            let listed = response["output"] as? [[String: Any]] ?? []
-            let output = listed.isEmpty ? streamedItems.keys.sorted().compactMap { streamedItems[$0] } : listed
             // "整理回答与引用" belongs to a response that carries an answer. A response that only asks for
             // tools has nothing to format; it used to show this step as done after the first tool round.
+            let output = try completedOutput(response)
             let asksForTools = output.contains { $0["type"] as? String == "function_call" }
             if !asksForTools { observation.stage(observation.formatStageID, name: "整理回答与引用", status: "running", output: "处理服务返回的文字与引用标记") }
             // Completed output is authoritative; never save an interrupted partial answer.
-            if !output.isEmpty {
+            do {
                 searched = searched || output.contains { $0["type"] as? String == "web_search_call" && $0["status"] as? String == "completed" }
                 searching = false
-                let imageItems = output.filter { $0["type"] as? String == "image_generation_call" }
-                guard imageItems.count <= 4 else { throw MeloError.message("单次图片返回超过四张，未写入对话。") }
-                images = try imageItems.map { item in
-                    guard item["status"] as? String == "completed" else { throw MeloError.message("图片尚未生成完成。") }
-                    return try ImagePayload.decode(base64: item["result"] as? String, model: item["model"] as? String ?? reportedImageModel, prompt: item["revised_prompt"] as? String ?? "")
-                }
-                if !images.isEmpty {
-                    observation.stage("image:generate", name: "处理图片", status: "completed", output: "已收到 \(images.count) 张完整图片")
-                    if let index = observation.pipeline.firstIndex(where: { $0.id == "image:generate" }) { observation.pipeline[index].returnedModel = images.first?.reportedModel.isEmpty == false ? images.first?.reportedModel : nil }
-                }
-                generatingImage = false
+                try confirmImages(in: output, listed: response["output"] != nil)
                 var pieces: [String] = []
                 // The service labels what was said on the way `commentary`. It is no part of the answer (hostedSearch.js answerMessages).
                 let answered = output.contains { $0["type"] as? String == "message" && $0["phase"] as? String == "final_answer" }
@@ -167,13 +215,60 @@ struct ChatGPTStream {
                 if !final.isEmpty { text = final }
                 outputItems = output
             }
-            if outputItems.contains(where: { $0["type"] as? String == "function_call" && ($0["status"] as? String).map { $0 != "completed" } == true }) {
-                throw MeloError.message("模型返回了未完成的工具调用，未执行任何操作。")
-            }
             if !asksForTools { observation.stage(observation.formatStageID, name: "整理回答与引用", status: "completed", output: "回答格式与引用整理完成") }
             completed = true
         }
     }
+    private mutating func confirmImages(in output: [[String: Any]], listed: Bool) throws {
+        let imageItems = output.filter { $0["type"] as? String == "image_generation_call" }
+        guard imageItems.count <= 4 else { throw MeloError.message("单次图片返回超过四张，未写入对话。") }
+        if !imageItems.isEmpty || !provisionalImages.isEmpty {
+            guard acceptImageCompletion, listed else {
+                throw MeloError.message("未收到本次授权的图片结果，请先核对生成记录。")
+            }
+            var ids = Set<String>()
+            for item in imageItems {
+                if let id = item["id"] {
+                    guard let key = id as? String, !key.isEmpty, ids.insert(key).inserted else { throw MeloError.message("图片回执身份不一致。") }
+                }
+            }
+            var confirmed = Set<Int>()
+            for prior in provisionalImages {
+                guard let i = output.indices.first(where: { i in
+                    let item = output[i]
+                    return !confirmed.contains(i) && (prior.index == nil || prior.index == i) &&
+                        item["type"] as? String == "image_generation_call" &&
+                        (prior.item["id"] == nil || item["id"] as? String == prior.item["id"] as? String) && item["result"] as? String == prior.item["result"] as? String
+                }) else { throw MeloError.message("服务已撤回或更改图片结果，请先核对生成记录。") }
+                confirmed.insert(i)
+            }
+        }
+        try publishImages(imageItems)
+    }
+
+    private mutating func publishImages(_ imageItems: [[String: Any]]) throws {
+        images = try imageItems.map { item in
+            guard item["status"] as? String == "completed", item["error"] == nil || item["error"] is NSNull else { throw MeloError.message("图片尚未生成完成。") }
+            return try ImagePayload.decode(base64: item["result"] as? String, model: item["model"] as? String ?? reportedImageModel, prompt: item["revised_prompt"] as? String ?? "")
+        }
+        if !images.isEmpty {
+            observation.stage("image:generate", name: "处理图片", status: "completed", output: "已收到 \(images.count) 张完整图片")
+            if let index = observation.pipeline.firstIndex(where: { $0.id == "image:generate" }) { observation.pipeline[index].returnedModel = images.first?.reportedModel.isEmpty == false ? images.first?.reportedModel : nil }
+        }
+        generatingImage = false
+        provisionalImages.removeAll()
+    }
+
+    /// The legacy image-only transport sends one complete, unindexed, anonymous item.
+    /// Only its clean EOF can stand in for response.completed. An indexed item needs
+    /// a real response, and no progress, error or second item can enter this path.
+    fileprivate mutating func finishSingleImage() throws {
+        guard acceptImageCompletion, !completed, provisionalImages.count == 1,
+              let image = provisionalImages.first, image.index == nil, image.item["id"] == nil else { return }
+        try publishImages([image.item])
+        completed = true
+    }
+
     func result() throws -> String {
         guard completed else { throw URLError(.networkConnectionLost) }
         guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !images.isEmpty else { throw MeloError.message("连接中断或模型未返回完整文字，消息已保留，可以重试。") }
@@ -217,6 +312,7 @@ struct ChatGPTSSE {
     mutating func finish() throws -> String {
         // A missing delimiter is a truncated event, not a successful answer.
         guard line.isEmpty, eventLines.isEmpty else { throw URLError(.networkConnectionLost) }
+        if events == 1 { try stream.finishSingleImage() }
         return try stream.result()
     }
 }

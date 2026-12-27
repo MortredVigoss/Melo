@@ -54,6 +54,10 @@ import { readRepositoryGuidance, repositoryGuidanceSection } from '../../project
 import { applyCodingBudget, codingPracticeInstructions } from '../codingProject.js';
 import { completionSummary } from '../../../../shared/agent/completion.js';
 import { normalizeApproval, normalizeApprovals } from '../../../domain/approval/approvalService.js';
+import { bindConnectorApproval, checkConnectorApproval } from '../../approval/connectorAuthority.js';
+import { sealSupplements } from '../supplements.js';
+import { turnNeedsMessage } from '../../../runtime/turnAccess.js';
+import { serverText } from '../../../shared/serverText.js';
 import { normalizeAssistantReplyForConversation } from '../../../domain/message/messageBlocks.js';
 import { buildCitationInstructions } from '../../viz/citation.js';
 import { selectTurnSkills } from '../../../agents/skillMatcher.js';
@@ -164,15 +168,27 @@ export function createPrepareNode(turn) {
         kind: plannedAction.kind,
         title: plannedAction.title,
         description: plannedAction.description,
-        payload: { ...plannedAction.payload, execution: requestIdentity(context) },
+        payload: { ...plannedAction.payload, chatId: chat.id, execution: requestIdentity(context) },
         projectId: chat.projectId || null,
         chatId: chat.id,
         status: 'pending',
         createdAt: nowIso(),
         updatedAt: nowIso(),
       });
+      // Bind the endpoint the user addressed. A replacement installed while
+      // this request waits for the state queue must not inherit the approval.
+      bindConnectorApproval(state, approval);
       await updateStateAtomically(latest => {
         if (!latest.chats.some(entry => entry.id === chat.id)) throw new Error('Chat not found.');
+        signal?.throwIfAborted();
+        if (approval.kind === 'external-tool') checkConnectorApproval(latest, approval);
+        // This branch ends the turn without a model step to read any new limit.
+        sealSupplements(chat.id, context);
+        if (turnNeedsMessage(requestToolPolicy) || requestToolPolicy.contextOnly ||
+            !requestAllowsTool('bash', requestToolPolicy) ||
+            (approval.kind === 'external-tool' && (requestToolPolicy.fetchForbidden || requestToolPolicy[denialKey('network')]))) {
+          throw Object.assign(new Error(serverText('approvalNotPermitted')), {code:'REQUEST_TOOL_DENIED'});
+        }
         latest.approvals = normalizeApprovals([approval, ...latest.approvals]);
       }, home ? { home } : {});
 

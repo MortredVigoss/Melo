@@ -115,7 +115,7 @@ function buildHeaders({ accessToken, accountId, sessionId }) {
 // We collect `data:` lines, concatenate them, and JSON-parse. Comments
 // (`: keep-alive`) and lone blank lines are skipped. Same semantics as the
 // Codex reader in openai.js — copied locally so this module is standalone.
-export function parseSseEventBlock(block) {
+export function parseSseEventBlock(block, strict = false) {
   const lines = String(block || '').split(/\r?\n/).map(line => line.trimEnd());
   const dataLines = [];
   for (const line of lines) {
@@ -130,22 +130,64 @@ export function parseSseEventBlock(block) {
   try {
     return JSON.parse(payload);
   } catch {
+    if (strict) throw unconfirmedImage();
     return null;
   }
 }
 
-// Walk a Responses-API `response.output` array and return the FIRST
-// image_generation_call item that has a base64 `result` on it. This is the
-// completed-response fallback path when we didn't catch the streaming
-// `response.output_item.done` event for whatever reason.
-function findImageResultInOutput(output) {
-  if (!Array.isArray(output)) return null;
-  for (const item of output) {
-    if (item && item.type === 'image_generation_call' && typeof item.result === 'string' && item.result) {
-      return item;
-    }
+function unconfirmedImage() {
+  return Object.assign(new Error('Image output was not confirmed by the provider.'), {
+    code: 'IMAGE_RESULT_UNCONFIRMED',
+  });
+}
+
+function verifyImageReceipt(record) {
+  if (!record || typeof record !== 'object' || Array.isArray(record) ||
+      (Object.hasOwn(record, 'status') && record.status !== 'completed') ||
+      record.error != null || record.incomplete_details != null) throw unconfirmedImage();
+}
+
+// Generation and editing each request one image. Some compatible streams
+// close cleanly after item.done, or omit output on the completion receipt.
+// An explicit list must confirm the same item and bytes, never a preview.
+async function readImageReply(response, { model, onPreview, idleTimeoutMs, signal, action }) {
+  let candidate = null, reportedModel = '';
+  function stage(item) {
+    verifyImageReceipt(item);
+    if (typeof item.result !== 'string' || !item.result.trim() ||
+        (Object.hasOwn(item, 'id') && (typeof item.id !== 'string' || !item.id.trim())) ||
+        (candidate && (candidate.id !== item.id || candidate.result !== item.result))) throw unconfirmedImage();
+    candidate = item;
   }
-  return null;
+  await consumeSseStream(response, async event => {
+    signal.throwIfAborted();
+    if (!event) return;
+    if (event.type === 'error' || event.type === 'response.failed') {
+      throw Object.assign(new Error(eventErrorMessage(event)), { code:'GENERATE_FAILED' });
+    }
+    if (event.error != null || event.response?.error != null ||
+        ['response.incomplete','response.cancelled'].includes(event.type)) throw unconfirmedImage();
+    if (event.response?.model) reportedModel = String(event.response.model);
+    if (event.type === 'response.image_generation_call.partial_image' && event.partial_image_b64) {
+      await onPreview?.(event.partial_image_b64, event.partial_image_index);
+    }
+    if (event.type === 'response.output_item.done' && event.item?.type === 'image_generation_call') {
+      stage(event.item);
+    }
+    if (event.type !== 'response.completed' && event.type !== 'response.done') return;
+    const receipt = event.response;
+    verifyImageReceipt(receipt);
+    if (Object.hasOwn(receipt, 'output')) {
+      if (!Array.isArray(receipt.output)) throw unconfirmedImage();
+      const images = receipt.output.filter(item => item?.type === 'image_generation_call');
+      if (images.length > 1 || (!images.length && candidate)) throw unconfirmedImage();
+      if (images.length) stage(images[0]);
+    }
+    return true;
+  }, { idleTimeoutMs, strict:true });
+  signal.throwIfAborted();
+  if (!candidate) throw new Error(`Codex image ${action} completed without an image_generation_call result.`);
+  return { ...bytesFromItem(candidate, model), requestedModel:model, reportedModel };
 }
 
 // Map `output_format` hints → mime type. We still re-sniff the decoded
@@ -181,7 +223,7 @@ function eventErrorMessage(event) {
 // feeds each to `handleEvent`. Stops as soon as handleEvent returns a truthy
 // value — that's the "found a completed image" signal, propagated up to the
 // caller. Also enforces the per-event idle timeout.
-async function consumeSseStream(response, handleEvent, { idleTimeoutMs = IDLE_TIMEOUT_MS } = {}) {
+async function consumeSseStream(response, handleEvent, { idleTimeoutMs = IDLE_TIMEOUT_MS, strict = false } = {}) {
   if (!response.body) {
     throw new Error('Codex image generation returned no response body.');
   }
@@ -220,13 +262,13 @@ async function consumeSseStream(response, handleEvent, { idleTimeoutMs = IDLE_TI
       // Drain any complete event blocks from the head of the buffer. SSE
       // events are separated by a blank line (\n\n), which is canonicalised
       // to \n\n regardless of whether the stream uses \r\n endings.
-      let boundary = buffer.indexOf('\n\n');
+      let boundary = buffer.search(/\r?\n\r?\n/);
       while (boundary !== -1) {
         const block = buffer.slice(0, boundary);
-        buffer = buffer.slice(boundary + 2);
-        const found = await handleEvent(parseSseEventBlock(block));
+        buffer = buffer.slice(boundary).replace(/^\r?\n\r?\n/, '');
+        const found = await handleEvent(parseSseEventBlock(block, strict));
         if (found) { result = found; break; }
-        boundary = buffer.indexOf('\n\n');
+        boundary = buffer.search(/\r?\n\r?\n/);
       }
       if (result) break;
     }
@@ -235,7 +277,7 @@ async function consumeSseStream(response, handleEvent, { idleTimeoutMs = IDLE_TI
       // Flush anything remaining in the buffer (no trailing blank line).
       buffer += decoder.decode();
       if (buffer.trim()) {
-        const found = await handleEvent(parseSseEventBlock(buffer));
+        const found = await handleEvent(parseSseEventBlock(buffer, strict));
         if (found) result = found;
       }
     }
@@ -349,8 +391,8 @@ export async function generateImageViaCodex({
   const fetchSignal = composeSignals(signal, AbortSignal.timeout(timeoutMs));
 
   const requestStart = Date.now();
-  const tracePrefix = `[codex-img sid=${sessionId.slice(0, 8)} model=${model}]`;
-  await debugLog(`${tracePrefix} → POST ${CODEX_RESPONSES_ENDPOINT} prompt="${prompt.slice(0, 80).replace(/\n/g, ' ')}" timeout=${timeoutMs}ms`);
+  const tracePrefix = `[codex-img sid=${sessionId.slice(0, 8)}]`;
+  await debugLog(`${tracePrefix} start generation`);
 
   for (let pending; (pending = pendingImageReading(fetchSignal));) await pending;
   requireImageAccess();
@@ -364,26 +406,19 @@ export async function generateImageViaCodex({
     body: JSON.stringify(body),
     signal: fetchSignal,
   }).catch(async err => {
-    await debugLog(`${tracePrefix} ✗ fetch threw at ${Date.now() - requestStart}ms: ${err?.name}: ${err?.message}`);
+    await debugLog(`${tracePrefix} ✗ fetch threw at ${Date.now() - requestStart}ms`);
     throw err;
   });
 
-  await debugLog(`${tracePrefix} ← HTTP ${response.status} ${response.statusText || ''} in ${Date.now() - requestStart}ms content-type=${response.headers?.get?.('content-type') || 'n/a'}`);
+  await debugLog(`${tracePrefix} ← HTTP ${response.status} in ${Date.now() - requestStart}ms`);
 
   if (!response.ok) {
     const raw = await safeReadText(response);
-    // Full body to the debug log — vital when the failure mode is an
-    // API-level rejection (e.g. model doesn't expose the image tool,
-    // bad request shape, over-quota). Truncated because some error
-    // payloads include the original prompt back.
-    await debugLog(`${tracePrefix} ✗ error body: ${(raw || '').slice(0, 800).replace(/\s+/g, ' ')}`);
-    // Also dump the outgoing request body on the first few chars so we can
-    // compare request vs. response shape after the fact.
-    await debugLog(`${tracePrefix} ✗ request body preview: ${JSON.stringify(body).slice(0, 400)}`);
+    await debugLog(`${tracePrefix} rejected response length=${raw.length}`);
 
     // A size the service does not accept: retry once at its default size and say so.
     if (response.status === 400 && size !== 'auto') {
-      await debugLog(`${tracePrefix} size ${size} rejected; retrying at the service default`);
+      await debugLog(`${tracePrefix} size rejected; retrying at the service default`);
       return { ...(await generateImageViaCodex({ ...args, size: 'auto' })), sizeFallback: true };
     }
     let message = `Codex image generation HTTP ${response.status}`;
@@ -403,98 +438,7 @@ export async function generateImageViaCodex({
     throw err;
   }
 
-  // Walk the stream for the image_generation_call.done event (or, as a
-  // fallback, the terminal response.completed event containing the item).
-  let completedResponse = null, reportedModel = "";
-  let eventCount = 0;
-  const eventTypeTally = new Map();
-
-  const imageItem = await consumeSseStream(
-    response,
-    async event => {
-      if (!event) return null;
-      if (event.response?.model) reportedModel = String(event.response.model);
-      if (event.type === 'response.image_generation_call.partial_image' && event.partial_image_b64) await onPreview?.(event.partial_image_b64, event.partial_image_index);
-
-      eventCount += 1;
-      const type = String(event.type || 'unknown');
-      eventTypeTally.set(type, (eventTypeTally.get(type) || 0) + 1);
-
-      // Log every event for the first 30, then sample afterwards so the log
-      // stays readable even if the stream is chatty. Partial-image events
-      // (response.image_generation_call.partial_image) are the main chatter.
-      if (eventCount <= 30 || eventCount % 20 === 0) {
-        let extra = '';
-        if (event.item?.type) extra += ` item.type=${event.item.type}`;
-        if (event.item?.status) extra += ` item.status=${event.item.status}`;
-        if (typeof event.item?.result === 'string') extra += ` item.result.bytes=${event.item.result.length}`;
-        if (event.response?.status) extra += ` response.status=${event.response.status}`;
-        if (event.response?.error?.message) extra += ` response.error=${event.response.error.message.slice(0, 120)}`;
-        await debugLog(`${tracePrefix}   #${eventCount} ${type}${extra}`);
-      }
-
-      // Streaming-path success signal.
-      if (event.type === 'response.output_item.done' && event.item?.type === 'image_generation_call') {
-        const item = event.item;
-        if (typeof item.result === 'string' && item.result) {
-          await debugLog(`${tracePrefix} ✓ image result found (output_item.done) after ${Date.now() - requestStart}ms, ${eventCount} events, base64.bytes=${item.result.length}`);
-          return item;
-        }
-      }
-
-      // Terminal completion — stash for the fallback path below. Don't
-      // return yet: the stream may also carry output_item.done events we
-      // prefer.
-      if (event.type === 'response.completed' || event.type === 'response.done') {
-        completedResponse = event.response || completedResponse;
-        const fromOutput = findImageResultInOutput(completedResponse?.output);
-        if (fromOutput) {
-          await debugLog(`${tracePrefix} ✓ image result found (response.completed) after ${Date.now() - requestStart}ms, ${eventCount} events`);
-          return fromOutput;
-        }
-      }
-
-      // Terminal failure.
-      if (event.type === 'error' || event.type === 'response.failed') {
-        const msg = eventErrorMessage(event);
-        await debugLog(`${tracePrefix} ✗ stream error event after ${Date.now() - requestStart}ms: ${msg}`);
-        const err = new Error(msg);
-        err.code = 'GENERATE_FAILED';
-        throw err;
-      }
-
-      return null;
-    },
-    { idleTimeoutMs },
-  ).catch(async err => {
-    const tally = Array.from(eventTypeTally.entries())
-      .map(([k, v]) => `${k}=${v}`)
-      .join(', ');
-    await debugLog(`${tracePrefix} ✗ stream ended abnormally at ${Date.now() - requestStart}ms after ${eventCount} events [${tally}]: ${err?.message}`);
-    throw err;
-  });
-
-  if (imageItem) {
-    // log nothing extra — success was already logged above
-  } else {
-    const tally = Array.from(eventTypeTally.entries())
-      .map(([k, v]) => `${k}=${v}`)
-      .join(', ');
-    await debugLog(`${tracePrefix} ⚠ stream drained with no image after ${Date.now() - requestStart}ms, ${eventCount} events [${tally}]`);
-  }
-
-  if (!imageItem) {
-    // Final sweep: if we got a response.completed but missed the image on
-    // first pass (e.g. output_item.done came after completed — rare but
-    // observed on heavy load), check again against the stashed response.
-    const fromStash = findImageResultInOutput(completedResponse?.output);
-    if (!fromStash) {
-      throw new Error('Codex image generation completed without an image_generation_call result.');
-    }
-    return {...bytesFromItem(fromStash, model), requestedModel:model, reportedModel};
-  }
-
-  return {...bytesFromItem(imageItem, model), requestedModel:model, reportedModel};
+  return readImageReply(response, { model, onPreview, idleTimeoutMs, signal:fetchSignal, action:'generation' });
 }
 
 function bytesFromItem(item, model) {
@@ -669,7 +613,7 @@ async function runCodexResponsesTextRequest({
   if (!response.ok) {
     const raw = await safeReadText(response);
     await debugLog(
-      `${tracePrefix} ✗ HTTP ${response.status}: ${(raw || '').slice(0, 400).replace(/\s+/g, ' ')}`,
+      `${tracePrefix} ✗ HTTP ${response.status} length=${raw.length}`,
     );
     let message = `Codex text request HTTP ${response.status}`;
     try {
@@ -783,20 +727,20 @@ async function runCodexResponsesImageRequest({
     signal: fetchSignal,
   }).catch(async err => {
     await debugLog(
-      `${tracePrefix} ✗ fetch threw at ${Date.now() - requestStart}ms: ${err?.name}: ${err?.message}`,
+      `${tracePrefix} ✗ fetch threw at ${Date.now() - requestStart}ms`,
     );
     throw err;
   });
 
   await debugLog(
-    `${tracePrefix} ← HTTP ${response.status} ${response.statusText || ''} in ${Date.now() - requestStart}ms`,
+    `${tracePrefix} ← HTTP ${response.status} in ${Date.now() - requestStart}ms`,
   );
 
   if (!response.ok) {
     const raw = await safeReadText(response);
-    await debugLog(`${tracePrefix} ✗ error body: ${(raw || '').slice(0, 800).replace(/\s+/g, ' ')}`);
+    await debugLog(`${tracePrefix} rejected response length=${raw.length}`);
     if (response.status === 400 && size !== 'auto') {
-      await debugLog(`${tracePrefix} size ${size} rejected; retrying at the service default`);
+      await debugLog(`${tracePrefix} size rejected; retrying at the service default`);
       return { ...(await runCodexResponsesImageRequest({ ...args, size: 'auto' })), sizeFallback: true };
     }
     let message = `Codex image edit HTTP ${response.status}`;
@@ -813,62 +757,7 @@ async function runCodexResponsesImageRequest({
     throw err;
   }
 
-  let completedResponse = null, reportedModel = "";
-  let eventCount = 0;
-
-  const imageItem = await consumeSseStream(
-    response,
-    async event => {
-      if (!event) return null;
-      if (event.response?.model) reportedModel = String(event.response.model);
-      if (event.type === 'response.image_generation_call.partial_image' && event.partial_image_b64) await onPreview?.(event.partial_image_b64, event.partial_image_index);
-      eventCount += 1;
-
-      if (
-        event.type === 'response.output_item.done' &&
-        event.item?.type === 'image_generation_call' &&
-        typeof event.item.result === 'string' &&
-        event.item.result
-      ) {
-        await debugLog(
-          `${tracePrefix} ✓ image result (output_item.done) after ${Date.now() - requestStart}ms, ${eventCount} events`,
-        );
-        return event.item;
-      }
-
-      if (event.type === 'response.completed' || event.type === 'response.done') {
-        completedResponse = event.response || completedResponse;
-        const fromOutput = findImageResultInOutput(completedResponse?.output);
-        if (fromOutput) {
-          await debugLog(
-            `${tracePrefix} ✓ image result (response.completed) after ${Date.now() - requestStart}ms, ${eventCount} events`,
-          );
-          return fromOutput;
-        }
-      }
-
-      if (event.type === 'error' || event.type === 'response.failed') {
-        const msg = eventErrorMessage(event);
-        await debugLog(`${tracePrefix} ✗ stream error after ${Date.now() - requestStart}ms: ${msg}`);
-        const err = new Error(msg);
-        err.code = 'GENERATE_FAILED';
-        throw err;
-      }
-
-      return null;
-    },
-    { idleTimeoutMs },
-  );
-
-  if (!imageItem) {
-    const fromStash = findImageResultInOutput(completedResponse?.output);
-    if (!fromStash) {
-      throw new Error('Codex image edit completed without an image_generation_call result.');
-    }
-    return {...bytesFromItem(fromStash, model), requestedModel:model, reportedModel};
-  }
-
-  return {...bytesFromItem(imageItem, model), requestedModel:model, reportedModel};
+  return readImageReply(response, { model, onPreview, idleTimeoutMs, signal:fetchSignal, action:'edit' });
 }
 
 /**
@@ -939,11 +828,11 @@ export async function editImageViaCodex({
   }
 
   const sessionId = randomUUID();
-  const tracePrefix = `[codex-edit sid=${sessionId.slice(0, 8)} model=${model}]`;
+  const tracePrefix = `[codex-edit sid=${sessionId.slice(0, 8)}]`;
   const sourceDataUri = `data:${sourceImageMime};base64,${sourceImageBytes.toString('base64')}`;
 
   await debugLog(
-    `${tracePrefix} → start. prompt="${prompt.slice(0, 80).replace(/\n/g, ' ')}" image=${sourceImageBytes.length} bytes mime=${sourceImageMime} skipVision=${skipVisionAnalysis}`,
+    `${tracePrefix} start edit`,
   );
 
   const roles = referenceRoles.length ? referenceRoles : ['reference', ...referenceImages.map(() => 'reference')];
@@ -981,11 +870,11 @@ export async function editImageViaCodex({
       });
       onStage?.({id:'reference-analysis',name:'分析参考图',status:'completed',output:editSpec});
       await debugLog(
-        `${tracePrefix} stage1 spec (${editSpec.length} chars): ${editSpec.slice(0, 200).replace(/\n/g, ' | ')}`,
+        `${tracePrefix} stage1 spec (${editSpec.length} chars)`,
       );
     } catch (err) {
       // Best-effort: vision failure must not block stage 2.
-      await debugLog(`${tracePrefix} stage1 failed (continuing without spec): ${err?.message}`);
+      await debugLog(`${tracePrefix} stage1 failed (continuing without spec)`);
       signal?.throwIfAborted();
       onStage?.({id:'reference-analysis',name:'分析参考图',status:'failed',output:'未取得分析结果，编辑仅使用原图和请求'});
       editSpec = '';

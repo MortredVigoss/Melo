@@ -113,7 +113,7 @@ export const fileDeleteTool = {
         ok: false,
         output: err.message,
         error: err.code === 'FILE_SAFETY_DENIED' ? 'DENIED' : err.code === 'PERMISSION_NO_SURFACE' ? err.code : 'GATE_ERROR',
-        meta: { denied: ['FILE_SAFETY_DENIED', 'PERMISSION_NO_SURFACE'].includes(err.code) },
+        meta: { executionStarted: false, denied: ['FILE_SAFETY_DENIED', 'PERMISSION_NO_SURFACE'].includes(err.code) },
       };
     }
 
@@ -140,13 +140,14 @@ export const fileDeleteTool = {
 
     const removedCount = result.removed.length;
     const failedCount = result.failed.length;
+    const conflicts = result.failed.map(row=>row.recoveryPath).filter(Boolean);
     const summary = failedCount === 0
       ? `Moved ${removedCount} item(s) to trash (operationId=${result.operationId}). To put them back: file_restore with action "restore" and this operationId.`
       : `Moved ${removedCount} item(s) to trash; ${failedCount} unlink(s) failed.`;
 
     return {
       ok: failedCount === 0,
-      output: summary,
+      output: conflicts.length ? summary + ' Review these files before any further changes: ' + conflicts.join(', ') : summary,
       meta: {
         operationId: result.operationId,
         folderName: result.folderName,

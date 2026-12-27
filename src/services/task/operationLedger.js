@@ -8,6 +8,7 @@ import { join } from 'node:path';
 import { createHash, randomBytes } from 'node:crypto';
 import { toolConcurrencySafe } from '../../tools/tool.js';
 import { redactSecretsInText } from '../../tools/secretRedaction.js';
+import { recoveryReceipt } from '../../domain/activity/activityLog.js';
 
 const canonical = value => Array.isArray(value) ? value.map(canonical) : value && typeof value === 'object'
   ? Object.fromEntries(Object.keys(value).sort().map(key=>[key,canonical(value[key])])) : value;
@@ -61,11 +62,14 @@ function statusOf(row) {
 const publicKey = row => row.nonce || row.key;
 const uuid = value => typeof value==='string' && /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(value);
 function recoveryFields(meta) {
-  const backup=meta?.backupOperationId;
-  const slot=meta?.recoveryPath;
+  const safe=recoveryReceipt({...meta,outcome:'uncertain'});
+  const slot=safe.recoveryPath;
   return {
-    ...(uuid(backup) && {backupOperationId:backup}),
-    ...(typeof slot==='string' && /^\.melo-publish-[0-9a-f-]{36}\.tmp$/.test(slot) && {recoveryPath:slot}),
+    ...(uuid(safe.operationId) && {operationId:safe.operationId}),
+    ...(uuid(safe.backupOperationId) && {backupOperationId:safe.backupOperationId}),
+    ...(safe.path && {path:safe.path}),
+    ...(typeof safe.published==='boolean' && {published:safe.published}),
+    ...(slot && /(?:^|\/)\.melo-publish-[0-9a-f-]{36}\.tmp$/.test(slot) && {recoveryPath:slot}),
   };
 }
 function identity(operationId,operationStatus,meta={}) {
@@ -84,13 +88,23 @@ function portable(toolId,result) {
   return {ok:result.ok===true,status:error?'error':'ok',...(error&&{code:error,error}),output,meta};
 }
 
-function existing(row,locale,conflict=false) {
+function existing(row,locale,owner,conflict=false) {
   const status=statusOf(row);
   if (conflict || row.result===null) {
+    const recovery=!conflict && row.recovery && JSON.parse(row.recovery);
+    // A task shares the duplicate guard, but distinct members, chats or
+    // workspace identities must not receive another actor's recovery data.
+    if (recovery?.owner && recovery.owner!==owner) return {result:{ok:false,error:'OPERATION_UNCERTAIN',
+      code:'OPERATION_UNCERTAIN',status:'error',output:runtimeMessage('operationUncertain',locale),
+      meta:{executionStarted:false,operationStatus:status}}};
     const code=conflict?'OPERATION_ID_CONFLICT':status==='running'?'OPERATION_RUNNING':status==='partial'?'OPERATION_PARTIAL':row.recovery?'FILE_OUTCOME_UNKNOWN':'OPERATION_UNCERTAIN';
+    const fields=recovery && recoveryFields(recovery);
     const meta=conflict?{denied:true}:identity(publicKey(row),status,
-      row.recovery?{...recoveryFields(JSON.parse(row.recovery)),outcome:status,replayed:true}:{});
-    return {result:{ok:false,error:code,code,status:'error',output:code+' '+runtimeMessage('operationUncertain',locale),
+      recovery?{...fields,outcome:status,replayed:true}:{});
+    const output=code==='FILE_OUTCOME_UNKNOWN'
+      ? [code,'Read-only review required. Do not repeat the write.',fields.operationId,fields.path,fields.recoveryPath].filter(Boolean).join(' ')
+      : code+' '+runtimeMessage(conflict?'operationIdentityConflict':'operationUncertain',locale);
+    return {result:{ok:false,error:code,code,status:'error',output,
       meta:{...meta,executionStarted:false}}};
   }
   const saved=portable(row.toolId,JSON.parse(row.result));
@@ -110,7 +124,7 @@ function classify(toolId,result) {
 
 // Never hold a database handle or lock while a permission card, command or
 // remote operation is outstanding. A stale callback cannot update a new row.
-function ticket(path,key,nonce,toolId) {
+function ticket(path,key,nonce,toolId,owner) {
   let waiting=false,finished=false,receipt;
   function persist(result) {
     const status=classify(toolId,result);
@@ -120,7 +134,7 @@ function ticket(path,key,nonce,toolId) {
       } else {
         const saved=status==='uncertain'||status==='partial'?null:JSON.stringify(portable(toolId,result));
         const recovery=status==='partial'?JSON.stringify({partial:true}):
-          result?.code==='FILE_OUTCOME_UNKNOWN'||result?.error==='FILE_OUTCOME_UNKNOWN'?JSON.stringify(recoveryFields(result.meta)):null;
+          result?.code==='FILE_OUTCOME_UNKNOWN'||result?.error==='FILE_OUTCOME_UNKNOWN'?JSON.stringify({...recoveryFields(result.meta),owner}):null;
         db.prepare('UPDATE operations SET result=?,recovery=?,ownerPid=NULL WHERE key=? AND nonce=?').run(saved,recovery,key,nonce);
       }
     });
@@ -158,11 +172,12 @@ function ticket(path,key,nonce,toolId) {
 function repeatableRead(tool,args) {
   return tool.id==='bash' && /^(?:cat|ls|pwd|whoami)(?:[ \t]+[A-Za-z0-9_./*?=+,:@%~-]+)*[ \t]*$/.test(args.command||'');
 }
-export function reserveTaskOperation({ home, taskId, tool, args, workspacePath, invocationId, locale='zh' }) {
+export function reserveTaskOperation({ home, taskId, tool, args, workspacePath, invocationId, locale='zh', receiptScope }) {
   if (!taskId || tool.category==='agent' || tool.id==='agent') return null;
   const minimal=toolConcurrencySafe(tool,args) || (tool.requiresPermission===false && tool.id!=='bash');
   if ((minimal && ['read','compute'].includes(callEffect(tool.id,args,tool))) || repeatableRead(tool,args))return null;
   const fingerprint=hash([taskId,tool.id,workspacePath||'',args]);
+  const owner=hash([taskId,receiptScope]);
   const key=invocationId?hash([fingerprint,invocationId]):fingerprint;
   const invocation=invocationId?hash([taskId,invocationId]):null;
   const path=pathFor(home);
@@ -170,7 +185,7 @@ export function reserveTaskOperation({ home, taskId, tool, args, workspacePath, 
   return transaction(path,db=>{
     // One invocation cannot move to another payload, tool or workspace.
     const bound=invocation && db.prepare('SELECT * FROM operations WHERE invocation=?').get(invocation);
-    if(bound)return existing(bound,locale,bound.key!==key);
+    if(bound)return existing(bound,locale,owner,bound.key!==key);
     const previous=db.prepare(`SELECT * FROM operations WHERE key=? OR
         (result IS NULL AND (fingerprint=? OR key=?)) ORDER BY key=? DESC LIMIT 1`).get(key,fingerprint,fingerprint,key);
     if(previous){
@@ -178,12 +193,12 @@ export function reserveTaskOperation({ home, taskId, tool, args, workspacePath, 
         db.prepare('UPDATE operations SET taskId=?,toolId=?,fingerprint=? WHERE key=?').run(taskId,tool.id,fingerprint,previous.key);
       if(invocation && previous.key===key && !previous.invocation)
         db.prepare('UPDATE operations SET invocation=? WHERE key=? AND invocation IS NULL').run(invocation,key);
-      return existing(previous,locale);
+      return existing(previous,locale,owner);
     }
     const nonce=randomBytes(32).toString('hex');
     db.prepare('INSERT INTO operations(key,result,taskId,toolId,fingerprint,invocation,nonce,ownerPid) VALUES(?,NULL,?,?,?,?,?,?)')
       .run(key,taskId,tool.id,fingerprint,invocation,nonce,String(process.pid));
-    return ticket(path,key,nonce,tool.id);
+    return ticket(path,key,nonce,tool.id,owner);
   });
 }
 

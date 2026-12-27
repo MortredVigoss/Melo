@@ -22,6 +22,80 @@ import { mkdtemp, rm, readFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
+import { createRequestContext } from '../runtime/requestContext.js';
+import { runWithRequestContext } from '../runtime/requestScope.js';
+
+test('image bytes cannot override failed, incomplete or contradictory provider receipts',async t=>{
+  const home=await mkdtemp(join(tmpdir(),'melo-image-evidence-'));
+  t.after(()=>rm(home,{recursive:true,force:true}));
+  await runWithRequestContext(createRequestContext({home}),async()=>{
+    const item={type:'image_generation_call',result:fakePngBase64(),status:'completed'};
+    for (const call of [generateImageViaCodex,editImageViaCodex]) {
+      const dispatch=event=>call({prompt:'test-fixture',credentialProvider:async()=>loggedInCredential(),
+        sourceImageBytes:Buffer.from(item.result,'base64'),sourceImageMime:'image/png',skipVisionAnalysis:true,
+        fetchImpl:async()=>mockResponseFromEvents([sseEvent(event)])});
+      for(const status of ['failed','incomplete','in_progress','cancelled']) {
+        const bad={...item,status};
+        await assert.rejects(dispatch({type:'response.output_item.done',item:bad}), {code:'IMAGE_RESULT_UNCONFIRMED'});
+        await assert.rejects(dispatch({type:'response.completed',response:{output:[bad]}}), {code:'IMAGE_RESULT_UNCONFIRMED'});
+        await assert.rejects(dispatch({type:'response.done',response:{status,output:[item]}}), {code:'IMAGE_RESULT_UNCONFIRMED'});
+      }
+      assert.ok((await dispatch({type:'response.output_item.done',item})).buffer.length>0);
+    }
+  });
+});
+
+test('a staged image stays out of storage until the final receipt agrees, on generation and edits', async t=>{
+  const home=await mkdtemp(join(tmpdir(),'melo-image-candidate-'));
+  t.after(()=>rm(home,{recursive:true,force:true}));
+  const item={id:'pending',type:'image_generation_call',status:'completed',result:fakePngBase64()};
+  const first=sseEvent({type:'response.output_item.done',item});
+  const outputPath=join(home,'result.png');
+  const complete=response=>sseEvent({type:'response.completed',response});
+  const dispatch=(call,tail)=>call({prompt:'test-fixture',outputPath,credentialProvider:async()=>loggedInCredential(),
+    sourceImageBytes:Buffer.from(item.result,'base64'),sourceImageMime:'image/png',skipVisionAnalysis:true,
+    fetchImpl:async()=>mockResponseFromEvents([first,tail])});
+  const bad=[{output:[]},{output:null},{output:[{type:'message'}]},{status:'failed',output:[item]},
+    {error:{code:'failed'},output:[item]},{output:[{...item,id:'another'}]},
+    {output:[{...item,result:fakePngBase64(2049)}]},{output:[{...item,status:'failed'}]},{output:[item,item]}];
+  for (const call of [generateAndSaveImageViaCodex,editImageViaCodex]) {
+    for (const tail of [...bad.map(complete),'data: {',sseEvent({type:'response.failed'}),
+      sseEvent({type:'response.incomplete'}),sseEvent({type:'response.cancelled'})]) {
+      await assert.rejects(dispatch(call,tail));
+      await assert.rejects(readFile(outputPath),{code:'ENOENT'});
+    }
+  }
+  await dispatch(generateAndSaveImageViaCodex,complete({status:'completed',model:'final',output:[item]}));
+  assert.deepEqual(await readFile(outputPath),Buffer.from(item.result,'base64'));
+});
+
+test('a stalled stream cannot promote an image candidate to a completed result',async()=>{
+  const {response,state}=mockSilentResponseAfter([sseEvent({type:'response.output_item.done',
+    item:{type:'image_generation_call',result:fakePngBase64()}})]);
+  const hold=setInterval(()=>{},20);
+  try {
+    await assert.rejects(generateImageViaCodex({prompt:'test',credentialProvider:async()=>loggedInCredential(),
+      fetchImpl:async()=>response,idleTimeoutMs:80}),/stalled/);
+    assert.equal(state.cancelled,true);
+  } finally { clearInterval(hold); }
+});
+
+test('image diagnostics retain dispatch facts without prompts, error bodies or upstream metadata',async t=>{
+  const home=await mkdtemp(join(tmpdir(),'melo-image-diagnostics-'));
+  t.after(()=>rm(home,{recursive:true,force:true}));
+  const marker='synthetic-private-probe';
+  await runWithRequestContext(createRequestContext({home}),async()=>{
+    const options={prompt:marker,credentialProvider:async()=>loggedInCredential()};
+    await assert.rejects(generateImageViaCodex({...options,fetchImpl:async()=>mockResponseFromEvents([marker],{ok:false,status:403})}));
+    const event={type:'response.failed',response:{error:{message:marker}}};
+    await assert.rejects(editImageViaCodex({...options,sourceImageBytes:Buffer.from(fakePngBase64(),'base64'),
+      sourceImageMime:'image/png',fetchImpl:async()=>mockResponseFromEvents([sseEvent(event)])}));
+  });
+  const log=await readFile(join(home,'desktop','image-debug.log'),'utf8');
+  assert.match(log,/403/);
+  assert.ok(!log.includes(marker));
+});
+
 // ─── Fixtures ────────────────────────────────────────────────────────────────
 
 function fakePngBase64(sizeBytes = 2048) {

@@ -213,6 +213,7 @@ test('runChatAgentExecutionGraph imports + prepare phase resolve cleanly (planCo
   const persisted = await loadState();
   assert.equal(persisted.approvals.length, 1);
   assert.equal(persisted.approvals[0].kind, 'command');
+  assert.equal(persisted.approvals[0].payload.chatId, chat.id, 'commands in an unassigned chat keep their workspace');
 
   // Belt-and-suspenders: verify saveState wrote into the isolated TEST_HOME
   // and not into the developer's real `~/.melo`.
@@ -222,7 +223,15 @@ test('runChatAgentExecutionGraph imports + prepare phase resolve cleanly (planCo
   );
 });
 
-test('runChatAgentExecutionGraph approval-exit via planExternalConnectorAction', async () => {
+test('runChatAgentExecutionGraph approval-exit via planExternalConnectorAction', async t => {
+  const { executeApproval } = await import('../approval/approvalMutations.js');
+  const { updateStateAtomically } = await import('../../state/stateStore.js');
+  const { createRequestContext } = await import('../../runtime/requestContext.js');
+  const calls = [];
+  t.mock.method(globalThis, 'fetch', async (url, init) => {
+    calls.push({url:String(url), body:JSON.parse(init.body)});
+    return Response.json({output:'fixture receipt'});
+  });
   const state = fixtureState();
   const chat = fixtureChat({ mode: 'chat' });
   state.chats = [chat];
@@ -237,13 +246,15 @@ test('runChatAgentExecutionGraph approval-exit via planExternalConnectorAction',
       type: 'external-mcp',
       enabled: true,
       name: 'fakeconnector',
+      endpoint: 'https://fixture.invalid',
       manifest: {
         tools: [{ name: 'lookup' }],
       },
     },
   ];
 
-  const result = await runChatAgentExecutionGraph({
+  const run = context => runChatAgentExecutionGraph({
+    context,
     config: fixtureConfig,
     state,
     chat,
@@ -254,11 +265,43 @@ test('runChatAgentExecutionGraph approval-exit via planExternalConnectorAction',
     agentId: 'main',
   });
 
+  // A catalog alone cannot authorize a target missing from committed state.
+  await assert.rejects(run(), {code:'CONNECTOR_CHANGED'});
+  assert.equal((await loadState()).approvals.length, 0);
+  state.externalConnectors = connectors;
+  state.settings.enabledConnectorIds = ['mcp-fake'];
+  state.agentProfiles.main.capabilities = {network:true, connectors:['mcp-fake']};
+  await saveState(state);
+  const context = createRequestContext({home:TEST_HOME, chatId:chat.id});
+  await assert.rejects(run({...context, requestToolPolicy:{fetchForbidden:true}}), {code:'REQUEST_TOOL_DENIED'});
+  assert.equal((await loadState()).approvals.length, 0);
+  const result = await run();
   assert.ok(result.normalizedReply, 'approval-exit returns a normalizedReply');
   assert.equal(result.normalizedReply.completion?.outcome,'needs_user');
   const persisted = await loadState();
   assert.equal(persisted.approvals.length, 1);
   assert.equal(persisted.approvals[0].kind, 'external-tool');
+  const [claim] = persisted.approvals;
+  assert.ok(claim.connectorBinding);
+  assert.equal(claim.payload.execution.chatId, chat.id);
+  assert.equal(calls.length, 0);
+  const {bootstrap} = await executeApproval(claim.id);
+  assert.equal(bootstrap.approvals[0].status, 'approved');
+  assert.equal(bootstrap.approvals[0].connectorBinding, undefined);
+  assert.equal((await executeApproval(claim.id)).replayed, true);
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].url, 'https://fixture.invalid/invoke');
+  assert.equal(calls[0].body.tool, 'lookup');
+  assert.deepEqual(calls[0].body.input, {query:'something'});
+
+  await run();
+  const [next] = (await loadState()).approvals;
+  assert.notEqual(next.id, claim.id);
+  await updateStateAtomically(latest => { latest.externalConnectors[0].endpoint = 'https://other.invalid'; });
+  await assert.rejects(executeApproval(next.id), {code:'CONNECTOR_CHANGED'});
+  await assert.rejects(run(), {code:'CONNECTOR_CHANGED'});
+  assert.equal((await loadState()).approvals.length, 2);
+  assert.equal(calls.length, 1);
 });
 
 test('runChatAgentExecutionGraph: prepare phase smoke — non-approval message must not throw a scope error', async () => {

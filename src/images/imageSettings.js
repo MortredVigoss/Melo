@@ -5,6 +5,16 @@ import { DEFAULT_CHAT_MODEL, PROVIDER_DEFAULTS } from '../shared/modelCatalog.js
 // multiples of 16 below 3840 px; above 2560x1440 is experimental (OpenAI guide).
 // Mirrored by ImageTaskPlan.sizes on the phone.
 const IMAGE_SIZES = Object.freeze(['auto', '1024x1024', '1536x1024', '1024x1536', '2048x2048', '2560x1440', '1440x2560', '2816x2816', '3824x2144', '2144x3824']);
+// Reordering references must never apply a mask to an equally sized neighbour.
+// Check at intake and again after interpretation, before a provider sees it.
+export function checkMaskSource(task,attachments) {
+  if(!task?.mask)return;
+  const first=attachments.find(item=>item.kind==='image')?.id;
+  if(!first || (task.maskSourceId && task.maskSourceId!==first) ||
+      task.references?.some(ref=>ref.role==='subject'&&ref.attachmentId!==first))
+    throw Object.assign(new Error('遮罩与主体原图不一致，请重新选择原图并绘制遮罩。'),{code:'IMAGE_MASK_SOURCE_CHANGED',statusCode:409});
+}
+
 export function imageSettings(config = {}) {
   const source = config.imageSettings || {};
   const legacyEngine = ['auto', 'codex'].includes(config.imageEngine)
@@ -94,6 +104,8 @@ export function validateImageTask(value) {
     return { attachmentId: ref.attachmentId, role: ref.role, ...(crop ? { crop } : {}) };
   });
   if (references.length > 16) throw new Error('最多支持 16 张参考图。');
+  if (value.mask && value.maskSourceId != null &&
+      (typeof value.maskSourceId !== 'string' || !value.maskSourceId.trim())) throw new Error('请重新选择遮罩原图。');
   return {
     action: value.action,
     ...(value.action === 'auto' && value.count == null ? {} : { count }),
@@ -103,6 +115,7 @@ export function validateImageTask(value) {
     inspect: value.inspect === true,
     ...(value.separately === true ? { separately: true } : {}),
     ...(value.mask ? { mask: value.mask } : {}),
+    ...(value.mask && value.maskSourceId ? {maskSourceId:value.maskSourceId} : {}),
     ...(typeof value.retryOf === 'string' ? { retryOf: value.retryOf.slice(0, 128) } : {}),
   };
 }

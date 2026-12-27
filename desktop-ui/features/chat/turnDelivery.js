@@ -99,7 +99,7 @@ export function matchesRetry(saved, content, attachments, imageTask, teamPlan, f
       references:(image.references || []).map(({attachmentId,role,crop})=>({attachmentId,role,crop:crop || undefined})),
       detail:['high','original'].includes(image.detail) ? image.detail : 'auto',
       ocr:image.ocr === true, inspect:image.inspect === true, separately:image.separately === true,
-      mask:image.mask || undefined, retryOf:image.retryOf?.slice(0,128),
+      mask:image.mask || undefined, maskSourceId:image.mask ? image.maskSourceId : undefined, retryOf:image.retryOf?.slice(0,128),
     };
   };
   return sameFields(asShown(saved.imageTask), asShown(imageTask));

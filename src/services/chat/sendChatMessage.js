@@ -1,3 +1,4 @@
+import { imageSelection, imageReferenceScope } from '../../../shared/agent/imageSelection.js';
 import { captureBehavior } from '../../runtime/runtimeBehavior.js';
 import { replyLocale } from '../../../shared/agent/locale.js';
 import { familyReading } from '../../../shared/agent/interpretation/reading.js';
@@ -7,7 +8,7 @@ import { completionResult } from '../../../shared/agent/completion.js';
 import { sealSupplements, supplementPolicy, remoteMediaSignal } from './supplements.js';
 import { hasPerformanceTrace, measureStage, withPerformanceTrace } from '../../runtime/performanceTrace.js';
 import { conversationConfig, selectedMaterials, turnModel, continuationKey } from './conversationSelection.js';
-import { visionConnection } from '../../images/imageSettings.js';
+import { visionConnection, checkMaskSource } from '../../images/imageSettings.js';
 import { createExecutionRecorder } from './executionScenes.js';
 import { chatWorkspacePath } from '../workspace/toolWorkspace.js';
 import { persistSessionMemorySnapshot } from './derivedState.js';
@@ -124,12 +125,46 @@ export function chatReceipt(assistantMessage) {
 
 // Capture used entries in the turn before the atomic write queue resolves
 // symlinks in its home. The request must keep its original home and ID.
+// Keep the original position domain even after narrowing the actual uploads.
+// Never interpret a retry's original ordinals against the remaining jobs.
+function selectImageInputs(text, attachments, task, order) {
+  const images = attachments.filter(a => a.kind === 'image');
+  if (!images.length) return;
+  const available = images.map(a => a.id);
+  order ??= available;
+  const unresolved = () => {
+    throw Object.assign(new Error('无法唯一确定要使用的原图。请只选择要处理的图片后重新发送。'),
+      { code:'IMAGE_SELECTION_UNRESOLVED', statusCode:409 });
+  };
+  if (!Array.isArray(order) || new Set(available).size !== available.length || !available.every(id => order.includes(id))) unresolved();
+  if (task?.retryOf) return { order, ids:available };
+  const decision = imageSelection(text, order);
+  if (decision.scope === 'unresolved' && imageReferenceScope(text).referencesImage) unresolved();
+  if (decision.scope !== 'selected') {
+    return order.length !== available.length ? { order, ids:available } : undefined;
+  }
+  if (decision.ids.some(id => !available.includes(id)) ||
+      (task?.mask && decision.ids[0] !== available[0]) ||
+      task?.references?.some(ref => !decision.ids.includes(ref.attachmentId))) unresolved();
+  return { order, ids:decision.ids };
+}
+
 function appendUsedSupplements(chat, userMessage, assistantMessage, {used,requiresReview}) {
   // Written in the same transaction as the terminal reply and run ledger.
   // Even [] distinguishes a committed reply from an in-progress image.
   assistantMessage.metadata.usedSupplementIds = used.map(entry => entry.id);
   assistantMessage.metadata.supplementRequiresReview = requiresReview;
-  const question = used.length ? chat.messages.find(message => message.id === userMessage.id) : null;
+  const question = chat.messages.find(message => message.id === userMessage.id);
+  // An outstanding plan is never authority to retry. Publish availability
+  // together with the terminal answer, and only for definitive refusals.
+  const retry=question?.metadata?.imageRetry;
+  if (retry) {
+    const jobs=question.metadata.imageJobs;
+    retry.available=!!retry.binding && !used.length && !requiresReview &&
+      !['IMAGE_PLAN_CHANGED','IMAGE_PERMISSION_REVOKED'].includes(assistantMessage.metadata.completion?.reason) &&
+      jobs.some(row=>row.status==='rejected') && jobs.every(row=>['rejected','saved'].includes(row.status));
+  }
+  if (!used.length) return userMessage;
   if (!question) return userMessage;
   question.content += '\n\n补充：' + used.map(entry => entry.text).join('\n');
   // The next prompt and the UI prefer blocks to content.
@@ -265,8 +300,12 @@ async function executeChatTurn({
   if (!channelContext?.channelId) selectedMaterials(state, chat);
   executionRecorder?.setSearchContext?.(chat.messages);
 
+  const hasUploads = attachments?.some(a => a?.kind === 'image');
+  let imageOrder;
   if (imageTask?.retryOf) {
-    ({content, attachments, imageTask} = restoreImageRetry(chat, imageTask));
+    imageOrder = chat.messages.find(m=>m.role==='user' && m.metadata?.runId===imageTask.retryOf)?.metadata?.imageSelection?.order;
+    if (teamPlan) throw Object.assign(new Error('请单独重试原图片任务。'),{code:'IMAGE_PLAN_CLOSED'});
+    ({content, attachments, imageTask} = restoreImageRetry(chat, imageTask,config));
   }
   const trimmed = content?.trim();
   const effectiveAgentId = allAgentIdsFromProfiles(state.agentProfiles).includes(agentId)
@@ -304,10 +343,31 @@ async function executeChatTurn({
   const textDerivedAttachments = trimmed && requestAllowsTool('fetch_url', networkPolicy)
     ? promoteTextUrlsToAttachments(linksToFetch(trimmed, familyReading(readBeforeDownload, 'routing')?.urlsToRead).join('\n'), attachments)
     : [];
-  const normalizedAttachments = normalizeMessageAttachments([
-    ...(attachments || []),
-    ...textDerivedAttachments,
-  ]);
+  const submittedAttachments = [...(attachments || []), ...textDerivedAttachments];
+  let normalizedAttachments = normalizeMessageAttachments(submittedAttachments);
+  // Positions, reference roles and per-photo jobs refer to the complete
+  // submitted image set. Filtering or capping it would silently rebind them.
+  const isImage = item => item?.kind === 'image';
+  if (submittedAttachments.filter(isImage).length !== normalizedAttachments.filter(isImage).length) {
+    throw Object.assign(new Error('图片未完整载入，请检查附件并分批重新发送。'), {
+      code:'IMAGE_INPUTS_INCOMPLETE', statusCode:400,
+    });
+  }
+  if (!hasUploads && !imageTask?.retryOf && normalizedAttachments.some(isImage)) {
+    const previous = chat.messages.slice(-4).findLast(m=>m.role==='user' && m.attachments?.some(isImage));
+    const ids = previous?.attachments?.filter(isImage).map(a=>a.id);
+    const received = normalizedAttachments.filter(isImage);
+    if (ids?.length === received.length && received.every((a,i)=>a.id === ids[i]))
+      imageOrder = previous.metadata?.imageSelection?.order;
+  }
+  const selection = selectImageInputs(trimmed || '', normalizedAttachments, imageTask, imageOrder);
+  if (selection) {
+    normalizedAttachments = normalizedAttachments.filter(a => !isImage(a) || selection.ids.includes(a.id));
+    // A supplied extraction may include excluded originals. Rebuild it from
+    // the authorized projection before any provider receives the message.
+    extractedMedia = [];
+  }
+  checkMaskSource(imageTask,normalizedAttachments);
   if (!trimmed && !normalizedAttachments.length) {
     throw new Error('Message cannot be empty.');
   }
@@ -336,7 +396,7 @@ async function executeChatTurn({
   const userMessage = {
     id: randomUUID(),
     role: 'user',
-    metadata: { ...requestIdentity(context), ...(imageTask ? {imageTask} : {}) },
+    metadata: { ...requestIdentity(context), ...(imageTask ? {imageTask} : {}), ...(selection ? {imageSelection:selection} : {}) },
     content: trimmed || '',
     blocks: normalizeMessageBlocks([], trimmed || ''),
     attachments: normalizedAttachments,
@@ -463,7 +523,7 @@ async function executeChatTurn({
       latestUserMessage: trimmed,
       imageTask,
       teamPlan,
-      onImageTaskResolved: (task, slots) => persistResolvedImageTask(context, task, slots),
+      onImageTaskResolved: (task, slots, inputs, model) => persistResolvedImageTask(context,task,slots,config,inputs,model),
       onImageProgress: async progress => {
         partialImageMessage = await persistImageProgress(context, progress, {id:effectiveAgentId,name:activeAgentProfile.name});
       },

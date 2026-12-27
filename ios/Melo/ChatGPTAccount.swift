@@ -284,8 +284,9 @@ struct ImageSizeRejected: Error {}
             if parser.stream.completed { await publish(force: true); return parser.stream }
             if byte == 10 { await publish(force: false) }
         }
-        // Reaching here means no completion event: finish() reports truncation.
+        // Only a clean EOF may complete a legacy single-image stream.
         _ = try parser.finish()
+        await publish(force: true)
         return parser.stream
     }
 
@@ -404,7 +405,8 @@ final class CodexResponsesTransport: AgentModelTransport, @unchecked Sendable {
         // base64, and byte-by-byte work here would stall the interface.
         let quiet = ChatGPTAccount.StreamUpdates(onObservation: nil, onReceiving: nil, setStatus: { _ in })
         let shown = onDraft == nil ? updates : ChatGPTAccount.StreamUpdates(onObservation: updates.onObservation, onReceiving: updates.onReceiving, setStatus: updates.setStatus, onText: onDraft)
-        let stream = try await ChatGPTAccount.readStream(bytes, maxBytes: imageMode ? 64 * 1024 * 1024 : 8 * 1024 * 1024, acceptImageCompletion: imageMode, requestStarted: requestStarted, requestKey: requestKey, updates: observe ? shown : quiet)
+        let offeredImage = imageMode && (body["tools"] as? [[String: Any]])?.contains { $0["type"] as? String == "image_generation" } == true
+        let stream = try await ChatGPTAccount.readStream(bytes, maxBytes: offeredImage ? 64 * 1024 * 1024 : 8 * 1024 * 1024, acceptImageCompletion: offeredImage, requestStarted: requestStarted, requestKey: requestKey, updates: observe ? shown : quiet)
         try await checkCurrent()
         return (stream, RequestSizeEstimate.tokens(payload))
     }

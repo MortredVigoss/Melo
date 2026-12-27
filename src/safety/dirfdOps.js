@@ -81,6 +81,8 @@ export const _raw = {
   renameat: addon.renameat,
   fstatat: addon.fstatat,
   readlinkat: addon.readlinkat,
+  // Match the loaded native API even in fault-injection tests.
+  symlinkat: (target, parent, name) => addon.symlinkat(target, parent, name),
   readdirAt: addon.readdirAt,
   closeFd: addon.closeFd,
 };

@@ -415,19 +415,36 @@ final class ConnectionSaveTests: XCTestCase {
         XCTAssertTrue(app.buttons["connection.edit"].waitForExistence(timeout: stepTimeout), "Saving must finish before testing or reopening the connection.")
     }
 
-    private func openSettings() {
+    private func launchSettings() {
         // The opening hides the workspace for its whole length and has its own test.
         app.launchArguments = ["-melo-preview-section", "3", "-melo.reduceMotion", "YES", "-melo.interfaceLanguage", "zh-CN", "-AppleLanguages", "(zh-Hans)"]
         app.launch()
+        XCTAssertTrue(app.wait(for: .runningForeground, timeout: stepTimeout))
+    }
+
+    private func openSettings() {
+        launchSettings()
         let settings = app.buttons["模型连接与 API Key"]
         XCTAssertTrue(settings.waitForExistence(timeout: stepTimeout))
+        let ready = XCTNSPredicateExpectation(predicate: NSPredicate(format: "isHittable == true AND isEnabled == true"), object: settings)
+        XCTAssertEqual(XCTWaiter.wait(for: [ready], timeout: stepTimeout), .completed)
         settings.tap()
+        let methods = app.segmentedControls["connection.method"]
+        // A cold simulator can drop the first touch. Only open the read-only sheet again
+        // if we are still on the original settings screen. Never repeat an edit or a request.
+        if !methods.waitForExistence(timeout: 8), app.state == .runningForeground,
+           app.staticTexts["系统设置"].exists, !app.alerts.firstMatch.exists,
+           !app.sheets.firstMatch.exists, !app.navigationBars["模型连接与 API Key"].exists,
+           settings.exists, settings.isEnabled, settings.isHittable, !methods.exists {
+            capture("Still on settings after opening the connection sheet")
+            settings.tap()
+        }
+        XCTAssertTrue(methods.waitForExistence(timeout: stepTimeout))
     }
 
     func testPresentationOfSettingsAndNestedSheets() {
         continueAfterFailure = false
-        app.launchArguments = ["-melo-preview-section", "3", "-melo.interfaceLanguage", "zh-CN", "-AppleLanguages", "(zh-Hans)"]
-        app.launch()
+        launchSettings()
 
         let model = app.buttons["模型连接与 API Key"]
         XCTAssertTrue(model.waitForExistence(timeout: 12))

@@ -1,6 +1,6 @@
 # Melo 总览：当前事实、功能索引与接手入口
 
-维护日期为 2026 年 12 月 27 日。先看当前事实与功能索引，再按任务查最新交接。历史资料见[原交接索引](docs/handoffs/overview-history-20261019.md)、[12 月专题](docs/handoffs/development-202612.md)和[安装记录](docs/install-history-202612.md)。
+维护日期为 2026 年 12 月 28 日。先看当前事实与功能索引，再按任务查最新交接。历史资料见[原交接索引](docs/handoffs/overview-history-20261019.md)、[12 月专题](docs/handoffs/development-202612.md)和[安装记录](docs/install-history-202612.md)。
 
 ## 1. 先看这里
 
@@ -254,6 +254,10 @@
 基础设施另列 `platform`（`src/state/`、`src/runtime/`、`src/http/` 传输）、`channels`（已归档渠道）、`tooling`（脚本与 gate）。
 
 ## 4. 最新交接
+
+### 2026-12-28 — 合并契约、后台回复和历史工作树核对
+
+基于 75cd95f5 合入 17532d8b 和 b3f0dae7。审批、原子文件操作、任务恢复、跨端工具回执和图片范围沿用主线并补缺。旧 Agent Evolution 的功能已由主线承接。保留当前 RSI 和仅本机验证规则。177 项契约和 61 项生成检查通过。修正 iPhone 设置页测试的启动时序。最终本机集成 run-iD3PXm 通过 6,305 项 JS、44 组 Swift、439 项 Android JVM 和 7 项 Apple 本机检查，1 项 Linux 专用检查跳过。未安装。[范围与验证](docs/reconcile-branches-20261228.md)
 
 ### 2026-12-28 — iPhone 后台与灵动岛分支合入
 

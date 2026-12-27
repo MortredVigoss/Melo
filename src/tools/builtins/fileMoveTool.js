@@ -128,11 +128,12 @@ export const fileMoveTool = {
       const { src, dst } = args;
       const { workspacePath, sseEmitter, signal, chatId } = context;
 
-      if (typeof src !== 'string' || typeof dst !== 'string' || !src || !dst) {
+      if ([src, dst].some(path => typeof path !== 'string' || !path.trim() || !path.isWellFormed() || path.includes('\0'))) {
         return {
           ok: false,
-          output: 'src and dst must be non-empty strings.',
+          output: 'src and dst must be non-empty UTF-8 paths.',
           error: 'INVALID_ARGS',
+          meta: { executionStarted: false },
         };
       }
 
@@ -162,7 +163,7 @@ export const fileMoveTool = {
           ok: false,
           output: err.message,
           error: err.code === 'FILE_SAFETY_DENIED' ? 'DENIED' : err.code === 'PERMISSION_NO_SURFACE' ? err.code : 'GATE_ERROR',
-          meta: { denied: ['FILE_SAFETY_DENIED', 'PERMISSION_NO_SURFACE'].includes(err.code) },
+          meta: { executionStarted: false, denied: ['FILE_SAFETY_DENIED', 'PERMISSION_NO_SURFACE'].includes(err.code) },
         };
       }
 

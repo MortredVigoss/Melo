@@ -30,6 +30,7 @@ export function interpretationSchema() {
       medium: { enum: MEDIUMS, description: describe('medium', POLICY.mediums) },
       revises: { type: 'boolean', description: describe('revises') },
       imageGrouping: { enum: ['each', 'together', 'unspecified'], description: 'For image edits only: each if the user explicitly requests one independent edit per input; together for a base and references or a composition. Otherwise unspecified. Never infer each from the number of attachments.' },
+      imagePlanUpdate: { enum: ['confirm','revise','unspecified'], description: 'For an active image batch only. Confirm requires an explicit continuation without any changes to the subjects, input selection, edit instructions, grouping, quantity or settings. Use revise for any change. Otherwise unspecified.' },
       confidence: { type: 'number', minimum: 0, maximum: 1, description: describe('confidence') },
     }), describe('requestedEffects', POLICY.effectKinds)),
     needsCurrentData: { type: 'boolean', description: describe('needsCurrentData') },

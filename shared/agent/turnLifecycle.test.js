@@ -10,6 +10,24 @@ function step(action, facts) {
   return result.value;
 }
 
+test('recovery cannot expand the approved set or reissue an uncertain claim',()=>{
+  const pending={id:'new',status:'pending'};
+  const granted={bindingMatches:true,explicitResume:true,authorized:true};
+  const items=[pending,{id:'paid',status:'dispatched'},{id:'saved',status:'saved',verified:true}];
+  const empty={decision:'hold',completedIds:[],resumeIds:[],reviewIds:[]};
+  for (const bad of [null,[],Array(129).fill(pending),[pending,pending],
+    [pending,{id:'old',status:'unrecognized'}],[{...pending,verified:true}],[{...pending,id:'  '}],
+    [pending,{id:'saved',status:'saved',verified:'true'}]]) {
+    assert.deepEqual(step('recover',{...granted,items:bad}),empty);
+  }
+  for (const key of Object.keys(granted)) for (const flag of [false,1,null,'true',undefined]) {
+    assert.deepEqual(step('recover',{items,...granted,[key]:flag}),
+      {decision:'review',completedIds:['saved'],resumeIds:[],reviewIds:['paid']});
+  }
+  assert.deepEqual(step('recover',{items,...granted}),
+    {decision:'resume',completedIds:['saved'],resumeIds:['new'],reviewIds:['paid']});
+});
+
 test('only a new ID may execute, and exactly one terminal transition can win', () => {
   assert.equal(step('admit',{exists:false}).decision,'start');
   assert.equal(step('admit',{exists:false,replayOnly:true}).decision,'interrupted');

@@ -222,15 +222,47 @@ export function createExecutionRecorder(context, query, emit) {
 
 const sceneTextContext = value => String(value || '').slice(-2000);
 
+// Execution scenes are debounced. A crash can leave the last committed
+// message ahead of its scene (or ahead of the first scene write). Use only
+// locally verified output IDs; never turn previews or stale paths into results.
+function withRecoveredProgress(scene, message) {
+  const metadata = message?.metadata, delivery = metadata?.imageDelivery;
+  if (metadata?.runId !== scene.runId || metadata.chatId !== scene.chatId ||
+      delivery?.status !== 'interrupted' || !Array.isArray(delivery.verifiedIds)) return scene;
+  const images = [];
+  for (const id of delivery.verifiedIds) {
+    const saved = message.attachments?.find(a=>a.kind==='image' && a.id===id);
+    const prior = scene.artifacts.find(a=>a.kind==='image' && a.id===id);
+    if (prior) images.push(prior);
+    else if (saved) images.push({id,kind:'image',title:saved.title,url:saved.url});
+  }
+  scene.artifacts = [...scene.artifacts.filter(a=>a.kind!=='image'),...images];
+  scene.selectedImageIds = images.map(a=>a.id);
+  scene.requestedImages = delivery.count;
+  scene.completion = metadata.completion;
+  scene.taskOutcome = metadata.completion?.outcome;
+  scene.messageId = message.id;
+  return scene;
+}
+
 export async function readExecutionScene(home, runId, history = {}) {
   const current = live.get(keyFor(home, runId));
   if (current) return refreshArtifactUrls(copy(current));
   try {
-    const scene = JSON.parse(await readFile(fileFor(home, runId), 'utf8'));
+    const raw = await readFile(fileFor(home, runId), 'utf8').catch(error=>{
+      if (error.code !== 'ENOENT') throw error;
+      return null;
+    });
+    const metadata = history.message?.metadata;
+    if (!raw && (metadata?.runId !== runId || metadata.imageDelivery?.status !== 'interrupted' ||
+        !Array.isArray(metadata.imageDelivery.verifiedIds))) return null;
+    const scene = raw ? JSON.parse(raw) : createExecutionScene({runId,chatId:metadata.chatId,
+      requestId:metadata.turnRequestId,startedAt:history.message.createdAt});
     if (scene.version !== 1 || scene.runId !== runId) return null;
     const records = await readToolInvocationRecords(runId, { home });
     if (records.length) scene.toolCalls = records.slice(0, AGENT_LOOP_CONTRACT.guardLimits.executionEvents).map(projectToolCall);
     if (!sceneFinished(scene)) finishExecutionScene(scene, { status: 'interrupted' });
+    withRecoveredProgress(scene,history.message);
     return refreshArtifactUrls(recoverSceneObservations(scene, history));
   } catch (error) {
     if (error.statusCode) throw error;

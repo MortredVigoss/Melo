@@ -5,6 +5,8 @@ export { INTERFACE_TERMS as interfaceTermKeys } from './interfaceLanguages.js';
 // Columns: Chinese source / English / Japanese / Korean / Spanish.
 const rows = [
 ["没有找到通知对应的对话。","The conversation for this notification could not be found.","通知に対応する会話が見つかりませんでした。","알림에 해당하는 대화를 찾을 수 없습니다.","No se encontró la conversación de esta notificación."],
+["只读预览，仅完整的 UTF-8 文本可编辑。","Read-only preview. Only complete UTF-8 text can be edited.","読み取り専用プレビューです。完全な UTF-8 テキストのみ編集できます。","읽기 전용 미리보기입니다. 전체 UTF-8 텍스트만 편집할 수 있습니다.","Vista de solo lectura. Solo se puede editar texto UTF-8 completo."],
+["文件已变化，请核对原件。草稿已保留。","The file changed. Review the original. Your draft is retained.","ファイルが変更されました。元のファイルを確認してください。下書きは保持されます。","파일이 변경되었습니다. 원본을 확인하세요. 초안은 유지됩니다.","El archivo ha cambiado. Revisa el original. Se conserva el borrador."],
 ["切换侧栏","Toggle sidebar","サイドバーの表示を切り替え","사이드바 전환","Mostrar u ocultar la barra lateral"],
 ["代码改动","Code changes","コードの変更","코드 변경 사항","Cambios de código"],
 ["工作空间","Workspace","ワークスペース","작업 공간","Espacio de trabajo"],
@@ -903,6 +905,11 @@ const rows = [
 ["模型与交付记录", "Model and delivery records", "モデルと出力の記録", "모델 및 결과 기록", "Registros del modelo y entrega"],
 ["服务返回的生成预览", "Generation previews from the service", "サービスからの生成プレビュー", "서비스에서 반환한 생성 미리보기", "Vistas previas del servicio"],
 ["{0} · 非最终成果", "{0} · Preview only", "{0} · 最終結果ではありません", "{0} · 최종 결과 아님", "{0} · Vista previa"],
+["无法直接补图，请先核对现有图片和费用。", "Check the existing images and charges before making another request.", "再リクエストの前に、既存の画像と料金をご確認ください。", "다시 요청하기 전에 기존 이미지와 요금을 확인해 주세요.", "Comprueba las imágenes existentes y los cargos antes de volver a solicitar."],
+["每次最多添加 {limit} 个附件。本批未添加，请分批发送。", "Up to {limit} attachments per message. Nothing from this batch was added. Send smaller batches.", "添付は1回に{limit}件までです。今回の分は追加されていません。分けて送信してください。", "메시지당 첨부 파일은 최대 {limit}개입니다. 이번 선택은 추가되지 않았습니다. 나눠 보내 주세요.", "Se permiten hasta {limit} adjuntos por mensaje. No se añadió este lote. Envía lotes más pequeños."],
+["已发起补图，请查看后续任务。", "A retry has already started. Check the subsequent task.", "再試行は開始済みです。次のタスクをご確認ください。", "이미 다시 요청했습니다. 후속 작업을 확인해 주세요.", "Ya se inició otro intento. Revisa la tarea posterior."],
+["正在核对补图记录…", "Checking the image request…", "画像リクエストを確認中…", "이미지 요청 확인 중…", "Comprobando la solicitud de imágenes…"],
+["暂时无法补图，请稍后重新查看任务记录。", "Image retry is unavailable. Check the task history again later.", "現在は再試行できません。後でタスク履歴をご確認ください。", "지금은 다시 요청할 수 없습니다. 나중에 작업 기록을 확인해 주세요.", "No se puede reintentar. Vuelve a comprobar el historial más tarde."],
 ["重试缺少的 {0} 张 · 发起新请求", "Retry {0} missing images · New request", "不足の {0} 枚を再試行 · 新規リクエスト", "누락된 {0}장 재시도 · 새 요청", "Reintentar {0} imágenes pendientes · Nueva solicitud"],
 ["还没有模型与交付记录", "No model or delivery records yet", "モデルと出力の記録はまだありません", "모델 및 결과 기록이 아직 없습니다", "Aún no hay registros del modelo ni de entrega"],
 ["旧任务未记录的接收、整理与保存过程不会补造", "Unrecorded steps from past tasks are not reconstructed", "過去の未記録の手順は補いません", "과거 작업에 기록되지 않은 단계는 만들지 않습니다", "No se inventan pasos no registrados de tareas anteriores"],

@@ -150,12 +150,14 @@ class ModelClient(private val debug: Boolean, val http: OkHttpClient = OkHttpCli
         fun decodeResponse(value: JsonObject, protocol: String): ModelReply {
             require(value["error"] == null || value["error"] == JsonNull) { "模型返回错误，未保存为完整回答。" }
             val text = when (protocol) {
-                "anthropic" -> { require(value.text("stop_reason") in setOf("end_turn", "stop_sequence")) { "模型未完成回复。" }; value["content"]?.jsonArray.orEmpty().filter { it.jsonObject.text("type") == "text" }.joinToString("") { it.jsonObject.text("text") } }
-                "responses" -> { require(value.text("status") == "completed") { "模型回复尚未完成。" }; answerItems(value["output"]?.jsonArray.orEmpty().map { it.jsonObject }).flatMap { it["content"]?.jsonArray.orEmpty() }.filter { it.jsonObject.text("type") == "output_text" }.joinToString("") { it.jsonObject.text("text") } }
+                "anthropic" -> { value.anthropicContent(allowTools=false).filter { it.jsonObject.text("type") == "text" }.joinToString("") { it.jsonObject.text("text") } }
+                "responses" -> { answerItems(value.responsesOutput(allowTools=false)).flatMap { it.jsonObject["content"]?.jsonArray.orEmpty() }.filter { it.jsonObject.text("type") == "output_text" }.joinToString("") { it.jsonObject.text("text") } }
                 else -> {
                     val choice = value["choices"]?.jsonArray?.firstOrNull()?.jsonObject ?: error("模型没有返回回答。")
                     require(choice.text("finish_reason") == "stop") { "模型回复被截断或缺少完成回执。" }
-                    choice["message"]?.jsonObject?.text("content").orEmpty()
+                    val message = choice["message"]?.jsonObject
+                    require(message?.get("tool_calls")?.takeUnless { it == JsonNull }?.jsonArray.isNullOrEmpty())
+                    message?.text("content").orEmpty()
                 }
             }
             require(text.isNotBlank()) { "模型没有返回文字内容。" }
@@ -177,15 +179,28 @@ internal fun beginsAnswer(event: JsonObject) = (event["item"] as? JsonObject)?.t
  * although it has sent them (seen 2026-12-26); then what was received counts, with its citations.
  */
 internal class ReceivedItems {
-    private val items = sortedMapOf<Int, JsonElement>()
+    private val items = sortedMapOf<Int, JsonObject>()
+    private val open = mutableSetOf<Int>()
     fun accept(event: JsonObject) {
-        if (event.text("type") != "response.output_item.done") return
-        val index = event["output_index"]?.jsonPrimitive?.intOrNull ?: return
-        event["item"]?.let { items[index] = it }
+        val index = event.getValue("output_index").jsonPrimitive.int
+        require(index >= 0)
+        if (event.text("type") == "response.output_item.added") {
+            items.remove(index)
+            open += index
+        } else {
+            items[index] = event.getValue("item").jsonObject
+            open.remove(index)
+        }
     }
-    fun closing(response: JsonObject): JsonObject =
-        if (items.isEmpty() || !(response["output"] as? JsonArray).isNullOrEmpty()) response
-        else JsonObject(response + ("output" to JsonArray(items.values.toList())))
+    fun closing(response: JsonObject): JsonObject {
+        val output = response["output"]
+        // The provider can omit the list completely, or send [] after hosted
+        // search. Only omission can borrow previously completed local calls.
+        if (output != null && (output !is JsonArray || output.isNotEmpty())) return response
+        if (output == null) require(open.isEmpty()) { "Incomplete response items" }
+        val completed = items.values.filter { output == null || it.text("type") != "function_call" }
+        return JsonObject(response + ("output" to JsonArray(completed)))
+    }
 }
 
 class StreamDecoder(private val protocol: String) {
@@ -204,7 +219,7 @@ class StreamDecoder(private val protocol: String) {
         value.text("model").takeIf(String::isNotBlank)?.let { model = it }
         when (protocol) {
             "responses" -> when (value.text("type")) {
-                "response.output_item.added" -> if (beginsAnswer(value)) text = ""
+                "response.output_item.added" -> { received.accept(value); if (beginsAnswer(value)) text = "" }
                 "response.output_text.delta" -> text += value.text("delta")
                 "response.output_item.done" -> received.accept(value)
                 "response.completed" -> {
@@ -216,12 +231,18 @@ class StreamDecoder(private val protocol: String) {
             }
             "anthropic" -> when (value.text("type")) {
                 "message_start" -> { model = value["message"]?.jsonObject?.text("model"); usage = value["message"]?.jsonObject?.get("usage") as? JsonObject }
-                "content_block_delta" -> { val delta = value["delta"]?.jsonObject; if (delta?.text("type") == "text_delta") text += delta.text("text") }
+                "content_block_start" -> require(value["content_block"]?.jsonObject?.text("type") != "tool_use")
+                "content_block_delta" -> {
+                    val delta = value["delta"]?.jsonObject
+                    require(delta?.text("type") != "input_json_delta")
+                    if (delta?.text("type") == "text_delta") text += delta.text("text")
+                }
                 "message_delta" -> { val reason = value["delta"]?.jsonObject?.text("stop_reason").orEmpty(); if (reason.isNotEmpty()) { require(reason in setOf("end_turn", "stop_sequence")) { "模型回复未完成。" }; stopped = true } }
                 "message_stop" -> terminal = true
             }
             else -> value["choices"]?.jsonArray.orEmpty().filter { it.jsonObject["index"]?.jsonPrimitive?.intOrNull in setOf(null, 0) }.forEach { item ->
                 val choice = item.jsonObject
+                require(choice["delta"]?.jsonObject?.get("tool_calls")?.takeUnless { it == JsonNull }?.jsonArray.isNullOrEmpty())
                 text += choice["delta"]?.jsonObject?.text("content").orEmpty()
                 val reason = choice.text("finish_reason")
                 if (reason.isNotEmpty()) { require(reason == "stop") { "模型回复未完成（$reason）。" }; stopped = true }

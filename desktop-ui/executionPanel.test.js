@@ -590,3 +590,56 @@ test('the task space names stages, reasons, refused calls and member hand-offs i
   const detail = room.querySelector('[data-cell="detail"] .war-body').textContent;
   assert.match(detail, /读取网页 · 未获许可，没有执行/);
 });
+
+test('image retry requires a fresh server projection and only consumes the current run once', async t => {
+  const dom = new JSDOM('<div id="app"></div>', { url:'http://localhost' });
+  const originals = new Map();
+  const install = (key,value) => {
+    originals.set(key,Object.getOwnPropertyDescriptor(globalThis,key));
+    Object.defineProperty(globalThis,key,{configurable:true,writable:true,value});
+  };
+  t.after(()=>{
+    dom.window.close();
+    for(const [key,descriptor] of originals) {
+      if(descriptor) Object.defineProperty(globalThis,key,descriptor);
+      else delete globalThis[key];
+    }
+  });
+  let fresh;
+  const sent=[];
+  install('document',dom.window.document); install('localStorage',dom.window.localStorage);
+  install('matchMedia',()=>({matches:true})); install('setInterval',()=>0);
+  install('fetch',async()=>({ok:true,json:async()=>({scenes:fresh?[structuredClone(fresh)]:[]})}));
+  const panel=await loadPanel();
+  document.querySelector('#app').innerHTML=panel.renderExecutionPanel();
+  panel.syncExecutionPanel({chat:{id:'chat',messages:[]},onImageRetry:args=>{sent.push(args);fresh.imageRetryCount=0;}});
+  await new Promise(resolve=>setImmediate(resolve));
+  const scene=createExecutionScene({runId:'run',chatId:'chat',query:'test'});
+  applyExecutionEvent(scene,{kind:'image-task',task:{action:'edit',count:1}});
+  applyExecutionEvent(scene,{kind:'operation',id:'item',module:'create',name:'image_edit',status:'failed'});
+  panel.receiveExecutionScene(structuredClone(scene));
+  finishExecutionScene(scene);
+  panel.receiveExecutionScene(structuredClone(scene));
+  document.querySelector('[data-execution-action="toggle"]').click();
+  document.querySelector('[data-war-region="create"]').click();
+  const button=()=>document.querySelector('[data-execution-action="retry-images"]');
+  assert.equal(button(),null,'old display count alone cannot retry');
+  fresh={...scene,imageRetryCount:1};
+  panel.receiveExecutionScene(structuredClone(fresh));
+  const old=button();
+  assert.ok(old);
+  fresh.imageRetryCount=0;
+  old.click();
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(sent.length,0,'a second window claimed this run');
+  assert.equal(button(),null);
+  fresh.imageRetryCount=1;
+  panel.receiveExecutionScene(structuredClone(fresh));
+  const live=button();
+  live.click();live.click();
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(sent.length,1);
+  assert.equal(sent[0].task.retryOf,'run');
+  assert.equal(sent[0].task.count,1);
+  assert.equal(button(),null);
+});

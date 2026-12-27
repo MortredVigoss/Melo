@@ -193,7 +193,6 @@ enum Network {
         return usageNumber(usage["prompt_tokens"])
     }
 
-    /// Tool calls of one Chat Completions assistant message.
     /// A Chat Completions assistant message whose tool calls all carry an id. Some OpenAI-compatible
     /// servers send `tool_calls` without one. Such a call used to be dropped by `chatToolCalls`, and the
     /// reply then ended as "模型未完成回复（tool_calls）" (2026-11-10). A missing id becomes `call_<n>`,
@@ -208,6 +207,7 @@ enum Network {
         }
         for call in calls { if let id = given(call) { used.insert(id) } }
         for index in calls.indices where given(calls[index]) == nil {
+            if let id = calls[index]["id"], !(id is String || id is NSNull) { continue }
             var n = used.count + 1
             while used.contains("call_\(n)") { n += 1 }
             calls[index]["id"] = "call_\(n)"; used.insert("call_\(n)")
@@ -215,19 +215,51 @@ enum Network {
         var identified = message; identified["tool_calls"] = calls
         return identified
     }
-    static func chatToolCalls(_ message: [String: Any]) -> [ResponsesFunctionCall] {
-        ((message["tool_calls"] as? [[String: Any]]) ?? []).compactMap { call in
-            guard let id = call["id"] as? String, let function = call["function"] as? [String: Any], let name = function["name"] as? String else { return nil }
-            return ResponsesFunctionCall(callID: id, name: name, arguments: function["arguments"] as? String ?? "{}")
+    static func validateToolInput(id: String, name: String, raw: Any?) throws {
+        guard !JSText.trim(id).isEmpty, !JSText.trim(name).isEmpty,
+              let text = raw as? String, text.utf16.count <= ModelStreamDecoder.maxToolArgumentCharacters,
+              JSText.trim(text).isEmpty || (try? JSONSerialization.jsonObject(with:Data(text.utf8))) is [String:Any]
+        else { throw MeloError.message("模型工具参数不完整，未执行。") }
+    }
+    // One throwing projection for Chat JSON and assembled SSE. Validate
+    // before publishing a single call, never silently drop a malformed item.
+    static func chatToolCalls(_ message: [String:Any], reason: String? = "tool_calls") throws -> [ResponsesFunctionCall] {
+        let invalid = MeloError.message("模型工具内容和结束原因不符，未执行。")
+        let raw = message["tool_calls"]
+        if raw != nil && !(raw is NSNull) && !(raw is [[String:Any]]) { throw invalid }
+        let calls = raw as? [[String:Any]] ?? []
+        guard (reason == "tool_calls") == !calls.isEmpty else { throw invalid }
+        var seen = Set<String>()
+        return try calls.map { call in
+            guard let id = call["id"] as? String, seen.insert(id).inserted,
+                  call["error"] == nil || call["error"] is NSNull,
+                  call["type"] == nil || call["type"] as? String == "function",
+                  let fn = call["function"] as? [String:Any], let name = fn["name"] as? String else { throw invalid }
+            guard let arguments = fn["arguments"] as? String else { throw invalid }
+            try validateToolInput(id:id, name:name, raw:arguments)
+            return ResponsesFunctionCall(callID:id, name:name, arguments:arguments)
         }
     }
-    /// tool_use blocks of one Anthropic assistant message; input is re-serialized as a JSON string.
-    static func anthropicToolCalls(_ content: [[String: Any]]) -> [ResponsesFunctionCall] {
-        content.compactMap { block in
-            guard block["type"] as? String == "tool_use", let id = block["id"] as? String, let name = block["name"] as? String else { return nil }
-            let input = block["input"] as? [String: Any] ?? [:]
-            let arguments = (try? JSONSerialization.data(withJSONObject: input)).flatMap { String(data: $0, encoding: .utf8) } ?? "{}"
-            return ResponsesFunctionCall(callID: id, name: name, arguments: arguments)
+    /// SSE and JSON both reach this boundary. Admit the whole turn or none
+    /// of it. No default arguments or partial extraction from invalid blocks.
+    static func anthropicToolCalls(_ content: [[String: Any]], stopReason: String?) throws -> [ResponsesFunctionCall] {
+        let blocks = content.filter { $0["type"] as? String == "tool_use" }
+        guard ["tool_use", "end_turn", "stop_sequence"].contains(stopReason ?? ""),
+              (stopReason == "tool_use") == !blocks.isEmpty else {
+            if stopReason == "max_tokens" { throw MeloError.message("模型的回复达到了输出长度上限（max_tokens），未保存为完整回答。") }
+            throw MeloError.message("模型未完成回复（\(String((stopReason ?? "unknown").prefix(60)))），工具内容和结束原因不符，未执行。")
+        }
+        var ids = Set<String>()
+        return try blocks.map { block in
+            guard let id = block["id"] as? String, !JSText.trim(id).isEmpty, ids.insert(id).inserted,
+                  block["error"] == nil || block["error"] is NSNull,
+                  let name = block["name"] as? String, !JSText.trim(name).isEmpty,
+                  let input = block["input"] as? [String:Any] else {
+                throw MeloError.message("模型工具参数不完整，未执行。")
+            }
+            let arguments = String(decoding:try JSONSerialization.data(withJSONObject:input),as:UTF8.self)
+            guard arguments.utf16.count <= ModelStreamDecoder.maxToolArgumentCharacters else { throw MeloError.message("模型工具参数过长。") }
+            return ResponsesFunctionCall(callID:id, name:name, arguments:arguments)
         }
     }
     /// The assistant message echoed back in a Chat Completions tool round:
@@ -443,7 +475,7 @@ final class APIChatTransport: AgentModelTransport, @unchecked Sendable {
         var finishReason: String?
         if let receipt, input.goalReview == nil {
             let choices = receipt["choices"] as? [[String: Any]]
-            finishReason = receipt["stop_reason"] as? String ?? choices?.first?["finish_reason"] as? String
+            finishReason = anthropic ? receipt["stop_reason"] as? String : choices?.first?["finish_reason"] as? String
             observation.apiReceipt(receipt, transport: apiProtocol, finishReason: finishReason)
             await onObservation?(observation)
         }
@@ -452,16 +484,33 @@ final class APIChatTransport: AgentModelTransport, @unchecked Sendable {
         let usageObject = receipt?["usage"] as? [String: Any]
         let outputTokens = Network.usageNumber(usageObject?["output_tokens"]) ?? Network.usageNumber(usageObject?["completion_tokens"])
         meter.outputTokens = outputTokens ?? RequestSizeEstimate.tokens(data)
-        // Tool round: only a completed turn counts; calls cut off by `length` / `max_tokens` are never
-        // executed (the truncation is reported below). Some servers end a turn with calls as an ordinary
-        // one (`stop`, `end_turn`) or give no reason. The calls are in the reply, so they run, as in the
-        // other two apps; until 2026-12-26 such a reply ended here as "模型没有返回文字内容".
-        if input.goalReview == nil, (offersTools || input.internalDefinition != nil || input.internalJob != nil), let receipt, (anthropic ? ["tool_use", "end_turn"] : ["tool_calls", "stop", ""]).contains(finishReason ?? "") {
-            var assistantMessage = ((receipt["choices"] as? [[String: Any]])?.first?["message"] as? [String: Any]) ?? [:]
-            if !anthropic { assistantMessage = Network.identifiedToolCalls(assistantMessage, used: &toolCallIDs) }
+        if let error = receipt?["error"], !(error is NSNull) {
+            // This complete JSON envelope contradicts itself. A transport retry
+            // must not turn its rejected batch into a fresh model request.
+            throw MeloError.message("模型返回的错误与结束状态冲突，未执行。")
+        }
+        if let receipt {
+            let mayCall = input.goalReview == nil && (offersTools || input.internalDefinition != nil || input.internalJob != nil)
+            let choice = (receipt["choices"] as? [[String: Any]])?.first
+            var assistantMessage = choice?["message"] as? [String: Any] ?? [:]
             let assistantContent = receipt["content"] as? [[String: Any]] ?? []
-            let calls = anthropic ? Network.anthropicToolCalls(assistantContent) : Network.chatToolCalls(assistantMessage)
+            var calls = [ResponsesFunctionCall]()
+            if anthropic {
+                calls = try Network.anthropicToolCalls(assistantContent, stopReason: receipt["stop_reason"] as? String)
+            } else if ["tool_calls", "stop", ""].contains(choice?["finish_reason"] as? String ?? "") {
+                // Compatible Chat JSON servers may omit the reason or return stop.
+                // The SSE decoder already required tool_calls before releasing any call.
+                if let reason = choice?["finish_reason"], !(reason is String || reason is NSNull) {
+                    throw MeloError.message("模型回复的结束原因无效，未执行。")
+                }
+                var ids = toolCallIDs
+                assistantMessage = Network.identifiedToolCalls(assistantMessage, used: &ids)
+                let hasCalls = (assistantMessage["tool_calls"] as? [[String: Any]])?.isEmpty == false
+                calls = try Network.chatToolCalls(assistantMessage, reason: hasCalls ? "tool_calls" : choice?["finish_reason"] as? String)
+                toolCallIDs = ids
+            }
             if !calls.isEmpty {
+                guard mayCall else { throw MeloError.message("模型未完成回复（\(anthropic ? "tool_use" : "tool_calls")），返回了未请求的工具调用。") }
                 let text = anthropic ? assistantContent.filter { $0["type"] as? String == "text" }.compactMap { $0["text"] as? String }.joined() : assistantMessage["content"] as? String ?? ""
                 observation.stage(observation.modelStageID, name: "模型请求", status: "completed", output: "模型返回完成 · 请求调用 \(calls.count) 个工具")
                 await onObservation?(observation)

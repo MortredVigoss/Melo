@@ -19,11 +19,28 @@
 // helpers.
 
 import { randomUUID } from 'node:crypto';
+import { redactSecretsInText } from '../../shared/secretRedaction.js';
 import { coerceIso, nowIso } from '../../shared/helpers.js';
 
 export const MAX_COMMAND_RUNS = 16;
 const MAX_EXTERNAL_TOOL_RUNS = 16;
 const MAX_PROMPT_HISTORY = 40;
+
+// Persist recovery display labels, never raw diagnostics or absolute paths.
+export function recoveryReceipt(data) {
+  if (data?.outcome !== 'uncertain') return {};
+  const receipt={outcome:'uncertain'};
+  if (typeof data.published==='boolean') receipt.published=data.published;
+  for (const key of ['operationId','backupOperationId']) {
+    if (typeof data[key]==='string' && /^[a-zA-Z0-9_-]{8,64}$/.test(data[key])) receipt[key]=data[key];
+  }
+  for (const key of ['path','recoveryPath']) {
+    const path=data[key];
+    if (typeof path==='string' && path && !/^(?:\/|[a-z][a-z\d+.-]*:)|[\\\u0000-\u001f]/iu.test(path) &&
+        !path.split('/').includes('..') && redactSecretsInText(path)===path) receipt[key]=path;
+  }
+  return receipt;
+}
 
 export function normalizeCommandRuns(commandRuns) {
   if (!Array.isArray(commandRuns)) {
@@ -50,6 +67,9 @@ export function normalizeExternalToolRuns(toolRuns) {
     .map(run => ({
       id: run?.id || randomUUID(),
       connectorId: run?.connectorId || '',
+      ...(typeof run?.approvalId === 'string' && {approvalId:run.approvalId}),
+      ...(['approved','failed','uncertain'].includes(run?.outcome) && {outcome:run.outcome}),
+      ...(run?.attemptedAt && {attemptedAt:coerceIso(run.attemptedAt)}),
       connectorName: run?.connectorName || 'External connector',
       toolName: run?.toolName || 'tool',
       success: Boolean(run?.success),
@@ -58,9 +78,9 @@ export function normalizeExternalToolRuns(toolRuns) {
           ? run.input
           : JSON.stringify(run?.input || {}, null, 2),
       output: typeof run?.output === 'string' ? run.output : '',
-      executedAt: coerceIso(run?.executedAt),
+      executedAt: ['failed','uncertain'].includes(run?.outcome) ? null : coerceIso(run?.executedAt),
     }))
-    .sort((left, right) => new Date(right.executedAt).getTime() - new Date(left.executedAt).getTime())
+    .sort((left, right) => Date.parse(right.executedAt || right.attemptedAt) - Date.parse(left.executedAt || left.attemptedAt))
     .slice(0, MAX_EXTERNAL_TOOL_RUNS);
 }
 

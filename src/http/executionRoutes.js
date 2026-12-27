@@ -1,3 +1,6 @@
+import { getResolvedConfig } from '../config.js';
+import { imageRetryCount } from '../services/chat/imageTurnState.js';
+import { conversationConfig } from '../services/chat/conversationSelection.js';
 import { findArchivedRun, listArchivedRuns } from '../persistence/turnArchive.js';
 import { loadState } from '../state/stateStore.js';
 import { readExecutionScene, selectSceneImage, saveExecutionScene, executionSearchContext } from '../services/chat/executionScenes.js';
@@ -14,6 +17,23 @@ const compare = (a, b) => a === b ? 0 : a < b ? -1 : 1;
 export const isRunAnswer = message => message?.role === 'assistant' && message.kind !== 'tool-trace' && !String(message.content || '').startsWith(TOOL_TRACE_PREFIX);
 // The answer of one run among a chat's messages: its last reply that is not a trace, or none.
 export const runAnswer = (messages, runId) => (messages || []).findLast(message => isRunAnswer(message) && message.metadata?.runId === runId);
+// Never save a transient retry decision in the execution history. Both
+// selection responses and history listings must consult the latest claim.
+async function projectRetries(scenes, chat, users) {
+  let config;
+  for (const scene of scenes) {
+    if (!scene.imageTask) continue;
+    scene.imageRetryCount = 0;
+    const source = chat.messages[users.get(scene.runId)];
+    scene.imageRetryClaimed = !!source?.metadata?.imageRetry?.claimedBy;
+    if (!source?.metadata?.imageRetry?.available || scene.imageRetryClaimed) continue;
+    if (config === undefined) {
+      try { config = conversationConfig(await getResolvedConfig(),chat.modelSelection); }
+      catch { config = null; }
+    }
+    scene.imageRetryCount = imageRetryCount(source,config);
+  }
+}
 export async function handleExecutionRoutes(request, response, url, home) {
   if (!['/api/chat/scenes', '/api/chat/scenes/select-image'].includes(url.pathname)) return false;
   if (url.pathname === '/api/chat/scenes' && request.method === 'GET') {
@@ -39,7 +59,7 @@ export async function handleExecutionRoutes(request, response, url, home) {
       if (!runId) continue;
       if (isRunAnswer(message)) assistants.set(runId, message);
       if (message.role === 'user') users.set(runId, index);
-      if (scene) synced.set(runId, scene);
+      if (scene) synced.set(runId, {...scene});
       if (!candidates.has(runId) && (scene || requestedRun === runId)) candidates.set(runId, { runId, createdAt: scene?.startedAt || message.createdAt || '' });
     }
     const ordered = [...candidates.values()].filter(run => requestedRun ? run.runId === requestedRun
@@ -52,6 +72,7 @@ export async function handleExecutionRoutes(request, response, url, home) {
         searchContext: index == null ? '' : executionSearchContext(chat.messages.slice(0, index), chat.messages[index].content),
       }) || synced.get(run.runId);
     }))).filter(Boolean);
+    await projectRetries(scenes,chat,users);
     const last = runs.at(-1);
     const nextCursor = !requestedRun && ordered.length > limit ? Buffer.from(JSON.stringify({ createdAt: last.createdAt, runId: last.runId })).toString('base64url') : null;
     sendJson(response, 200, { scenes, nextCursor });
@@ -65,7 +86,8 @@ export async function handleExecutionRoutes(request, response, url, home) {
     }
     const key = `${home}\0${body.runId}`;
     const next = (selections.get(key) || Promise.resolve()).catch(() => {}).then(async () => {
-      const messages = state.chats.find(chat => chat.id === body.chatId)?.messages || [];
+      const chat = state.chats.find(chat => chat.id === body.chatId);
+      const messages = chat.messages;
       const index = messages.findIndex(m => m.role === 'user' && m.metadata?.runId === body.runId);
       const scene = await readExecutionScene(home, body.runId, {
         // The same rule as the listing above: choosing an image of a stopped run used to save
@@ -76,6 +98,7 @@ export async function handleExecutionRoutes(request, response, url, home) {
       if (!scene) throw Object.assign(new Error('Scene not found'), { statusCode: 404 });
       selectSceneImage(scene, body.artifactId, body.slot);
       await saveExecutionScene(home, scene);
+      await projectRetries([scene],chat,new Map([[body.runId,index]]));
       return scene;
     });
     selections.set(key, next);

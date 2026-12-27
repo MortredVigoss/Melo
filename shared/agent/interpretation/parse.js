@@ -84,6 +84,8 @@ function readEffects(value, input, resumes, denied) {
     // can ask for an effect. Anything older may have been ended since.
     const verified = source === 'message' || (source === 1 && resumes === true);
     rows.push({ kind: row.kind, medium: oneOf(row.medium, MEDIUMS), revises: flag(row.revises),
+      ...(source==='message' && row.kind==='generate_media' && row.medium==='image' &&
+        ['confirm','revise'].includes(row.imagePlanUpdate) ? {imagePlanUpdate:row.imagePlanUpdate} : {}),
       ...(verified && row.kind === 'generate_media' && ['each','together'].includes(row.imageGrouping) ? {imageGrouping:row.imageGrouping} : {}), target: verified ? row.target.trim() : '', confidence, verified, current: source === 'message', denied: denied.includes(row.kind) });
   }
   return rows;
@@ -133,6 +135,19 @@ export const requestsPicture = interpretation => requestedEffects(interpretation
 
 /** The same, asked for in this very message and not in one before it. */
 export const requestsPictureNow = interpretation => requestedEffects(interpretation).some(row => row.current && asksForPicture(row));
+
+// A confirmation can only preserve an existing edit batch. It cannot grant a
+// new operation or change the inputs of an already dispatched request.
+export function imageBatchChange(reading, grouping) {
+  if (!requestsPictureNow(reading)) return null;
+  const [effect] = requestedEffects(reading);
+  if (reading.effects.length !== 1 || !effect || effect.imagePlanUpdate === 'revise' ||
+      (effect.imageGrouping && effect.imageGrouping !== grouping)) return 'changed';
+  if (reading.effectsComplete===true && !reading.truncated && !reading.clipped &&
+      grouping && effect.imageGrouping === grouping && effect.imagePlanUpdate === 'confirm' &&
+      effect.revises === true && reading.continuesPrevious === true && !reading.urlsToRead?.length) return null;
+  return 'unconfirmed';
+}
 
 export function requestsEffect(interpretation, kinds) {
   const wanted = Array.isArray(kinds) ? kinds : [kinds];

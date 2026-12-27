@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { endedBy, runLimitDelivery } from '../runtime/limitDelivery.js';
 import { budgetedMemberReply } from '../runtime/memberReply.js';
 import { isDeliveryLimit, hostEvidenceReply } from '../../shared/agent/limitDelivery.js';
@@ -242,7 +243,8 @@ async function runSkillLoop({
 
   let finalOutput = '';
   let totalToolCalls = 0;
-  const coreTurn = createCoreTurn({ workspacePath, goal: firstUserContent, tools: initialTools, allowedTools: initialTools.map(t => t.id), limits: { rounds: maxIterations } });
+  const operationScopeId = randomUUID();
+  const coreTurn = createCoreTurn({ turnId:operationScopeId, workspacePath, goal: firstUserContent, tools: initialTools, allowedTools: initialTools.map(t => t.id), limits: { rounds: maxIterations } });
   let completed = false;
   let iterations = 0;
   const runBudget = currentRequestContext().budget;
@@ -354,6 +356,7 @@ async function runSkillLoop({
         signal,
         chatId,
         config: providerConfig,
+        operationScopeId,
         // Skills count as one additional agent-depth level so
         // SUB_AGENT_MAX_DEPTH still caps nesting if a tool call inside the
         // skill happens to be the agent tool.

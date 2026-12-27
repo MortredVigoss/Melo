@@ -146,6 +146,7 @@ async function executeScopedTool(tool,args,options) {
     const ticket = reserveTaskOperation({
       locale:options.config?.replyLanguage, home:requestContext?.home || options.meloHome || resolveRuntimePaths().home,
       taskId:options.taskId,tool,args,workspacePath:options.workspacePath,invocationId,
+      receiptScope:[requestContext?.chatId,requestContext?.turnBinding?.role,requestContext?.permissionScope,options.operationScopeId],
     });
     if (ticket?.result) {
       // Replay never reserves a second effect or overwrites the first one.
@@ -154,11 +155,20 @@ async function executeScopedTool(tool,args,options) {
     }
     let effect, result;
     const finish = receipt => {
-      try { return ticket?.finish(receipt); }
+      // A same-turn replay did not dispatch another task operation. Release
+      // its unused reservation without rebinding the original receipt.
+      try {
+        if (effect?.result) {
+          ticket?.finish({ok:false,meta:{executionStarted:false}});
+          return;
+        }
+        return ticket?.finish(receipt);
+      }
       finally { effect?.finish?.(receipt); }
     };
     try {
-      effect = reserveTurnEffect(requestContext?.turnEffects, tool, args, options.workspacePath, requestContext?.budget || null);
+      effect = reserveTurnEffect(requestContext?.turnEffects, tool, args, options.workspacePath, requestContext?.budget || null,
+        invocationId,options.config?.replyLanguage,requestContext);
       result = effect?.result || await runObservedTool(tool, args, { ...options, sseEmitter:emit, observe, dispatched, track:ticket?.track });
     } catch(error) {
       finish({ok:false,meta:{executionStarted}});

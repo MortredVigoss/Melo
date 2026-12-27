@@ -3,7 +3,8 @@ import { TURN_LIMITS } from '../../../shared/agent/turnAccess.js';
 // arrive after another turn has started, even in the same chat.
 import { startGoal, amendGoal, remainingAmendmentChars } from '../../../shared/agent/goal.js';
 import { turnAccessBinding, createTurnAccess, restrictTurn } from '../../runtime/turnAccess.js';
-import { requestsPictureNow } from '../../../shared/agent/interpretation/parse.js';
+import { requestsPictureNow, imageBatchChange } from '../../../shared/agent/interpretation/parse.js';
+import { imageAmendment } from '../../../shared/agent/imagePlan.js';
 import { familyReading } from '../../../shared/agent/interpretation/reading.js';
 import { amendmentLimits } from '../../../shared/agent/interpretation/limits.js';
 import { randomUUID } from 'node:crypto';
@@ -41,10 +42,11 @@ export function supplementPolicy(chatId, policy, context = currentRequestContext
 
 export function beginSupplements(chatId, { home, requestId } = {}, content = '') {
   if (!chatId) return null;
-  const queued = [], readings = new Map(), revisedPictures = new Set(), unread = new Set();
+  const queued = [], readings = new Map(), revisedPictures = new Map(), unread = new Set();
   // Without a reader, or after a new image request, only the model taking
   // the new message can settle the previous plan. Never guess from its words.
-  const access = createTurnAccess({}, () => queued.some(row => !readings.has(row.id) || unread.has(row.id) || revisedPictures.has(row.id)));
+  const access = createTurnAccess({}, () => queued.some(row => !readings.has(row.id) || unread.has(row.id) ||
+    batchDecision(run,row)));
   const run = { home, requestId, queued, used: [], byId: new Map(), readings, revisedPictures, unread, access,
     get restrictions() { return access.restrictions; } };
   run.review = startGoal(content, '', [{ role:'user', content }]);
@@ -61,7 +63,8 @@ function startReading(run, entry) {
   run.readings.set(entry.id, run.access.trackReading(reading.catch(() =>
     ({ ok: false, modes: { restrictions: 'model' } })).then(value => {
     if (!familyReading(value, 'restrictions')) run.unread.add(entry.id);
-    if (requestsPictureNow(familyReading(value, 'authorization'))) run.revisedPictures.add(entry.id);
+    const decision=familyReading(value, 'authorization');
+    if (requestsPictureNow(decision)) run.revisedPictures.set(entry.id,decision);
     run.access.restrict(amendmentLimits(value));
     return value;
   })));
@@ -73,6 +76,25 @@ export function readSupplements(chatId, context, read) {
   if (!run) return;
   run.read = read;
   for (const entry of run.queued) startReading(run, entry);
+}
+
+function batchDecision(run,entry) {
+  // Narrowing a batch need not request another image. Check these constraints
+  // even when the reader correctly returns no new requested effect.
+  if (run.picturePlan) {
+    const constraint=imageAmendment(entry.text,run.picturePlan);
+    if (constraint) return constraint==='IMAGE_PLAN_CHANGED'?'changed':constraint;
+  }
+  return imageBatchChange(run.revisedPictures.get(entry.id),run.grouping);
+}
+
+export function bindImageBatch(chatId,context,task,attachments,order) {
+  const run=current(chatId,context);
+  if(!run)return;
+  run.grouping=task.action==='edit'?(task.separately?'each':'together'):null;
+  const ids=attachments.filter(row=>row.kind==='image').map(row=>row.id);
+  run.picturePlan={ids,order:order??ids,grouping:task.separately?'separate':'combine',count:task.count};
+  return ()=>run.queued.some(entry=>batchDecision(run,entry)==='changed');
 }
 
 /** Wait until everything the user has added so far is read, so its limits hold before work that costs something starts. */

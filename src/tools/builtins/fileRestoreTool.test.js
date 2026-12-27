@@ -350,3 +350,197 @@ test('real restore and move receipts retain path identity',async()=>{
     assert.deepEqual(recordedIn(ws,steps),{ outcome:'completed', reason:'ACTIONS_RECORDED', files:[['restore','draft.md'],['move','draft.md','renamed.md']] });
   });
 });
+
+test('a refused move never starts, records no effect and keeps the source', async () => {
+  const {fileMoveTool}=await import('./fileMoveTool.js');
+  await withTempEnv(async ({ws})=>{
+    const gate=await freshGate(),ui=approver(gate,()=> 'deny'),states=[];
+    const src=join(ws,'source.txt'),dst=join(ws,'later.txt');
+    await writeFile(src,'keep');
+    for(const args of [{src,dst:'bad-\uD800.txt'},{src:'bad-\uDC00.txt',dst},{src,dst:'   '}]){
+      const invalid=await fileMoveTool.run(args,{workspacePath:ws,chatId:'chat-A',sseEmitter:ui.emit});
+      assert.equal(invalid.error,'INVALID_ARGS');
+      assert.equal(invalid.meta.executionStarted,false);
+    }
+    const result=await fileMoveTool.run({src,dst},{workspacePath:ws,chatId:'chat-A',
+      sseEmitter:ui.emit,onExecutionState:value=>states.push(value)});
+    assert.equal(result.error,'DENIED');
+    assert.equal(result.meta.executionStarted,false);
+    assert.equal(result.meta.denied,true);
+    assert.equal(ui.prompts.length,1);
+    assert.deepEqual(states,[]);
+    assert.equal(await readFile(src,'utf8'),'keep');
+    assert.equal(await exists(dst),false);
+  });
+});
+
+test('directory sync failure retains both files and blocks another restore across a restart',async t=>{
+  await withTempEnv(async ({ws,home,otherWs})=>{
+    const gate=await freshGate(),ui=approver(gate),states=[];
+    const ctx={workspacePath:ws,chatId:'chat-A',sseEmitter:ui.emit,onExecutionState:x=>states.push(x)};
+    const path=join(ws,'proof.txt');
+    await writeFile(path,'past');
+    const operationId=await trash(gate,[path],ctx);
+    await writeFile(path,'live');
+    const fs=(await import('node:fs')).default;
+    const sync=fs.fsyncSync;
+    const dir=await stat(ws);
+    let attempts=0;
+    t.mock.method(fs,'fsyncSync',fd=>{
+      const entry=fs.fstatSync(fd);
+      if(entry.dev===dir.dev && entry.ino===dir.ino) {
+        attempts++;
+        throw Object.assign(new Error('directory sync failed'),{code:'EIO'});
+      }
+      return sync(fd);
+    });
+    const action={action:'restore',operationId,overwrite:true};
+    const {reserveTaskOperation,listTaskOperations,releaseTaskOperation}=await import('../../services/task/operationLedger.js');
+    const options={home,taskId:'restore-test',tool:fileRestoreTool,args:action,workspacePath:ws};
+    const ticket=reserveTaskOperation({...options,invocationId:'first'});
+    const result=await fileRestoreTool.run(action,ctx);
+    ticket.finish(result);
+    t.mock.restoreAll();
+    assert.equal(attempts,1);
+    assert.equal(result.error,'FILE_OUTCOME_UNKNOWN');
+    assert.equal(result.meta.published,true);
+    assert.equal(result.meta.executionStarted,true);
+    assert.ok(result.output.includes(result.meta.recoveryPath));
+    assert.doesNotMatch(result.output,/tried again|try again|retry|重试/i);
+    assert.equal(await readFile(path,'utf8'),'past');
+    const displaced=join(ws,result.meta.recoveryPath);
+    assert.equal(await readFile(displaced,'utf8'),'live');
+    assert.equal(JSON.stringify(result).includes(ws),false);
+    const retry=reserveTaskOperation({...options,invocationId:'second'}).result;
+    assert.equal(retry.error,'FILE_OUTCOME_UNKNOWN');
+    assert.equal(retry.meta.operationId,operationId);
+    assert.equal(retry.meta.taskOperationId,ticket.operationId);
+    assert.equal(retry.meta.replayed,true);
+    const [row]=listTaskOperations(options.taskId,home);
+    assert.equal(row.recoveryPath,result.meta.recoveryPath);
+    assert.equal(row.retryAllowed,false);
+    assert.throws(()=>releaseTaskOperation(options.taskId,row.key,home),{code:'FILE_OUTCOME_UNKNOWN'});
+    await writeFile(path,'newer');
+    const {execFile}=await import('node:child_process');
+    const {promisify}=await import('node:util');
+    await promisify(execFile)(process.execPath,['--input-type=module','-e',`
+      import {fileRestoreTool} from './src/tools/builtins/fileRestoreTool.js';
+      const replay=await fileRestoreTool.run({action:'restore',operationId:process.argv[1],overwrite:true},
+        {workspacePath:process.argv[2],chatId:'chat-A',sseEmitter:()=>{throw new Error('unexpected permission request');}});
+      if (replay.error!=='FILE_OUTCOME_UNKNOWN' || !replay.output.includes(process.argv[3])) throw new Error('Recovery failed');
+    `,operationId,ws,result.meta.recoveryPath],{timeout:15000,env:{PATH:process.env.PATH,MELO_HOME:home,HOME:home,MELO_TEST_MODE:'1'}});
+    const prompts=ui.prompts.length,updates=states.length;
+    const replay=await fileRestoreTool.run(action,ctx);
+    assert.equal(replay.error,'FILE_OUTCOME_UNKNOWN');
+    assert.equal(ui.prompts.length,prompts);
+    assert.equal(states.length,updates);
+    const listing=await fileRestoreTool.run({action:'list',operationId},ctx);
+    assert.ok(listing.output.includes(result.meta.recoveryPath));
+    const entry=listing.meta.entries.find(e=>e.operationId===operationId);
+    assert.equal(entry.target,'proof.txt');
+    assert.equal(entry.recoveryPath,result.meta.recoveryPath);
+    assert.deepEqual(entry.paths,['proof.txt']);
+    assert.ok(!JSON.stringify(listing).includes(ws) && !JSON.stringify(listing).includes(home));
+    const foreign=await fileRestoreTool.run({action:'list',operationId},{workspacePath:otherWs,chatId:'other'});
+    assert.equal(foreign.meta.count,0);
+    assert.ok(!JSON.stringify(foreign).includes(result.meta.recoveryPath));
+    assert.equal(await readFile(path,'utf8'),'newer');
+    assert.equal(await readFile(displaced,'utf8'),'live');
+    assert.deepEqual(await trashFolders(),[operationId]);
+  });
+});
+
+for (const taskId of [null,'restore-task']) test('executor keeps the interrupted restore receipt on same-turn replay: '+(taskId || 'chat'),async t=>{
+  const {executeTool}=await import('../executor.js');
+  const {createRequestContext}=await import('../../runtime/requestContext.js');
+  const {createTurnEffects}=await import('../../runtime/turnEffects.js');
+  const {listTaskOperations}=await import('../../services/task/operationLedger.js');
+  const {formatToolResult}=await import('../parser.js');
+  const {projectToolResultForPersist}=await import('../../services/chat/toolResultProjection.js');
+  await withTempEnv(async ({home,ws})=>{
+    const chatId='restore-chat', gate=await freshGate();
+    const ctx={workspacePath:ws,chatId};
+    const file=join(ws,'review.txt');
+    await writeFile(file,'saved');
+    const operationId=await trash(gate,[file],ctx);
+    await writeFile(file,'current');
+    const requestContext=Object.freeze({...createRequestContext({...ctx,home}),
+      turnBinding:{role:'main',project:null,taskId},turnEffects:createTurnEffects()});
+    const ui=approver(gate);
+    const sseEmitter=(event,row)=>{if(event==='tool_permission')ui.emit(event,row);};
+    const call=(toolCallId,args)=>executeTool(fileRestoreTool,args,{...ctx,requestContext,toolCallId,sseEmitter});
+    const fs=(await import('node:fs')).default;
+    const dir=await stat(ws), sync=fs.fsyncSync;
+    let exchanges=0;
+    t.mock.method(fs,'fsyncSync',fd=>{
+      const target=fs.fstatSync(fd);
+      if (dir.dev===target.dev && dir.ino===target.ino && ++exchanges===1) {
+        throw Object.assign(new Error('directory sync failed'),{code:'EIO'});
+      }
+      return sync(fd);
+    });
+    const run=t.mock.method(fileRestoreTool,'run');
+    const first=await call('first',{action:'restore',operationId,overwrite:true});
+    assert.equal(first.error,'FILE_OUTCOME_UNKNOWN',first.output);
+    assert.equal(first.meta.published,true);
+    assert.equal(await readFile(file,'utf8'),'saved');
+    const previous=join(ws,first.meta.recoveryPath);
+    assert.equal(await readFile(previous,'utf8'),'current');
+    const prompts=ui.prompts.length;
+    const rows=()=>listTaskOperations(taskId,home);
+    assert.equal(rows().length,taskId ? 1 : 0);
+    await writeFile(file,'later edit');
+    for(const id of ['next','third']) {
+      const repeated=await call(id,{overwrite:true,operationId,action:'restore'});
+      assert.equal(repeated.error,first.error);
+      assert.equal(repeated.code,first.code);
+      assert.equal(repeated.status,'error');
+      assert.equal(repeated.meta.executionStarted,false);
+      assert.equal(repeated.meta.replayed,true);
+      assert.equal(repeated.meta.published,true);
+      const entry=projectToolResultForPersist({name:fileRestoreTool.id,id},repeated);
+      assert.equal(entry.outcome,'uncertain');
+      assert.equal(entry.operationId,operationId);
+      assert.equal(entry.path,'review.txt');
+      assert.equal(entry.recoveryPath,first.meta.recoveryPath);
+      const wire=formatToolResult({name:fileRestoreTool.id,id},repeated);
+      assert.match(wire,/code="FILE_OUTCOME_UNKNOWN"/);
+      assert.ok(wire.includes(operationId) && wire.includes(first.meta.recoveryPath));
+      assert.ok(!wire.includes(ws) && !wire.includes(home));
+      assert.doesNotMatch(wire,/tried again|try again|retry|重试/i);
+    }
+    const foreign=await executeTool(fileRestoreTool,{action:'restore',operationId,overwrite:true},{
+      ...ctx,toolCallId:'foreign',sseEmitter,
+      requestContext:{...requestContext,turnBinding:{...requestContext.turnBinding,taskId:'unrelated'}},
+    });
+    assert.equal(foreign.error,'TURN_EFFECT_ALREADY_ATTEMPTED');
+    assert.equal(foreign.meta.recoveryPath,undefined);
+    assert.deepEqual(listTaskOperations('unrelated',home),[]);
+    const denied=await executeTool(fileRestoreTool,{action:'restore',operationId,overwrite:true},{
+      ...ctx,toolCallId:'revoked',sseEmitter,
+      requestContext:{...requestContext,requestToolPolicy:{toolsForbidden:true}},
+    });
+    assert.equal(denied.error,'REQUEST_TOOL_DENIED');
+    assert.ok(!JSON.stringify(denied).includes(first.meta.recoveryPath));
+    assert.equal(run.mock.callCount(),1);
+    assert.equal(ui.prompts.length,prompts);
+    assert.equal(exchanges,1);
+    assert.equal(await readFile(file,'utf8'),'later edit');
+    assert.equal(await readFile(previous,'utf8'),'current');
+    assert.equal(rows().length,taskId ? 1 : 0);
+    if(taskId) assert.equal(rows()[0].recoveryPath,first.meta.recoveryPath);
+
+    // Listing remains read-only. A different, newly authorized restore
+    // reaches the gate and is attributed only to its own operation.
+    const listed=await call('read',{action:'list',operationId});
+    assert.ok(listed.ok && listed.output.includes(first.meta.recoveryPath));
+    const other=join(ws,'another.txt');
+    await writeFile(other,'independent');
+    const next=await trash(gate,[other],ctx);
+    const restored=await call('other',{action:'restore',operationId:next});
+    assert.equal(restored.ok,true,restored.output);
+    assert.equal(await readFile(other,'utf8'),'independent');
+    assert.equal(rows().length,taskId ? 2 : 0);
+    assert.equal(await readFile(file,'utf8'),'later edit');
+  });
+});

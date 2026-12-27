@@ -21,7 +21,7 @@ import { resolvePermission } from '../../tools/permissions.js';
 import { toRequestMessages } from '../../tools/toolProtocol.js';
 import { createExecutionRecorder } from './executionScenes.js';
 
-async function harness(t, { config: configOverrides, respond, env = {}, toolResult = null,
+async function harness(t, { config: configOverrides, respond, env = {}, toolResult = null, onDelta,
   text = '请调用工具读取本地代码并核对其中的内容' }) {
   const home = await mkdtemp(join(tmpdir(), 'melo-tool-protocol-'));
   const requests = [], events = [], executions = [], permissions = [];
@@ -49,7 +49,7 @@ async function harness(t, { config: configOverrides, respond, env = {}, toolResu
     // Bug audit T15: the chain is persisted only when replay is enabled.
     env: { MELO_MOCK_RESPONSE: '', MELO_DIAGNOSTICS_RECORD: '0', MELO_FUNCTION_CALLING: '', MELO_PROMPT_DEBUG: '0', MELO_TOOL_CHAIN_HISTORY: '1', ...env } }),
     turnBinding: { role: 'main', project: null, taskId: null } });
-  const run = signal => runWithRequestContext(context, () => runChatAgentExecutionGraph({ context, config, state, chat, signal,
+  const run = signal => runWithRequestContext(context, () => runChatAgentExecutionGraph({ context, config, state, chat, signal, onDelta,
     workspace: { rootPath: home, exists: false, entries: [], filePaths: [], fileCount: 0, commandTemplates: [], commandRuns: [] },
     connectors: [], skills: [], latestUserMessage: text, agentId: 'main', _dependencies: { getEmbedding: async () => null },
     sseEmitter(type, event) {
@@ -152,7 +152,9 @@ test('chat-completions (opt-in): tools/tool_choice, tool_calls echoed back, tool
   const toolCalls = [
     { id: 'call_a', type: 'function', function: { name: 'fixture_lookup', arguments: '{"query":"A"}' } },
     { id: 'call_b', type: 'function', function: { name: 'fixture_lookup', arguments: '{"query":"B"}' } },
-    { id: 'call_bad', type: 'function', function: { name: 'fixture_lookup', arguments: '{"query":' } },
+    // A complete envelope with invalid schema is rejected individually. A
+    // truncated envelope invalidates the whole batch (separate case below).
+    { id: 'call_bad', type: 'function', function: { name: 'fixture_lookup', arguments: '{"query":9}' } },
     { id: 'call_hidden', type: 'function', function: { name: 'not_in_role', arguments: '{}' } },
   ];
   const h = await harness(t, {
@@ -388,3 +390,120 @@ for (const protocol of ['responses', 'anthropic', 'chat-completions']) test(`can
   await h.run();
   assert.doesNotMatch(JSON.stringify(h.requests.map(row => row.body)), /prior\/tool\/0%3Aeffect/);
 });
+
+for (const transport of ['json','stream']) for (const reason of [null,'stop']) {
+  test('invalid native tool terminal never reaches approval or execution: '+transport+' '+reason,async t=>{
+    const call={id:'unconfirmed',type:'function',function:{name:'fixture_lookup',arguments:'{"query":"A"}'}};
+    const h=await harness(t,{config:{apiProtocol:'chat-completions',toolCalling:'native'},
+      onDelta:transport==='stream'?()=>{}:undefined,
+      respond:round=>{
+        if(round>1)return {choices:[{finish_reason:'stop',message:{role:'assistant',content:'Done.'}}]};
+        const message={role:'assistant',tool_calls:[call]};
+        const terminal=reason?{finish_reason:reason}:{};
+        if(transport==='json')return {choices:[{index:0,message,...terminal}]};
+        return 'data: '+JSON.stringify({choices:[{index:0,delta:message,...terminal}]})+'\n\ndata: [DONE]\n\n';
+      }});
+    const failure=await h.run().then(()=>null,error=>error);
+    assert.equal(!!h.requests[0].body.stream,transport==='stream');
+    assert.deepEqual(h.executions,[]);
+    assert.equal(h.permissions.length,0);
+    assert.equal(h.requests.length,1);
+    assert.match(failure?.message||'',/incomplete/i);
+  });
+}
+
+for (const stream of [false,true]) {
+  for (const [name,reason,content] of [
+    ['text terminal carrying tools','end_turn',[{type:'tool_use',id:'x',name:'fixture_lookup',input:{query:'A'}}]],
+    ['tool terminal without a call','tool_use',[{type:'text',text:'Only words'}]],
+    ['mixed batch with invalid input','tool_use',[
+      {type:'tool_use',id:'x',name:'fixture_lookup',input:{query:'A'}},
+      {type:'tool_use',id:'y',name:'fixture_lookup',input:null},
+    ]],
+  ]) test('Anthropic '+(stream?'SSE':'JSON')+' rejects '+name+' before approval',async t=>{
+    const h=await harness(t,{
+      config:{apiProtocol:'anthropic'},
+      ...(stream?{onDelta:()=>{}}:{}),
+      respond:round=>{
+        if(round>1)return {stop_reason:'end_turn',content:[{type:'text',text:'done'}]};
+        if(!stream)return {stop_reason:reason,content};
+        const frames=content.flatMap((block,index)=>[
+          {type:'content_block_start',index,content_block:block},
+          {type:'content_block_stop',index},
+        ]);
+        frames.push({type:'message_delta',delta:{stop_reason:reason}},
+          {type:'message_delta',delta:{},usage:{output_tokens:12}},{type:'message_stop'});
+        return frames.map(frame=>'data: '+JSON.stringify(frame)+'\n\n').join('');
+      },
+    });
+    const failure=await h.run().then(()=>null,error=>error);
+    assert.equal(h.permissions.length,0);
+    assert.deepEqual(h.executions,[]);
+    assert.equal(h.requests.length,1);
+    assert.ok(failure);
+  });
+}
+
+for (const [name, initial, fragments, expected] of [
+  ['preassembled input', {query:'A'}, [], ['A']],
+  ['fragmented input', {}, ['{"que','ry":"A"}'], ['A']],
+  ['superseding fragment', {query:'A'}, ['{"query":"C"}'], []],
+  ['same input twice', {query:'A'}, ['{"query":"A"}'], []],
+  ['competing empty fragment', {query:'A'}, [''], []],
+  ['invalid opening input', null, ['{"query":"A"}'], []],
+  ['truncated fragment', {}, ['{"query":'], []],
+]) test('Anthropic tool parameter ownership before admission: '+name,async t=>{
+  const h=await harness(t,{
+    config:{apiProtocol:'anthropic'},onDelta:()=>{},
+    respond:round=>{
+      if(round>1)return {stop_reason:'end_turn',content:[{type:'text',text:'done'}]};
+      const blocks=expected.length?[initial]:[{query:'first'},initial];
+      const events=blocks.flatMap((input,index)=>[
+        {type:'content_block_start',index,content_block:{type:'tool_use',id:index?'y':'x',name:'fixture_lookup',input}},
+        ...(index===blocks.length-1?fragments:[]).map(partial_json=>({type:'content_block_delta',index,delta:{type:'input_json_delta',partial_json}})),
+        {type:'content_block_stop',index},
+      ]);
+      events.push({type:'message_delta',delta:{stop_reason:'tool_use'}},{type:'message_stop'});
+      return events.map(event=>'data: '+JSON.stringify(event)+'\n\n').join('');
+    },
+  });
+  const failure=await h.run().then(()=>null,error=>error);
+  assert.deepEqual(h.executions,expected);
+  assert.equal(h.permissions.length,expected.length);
+  if(expected.length)assert.ifError(failure);
+  else { assert.ok(failure);assert.equal(h.requests.length,1); }
+});
+
+test('a truncated second JSON call cancels the entire wire batch before approval',async t=>{
+  const calls=['{"query":"A"}','{"query":'].map((args,index)=>({
+    id:'call_'+index,type:'function',function:{name:'fixture_lookup',arguments:args},
+  }));
+  const h=await harness(t,{config:{apiProtocol:'chat-completions',toolCalling:'native'},
+    respond:()=>({choices:[{finish_reason:'tool_calls',message:{role:'assistant',tool_calls:calls}}]})});
+  await assert.rejects(h.run(),/arguments/);
+  assert.equal(h.permissions.length,0);
+  assert.deepEqual(h.executions,[]);
+});
+
+for (const protocol of ['responses','chat-completions','anthropic']) {
+  test(protocol+' explicit error and valid calls never reach the approval UI', async t=>{
+    const args=protocol==='responses'?{query:'A',limit:null}:{query:'A'};
+    const h=await harness(t,{config:{apiProtocol:protocol,toolCalling:'native'},
+      respond:round=>{
+        if (round>1) return {choices:[{finish_reason:'stop',message:{role:'assistant',content:'Done.'}}]};
+        const error={code:'conflict',message:'failure'};
+        if (protocol==='anthropic') return {error,stop_reason:'tool_use',
+          content:[{type:'tool_use',id:'a',name:'fixture_lookup',input:args}]};
+        const fn={name:'fixture_lookup',arguments:JSON.stringify(args)};
+        if (protocol==='responses') return 'data: '+JSON.stringify({type:'response.completed',
+          response:{error,status:'completed',output:[{type:'function_call',call_id:'a',...fn}]}})+'\n\n';
+        return {error,choices:[{finish_reason:'tool_calls',message:{role:'assistant',
+          tool_calls:[{type:'function',id:'a',function:fn}]}}]};
+      }});
+    const failed=await h.run().then(()=>false,()=>true);
+    assert.equal(h.permissions.length,0);
+    assert.deepEqual(h.executions,[]);
+    assert.equal(h.requests.length,1);
+    assert.equal(failed,true);
+  });
+}

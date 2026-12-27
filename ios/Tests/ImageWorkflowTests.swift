@@ -119,7 +119,7 @@ import UniformTypeIdentifiers
         let encoded=data.base64EncodedString()
         let item:[String:Any]=["id":"image-1","type":"image_generation_call","status":"completed","result":encoded,"model":"reported-image-model","revised_prompt":"fixture"]
         func wire(_ object:[String:Any]) throws -> Data { Data(("data: "+String(data:try JSONSerialization.data(withJSONObject:object),encoding:.utf8)!+"\r\n\r\n").utf8) }
-        var stream=ChatGPTSSE(maxBytes:64*1024*1024)
+        var stream=ChatGPTSSE(maxBytes:64*1024*1024,acceptImageCompletion:true)
         for byte in try wire(["type":"response.output_item.done","item":item]) {try stream.accept(byte)}
         do{_=try stream.finish();fatalError("Tool completion must not substitute response completion")}catch{}
         try check(stream.stream.images.isEmpty)
@@ -130,7 +130,33 @@ import UniformTypeIdentifiers
         for status in ["failed","incomplete"] {
             var broken=ChatGPTSSE();do{for byte in try wire(["type":"response.\(status)","response":["status":status]]){try broken.accept(byte)};fatalError("Incomplete accepted")}catch{}
         }
-        var invalid=ChatGPTStream()
+        var invalid=ChatGPTStream(acceptImageCompletion:true)
+        do {
+            func receive(_ event: [String:Any], _ parser: inout ChatGPTStream) throws {
+                try parser.accept(String(decoding:JSONSerialization.data(withJSONObject:event),as:UTF8.self))
+            }
+            let provisional: [String:Any] = ["type":"response.output_item.done","item":item,"output_index":0]
+            var replacement = item; replacement["id"] = "another-image"
+            var failed = item; failed["status"] = "failed"
+            var changed = item; changed["result"] = captured.base64EncodedString()
+            let tails: [[String:Any]] = [
+                ["status":"completed","output":[item]], ["status":"completed","output":[]],
+                ["status":"completed"], ["status":"completed","output":[replacement]],
+                ["status":"completed","output":[failed]], ["status":"completed","output":[changed]]
+            ]
+            for (index,tail) in tails.enumerated() {
+                var parser = ChatGPTStream(acceptImageCompletion:index != 0)
+                try receive(provisional,&parser)
+                assert(!parser.completed && parser.images.isEmpty)
+                do {
+                    try receive(["type":"response.completed","response":tail],&parser)
+                    _ = try parser.result()
+                    fatalError("Unconfirmed image reached delivery")
+                } catch {
+                    assert(parser.images.isEmpty && !parser.observation.pipeline.contains { $0.id=="image:generate" && $0.status=="completed" })
+                }
+            }
+        }
         do{try invalid.accept(String(data:try JSONSerialization.data(withJSONObject:["type":"response.completed","response":["status":"completed","output":[["type":"image_generation_call","status":"completed","result":"bad"]]]]),encoding:.utf8)!);fatalError("Bad image accepted")}catch{}
         var limited=ChatGPTSSE(maxBytes:10)
         do{for byte in Data(repeating:65,count:11){try limited.accept(byte)};fatalError("Unbounded SSE accepted")}catch{}

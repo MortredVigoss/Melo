@@ -18,7 +18,9 @@ export async function beginChatRun(input, context) {
     const chat = state.chats.find(chat => chat.id === input.chatId);
     if (!chat) throw requestError('CHAT_NOT_FOUND', 'Chat not found.', 404);
     state.chatRuns ||= [];
-    record = state.chatRuns.find(run => run.chatId === input.chatId && run.requestId === context.requestId) || findArchivedRun(context.home, input.chatId, { requestId: context.requestId });
+    const matches = state.chatRuns.filter(run => run.chatId === input.chatId && run.requestId === context.requestId);
+    if (matches.length > 1) throw requestError('REQUEST_ID_CONFLICT','Multiple records claim this request.',409);
+    record = matches[0] || findArchivedRun(context.home, input.chatId, { requestId: context.requestId });
     const {decision} = turnLifecycle({
       action:'admit', exists:Boolean(record), matches:record?.fingerprint === fingerprint,
       status:record?.status, replayOnly:input.replayOnly,
@@ -34,11 +36,14 @@ export async function beginChatRun(input, context) {
     if (!context.runId || !context.requestId || context.chatId !== input.chatId) {
       throw requestError('INVALID_CHAT_ID', 'Execution context does not match this chat.');
     }
+    if(state.chatRuns.some(row=>row.runId===context.runId))
+      throw requestError('REQUEST_ID_CONFLICT','A different request already owns this run.',409);
     record = { requestId: context.requestId, runId: context.runId, chatId: input.chatId,
       fingerprint, status: 'running', createdAt: context.startedAt };
     beginTaskRun(state, context);
     const binding = { role: input.agentId || chat.agentId || 'main', project: chat.projectId || null,
-      taskId: state.tasks?.find(t => t.execution?.runId === context.runId && t.execution.status === 'running')?.id || null };
+      taskId: state.tasks?.find(({execution:e}) => e?.runId === context.runId && e.status === 'running' &&
+        e.chatId === input.chatId && e.requestId === context.requestId)?.id || null };
     const capabilityScope=capabilityScopeFromState(state,binding);
     if (!capabilityScope) throw requestError('CAPABILITY_SCOPE_MISSING','Cannot determine the executing Agent.',400);
     turnBinding=Object.freeze({...binding,capabilityScope,workspace:captureWorkspaceBinding(state,chat,binding.project)});
@@ -52,6 +57,7 @@ export async function beginChatRun(input, context) {
 export function completeChatRun(state, context, message) {
   const record = requireOpenTurn(state, context);
   closeTurn(record, 'commit', {assistantMessageId:message.id});
+  delete record.imageCheckpoint;
   finishTaskRun(state, context, {message});
 }
 

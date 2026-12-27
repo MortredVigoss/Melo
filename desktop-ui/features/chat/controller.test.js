@@ -2793,3 +2793,16 @@ test('a send whose first rejoin also breaks follows the live request and retires
     h.feature.followRuns([run]);await flush();assert.equal(sse.streams.length,3);
   }
 });
+
+test('a batch that would truncate image attachments leaves the existing draft intact',async()=>{
+  const h=harness();
+  const original=Array.from({length:7},(_,i)=>({id:'item'+i,kind:'image',url:'data:image/png;base64,AQ=='}));
+  h.chat().composerAttachments=original;
+  const file=new dom.window.File(['%PDF-1'], 'photo.pdf',{type:'application/pdf'});
+  const pick=files=>h.feature.handleComposerFileChange({id:'composer-attachment-input',files});
+  await pick([file,file]);
+  assert.deepEqual(h.chat().composerAttachments,original);
+  assert.match(h.errors.at(-1),/8/);
+  await pick([file]);
+  assert.equal(h.chat().composerAttachments.length,8);
+});

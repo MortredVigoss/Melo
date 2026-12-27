@@ -6,6 +6,10 @@ import { open } from 'node:fs/promises';
 import { basename } from 'node:path';
 import sharp from 'sharp';
 import { hydrateAttachments } from '../../media/attachments.js';
+import { loadState } from '../../state/stateStore.js';
+import { findArchivedRun } from '../../persistence/turnArchive.js';
+import { verifyProgressImages } from '../media/savedImages.js';
+import { recordedReply } from './turnState.js';
 import { readExecutionScene } from './executionScenes.js';
 
 const label = picture => picture.label || picture.fileName || picture.title || '';
@@ -25,9 +29,42 @@ async function readResult(artifact) {
   } finally { await file?.close(); }
 }
 
-/** What one message holds, before anything is read from disk. */
+// A crash can leave the scene missing or stale. Recheck the persisted
+// checkpoint in this workspace and keep its order. Returning an empty or
+// shortened group would silently select older pictures or renumber them.
+async function recoveredPictures(message, { chat, home }) {
+  const unavailable = () => Object.assign(new Error('上一轮图片无法核实，请重新附加原图。'), {
+    code:'IMAGE_RECOVERY_UNVERIFIED',statusCode:409,
+  });
+  const {runId,turnRequestId} = message.metadata;
+  if (!home || !runId || !turnRequestId || message.metadata.chatId !== chat.id) throw unavailable();
+  const state = await loadState({home});
+  const owner = state.chats.find(c=>c.id===chat.id);
+  const matches = (state.chatRuns || []).filter(run=>run.runId===runId);
+  const run = matches[0] || findArchivedRun(home,chat.id,{runId});
+  if (!owner || owner.projectId!==chat.projectId || matches.length>1 || run?.status!=='interrupted' ||
+      run.chatId!==chat.id || run.requestId!==turnRequestId || run.assistantMessageId!==message.id) throw unavailable();
+  const reply = recordedReply(owner,run);
+  const delivery = reply?.metadata?.imageDelivery;
+  if (delivery?.status!=='interrupted' || delivery.unverified || !Array.isArray(delivery.verifiedIds) ||
+      !delivery.verifiedIds.length) throw unavailable();
+  const inputs = new Map();
+  const verified = await verifyProgressImages(home,state,owner,run,reply,(id,bytes,type)=>{
+    if (bytes.length<=32*1024*1024) inputs.set(id,'data:'+type+';base64,'+bytes.toString('base64'));
+  });
+  if (verified.length!==delivery.verifiedIds.length ||
+      verified.some(({id},i)=>id!==delivery.verifiedIds[i] || !inputs.has(id))) throw unavailable();
+  return verified.map(({id,title},i)=>({
+    names:[title,run.imageCheckpoint.proofs[i].name],
+    supplied:{id,kind:'image',label:title,url:inputs.get(id)},
+  }));
+}
+
+/** What a message supplies, including verified results after a restart. */
 async function picturesHeld(message, { chat, home }) {
   if (message.role === 'user') return (message.attachments || []).filter(row => row.kind === 'image').map(row => ({ names: [label(row)], supplied: row }));
+  if (message.role==='assistant' && message.metadata?.imageDelivery?.status==='interrupted')
+    return recoveredPictures(message,{chat,home});
   if (message.role !== 'assistant' || !message.metadata?.runId) return [];
   const scene = await readExecutionScene(home, message.metadata.runId);
   if (!scene || scene.chatId !== chat.id || scene.messageId !== message.id) return [];

@@ -13,6 +13,18 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { projectToolResultForPersist, deriveUnifiedErrorCode } from './toolResultProjection.js';
 
+test('uncertain file evidence never reintroduces rejected paths through the compact summary',()=>{
+  const call={id:'restore',name:'file_restore'};
+  const entry=projectToolResultForPersist(call,{ok:false,error:'FILE_OUTCOME_UNKNOWN',output:'raw /private/data',
+    meta:{outcome:'uncertain',published:true,path:'/private/data',recoveryPath:'../escaped',backupOperationId:'unsafe!',
+      operationId:'restore-01',replayed:true}});
+  assert.equal(entry.operationId,'restore-01');
+  assert.equal(entry.published,true);
+  assert.equal(entry.replayed,true);
+  assert.equal(entry.outcome,'uncertain');
+  assert.doesNotMatch(JSON.stringify(entry),/private|raw|escaped|unsafe/);
+});
+
 // ─── happy path ────────────────────────────────────────────────────────────
 
 test('projects full call + result → { toolCallId, toolName, ok, evidenceTrail }', () => {

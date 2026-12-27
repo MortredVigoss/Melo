@@ -114,7 +114,9 @@ export function buildConnectors(enabledIds, config, workspace, state, project) {
     };
   });
 
-  const externals = state.externalConnectors.map(connector => ({
+  // Bootstrap (including a replay) is public. Invocation obtains credentials
+  // from committed state at the actual point of dispatch.
+  const externals = state.externalConnectors.map(({authToken, ...connector}) => ({
     ...connector,
     enabled: enabledIds.includes(connector.id),
     config: {
@@ -124,7 +126,7 @@ export function buildConnectors(enabledIds, config, workspace, state, project) {
       contextPath: connector.contextPath,
       resourcePath: connector.resourcePath,
       promptPath: connector.promptPath,
-      maskedAuthToken: maskSecret(connector.authToken),
+      maskedAuthToken: maskSecret(authToken),
       lastStatus: connector.lastStatus,
       lastError: connector.lastError,
       lastCheckedLabel: connector.lastCheckedAt
@@ -140,7 +142,7 @@ export function buildConnectors(enabledIds, config, workspace, state, project) {
         .slice(0, 4)
         .map(run => ({
           ...run,
-          executedLabel: formatUpdatedAt(run.executedAt),
+          executedLabel: formatUpdatedAt(run.executedAt || run.attemptedAt),
         })),
     },
   }));

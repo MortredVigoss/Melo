@@ -317,3 +317,24 @@ test('switching the lexical target after readback cannot confirm a different fil
   assert.equal(f.contents(),'new bytes');
   assert.equal(fs.readFileSync(link,'utf8'),'private second file');
 });
+
+test('an ill-formed tool path cannot alias an existing literal replacement character', async t=>{
+  const f=fixture(t,'untouched');
+  const genuine='draft-\uFFFD.txt';
+  fs.writeFileSync(join(f.ws,genuine),'old');
+  const invalid=['draft-\uD800.txt','draft-\uDC00.txt','   '];
+  for(const path of invalid){
+    for(const action of [()=>f.write({path,content:'unapproved'}),()=>f.edit({path,old_string:'old',new_string:'unapproved'})]){
+      const result=await action();
+      assert.equal(result.error,'INVALID_PATH',path);
+      assert.equal(result.meta.executionStarted,false);
+      assert.equal(f.approvals.length,0);
+      assert.equal(fs.readFileSync(join(f.ws,genuine),'utf8'),'old');
+    }
+  }
+  assert.equal(fs.existsSync(join(f.ws,'   ')),false);
+  assert.ok((await f.write({path:genuine,content:'approved'})).ok);
+  assert.equal(fs.readFileSync(join(f.ws,genuine),'utf8'),'approved');
+  assert.ok((await f.write({path:'  report .txt',content:'ok'})).ok);
+  assert.equal(fs.readFileSync(join(f.ws,'  report .txt'),'utf8'),'ok');
+});

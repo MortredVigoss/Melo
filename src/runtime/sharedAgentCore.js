@@ -24,7 +24,7 @@ function hostReceipt(name,result,admitted,started) {
   // the executor's invocation ID can identify retransmissions across tools.
   const operationId = meta.taskOperationId || (file ? meta.backupOperationId : undefined);
   const { receipt } = toolSettlement({operationId, status, replayed, ok:result?.ok, started:admitted && started,
-    code:interruptionCode(result), refused:!admitted || meta.denied,
+    code:interruptionCode(result), refused:!admitted || (!started && meta.denied),
     partial:!result?.ok && Boolean(meta.removed?.length || meta.restored?.length),
     uncertain:meta.outcome==='uncertain'||result?.error==='OPERATION_UNCERTAIN'||result?.error==='ALREADY_ATTEMPTED'});
   // An ordinary command exit can be an answer even when its exit code is nonzero.
@@ -192,7 +192,9 @@ export function createCoreTurn({ runId = currentLoopTrace()?.context.runId || ra
     },
     results(pairs) {
       for (const { call, result } of pairs) {
-        const started = result?.meta?.executionStarted !== false && !result?.meta?.denied;
+        // A denial arriving after dispatch cannot make the effect retryable.
+        const started = result?.meta?.executionStarted === true ||
+          (result?.meta?.executionStarted !== false && !result?.meta?.denied);
         const admitted = (state.draining || state.permitted).includes(call.id);
         if (admitted && ['agent', 'delegate'].includes(call.name)) this.inheritRisk(result?.meta?.completion?.task);
         const receipt = hostReceipt(call.name,result,admitted,started);
