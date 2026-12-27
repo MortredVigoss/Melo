@@ -25,7 +25,7 @@
     ],
     "graph": {
       "modules": 815,
-      "edges": 2883,
+      "edges": 2884,
       "roots": [
         "src",
         "desktop-ui",
@@ -3031,7 +3031,7 @@
       },
       "usedBy": {
         "agents": 29,
-        "approvals": 5,
+        "approvals": 6,
         "chat": 54,
         "desktop-shell": 14,
         "media": 5,
@@ -3190,6 +3190,7 @@
           "src/tools/builtins/fetchUrlTool.evidenceTrail.test.js",
           "src/tools/builtins/fetchUrlTool.hedge.test.js",
           "src/tools/builtins/fetchUrlTool.socialRoute.test.js",
+          "src/tools/builtins/fileContract.test.js",
           "src/tools/builtins/fileRestoreTool.test.js",
           "src/tools/builtins/fileTransaction.test.js",
           "src/tools/builtins/mediaApiTool.test.js",
@@ -3251,6 +3252,7 @@
           "src/web/originCheck.test.js",
           "src/web/overlayCloser.browser.test.js",
           "src/web/overlayCloser.test.js",
+          "src/web/playwrightBundle.test.js",
           "src/web/playwrightFetcher.close.test.js",
           "src/web/playwrightFetcher.proxy.test.js",
           "src/web/playwrightSockets.test.js",
@@ -3982,7 +3984,7 @@
         "platform": 42,
         "projects": 4,
         "settings": 8,
-        "tools": 5
+        "tools": 6
       },
       "usedBy": {
         "agents": 3,

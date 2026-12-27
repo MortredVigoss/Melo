@@ -1,7 +1,5 @@
-// The browser CLI for tests that really start it. The product runs a pinned version through npx, which
-// downloads it when it is missing. Two test files that did so at the same moment broke each other's
-// download (npm: ENOTEMPTY); most likely that is why a PDF test failed on master on 2026-12-24.
-// `npm ci` now installs that version as a dev dependency, and npx takes it without asking the registry.
+// Tests exercise the local pin. Missing packages are reported explicitly
+// so a test never downloads a browser CLI or races another installer.
 import { createRequire } from 'node:module';
 import { PLAYWRIGHT_CLI_PACKAGE } from '../web/playwrightFetcher.js';
 import { findTestBrowser, installedTestBrowser } from './testChrome.js';

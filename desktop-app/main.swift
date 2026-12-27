@@ -135,29 +135,13 @@ final class MeloAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, 
     Bundle.main.bundlePath
   }
 
-  private var diagnosticsDirectory: String {
-    if Bundle.main.object(forInfoDictionaryKey: "MeloReleaseRevision") != nil {
-      return runtimeMeloHomePath + "/diagnostics"
-    }
-    return projectDir + "/.tmp"
-  }
-
-  private var debugPath: String {
-    diagnosticsDirectory + "/desktop-app-debug.txt"
-  }
-
-  private var autoCloseSentinelPath: String {
-    diagnosticsDirectory + "/desktop-app-auto-close"
-  }
-
-  private var runtimeMeloHomePath: String {
-    if let explicitHome = ProcessInfo.processInfo.environment["MELO_HOME"],
-       !explicitHome.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-      return URL(fileURLWithPath: explicitHome.trimmingCharacters(in: .whitespacesAndNewlines)).standardizedFileURL.path
-    }
-    if let preserved = Bundle.main.object(forInfoDictionaryKey: "MeloDataHome") as? String,
-       preserved.hasPrefix("/") { return preserved }
-    return projectDir + "/.tmp/melo-home-user"
+  private var runtimePaths: DesktopRuntimePaths? {
+    DesktopRuntimePaths(
+      projectDir: projectDir,
+      bundle: Bundle.main.object(forInfoDictionaryKey: "MeloReleaseRevision") != nil ? Bundle.main.bundleURL : nil,
+      explicitHome: ProcessInfo.processInfo.environment["MELO_HOME"],
+      preservedHome: Bundle.main.object(forInfoDictionaryKey: "MeloDataHome") as? String
+    )
   }
 
   private var legacySharedMeloHomePath: String {
@@ -470,9 +454,12 @@ final class MeloAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, 
 
   private func startServerIfNeeded() {
     guard !launchingServer, !terminatingServer else { return }
+    guard let home = runtimePaths?.home else {
+      loadErrorPage(message: "Melo could not open the original data directory.")
+      return
+    }
     launchingServer = true
     // Capture before leaving the main thread; the wait never blocks the launch page.
-    let home = runtimeMeloHomePath
     let serverScript = serverScriptPath
     DispatchQueue.global(qos: .userInitiated).async { [weak self] in
       let outcome = StaleServer.reclaim(home: home, serverScript: serverScript)
@@ -488,7 +475,7 @@ final class MeloAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, 
     case .busy(let holderPID):
       // The new server could not take the home lock either; never move it to
       // another port next to a server it would collide with.
-      writeDebug("status=server-home-busy\nholderPid=\(holderPID)\nmeloHome=\(runtimeMeloHomePath)")
+      writeDebug("status=server-home-busy\nholderPid=\(holderPID)\nmeloHome=\(runtimePaths?.home ?? "")")
       loadErrorPage(message: localText("另一个 Melo 服务（进程 {pid}）正在使用这个工作空间。\n请先退出它，再点击重试。", ["pid": "\(holderPID)"]))
       return
     case .stopped(let stalePID):
@@ -506,13 +493,11 @@ final class MeloAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, 
 
   private func spawnServer() {
     prepareLaunchPort()
-    if Bundle.main.object(forInfoDictionaryKey: "MeloReleaseRevision") != nil,
-       ProcessInfo.processInfo.environment["MELO_HOME"]?.isEmpty != false,
-       !FileManager.default.fileExists(atPath: runtimeMeloHomePath + "/desktop/state.json") {
+    guard let paths = runtimePaths, let workingDirectory = try? paths.prepareWorkingDirectory() else {
       loadErrorPage(message: "Melo could not open the original data directory.")
       return
     }
-    prepareRuntimeMeloHome()
+    if !paths.standalone { prepareRuntimeMeloHome(paths.home) }
 
     guard let nodeExecutable = resolveNodeExecutable() else {
       writeDebug(
@@ -559,10 +544,10 @@ final class MeloAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, 
       "--port",
       String(port),
     ]
-    process.currentDirectoryURL = URL(fileURLWithPath: projectDir)
+    process.currentDirectoryURL = workingDirectory
     process.environment = ProcessInfo.processInfo.environment.merging([
       "HOME": NSHomeDirectory(),
-      "MELO_HOME": runtimeMeloHomePath,
+      "MELO_HOME": paths.home,
       "MELO_DESKTOP_BUNDLE": bundlePath,
       "MELO_RELEASE_REVISION": Bundle.main.object(forInfoDictionaryKey: "MeloReleaseRevision") as? String ?? "",
       "MELO_EMBED_MODEL_DIR": Bundle.main.resourceURL!.appendingPathComponent("models/multilingual-e5-small").path,
@@ -577,6 +562,8 @@ final class MeloAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, 
       "MELO_DESKTOP_OWNER_PIPE": "1",
       "PATH": searchPath,
     ], uniquingKeysWith: { _, launchValue in launchValue })
+
+    if paths.standalone { process.environment?["PWD"] = workingDirectory.path }
 
     // A SIGKILL or crash skips every handler here; the kernel then closes this
     // pipe's write end and the server stops on EOF. Nothing is written to it.
@@ -623,7 +610,7 @@ final class MeloAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, 
     }
   }
 
-  private func prepareRuntimeMeloHome() {
+  private func prepareRuntimeMeloHome(_ runtimeMeloHomePath: String) {
     let fileManager = FileManager.default
     let runtimeURL = URL(fileURLWithPath: runtimeMeloHomePath, isDirectory: true)
     let legacyURL = URL(fileURLWithPath: legacySharedMeloHomePath, isDirectory: true)
@@ -657,7 +644,10 @@ final class MeloAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, 
     launchAttempt = attempt
     let deadline = Date().addingTimeInterval(20)
     // Capture the intended runtime once; another process on this port is not ready.
-    let expectedHome = runtimeMeloHomePath
+    guard let expectedHome = runtimePaths?.home else {
+      loadErrorPage(message: "Melo could not open the original data directory.")
+      return
+    }
     let expectedPID = Int(serverProcess?.processIdentifier ?? -1)
     let origin = serverURL
     pollLaunchHealth(attempt: attempt, deadline: deadline, origin: origin, expectedHome: expectedHome, expectedPID: expectedPID)
@@ -697,7 +687,8 @@ final class MeloAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, 
   /// Melo's local API token (src/web/localApiAuth.js). The server creates it
   /// before it starts listening, so it exists once /api/health answers.
   private func readLocalApiToken() -> String? {
-    let path = runtimeMeloHomePath + "/desktop/local-api-token"
+    guard let home = runtimePaths?.home else { return nil }
+    let path = home + "/desktop/local-api-token"
     guard let raw = try? String(contentsOfFile: path, encoding: .utf8) else { return nil }
     let token = raw.trimmingCharacters(in: .whitespacesAndNewlines)
     guard token.count == 43, token.allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "-" || $0 == "_") }) else { return nil }
@@ -1198,8 +1189,8 @@ final class MeloAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, 
 
   private func writeDebug(_ message: String) {
     // Diagnostic filesystem writes must never prevent the window from launching.
-    let dir = URL(fileURLWithPath: diagnosticsDirectory, isDirectory: true)
-    let path = debugPath
+    guard let dir = runtimePaths?.diagnostics else { return }
+    let path = dir.appendingPathComponent("desktop-app-debug.txt").path
     debugQueue.async {
       try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
       try? message.write(toFile: path, atomically: true, encoding: .utf8)
@@ -1294,8 +1285,9 @@ final class MeloAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, 
           """
         )
 
-        if FileManager.default.fileExists(atPath: self.autoCloseSentinelPath) {
-          try? FileManager.default.removeItem(atPath: self.autoCloseSentinelPath)
+        if let sentinel = self.runtimePaths?.diagnostics.appendingPathComponent("desktop-app-auto-close"),
+           FileManager.default.fileExists(atPath: sentinel.path) {
+          try? FileManager.default.removeItem(at: sentinel)
           DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
             // Verification exits even when the user's normal close-window
             // preference is to keep Melo running in the background.
@@ -1568,6 +1560,69 @@ final class MeloAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, 
     return url.scheme?.lowercased() == serverURL.scheme?.lowercased()
       && host == serverHost
       && urlPort == serverPort
+  }
+}
+
+// A signed runtime is a code source only. Validate before even the first
+// diagnostic, which runs before server startup and may itself create directories.
+struct DesktopRuntimePaths {
+  let home: String
+  let diagnostics: URL
+  let standalone: Bool
+  private let workingDirectory: URL
+
+  init?(projectDir: String, bundle: URL?, explicitHome: String?, preservedHome: String?) {
+    let explicit = explicitHome?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+    let preserved = preservedHome.flatMap { $0.hasPrefix("/") ? $0 : nil }
+    let configured = explicit.isEmpty ? preserved : explicit
+    standalone = bundle != nil
+    guard let bundle else {
+      home = explicit.isEmpty ? preserved ?? projectDir + "/.tmp/melo-home-user"
+        : URL(fileURLWithPath: explicit).standardizedFileURL.path
+      diagnostics = URL(fileURLWithPath: projectDir + "/.tmp", isDirectory: true)
+      workingDirectory = URL(fileURLWithPath: projectDir, isDirectory: true)
+      return
+    }
+
+    guard let configured, configured.hasPrefix("/") else { return nil }
+    let root = URL(fileURLWithPath: configured, isDirectory: true).standardizedFileURL
+    home = root.path
+    diagnostics = root.appendingPathComponent("diagnostics", isDirectory: true)
+    workingDirectory = root.appendingPathComponent("runtime-work", isDirectory: true)
+    let desktop = root.appendingPathComponent("desktop", isDirectory: true)
+    guard Self.outside(bundle, root), Self.outside(bundle, desktop), Self.outside(bundle, diagnostics),
+          !explicit.isEmpty || FileManager.default.fileExists(atPath: home + "/desktop/state.json")
+    else { return nil }
+  }
+
+  // A newly configured home may not exist yet. Check its nearest existing
+  // ancestor, resolving aliases before allowing any mkdir (including retries).
+  private static func outside(_ bundle: URL, _ directory: URL) -> Bool {
+    let manager = FileManager.default
+    var ancestor = directory
+    while !manager.fileExists(atPath: ancestor.path) {
+      guard ancestor.path != "/", (try? manager.destinationOfSymbolicLink(atPath: ancestor.path)) == nil else { return false }
+      ancestor.deleteLastPathComponent()
+    }
+    var relation = FileManager.URLRelationship.other
+    do {
+      try manager.getRelationship(&relation, ofDirectoryAt: bundle.resolvingSymlinksInPath(),
+                                  toItemAt: ancestor.resolvingSymlinksInPath())
+      return relation == .other
+    } catch { return false }
+  }
+
+  func prepareWorkingDirectory() throws -> URL {
+    guard standalone else { return workingDirectory }
+    let manager = FileManager.default
+    try manager.createDirectory(at: workingDirectory, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+    let info = try manager.attributesOfItem(atPath: workingDirectory.path)
+    guard info[.type] as? FileAttributeType == .typeDirectory,
+          info[.ownerAccountID] as? UInt32 == getuid(),
+          info[.posixPermissions] as? Int == 0o700,
+          manager.isWritableFile(atPath: workingDirectory.path)
+    else { throw CocoaError(.fileWriteNoPermission) }
+    return workingDirectory
   }
 }
 

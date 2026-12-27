@@ -21,6 +21,9 @@ test('a message that begins with a file path is sent; an unknown command still i
   await composer.fill('/Users/me/notes.txt 总结一下');
   await composer.press('Enter');
   await page.getByText('读过了。').first().waitFor({ timeout: 20_000 });
+  // A streamed preview can appear before the assistant message has been committed.
+  await page.locator('[data-action=stop-send]').waitFor({ state: 'detached' });
   const { messages } = (await melo.bootstrap()).activeChat;
+  assert.deepEqual(messages.map(message => message.role), ['user', 'assistant']);
   assert.deepEqual([messages[0].content, messages.at(-1).content], ['/Users/me/notes.txt 总结一下', '读过了。']);
 }));

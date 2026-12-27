@@ -147,6 +147,10 @@ iPhone 流程按改动路径触发，其余三个工作流先用 Node 运行 `sc
 
 局部 UI 保留整个功能 UI 测试组，再通过真实依赖补选后端测试（包括文件安全）；后端仍保留整功能组。Swift 按真实编译输入选组，相关时才执行 JavaScriptCore Replay；原生 shell 测试仍在 macOS 执行。共享 / 未知 / 检测基础设施变更保留跨平台全检，File safety 的两个操作系统不去重。Android CI 仍保留 Release/R8 与模拟器。四个工作流均取消同一 PR 的过时运行，Android 的每晚和手动运行除外。master 上每次合并的运行都跑完，不被下一次合并取消，因为下一次只比较它自己的改动。
 
+### 本机验收与自动工作流
+
+按[开发规范第 5 节](../MELO_DEVELOPMENT_STANDARD.md#5-按影响范围验证)，Mac 本地检查通过后即可交付。下文的排队和缓存行为由 GitHub 自动执行。开发者和 Agent 不为补绿手动重排 macOS 或 iPhone 模拟器作业。
+
 ### 合并后不重跑相同的代码（2026-12-25）
 
 合并不再等 CI，所以合并时 PR 的检查往往还在跑。PR 的计划 job 会上传一个 artifact，名字是 `tested-<文件树>-<选中内容的摘要>`。master 上的 `Reuse finished pull request checks` 按合并提交的第二个父提交找到 PR 的运行，名字完全一致才算同一份代码、同一批检查。那几个 job 还在跑就等，全部成功才跳过 Linux、Android 或 iPhone 流程；失败、取消、跳过、缺少、查询出错、等满 50 分钟或不是合并提交，都在 master 照常运行。逻辑在 `scripts/ci-test-plan.js` 的 `findTestedRun`，读取的是公开仓库的运行记录，权限仍只有 `contents: read`；仓库改为私有后会查询失败并照常全跑。

@@ -59,14 +59,16 @@ test('conversation files open under the bar, close from the keyboard or a click 
   const files = page.locator('.chat-files-panel'), control = files.locator('summary'), panel = files.locator('.chat-files');
   await control.focus();
   await page.keyboard.press('Enter');
-  await panel.waitFor();
+  // The browser opens <details> before the toggle handler promotes and positions the panel.
+  const floating = files.locator('.chat-files:popover-open');
+  await floating.waitFor();
   const [box, bar] = [await panel.boundingBox(), await page.locator('.reading-bar').boundingBox()];
   assert.ok(box.y >= bar.y + bar.height - 4 && box.x >= 0 && box.x + box.width <= 1080 && box.y + box.height <= 700, JSON.stringify({ box, bar }));
   await page.keyboard.press('Escape');
   await panel.waitFor({ state: 'hidden' });
   assert.ok(await control.evaluate(node => node === document.activeElement), 'focus returns to the control');
   await control.click();
-  await panel.waitFor();
+  await floating.waitFor();
   await page.locator('.chat-more > summary').click();
   await panel.waitFor({ state: 'hidden' });
   await page.locator('[data-action=delete-active-chat]').waitFor();
