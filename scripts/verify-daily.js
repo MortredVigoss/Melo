@@ -113,6 +113,11 @@ if(preview) {
     await writeFile(join(runner.directory,'summary.json'),JSON.stringify(summary,null,2)+'\n');};
   const record=stage=>summary.stages.push({label:stage.label,code:stage.code,seconds:Number(stage.seconds.toFixed(2)),log:stage.log});
   try {
+    let apple;
+    if(!nested&&evidence?.base&&platform==='darwin'&&process.platform==='darwin'&&!platformFlag&&!env.MELO_TEST_PLATFORM) {
+      const {beginApple}=await import('./ci-apple-receipt.js');
+      apple=await beginApple({root,plan,files,excluded,evidence,started});
+    }
     for(const [path,entry] of Object.entries(excluded))console.log(`QUARANTINED ${path}: ${entry.reason} (expires ${entry.expires})`);
     // Neighbouring stages of one group run together (see test-stages.js). The
     // group is recorded whole before a failure in it stops the run.
@@ -162,6 +167,14 @@ if(preview) {
     console.log(`日常选定范围通过 (${summary.elapsedSeconds}s)。${platformSkipped.length?`本平台未执行：${platformSkipped.join("、")}。`:""}${plan.tier==='quick'?'快速档只证明显式任务范围；集成档每批只跑一次，走 PR 时由 CI 执行，不走 PR 才在本地运行 npm test -- --base <ref>。':taskFiles?'仅证明显式任务范围；共享树集成另验。':''}完整验证 npm run test:full 与发布验收 npm run release:verify 只在用户要求时运行。`);
     if(browserNote)console.log(browserNote);
     console.log(`摘要：${join(runner.directory,'summary.json')}`);
+    if(apple) {
+      const {finishApple}=await import('./ci-apple-receipt.js');
+      try {await finishApple(apple,{root,runner,summary});}
+      catch(error) {
+        console.error('Apple 补验未完成，不生成免跑回执：'+error.message);
+        process.exitCode=1;
+      }
+    }
   } catch(error) {
     await writeSummary();
     if(summary.js?.failures?.length)for(const line of summary.js.failures)console.error(`  ✗ ${line}`);

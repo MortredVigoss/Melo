@@ -21,7 +21,7 @@ const CORE = /^(?:package(?:-lock)?\.json$|binding\.gyp$|native\/|src\/(?:state\
 // Boundaries where a wrong change costs data, permissions or cross-device agreement.
 // The quick tier always adds every test beside such a file.
 const PROTECTED = /^(?:src\/(?:state|persistence|safety|services\/approval|domain\/approval)\/|src\/(?:domain|services)\/agent\/capabilit|src\/tools\/[^/]+$|shared\/(?:protocol|agent)\/|mobile-sync\/)/;
-const GATE = /^(?:scripts\/(?:test-(?:plan|impact|discovery|stages|stage-runner|pool|tap-summary|run-guards)|run-test-pool|ci-test-plan|verify-daily|run-unit-tests|verify-red-green|generate-module-map|check-dependencies|check-syntax)\.js|scripts\/test-quarantine\.json|ios\/scripts\/(?:test|swift_test_cache)\.py|\.github\/workflows\/.*\.ya?ml)$/;
+const GATE = /^(?:scripts\/(?:test-(?:plan|impact|discovery|stages|stage-runner|pool|tap-summary|run-guards)|run-test-pool|ci-test-plan|ci-apple-receipt|verify-daily|run-unit-tests|verify-red-green|generate-module-map|check-dependencies|check-syntax)\.js|scripts\/ci-apple-pre-push\.mjs|scripts\/test-quarantine\.json|ios\/scripts\/(?:test|swift_test_cache|check-ui-receipts)\.py|\.github\/workflows\/.*\.ya?ml)$/;
 // Android sources, its Gradle build and its gate scripts: built and tested by the Android stage.
 export const ANDROID_PATH = /^(android\/|scripts\/android(?:\.mjs|-target(?:\.test)?\.js)$|\.github\/workflows\/android\.yml$)/;
 const TOOLING = /^(?:docs\/audit\/(?:inventory-\d{4}-\d{2}-\d{2}|diff)\.json|architecture\/(?:modules|module-annotations)\.json|scripts\/(?:scope|boundary-report|check-doc-links)\.js)$/;

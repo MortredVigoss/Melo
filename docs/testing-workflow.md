@@ -147,7 +147,7 @@ Swift suite 的输入列表只在 `ios/scripts/test.py` 定义。`--list-suites`
 2. `scripts/ci-test-plan.js` 先用现有本机选组，再对所涉 Ubuntu 文件安全、Android 共享核心及报告测试取并集。相关组缺失会报错。先去重再分片，保留每组特有的环境检查、Mac 文件安全、Android 生成物与原生验证。Android 专用分支、手动和夜间仍有独立入口。主线每次运行单独完成，同一 PR 只保留最新运行。
 3. 普通单父直推省去 PR 查找。双父合并按第二父提交查 PR 的 `tested-<Git 文件树>-<选组摘要>`。Linux、Mac、Android、iPhone 分组查验具名作业，全部相关作业成功才能复用。缺失、跳过、取消、失败、内容不匹配、查询异常或 50 分钟超时都回到原检查。只有查询作业额外读取 Actions。成功复用 Mac 后不再为预热缓存重跑，后续 PR 可能需要冷编译。
 4. PR、手动和定时运行不接受本机豁免。每周六 UTC 16:37 自动验证完整的 Mac 与 iPhone 两条流程，Android 保留每天 UTC 15:20 的模拟器全量。Mac 仍按[开发规范第 5 节](../MELO_DEVELOPMENT_STANDARD.md#5-按影响范围验证)以同版本本机结果交付，不另行排队补绿。
-5. 仅 master 单父直推可以按[同版本验证记录](ci-b-20261227.md)逐组免跑。没有可信记录就按影响范围执行。GitHub 无法直接读取开发机的 `.tmp`，现有本机命令不发布记录。两条 iPhone 流程由云端额外核对 Xcode 具名通过和独立的模拟服务回执。只共用编译目录，不共用设备、连接草稿或钥匙串。
+5. 仅 master 单父直推可以按[同版本验证记录](ci-b-20261227.md)逐组免跑。没有可信记录就按影响范围执行。已授权的本机在正常 `--base` 集成通过后核对逐项记录、补齐 Apple 检查。推送钩子按实际目标自动同步，未配置的机器保持原流程。两条 iPhone 流程由云端额外核对 Xcode 具名通过和独立的模拟服务回执。只共用编译目录，不共用设备、连接草稿或钥匙串。
 
 需要执行的 Swift 作业只复用编译缓存和 DerivedData，按操作系统、架构、Xcode、源文件和依赖标识隔离。CI 设 `MELO_SWIFT_COMPILE_JOBS=3`（托管 Mac 只有 3 核，默认算出来是一次一组）；iOS 应用编译成功就保存缓存，测试失败也保存。当前选组对比（相同源码基线，JS 文件数，非耗时承诺）：customize/view.js 103 → 26，chat/controller.js 98 → 40，chat.css 80 → 22。证据见 `.tmp/test-cost-camera-20261021/selection-after.json`；专项和完整校准结果见 [本轮计划与验收](test-cost-camera-plan-20261021.md)。
 

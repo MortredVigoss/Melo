@@ -1580,7 +1580,8 @@
         ".github/workflows/verification.yml",
         ".github/workflows/file-safety.yml",
         ".github/workflows/android.yml",
-        ".github/workflows/ios-ui.yml"
+        ".github/workflows/ios-ui.yml",
+        "ios/scripts/check-ui-receipts.py"
       ],
       "tests": [
         "scripts/ci-test-plan.test.js"

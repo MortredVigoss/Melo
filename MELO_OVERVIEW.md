@@ -253,6 +253,10 @@
 
 ## 4. 最新交接
 
+### 2026-12-27 — 方案 B 的自动回执与推送
+
+在 26bcc740 上接通 verify-daily.js、ci-apple-receipt.js、ci-apple-pre-push.mjs 和共享的 check-ui-receipts.py。已在本机 Melo 仓库启用。只有真实 Git 更新的基准、源码、集成计划和逐项结果匹配才复用。62 项定向回归、9 项快查通过，随后在隔离检出执行推送前集成。检查本批实际用时需分开核对本机 summary.json、apple.json 和 GitHub 作业。[机制和测量边界](docs/ci-b-20261227.md)
+
 ### 2026-12-27 — iPhone UI 隔离与云端方案 B
 
 本地从 7f263d15 修复。连接密钥框具名定位，等待输入完整，每条云端用例独立模拟器并核对 Xcode 与回环回执。verification.yml 和 ci-test-plan.js 统一主线与 PR 选组，按并集分片，单父直推不查 PR，Mac 和 iPhone 各自要求同版可信回执，另设每周验证。iOS 26.4 两条流程、通用模拟器构建、9 项快查及 49 项相关回归通过。未推送，未配置直推回执，GitHub 实际用时待后续运行核验。未变动本机测试命令、选组或频率。[证据](docs/ci-b-20261227.md)

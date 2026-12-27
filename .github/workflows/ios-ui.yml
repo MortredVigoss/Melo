@@ -37,39 +37,7 @@ jobs:
         if: ${{ !cancelled() && steps.prepared.outcome == 'success' }}
         run: python3 ios/scripts/test-connection-save-ui.py --only testAQuestionOutlivesARestartAndATappedAnswerGoesOn
       - name: Require both executed cases and authenticated fixture requests
-        run: |
-          python3 - <<'PY'
-          import json, subprocess
-          from pathlib import Path
-          def cases(node):
-              if node['nodeType'] == 'Test Case':
-                  yield node['name'].removesuffix('()'), node['result']
-              for child in node.get('children', []):
-                  yield from cases(child)
-          connection = 'testSaveKeyThenReopenAndUseConnection'
-          question = 'testAQuestionOutlivesARestartAndATappedAnswerGoesOn'
-          pending = {connection, question}
-          for run in Path('.tmp/key-save-ui-results').glob('run-*'):
-              if (run/'rerun').is_dir():
-                  run = run/'rerun'
-              report = json.loads(subprocess.check_output(['xcrun', 'xcresulttool', 'get', 'test-results', 'tests', '--path', str(run/'test.xcresult'), '--compact']))
-              [(name, result)] = [case for node in report['testNodes'] for case in cases(node)]
-              if result != 'Passed' or name not in pending:
-                  raise SystemExit(f'Unexpected UI result: {name} {result}')
-              receipts = json.loads((run/'receipts.json').read_text())
-              if not receipts or not all(ok is True for _, ok in receipts):
-                  raise SystemExit(f'{name} has missing or rejected requests')
-              if name == question:
-                  asked = json.loads((run/'asked.json').read_text())
-                  if len(asked) != len(receipts) or not any(turn[-1]['content'].splitlines()[0] == 'By bike + my notes' for turn in asked):
-                      raise SystemExit('The continued conversation did not reach the fixture intact')
-              elif [kind for kind, _ in receipts] != ['probe', 'chat', 'chat']:
-                  raise SystemExit('Expected the saved connection probe and both chats')
-              print(name, result, len(receipts), 'accepted requests')
-              pending.remove(name)
-          if pending:
-              raise SystemExit(f'Missing UI cases: {sorted(pending)}')
-          PY
+        run: python3 ios/scripts/check-ui-receipts.py
       - uses: actions/upload-artifact@v7.0.2
         if: failure() || cancelled() || steps.flow.outputs.rerun == 'true' || steps.question.outputs.rerun == 'true'
         with:

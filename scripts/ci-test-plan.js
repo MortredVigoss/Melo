@@ -25,7 +25,7 @@ export function ciChangedPaths(root, eventName, event, fallback=['package.json']
 }
 
 // Native shell tests compile desktop-app/ sources, so only the macOS job runs them.
-const NATIVE_SHELL_TESTS=['scripts/native-shutdown.test.js','scripts/desktop-server-lifecycle.test.js'];
+export const NATIVE_SHELL_TESTS=['scripts/native-shutdown.test.js','scripts/desktop-server-lifecycle.test.js'];
 
 export function ciJobs(plan) {
   return {
@@ -57,7 +57,7 @@ export function cloudSelection(plan, files, excluded={}) {
     requireGroup(/^shared\/agent\/interpretation\/[^/]+\.test\.js$/);
   }
   const combined={...plan,files:[...selected].sort()};
-  return {plan:combined,jobs:ciJobs(combined)};
+  return {plan:combined,jobs:{...ciJobs(combined),nativeShell:combined.files.some(path=>NATIVE_SHELL_TESTS.includes(path)),suites:combined.swift}};
 }
 
 export function needsPhoneUI(paths) {
@@ -136,10 +136,13 @@ export function failureReport(log, root, limit=40) {
 // A pull request run uploads an artifact with this name: the exact files it
 // checked out plus everything selected for them. Merging the same files selects
 // the same checks, so master can tell that they already ran.
-export function testedProof(tree, plan, jobs) {
+export function selectionDigest(plan, jobs) {
   const {changed,docs,reason,reasons,base,...selection}=plan;
-  const digest=createHash('sha256').update(JSON.stringify([selection,jobs])).digest('hex').slice(0,16);
-  return `tested-${tree}-${digest}`;
+  return createHash('sha256').update(JSON.stringify([selection,jobs])).digest('hex').slice(0,16);
+}
+
+export function testedProof(tree, plan, jobs) {
+  return `tested-${tree}-${selectionDigest(plan,jobs)}`;
 }
 
 export const linuxJobNames=shards=>shards.map(shard=>`Linux Node, HTTP and browser (${shard})`);
@@ -149,7 +152,9 @@ export const linuxJobNames=shards=>shards.map(shard=>`Linux Node, HTTP and brows
 export function appleChecks(jobs) {
   return {
     mac:[
-      ...(jobs.swift?['nativeShell','swift','iosBuild']:[]),
+      ...(jobs.swift&&jobs.nativeShell!==false?['nativeShell']:[]),
+      ...(jobs.swift&&jobs.suites!==false?['swift']:[]),
+      ...(jobs.swift?['iosBuild']:[]),
       ...(jobs.safety?['macFileSafety']:[]),
       ...(jobs.swift&&jobs.replay?['taskReplay']:[]),
     ],

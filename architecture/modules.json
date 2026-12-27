@@ -38,7 +38,7 @@
     "unassignedRoutes": [],
     "unownedFiles": [],
     "sourceReadingTests": {
-      "detected": 54,
+      "detected": 55,
       "unannotated": []
     }
   },
@@ -4649,6 +4649,7 @@
       },
       "implicit": [
         "bridge-ios-scene",
+        "ci-workflow-selection",
         "gen-interface-languages",
         "gen-ios-scene",
         "source-tests-agent-core",
@@ -5409,6 +5410,7 @@
           "scripts/check-doc-links.test.js",
           "scripts/check-quick.test.js",
           "scripts/check-syntax.test.js",
+          "scripts/ci-apple-receipt.test.js",
           "scripts/ci-audit-inventory.test.js",
           "scripts/ci-test-plan.test.js",
           "scripts/codex-review.test.js",
@@ -7212,13 +7214,15 @@
         ".github/workflows/verification.yml",
         ".github/workflows/file-safety.yml",
         ".github/workflows/android.yml",
-        ".github/workflows/ios-ui.yml"
+        ".github/workflows/ios-ui.yml",
+        "ios/scripts/check-ui-receipts.py"
       ],
       "tests": [
         "scripts/ci-test-plan.test.js"
       ],
       "note": "CI must plan before expensive jobs and fail closed when planning fails.",
       "features": [
+        "iphone",
         "tooling"
       ]
     },

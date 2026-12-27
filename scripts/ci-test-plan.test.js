@@ -105,9 +105,16 @@ test('iPhone selection keeps the app paths and isolates both flows without suppr
     ['testSaveKeyThenReopenAndUseConnection'],['testAQuestionOutlivesARestartAndATappedAnswerGoesOn']]);
   assert.match(source,/id: question\n        if: \$\{\{ !cancelled\(\) && steps\.prepared\.outcome == 'success'/);
   assert.match(source,/failure\(\) \|\| cancelled\(\) \|\| steps\.flow\.outputs\.rerun == 'true' \|\| steps\.question\.outputs\.rerun == 'true'/);
-  assert.match(source,/result != 'Passed' or name not in pending/);
-  assert.match(source,/if not receipts or not all\(ok is True/);
-  assert.match(source,/if pending:\n +raise SystemExit/);
+  assert.match(source,/^        run: python3 ios\/scripts\/check-ui-receipts\.py$/m);
+  const checker=await readFile(new URL('../ios/scripts/check-ui-receipts.py',import.meta.url),'utf8');
+  assert.match(checker,/result != 'Passed' or name not in pending/);
+  assert.match(checker,/if not receipts or not all\(ok is True/);
+  assert.match(checker,/if pending:\n +raise SystemExit/);
+  assert.match(checker,/len\(asked\) != len\(receipts\).*By bike \+ my notes/);
+  assert.match(checker,/\['probe', 'chat', 'chat'\]/);
+  assert.match(checker,/if len\(args\) != 2:/);
+  assert.match(checker,/not run\.is_absolute\(\)/);
+  assert.match(checker,/run\.resolve\(\)\.name == 'rerun'.*\(run\/'rerun'\)\.exists\(\)/);
 });
 
 test('a full Linux run is split over machines without losing or repeating a file or a stage',async()=>{
