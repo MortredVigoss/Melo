@@ -56,6 +56,14 @@ final class PlainModelProtocol: URLProtocol, @unchecked Sendable {
     @MainActor static func main() async throws {
         // A character split across network chunks, usage, and the same JSON as a non-streamed reply.
         let chat = frame(["id":"r1", "model":"opaque", "choices":[["index":0,"delta":["content":"你好 🌌"],"finish_reason":NSNull()]]]) + frame(["choices":[["index":0,"delta":[:],"finish_reason":"stop"]],"usage":["prompt_tokens":15,"completion_tokens":8]]) + "data: [DONE]\n\n"
+        for anthropic in [true, false] {
+            for tail in ["data: {", "data: {\n", ": keepalive\n\n"] {
+                do { _ = try decode(tail, anthropic: anthropic); assertionFailure("Cut transport accepted") }
+                catch let error as URLError { assert(error.code == .networkConnectionLost) }
+            }
+            do { _ = try decode("data: {broken}\n\n", anthropic: anthropic); assertionFailure("Invalid frame accepted") }
+            catch { assert(!(error is URLError)) }
+        }
         let object = try decode(chat)
         assert(Network.usageInputTokens(object) == 15 && object["model"] as? String == "opaque")
         assert(message(object)["content"] as! String == "你好 🌌")

@@ -5,6 +5,7 @@ import UserNotifications
     init() {
         PhoneAgentPermissions.initializeAtLaunch()
         DeviceToolPolicy.initializeAtLaunch()
+        IOSReplyBackground.discardPreviousRequests()
         // Set before launch ends, or the tap that started Melo is lost.
         UNUserNotificationCenter.current().delegate = ReplyNotifier.shared
     }

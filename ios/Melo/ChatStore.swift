@@ -155,19 +155,20 @@ import Combine
     private var automaticSyncTask: Task<Void, Never>?
     private var automaticSyncPending = false
     private let syncLoader: ((Data) async throws -> Data)?
-    private struct ActiveRun { let runID: String; let attempt: UUID; var task: Task<Void, Never>?; let background: ReplyBackgroundLifetime }
+    private struct ActiveRun { let runID: String; let attempt: UUID; var task: Task<Void, Never>?; let background: ReplyBackgroundLifetime; var stopRequested = false }
     private var runs: [String: ActiveRun] = [:]
     /// The internal member whose turn is running in each run (AgentLoopHooks.onMemberJob).
     private var memberJobs: [String: Int] = [:]
     private var injectedBackground: ReplyBackgroundLifetime?
     /// Every reply asks iOS through this one, so several of them share one background task.
-    private let sharedBackground = SharedReplyBackground(IOSReplyBackground())
+    private let sharedBackground: SharedReplyBackground
     private var expiredRuns: Set<String> = []
     private enum ApprovalItem { case device(DeviceActionRequest, CheckedContinuation<Bool, Never>), capability(CapabilityRequest) }
     private struct ApprovalRequest { let chatID: String?; let item: ApprovalItem }
     private var approvalQueue: [ApprovalRequest] = []
     private var isBackground = false
-    private var foregroundGeneration = 0
+    private var departing = false
+    private var departureGeneration = 0
     private var foregroundReady = false
     private var cachedCheckpoints: [String: ReplyCheckpoint] = [:]
     // These terminal runs still own their notes until the composer snapshot commits.
@@ -334,7 +335,8 @@ import Combine
     private let loadConnections: () throws -> [LLMConnection]
     /// For API-key connections; the simulator checks pass one with fixed answers.
     private let session: URLSession
-    init(directory: URL? = nil, background: ReplyBackgroundLifetime? = nil, replyLoader: (([ChatMessage], String) async throws -> ModelReply)? = nil, syncLoader: ((Data) async throws -> Data)? = nil, loadConnections: @escaping () throws -> [LLMConnection] = LLMConnection.saved, session: URLSession = Network.session) {
+    init(directory: URL? = nil, background: ReplyBackgroundLifetime? = nil, backgroundScheduler: ReplyBackgroundScheduling? = nil, replyLoader: (([ChatMessage], String) async throws -> ModelReply)? = nil, syncLoader: ((Data) async throws -> Data)? = nil, loadConnections: @escaping () throws -> [LLMConnection] = LLMConnection.saved, session: URLSession = Network.session) {
+        self.sharedBackground = SharedReplyBackground(backgroundScheduler ?? IOSReplyBackground())
         self.loadConnections = loadConnections; self.session = session
         self.replyLoader = replyLoader
         self.syncLoader = syncLoader
@@ -954,7 +956,7 @@ import Combine
             liveToolAllowed: { supplements.allows($0) },
             onSupplementsJoined: { [weak self] taken in self?.supplementsJoined(taken, chatID: chatID, runID: record.runId) })
         let replyBackground = makeBackground()
-        let generationAtStart = foregroundGeneration
+        let generationAtStart = departureGeneration, startedDuringDeparture = departing
         runs[chatID] = ActiveRun(runID: record.runId, attempt: attempt, task: nil, background: replyBackground)
         let leadBinding = elevationBinding(runID: record.runId, agent: selectedAgent, parent: nil, chatID: chatID, ownSnapshot: leadSnapshot, parentSnapshot: nil, budget: runBudget)
         supplements.hostAllows = { [weak self] name in
@@ -964,7 +966,11 @@ import Combine
         }
         replyBackground.begin(runID: record.runId) { [weak self] in
             guard let self else { return }
-            guard self.runs[chatID]?.runID == record.runId else { return }
+            guard isCurrent() else { return }
+            if self.runs[chatID]?.stopRequested == true {
+                self.runs[chatID]?.background.finish(runID: record.runId, result: .withdrawn)
+                return
+            }
             self.pauseReply(record.runId, automatic: true, budget: runBudget)
             self.expiredRuns.insert(record.runId)
             self.finishRun(record.runId, event: .restart)
@@ -972,20 +978,19 @@ import Combine
             self.notify(.paused(resumesOnReturn: self.resumesByItself(record.runId)), chatID: chatID)
             self.runs[chatID]?.task?.cancel()
         }
-        // Started while Melo is in the background: it joins the task of the others, if there is one.
-        if isBackground { replyBackground.leavingForeground() }
         if resuming != nil { notify(.cleared, chatID: chatID) }
         let received: @MainActor @Sendable () -> Void = { [weak replyBackground, backgroundRun = record.runId] in replyBackground?.advance(runID: backgroundRun) }
         // Melo left the foreground at some point of this run. A connection that was cut while it was away is
         // often reported only after the person is back, and still goes on by itself.
-        let wasAway: @MainActor () -> Bool = { [weak self] in self.map { $0.isBackground || $0.foregroundGeneration != generationAtStart } ?? false }
+        let wasAway: @MainActor () -> Bool = { [weak self] in self.map { startedDuringDeparture || $0.departureGeneration != generationAtStart } ?? false }
         let replyLanguage = PhoneReplyLanguage.resolve(clean, agent: selectedAgent.replyLanguage, history: (chats.first(where: { $0.id == chatID })?.messages ?? []).map { ["role": $0.role, "content": $0.content] })
         runs[chatID]?.task = Task { await NativeUsageBudget.$taskID.withValue(runBudget.usageTaskID) { await NativeUsageBudget.$currentConnectionID.withValue(selectedConnection?.id) { await PhoneReplyLanguage.$current.withValue(replyLanguage) { await PhoneContextBudget.$current.withValue(contextBudget) { await ReplyActivity.$received.withValue(received) {
-            var completed = false
+            var result: ReplyBackgroundResult = .failed
             var deliveryOutcome: String?
             defer {
-                replyBackground.finish(runID: record.runId, success: completed)
-                if runs[chatID]?.runID == record.runId { runs[chatID] = nil }
+                let completed = result == .delivered
+                replyBackground.finish(runID: record.runId, result: result)
+                if isCurrent() { runs[chatID] = nil }
                 callReplies.send((chatID, attempt, .finished))
                 sendingChats.remove(chatID); clearReplyDraft(chatID); activeImageActions[chatID] = nil; expiredRuns.remove(record.runId)
                 if completed && !isBackground { scheduleAutomaticSync() }
@@ -999,7 +1004,7 @@ import Combine
                 }
                 // Run grants end with the run; its open cards close.
                 capabilityBroker.releaseRun(record.runId)
-                if foregroundGeneration != generationAtStart { resumeOnReturn(chatID) }
+                if wasAway() { resumeOnReturn(chatID) }
             }
             do {
                 try Task.checkCancellation()
@@ -1113,34 +1118,42 @@ import Combine
                 finishRun(record.runId, event: .commit, message: message, sources: reply.sources, completion: reply.completion)
                 notify(.saved(text: PhoneAsking.spoken(message), outcome: reply.completion?.outcome), chatID: chatID)
                 deliveryOutcome = reply.completion?.outcome
-                completed = true
-                replyBackground.finish(runID: record.runId, success: true)
-            } catch let failure as UsageBudgetFailure {
-                pauseReply(record.runId, automatic: false, budget: runBudget)
-                finishRun(record.runId, event: .restart); self.error = failure.localizedDescription
-                notify(.paused(resumesOnReturn: false), chatID: chatID)
-            } catch is CancellationError { if !expiredRuns.contains(record.runId) { finishRun(record.runId, event: .cancel); persistToolTrace(runID: record.runId, chatID: chatID, status: "cancelled") } }
-            catch let failure as URLError where failure.code == .cancelled {
-                if !Task.isCancelled, wasAway(), checkpoint(record.runId) != nil {
-                    pauseReply(record.runId, automatic: true, budget: runBudget); finishRun(record.runId, event: .restart)
-                    notify(.paused(resumesOnReturn: resumesByItself(record.runId)), chatID: chatID)
+                result = .delivered
+            } catch {
+                guard isCurrent() else { return }
+                // A late error cannot change the terminal event, restart a
+                // stopped reply, or consume the allowance of a new attempt.
+                if expiredRuns.contains(record.runId) { result = .paused; return }
+                if runs[chatID]?.stopRequested == true || Task.isCancelled {
+                    result = .withdrawn
+                    finishRun(record.runId, event: .cancel)
+                    persistToolTrace(runID: record.runId, chatID: chatID, status: "cancelled")
                     return
                 }
-                if !expiredRuns.contains(record.runId) { finishRun(record.runId, event: .cancel); persistToolTrace(runID: record.runId, chatID: chatID, status: "cancelled") } }
-            catch {
-                if !expiredRuns.contains(record.runId), checkpoint(record.runId) != nil, ((error as? URLError)?.interruptsPhoneReply == true || checkpoint(record.runId)?.cursor.inFlightEffect != nil) {
-                    pauseReply(record.runId, automatic: wasAway(), budget: runBudget)
+                let network = error as? URLError
+                let childCancelled = error is CancellationError
+                let budgetFailure = error is UsageBudgetFailure
+                if budgetFailure || (checkpoint(record.runId) != nil &&
+                    (network?.interruptsPhoneReply == true || network?.code == .cancelled || childCancelled ||
+                     checkpoint(record.runId)?.cursor.inFlightEffect != nil)) {
+                    let automatic = wasAway() && !childCancelled && !budgetFailure
+                    result = .paused
+                    pauseReply(record.runId, automatic: automatic, budget: runBudget)
                     finishRun(record.runId, event: .restart)
+                    if budgetFailure { self.error = error.localizedDescription }
                     notify(.paused(resumesOnReturn: resumesByItself(record.runId)), chatID: chatID)
                     return
                 }
-                if !expiredRuns.contains(record.runId) {
                 stage(record.runId, id: "reply:failure", name: "请求失败", status: "failed", output: String(error.localizedDescription.prefix(1000)))
                 finishRun(record.runId, event: .fail); self.error = error.localizedDescription
                 persistToolTrace(runID: record.runId, chatID: chatID, status: "failed")
                 notify(.failed, chatID: chatID)
-            } }
+            }
         } } } } } }
+        // Attach only after the cancellable work is stored. A rejected
+        // request with no short allowance can expire synchronously here.
+        if departing { replyBackground.leavingForeground() }
+        if isBackground { replyBackground.enteredBackground() }
     }
     /// Where a picture request goes when the picture settings name no connection: the conversation's own.
     private struct PictureService { var useChatGPT: Bool, codexModel: String, connection: LLMConnection?, endpoint: String, key: String, apiProtocol: String }
@@ -1382,7 +1395,11 @@ import Combine
     }
     /// Stops one conversation's reply (or every reply when no conversation is given).
     func cancel(chatID: String? = nil) {
-        for (id, run) in runs where chatID == nil || id == chatID { rejectApprovals(chatID: id); run.task?.cancel() }
+        for (id, run) in runs where chatID == nil || id == chatID {
+            runs[id]?.stopRequested = true
+            rejectApprovals(chatID: id)
+            run.task?.cancel()
+        }
         LocalDeviceServices.shared.stopSpeech()
     }
     // Phone data tools: reads run directly once the user enabled the kind;
@@ -1628,18 +1645,22 @@ import Combine
         do { try persist(saved) } catch { self.error = error.localizedDescription }
     }
     func leavingForeground() {
+        guard !departing else { return }
+        departing = true
+        departureGeneration += 1
+        sharedBackground.beginDeparture()
         foregroundReady = false
         for run in runs.values { run.background.leavingForeground() }
     }
     func enteredBackground() {
-        foregroundReady = false
+        if !departing { leavingForeground() }
         isBackground = true
         flushDrafts()
         saveExecutionRecords()
         for run in runs.values { run.background.enteredBackground() }
     }
     func becameActive() {
-        isBackground = false; foregroundReady = true; foregroundGeneration += 1
+        isBackground = false; departing = false; foregroundReady = true
         for run in runs.values { run.background.becameActive() }
         for chat in chats { resumeOnReturn(chat.id) }
     }

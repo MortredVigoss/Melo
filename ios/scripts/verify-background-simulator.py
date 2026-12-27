@@ -19,9 +19,8 @@ report.unlink(missing_ok=True)  # Only our diagnostic result, never chat data.
 evidence = root / '.tmp/ios-background'
 evidence.mkdir(parents=True, exist_ok=True)
 print(simctl('launch', sim, bundle, '-melo-verify-background'), flush=True)
-deadline = time.monotonic() + 50
-switched = False
-returned = False
+deadline = time.monotonic() + 75
+next_switch = 'leave'
 switched_at = None
 while time.monotonic() < deadline:
     if report.exists():
@@ -31,23 +30,29 @@ while time.monotonic() < deadline:
             print(json.dumps(result, ensure_ascii=False, indent=2), flush=True)
             if not result.get('passed'): sys.exit(1)
             break
-        if not switched and result.get('phase') == 'ready-to-background':
-            print(simctl('launch', sim, 'com.apple.Preferences'), flush=True)
-            switched = True
-            switched_at = time.monotonic()
-            print('Switched to Settings while reply is pending; no debugger attached', flush=True)
-        if switched and not returned and time.monotonic() - switched_at > 18:
-            # The allowance ends on reply completion. The unrelated diagnostic
-            # timer can then be suspended; bring the app back for assertions.
+        if result.get('phase') == 'ready-to-background':
+            if next_switch == 'leave' or (next_switch == 'leave-again' and result.get('returns', 0) >= 1):
+                print(simctl('launch', sim, 'com.apple.Preferences'), flush=True)
+                next_switch = 'return' if next_switch == 'leave' else 'verify-storage'
+            elif next_switch == 'return' and result.get('departures') == 1:
+                print(simctl('launch', sim, bundle), flush=True)
+                next_switch = 'leave-again'
+        if next_switch == 'verify-storage' and result.get('departures', 0) >= 2:
+            # simctl returning does not mean iOS delivered didEnterBackground.
+            # Do not bring the app back until both replies are present on disk.
+            if switched_at is None:
+                switched_at = time.monotonic()
             snapshot = Path(result['directory']) / 'real-allowance/conversations.json'
             data = json.loads(snapshot.read_text())
-            if len(data['chats'][0]['messages']) != 2:
-                raise SystemExit('Reply was not saved while the app was backgrounded')
-            print(simctl('launch', sim, bundle), flush=True)
-            returned = True
+            counts = [len(chat['messages']) for chat in data['chats']]
+            if counts == [2, 2]:
+                print(simctl('launch', sim, bundle), flush=True)
+                next_switch = 'done'
+            elif time.monotonic() - switched_at > 25:
+                raise SystemExit(f'Both replies must be saved while the app is backgrounded: {counts}')
     time.sleep(.2)
 else:
-    raise SystemExit('Native background acceptance timed out; inspect simulator logs')
+    raise SystemExit('Native background acceptance timed out at ' + next_switch)
 
 cold = report.with_name('continuity-process-verification.json')
 cold.unlink(missing_ok=True)

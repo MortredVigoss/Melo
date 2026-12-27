@@ -89,7 +89,19 @@ import CryptoKit
         }
         var truncated = ChatGPTSSE()
         for byte in "data: {\"type\":\"response.completed\"}".utf8 { try truncated.accept(byte) }
-        rejects("missing SSE delimiter") { _ = try truncated.finish() }
+        do { _ = try truncated.finish(); assertionFailure("Missing SSE delimiter") }
+        catch let error as URLError { assert(error.code == .networkConnectionLost) }
+        var eof = ChatGPTSSE()
+        for byte in "data: {\"type\":\"response.output_text.delta\",\"delta\":\"part\"}\n\n".utf8 { try eof.accept(byte) }
+        do { _ = try eof.finish(); assertionFailure("Partial answer delivered") }
+        catch let error as URLError { assert(error.code == .networkConnectionLost) }
+        for payload in ["{broken}", "{\"type\":\"response.failed\"}", "{\"type\":\"response.completed\",\"response\":{\"status\":\"completed\"}}"] {
+            var parser = ChatGPTSSE()
+            do {
+                for byte in ("data: " + payload + "\n\n").utf8 { try parser.accept(byte) }
+                _ = try parser.finish(); assertionFailure("Invalid or empty reply accepted")
+            } catch { assert(!(error is URLError), "An explicit rejection must not reconnect") }
+        }
         print("ChatGPT protocol tests passed: PKCE, callback/state/client validation, signed JWT verification, stream completion and failures")
     }
 }

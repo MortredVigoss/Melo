@@ -173,7 +173,7 @@ struct AgentLoopRequest: @unchecked Sendable {
 
 extension URLError {
     var interruptsPhoneReply: Bool {
-        [.networkConnectionLost, .notConnectedToInternet, .timedOut].contains(code)
+        [.networkConnectionLost, .notConnectedToInternet, .timedOut, .dnsLookupFailed, .cannotFindHost, .cannotConnectToHost].contains(code)
     }
 }
 
