@@ -91,17 +91,56 @@ function cited(field, observations, address) {
   }).filter(Boolean);
   return { value: field.value, evidence, verified: evidence.length > 0 };
 }
-// Only numbers and dates can be compared by a program. Whether words fit ("墨尔本" for "Melbourne", "on sale" for
-// "available") is for the Agent that read the page, which excludes what does not fit. A rule that cannot be
-// compared says nothing: "from 1 January" against a date counted three good concerts as excluded (2026-12-26).
-function breaks(actual, rule) {
+// Comparisons have three outcomes. A cited string is evidence that a
+// page was read, not proof that a hard numeric condition was satisfied.
+const unitAliases = new Map([['A$','AUD'],['AU$','AUD'],['US$','USD'],['C$','CAD'],
+  ['CA$','CAD'],['NZ$','NZD'],['€','EUR'],['£','GBP'],['澳元','AUD'],['美元','USD'],['欧元','EUR']]);
+function quantity(value) {
+  if (typeof value === 'number') return Number.isFinite(value) ? {number:value,unit:''} : null;
+  if (typeof value !== 'string') return null;
+  // Match a whole amount. Do not turn ranges, dates, surcharges or a
+  // second number into the first amount, or convert currencies silently.
+  const match = /^([A-Za-z]{0,3}\$|[€£¥]|[A-Z]{3})?\s*([+-]?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?)\s*([\p{L}%°]+)?$/u.exec(value.trim());
+  if (!match || (match[1] && match[3])) return null;
+  const number = Number(match[2].replaceAll(',','')), label = match[1] || match[3] || '';
+  if (!Number.isFinite(number) || Math.abs(number) > Number.MAX_SAFE_INTEGER) return null;
+  return {number,unit:unitAliases.get(label) || label};
+}
+// A quote may contain just the amount. Look for an explicit, adjacent
+// unit in the original goal before comparing a labelled value.
+function boundUnit(bound, quote, goal) {
+  const token = /(?:[A-Za-z]{0,3}[$]|[€£¥]|[A-Z]{3})?\s*[+-]?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?(?:\s*(?:[A-Z]{3}\b|澳元|美元|欧元|%))?/gu;
+  const direct = quantity(quote);
+  const units = new Set([bound.unit]);
+  if (direct?.number === bound.number) units.add(direct.unit);
+  for (const part of String(goal).matchAll(token)) {
+    const parsed = quantity(part[0]);
+    if (parsed?.number === bound.number) units.add(parsed.unit);
+  }
+  units.delete('');
+  return units.size > 1 ? null : [...units][0] || '';
+}
+function compareConstraint(actual, rule, goal) {
+  if (rule.op === 'includes') return 'semantic';
   let a = actual, b = rule.value;
-  if (typeof a === 'string' && typeof b === 'string') {
-    if (![a, b].every(value => /^\d{4}-\d\d-\d\d/u.test(value) && Number.isFinite(Date.parse(value)))) return false;
+  const date = v => typeof v === 'string' && /^\d{4}-\d\d-\d\d(?:$|T)/u.test(v) && Number.isFinite(Date.parse(v));
+  if (date(b)) {
+    if (!date(a)) return 'unknown';
     // A date without a time is that day, wherever the user is.
-    [a, b] = [a, b].every(value => value.includes('T')) ? [Date.parse(a), Date.parse(b)] : [a.slice(0, 10), b.slice(0, 10)];
-  } else if (typeof a !== 'number' || typeof b !== 'number') return false;
-  return ['gte','after'].includes(rule.op) ? a < b : ['lte','before'].includes(rule.op) ? a > b : rule.op === 'eq' && a !== b;
+    [a,b] = [a,b].every(x=>x.includes('T')) ? [Date.parse(a),Date.parse(b)] : [a.slice(0,10),b.slice(0,10)];
+  } else {
+    const bound = quantity(b), value = quantity(a);
+    if (!bound) return rule.op === 'eq' && !value && !/\d/u.test(String(b)) ? 'semantic' : 'unknown';
+    if (!value) return 'unknown';
+    const unit = boundUnit(bound,rule.quote,goal);
+    if (unit === null) return 'unknown';
+    if (value.unit && unit && value.unit !== unit) return 'unknown';
+    if (value.unit && !unit) return 'unknown';
+    a = value.number;
+    b = bound.number;
+  }
+  const outside = ['gte','after'].includes(rule.op) ? a < b : ['lte','before'].includes(rule.op) ? a > b : a !== b;
+  return outside ? 'outside' : 'inside';
 }
 // A read page's identity for low-yield sampling: normalized URL (lower-case
 // scheme and host, no fragment, no utm_* tracking, no trailing slash; the
@@ -124,9 +163,16 @@ function entityKey(fields, category) {
   const names = category === 'events' ? ['name','startsAt','place'] : category === 'products' ? ['model'] : ['name'];
   return names.map(name => normalize(fields[name]?.value)).join('|');
 }
-function qualify(row, contract) {
+function qualify(row, contract, goal) {
   const missing = contract.requiredFields.filter(key => !row.fields[key]?.verified);
-  const failed = contract.constraints.filter(rule => row.fields[rule.field]?.verified && breaks(row.fields[rule.field].value, rule)).map(rule => rule.field + ': ' + rule.op + ' ' + rule.value);
+  const failed = [];
+  for (const rule of contract.constraints) {
+    const field = row.fields[rule.field];
+    if (!field?.verified) continue;
+    const verdict = compareConstraint(field.value, rule, goal);
+    if (verdict === 'outside') failed.push(rule.field + ': ' + rule.op + ' ' + rule.value);
+    if (verdict === 'unknown' && !missing.includes(rule.field)) missing.push(rule.field);
+  }
   const eligible = !missing.length && !failed.length && !row.conflicts.length && !row.excludeReason;
   const evidence = eligible ? 30 : 0, actionable = eligible ? 20 : 0;
   const score = { match: row.match, evidence, actionable, diversity: row.diversity, total: row.match + evidence + actionable + row.diversity, reason: row.reason };
@@ -203,7 +249,7 @@ export function updateTaskEvaluation(previous, args, { goal = '', revision = 1, 
         before.contract.requiredFields.some(field => !contract.requiredFields.includes(field)) || before.contract.coverage.some(tag => !contract.coverage.includes(tag))))
         fail('A revised contract may only add requirements: keep the category and every recorded condition, required field and coverage tag. Never lower the user goal.');
       state.contract = contract; state.stale = false; state.gaps = []; state.batches = []; state.adjustment = null;
-      state.items = before.items.map(row => qualify(row, state.contract));
+      state.items = before.items.map(row => qualify(row, state.contract, goal));
     } else if (args.action === 'batch') {
       if (!state.contract || state.contract.revision !== revision || state.stale) fail('Initialize or revise the contract before recording a batch.');
       const rows = state.items.map(row => ({ ...row })), inspected = new Set(), newlyQualified = new Set(), fresh = new Set();
@@ -227,10 +273,10 @@ export function updateTaskEvaluation(previous, args, { goal = '', revision = 1, 
         // a later site only fills fields still unverified (2026-11-07 review
         // P1-1). Conflicts stay pending until a submission no longer lists them.
         const merged = { ...(old?.fields || {}) };
-        for (const [name, field] of Object.entries(fields)) if (!merged[name]?.verified) merged[name] = field;
+        for (const [name, field] of Object.entries(fields)) if (!merged[name]?.verified || (old?.missing.includes(name) && field.verified)) merged[name] = field;
         const row = qualify({ key, fields: merged, match: integer(raw.match,0,40) ? raw.match : 0,
           diversity: integer(raw.diversity,0,10) ? raw.diversity : 0, reason: str(raw.reason),
-          tags: list(raw.tags).map(x => str(x,120)).slice(0,12), conflicts: list(raw.conflicts).map(x=>str(x)).slice(0,12), excludeReason: str(raw.excludeReason) }, state.contract);
+          tags: list(raw.tags).map(x => str(x,120)).slice(0,12), conflicts: list(raw.conflicts).map(x=>str(x)).slice(0,12), excludeReason: str(raw.excludeReason) }, state.contract, goal);
         if (!row.reason) { row.match = 0; row.diversity = 0; row.score.match = 0; row.score.diversity = 0; row.score.total = row.score.evidence + row.score.actionable; }
         if (!old && rows.length >= p.maxCandidates) fail('Candidate ledger is full. Deliver current scope or split the task.');
         if (oldIndex >= 0) rows[oldIndex] = row; else rows.push(row);

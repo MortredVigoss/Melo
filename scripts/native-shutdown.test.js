@@ -96,13 +96,16 @@ test('the whole Mac app compiles', { skip: process.platform !== 'darwin', timeou
 test('the Mac app follows the runs of the service', { skip: process.platform !== 'darwin', timeout: 120_000 }, async () => {
   const directory = await mkdtemp(join(tmpdir(), 'melo-run-monitor-'));
   const runs = createLiveRuns(), tokens = new Set(), others = [];
-  let pending = 1;
+  let pending = 1, breakNext = false, failed = false;
+  const recovery = [];
   const server = createServer(async (request, response) => {
     const { pathname, searchParams } = new URL(request.url, 'http://fixture');
     const number = name => searchParams.has(name) ? Number(searchParams.get(name)) : undefined;
     tokens.add(request.headers['x-melo-token']);
     if (pathname === '/api/scheduled-tasks/pending') { response.end(JSON.stringify({ ok: true, pending })); return; }
+    if (failed) recovery.push(searchParams);
     const state = await runs.changes({ after: number('after'), notice: number('notice'), waitMs: searchParams.get('wait') === '1' ? 10_000 : 0 });
+    if (breakNext) { breakNext = false; failed = true; response.end('{'); return; }
     response.end(JSON.stringify({ ...state, notices: [...state.notices.map(row => ({ ...row, notification: `notice ${row.kind}` })), ...others.splice(0)] }));
   });
   server.listen(0, '127.0.0.1');
@@ -119,14 +122,20 @@ monitor.windowInFront = { inFront }
 monitor.present = { notice, waiting in say("\\(notice.notification) \\(notice.chatId ?? "none") waiting=\\(waiting)") }
 monitor.withdraw = { runIds in say("taken back \\(runIds.sorted().joined(separator: ","))") }
 monitor.start(origin: URL(string: CommandLine.arguments[1])!, token: "fixture-token")
+var available: Bool?
 var shown = -1
 Timer.scheduledTimer(withTimeInterval: 0.02, repeats: true) { _ in
+  if available != !monitor.stateUnknown {
+    available = !monitor.stateUnknown
+    say("known \\(available!) protected \\(monitor.protectsWork) count \\(monitor.runs.count)")
+  }
   if monitor.runs.count != shown { shown = monitor.runs.count; say("runs \\(shown)") }
 }
 DispatchQueue.global().async {
   while let line = readLine() {
     DispatchQueue.main.async {
       switch line {
+      case "stop": monitor.stop()
       case "front": inFront = true
       case "away": inFront = false; monitor.windowLeft()
       default: monitor.somethingIsPlanned { planned in say("planned \\(planned)") }
@@ -216,8 +225,22 @@ RunLoop.main.run()
     // The app has to know of this run before the service goes; otherwise there is nothing for it to clear.
     runs.open({ chatId: 'chat-2', requestId: 'two' });
     await see('runs 1');
+    // A broken response is not a service stop. The next request takes a
+    // full snapshot immediately and the old count protects Quit meanwhile.
+    breakNext = true;
+    const newer = runs.open({ chatId: 'chat-7', requestId: 'seven', notify: false });
+    await see('known false protected true count 1');
+    await see('known true protected true count 2');
+    assert.equal(recovery[0].has('after'), false);
+    assert.equal(recovery[0].has('wait'), false);
+    assert.ok(recovery[0].has('notice'));
+    newer.finish({ result: {} });
+    await see('runs 1');
     server.closeAllConnections();
     server.close();
+    await see('known false protected true count 1');
+    await tell('stop');
+    await see('known true protected false count 0');
     await see('runs 0');
     assert.equal(heard.match(/notice/g).length, 4);
     assert.deepEqual([...tokens], ['fixture-token']);

@@ -35,6 +35,7 @@ await test('lead loop fixes through the graph stay inside their fixture home', a
     const state = { projects: [], chats: [chat], tasks: [], approvals: [], artifacts: [], commandRuns: [], externalConnectors: [], agentProfiles: { main: { id: 'main', name: 'Fixture', model: 'opaque', tools: ['local-files'], skills: [], channels: {}, evaluationMode: 'quick', collaboration: { canDelegate: false } } }, projectAgentOverrides: {}, settings: { selectedProjectId: null, selectedChatId: chat.id, selectedAgentId: 'main', activeMode: 'chat', promptHistory: [] } };
     await saveState(state);
     beginSupplements(chat.id);
+    if (extra.readRisk) readSupplements(chat.id, {}, async text => ({ text, ok: true, modes: { intent: 'model' }, value: { risk: 'high' } }));
     if (extra.limits) readSupplements(chat.id, {}, limitsReader(extra.limits));
     try {
       const result = await runChatAgentExecutionGraph({ config: { replyLanguage: 'en', authMode: 'unset', apiKey: '', baseUrl: '', model: 'opaque', toolCalling: protocol }, state, chat, workspace: { rootPath: home, exists: true, entries: [], filePaths: [], fileCount: 0, commandTemplates: [], commandRuns: [] }, connectors: [], skills: [], latestUserMessage: goal, agentId: 'main', sseEmitter: (type, event) => events.push({ type, ...event }),
@@ -48,6 +49,103 @@ await test('lead loop fixes through the graph stay inside their fixture home', a
   const text = (name, args, id) => '<tool_call>' + JSON.stringify({ ...(id === undefined ? {} : { id }), name, arguments: args }) + '</tool_call>';
   const native = list => ({ protocol: 'chat-completions', text: '', message: { role: 'assistant', content: '', tool_calls: list.map(([name, args]) => ({ type: 'function', function: { name, arguments: JSON.stringify(args) } })) } });
   const say = value => ({ protocol: 'chat-completions', text: value, message: { role: 'assistant', content: value } });
+  const ask = ['ask_user', { question: 'Which plan?', plans: false, options: [{ label: 'A' }, { label: 'B' }] }];
+  for (const protocol of ['legacy', 'native']) {
+    const batch = (calls, prose = '') => {
+      if (protocol === 'legacy') return [prose, ...calls.map(call => text(...call))].filter(Boolean).join('\n');
+      const chosen = native(calls);
+      return { ...chosen, text: prose, message: { ...chosen.message, content: prose } };
+    };
+    await t.test(protocol + ' a plain question needs no review and publishes only its prose and choices', async () => {
+      const { result, requests, events } = await turn('plain-question-' + protocol, 'Select a day.', protocol, () => batch([ask]));
+      assert.deepEqual(requests.map(row => row.purpose), ['loop']);
+      assert.equal(result.normalizedReply.content, 'Which plan?');
+      assert.equal(result.normalizedReply.choices.kind, 'question');
+      assert.equal(events.filter(row => row.id === 'ask:user').length, 1);
+      assert.equal(reads, 0);
+    });
+    await t.test(protocol + ' holds the whole batch until the question is offered alone', async () => {
+      const read = [tool, { page: 3 }];
+      for (const [index, calls] of [[ask, read], [read, ask]].entries()) {
+        const { result, requests, events } = await turn('mixed-' + protocol + index, 'Choose a plan.', protocol,
+          (_, n) => n === 1 ? batch(calls) : batch([ask]));
+        assert.equal(reads, 0);
+        assert.equal(requests.length, 2);
+        assert.match(requests[1].messages, /ask_user/);
+        assert.ok(!events.some(row => row.type === 'tool_calls_start' || row.type === 'tool_permission'));
+        assert.deepEqual(events.filter(row => row.type === 'image_task_resolved').map(row => row.action), ['none']);
+        assert.equal(events.filter(row => row.id === 'ask:user').length, 1);
+        assert.equal(result.normalizedReply.content, 'Which plan?');
+        assert.equal(result.normalizedReply.choices.kind, 'question');
+      }
+    });
+    await t.test(protocol + ' a mixed batch cannot trigger routing or implicit repair before a choice', async () => {
+      const member = ['route_task', { ...routeOptions(), role: 'lookup', task: 'Read the local catalog.' }];
+      const picture = ['image', { action: 'generate', prompt: 'deferred' }];
+      const { result, requests, events } = await turn('hold-' + protocol, 'Choose a plan.', protocol,
+        (_, n) => n === 1 ? batch([member, picture, ask]) : batch([ask]));
+      assert.deepEqual(requests.map(row => row.purpose), ['loop','loop']);
+      assert.ok(!events.some(row => row.type === 'tool_permission' || row.type === 'tool_calls_start' || row.role === 'lookup'));
+      assert.deepEqual(events.filter(row => row.type === 'image_task_resolved').map(row => row.action), ['none']);
+      assert.equal(result.normalizedReply.completion.outcome, 'needs_user');
+    });
+    await t.test(protocol + ' an unresolved objection follows the proposal through ask_user', async () => {
+      let examined = 0;
+      const { result } = await turn('object-' + protocol, RISKY, protocol, (request, n) => {
+        if (reviewer(request)) return ++examined === 1
+          ? JSON.stringify({ decision: 'revise', problems: [{ problem: 'Keep the original concern' }] })
+          : '{"open":[1]}';
+        if (n === 1) return protocol === 'legacy' ? risky('Plan A.') : say(risky('Plan A.'));
+        return batch([ask], 'Plan A.');
+      });
+      assert.equal(examined, 2);
+      assert.match(result.normalizedReply.content, /Keep the original concern/);
+      assert.doesNotMatch(result.normalizedReply.content, /tool_call|HIGH RISK/);
+      assert.equal(result.normalizedReply.choices.kind, 'question');
+      assert.equal(result.normalizedReply.completion.outcome, 'needs_user');
+    });
+  }
+  await t.test('a proposal on an amended high-risk turn is reviewed before publishing its options', async () => {
+    const { result, requests, events } = await turn('amended-question', 'Compare options', 'legacy', (request, step, chat) => {
+      if (reviewer(request)) return PASS;
+      if (step === 1) { assert.ok(addSupplement(chat.id, RISKY)); return 'Superseded'; }
+      return 'Plan A. Plan B.\n' + text(...ask);
+    }, { readRisk: true });
+    assert.deepEqual(requests.map(r => r.purpose), ['loop','loop','independent-review']);
+    assert.match(requests.at(-1).messages,/Plan A/);
+    assert.doesNotMatch(requests.at(-1).messages,/tool_call/);
+    assert.equal(result.normalizedReply.completion.outcome, 'needs_user');
+    assert.equal(result.normalizedReply.work.risk.highRisk, true);
+    const reviewed = events.findIndex(row => row.role === 'review' && row.status === 'completed');
+    assert.ok(reviewed >= 0 && events.findIndex(row => row.id === 'ask:user') > reviewed);
+  });
+
+  await t.test('a reviewer sent a proposal back and the new plain reply drops the earlier options', async () => {
+    let reviews = 0;
+    const { result, events } = await turn('correct-question', RISKY, 'legacy', (request, step) => {
+      if (reviewer(request)) return ++reviews === 1
+        ? JSON.stringify({ decision: 'revise', problems: [{ problem: 'Check that again' }] }) : '{"open":[]}';
+      return step === 1 ? risky('Plan A.') + '\n' + text(...ask) : 'I have verified it.';
+    });
+    assert.equal(reviews, 2);
+    assert.equal(result.normalizedReply.completion.outcome, 'completed');
+    assert.equal(result.normalizedReply.content, 'I have verified it.');
+    assert.equal(result.normalizedReply.choices, null);
+    assert.equal(events.filter(row => row.id === 'ask:user').length, 0);
+  });
+
+  await t.test('a step handoff with risk requires review of the final answer without a second marker', async () => {
+    let lead = 0, reviews = 0, members = 0;
+    const { result } = await turn('member-risk', RISKY, 'legacy', request => {
+      if (reviewer(request)) { reviews++; return PASS; }
+      if (/You are the internal/.test(request.systemPrompt || '')) { members++; return risky('Check the conditions.'); }
+      if (++lead === 1) return text('route_task', { ...routeOptions(), role: 'lookup', task: 'Compare alternatives.' }, 'route-step');
+      return 'Read the conditions before deciding.';
+    });
+    assert.deepEqual([members, reviews], [1, 1]);
+    assert.equal(result.normalizedReply.completion.reason, 'INDEPENDENT_REVIEW_PASSED');
+  });
+
   await t.test('an answer that names what is still open is sent on once, and the lookup then settles it', async () => {
     const log = [];
     const fixture = 'loop_event_lookup';

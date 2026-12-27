@@ -115,7 +115,18 @@ export function advanceTurn(previous, event, now) {
       state.rejections = {};
       state.rejectionResults = {};
       const guard = createRepeatGuard({ entries: state.failures, fingerprint: (_name, key) => key });
+      // A question may change what every other call would do. Reject the
+      // whole reply even when the question itself is invalid, unavailable
+      // to a member, or beyond the round's admission window.
+      const question = AGENT_LOOP_CONTRACT.choices.tool;
+      const mixedQuestion = calls.length > 1 && calls.some(call => call.name === question.name);
       state.permitted = calls.filter((call, index) => {
+        if (mixedQuestion) {
+          state.rejections[call.id] = 'QUESTION_MIXED';
+          state.rejectionResults[call.id] = { ok: false, error: 'QUESTION_MIXED', output: question.aloneOutput,
+            meta: { bookkeeping: true, executionStarted: false } };
+          return false;
+        }
         // A response with more calls than one round takes is no reason to end the turn: the first ones run and the
         // rest come back unrun, for the model to send in its next response.
         if (index >= state.limits.callsPerRound) {

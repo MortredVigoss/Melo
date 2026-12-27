@@ -276,6 +276,47 @@ import UniformTypeIdentifiers
         check(PhoneToolEnvelope.parse(heldByScope.output).code == "CAPABILITY_DENIED" && ImageHTTPFixture.calls == initial + 4)
         let noView = await lost.run(ResponsesFunctionCall(callID: "v", name: PictureTool.name, arguments: #"{"action":"view","pictures":[1]}"#), view: false, allowCreation: true)
         check(noView.imageJPEG == nil && PhoneToolEnvelope.parse(noView.output).code == "CAPABILITY_DENIED")
+        // A new instruction after the batch is taken invalidates every unsent request,
+        // even when the old capability itself is still allowed. Do not parse its words.
+        for change in ["pause", "改用另一个尺寸", ""] {
+            let queue = PhoneSupplements()
+            let before = ImageHTTPFixture.calls
+            let routed = PictureTool(library: library, settings: .init(), runID: UUID().uuidString,
+                                      catalog: catalog, interrupted: { !queue.queued.isEmpty }) { plan, prompt, inputs in
+                if !change.isEmpty { check(queue.add(change)) }
+                return try await ImageNetwork.reply(prompt: prompt, task: plan, inputs: inputs, endpoint: "https://fixture.invalid/v1",
+                                                    token: "fixture-key", session: session, allowed: { queue.allows("image_generation") })
+            }
+            let outcome = await call(routed, create)
+            check(ImageHTTPFixture.calls - before == (change.isEmpty ? 1 : 0), "a stale picture plan reached the service")
+            check(change.isEmpty ? outcome.0.ok : outcome.0.code == PictureTool.failed)
+            check(queue.queued == (change.isEmpty ? [] : [change]))
+        }
+        // An image service need not be the conversation's language model.
+        // Charge only the selected picture profile, including after credentials rotate.
+        let quota = #"{"currency":"AUD","limits":[{"period":"day","metric":"requests","max":1}]}"#
+        try NativeUsageBudget.register(id: "chat", endpoint: "https://chat.invalid/v1", key: "chat-fixture", json: quota)
+        try NativeUsageBudget.register(id: "art", endpoint: "https://fixture.invalid/v1/chat/completions", key: "fixture-key", json: quota)
+        try NativeUsageBudget.register(id: "other", endpoint: "https://fixture.invalid/v1", key: "fixture-key", json: nil)
+        let beforeRoute = ImageHTTPFixture.calls
+        try await NativeUsageBudget.$currentConnectionID.withValue("chat") {
+            let fresh = ImageTaskPlan(action: .generate, connectionID: "art")
+            func request(_ settings: ImageTaskPlan) async throws -> ModelReply {
+                try await ImageNetwork.reply(prompt: "fixture", task: settings, inputs: [], endpoint: "https://fixture.invalid/v1/chat/completions", token: "fixture-key", session: session)
+            }
+            _ = try await request(fresh)
+            check(NativeUsageBudget.currentConnectionID == "chat")
+            for settings in [fresh, ImageTaskPlan(action: .generate, connectionID: "removed")] {
+                do { _ = try await request(settings); assertionFailure("Budget or deleted profile silently fell back") }
+                catch is UsageBudgetFailure {}
+            }
+            try NativeUsageBudget.register(id: "art", endpoint: "https://fixture.invalid/v1", key: "changed-key", json: nil)
+            do { _ = try await request(fresh); assertionFailure("Stale picture credential admitted") }
+            catch let error as UsageBudgetFailure { check(error.code == "BUDGET_CONNECTION") }
+            check(ImageHTTPFixture.calls == beforeRoute + 1)
+            let chatUsage = try NativeUsageBudget.summary(id: "chat", json: quota)
+            check((chatUsage["recent"] as? [Any])?.isEmpty == true)
+        }
         let one = tool("run-1")
         for wrong in [#"{"action":"edit","pictures":[1.2],"prompt":"retouch"}"#, #"{"action":"edit","pictures":[true],"prompt":"retouch"}"#, #"{"action":"edit","pictures":[1,"2"],"prompt":"retouch"}"#, "{}", #"{"action":"edit","prompt":"x"}"#, #"{"action":"edit","pictures":[1]}"#, #"{"action":"generate"}"#, #"{"action":"view"}"#, #"{"action":"view","pictures":[1,2]}"#, #"{"action":"edit","pictures":[9],"prompt":"x"}"#] {
             let (outcome, _) = await call(one, wrong); check(outcome.code == "INVALID_ARGS", wrong)

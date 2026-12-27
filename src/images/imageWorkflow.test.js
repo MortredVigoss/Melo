@@ -316,10 +316,12 @@ test('several photos with an edit request edit each photo once, each result pair
   const photos = await Promise.all(widths.map(w => sharp(randomBytes(w * 64 * 3), { raw: { width: w, height: 64, channels: 3 } }).png().toBuffer()));
   const urls = photos.map(p => `data:image/png;base64,${p.toString('base64')}`);
   const messages = [{ role: 'user', content: [{ type: 'text', text: '都调亮一点' }, ...urls.map(u => ({ type: 'image_url', image_url: { url: u } }))] }];
-  const task = { action: 'edit', count: 1, separately: true };
+  const task = { action: 'edit', count: widths.length, separately: true };
   const sources = [];
   const text = await runImageTask({ task, config: { model: 'chosen' }, messages, attachments: urls.map((u, i) => ({ id: `p${i}`, kind: 'image', url: u })), workspace: { rootPath: root },
     dependencies: { edit: async o => { sources.push((await sharp(o.sourceImageBytes).metadata()).width); assert.equal(o.referenceImages.length, 0); return { buffer: png }; } } });
+  await assert.rejects(runImageTask({ task:{...task, count:1}, config:{}, messages, workspace:{rootPath:root},
+    dependencies:{edit:async()=>{sources.push('unexpected'); return { buffer:png };}} }), /逐图编辑/);
   // Exactly one edit per photo, in order, each with only that photo as its source.
   assert.deepEqual(sources, widths);
   assert.match(text, /已逐张修改 3\/3 张/);

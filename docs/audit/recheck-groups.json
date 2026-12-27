@@ -1,0 +1,179 @@
+{
+  "start": "7e88b95f4b1662298198c9c87607b9843d86bb79",
+  "end": "80ad39a80cd53ad1da32b055368628fcc6c7672e",
+  "groups": [
+    {
+      "id": "R01",
+      "title": "图片按成品和原图身份计费",
+      "expected": "失败项按编号补做，已交付和结果不明项不得重发。增加参考图或画面元素不增加请求。",
+      "tests": [
+        "src/services/chat/imageTurn.regression.test.js",
+        "src/services/chat/interpretation/pictureTask.test.js",
+        "src/services/chat/requestedImageCount.test.js",
+        "src/images/imageWorkflow.test.js"
+      ]
+    },
+    {
+      "id": "R02",
+      "title": "停止后的付费边界",
+      "expected": "取批前后或并行任务等待时收到补充，不新增请求，已完成成果仍在。",
+      "tests": [
+        "src/runtime/providerDispatch.test.js",
+        "ios/Tests/ImageWorkflowTests.swift"
+      ]
+    },
+    {
+      "id": "R03",
+      "title": "接收身份和权限",
+      "expected": "同 ID 换凭证、换项目、撤权或无旧版凭证时，待答与执行历史均不带回正文，原接收方可继续。",
+      "tests": [
+        "src/services/chat/pendingQuestion.test.js",
+        "src/openai.codexPayload.test.js",
+        "ios/Tests/ExecutionTests.swift",
+        "android/app/src/test/java/com/melo/android/AskScopeTest.kt"
+      ]
+    },
+    {
+      "id": "R04",
+      "title": "本轮交付证明",
+      "expected": "上次文件写入只供回顾和去重，本轮没有操作不得宣称已执行。",
+      "tests": [
+        "shared/agent/askUser.test.js",
+        "shared/agent/goal.test.js",
+        "src/services/chat/agentLoopFixes.graph.test.js"
+      ]
+    },
+    {
+      "id": "R05",
+      "title": "风险贯穿交接和提问",
+      "expected": "补充、成员、选项和续答都继承高风险及异议。纯澄清不发起多余复核。",
+      "tests": [
+        "shared/agent/goal.test.js",
+        "src/services/chat/agentLoopFixes.graph.test.js",
+        "ios/Tests/AgentLoopTests.swift"
+      ]
+    },
+    {
+      "id": "R06",
+      "title": "审核内容与版本一致",
+      "expected": "超长、改稿、冲突判定下不得显示无条件通过。有效单份判定保持可用。",
+      "tests": [
+        "shared/agent/goal.test.js",
+        "shared/agent/limitDelivery.test.js",
+        "src/services/chat/agentLoopFixes.graph.test.js"
+      ]
+    },
+    {
+      "id": "R07",
+      "title": "混批提问不先执行",
+      "expected": "前后两种排列、原生和 XML 全部拒绝混批，不展示 XML 参数。单独提问正常。",
+      "tests": [
+        "shared/agent/turnReplay.test.js",
+        "src/services/chat/agentLoopFixes.graph.test.js",
+        "ios/Tests/AgentLoopTests.swift",
+        "android/app/src/test/java/com/melo/android/ChatBatchAdmissionTest.kt"
+      ]
+    },
+    {
+      "id": "R08",
+      "title": "桌宠审批",
+      "expected": "先说明任务、周期及范围，过期卡片从窗口和快照撤回。",
+      "tests": [
+        "desktop-pet/tests/permission-card.test.js",
+        "desktop-pet/tests/melo-client.test.js"
+      ]
+    },
+    {
+      "id": "R09",
+      "title": "断流与任务终态分离",
+      "expected": "丢失终态后重新挂接同一次任务，恢复审批，不重复发送原任务。",
+      "tests": [
+        "desktop-ui/features/chat/controller.test.js"
+      ]
+    },
+    {
+      "id": "R10",
+      "title": "Mac 退出保护",
+      "expected": "超时或坏响应不清空活动任务，重连首读不用旧游标，明确空列表后放行。",
+      "tests": [
+        "scripts/native-shutdown.test.js"
+      ]
+    },
+    {
+      "id": "R11",
+      "title": "运行身份及读写顺序",
+      "expected": "旧停止控件不能取消后继实例，迟到列表不能回滚已确认操作。",
+      "tests": [
+        "desktop-ui/features/schedules/schedules.test.js",
+        "src/services/task/scheduledTasks.test.js",
+        "src/services/task/scheduledTasks.http.test.js",
+        "desktop-ui/e2e/scheduledTask.browser.test.js"
+      ]
+    },
+    {
+      "id": "R12",
+      "title": "任务原子发布",
+      "expected": "命令未完整初始化时不能调度。任一准备步骤失败后重启看不到半成品。",
+      "tests": [
+        "src/services/task/scheduledTasks.test.js",
+        "src/services/task/unattendedRun.test.js",
+        "src/services/task/scheduledTasks.http.test.js"
+      ]
+    },
+    {
+      "id": "R13",
+      "title": "MCP 本地持久化与服务端状态",
+      "expected": "写盘失败不宣称退出，其他实例不沿用旧登录，不能让过期刷新复活旧会话。",
+      "tests": [
+        "src/mcp/login/serverSignIn.test.js",
+        "src/mcp/login/signInStore.test.js",
+        "desktop-ui/features/customize/controller.test.js"
+      ]
+    },
+    {
+      "id": "R14",
+      "title": "MCP 应用凭证输入",
+      "expected": "保存成功清空，更换客户端不复用旧输入。本地拒写时提示失败。",
+      "tests": [
+        "desktop-ui/features/customize/mcpServerSettings.test.js",
+        "desktop-ui/features/customize/controller.test.js"
+      ]
+    },
+    {
+      "id": "R15",
+      "title": "图片独立连接预算",
+      "expected": "文字 A、图片 B 能用 B 发起请求。换凭证仍需核对身份和额度。",
+      "tests": [
+        "ios/Tests/ImageWorkflowTests.swift"
+      ]
+    },
+    {
+      "id": "R16",
+      "title": "价格与硬条件",
+      "expected": "数值超限不推荐，单位不匹配或总价不明不计达标，补足证据后可以重新核对。",
+      "tests": [
+        "shared/agent/taskEvaluation.test.js",
+        "shared/agent/conformance.test.js"
+      ]
+    },
+    {
+      "id": "R17",
+      "title": "通知定位及已读",
+      "expected": "先收到通知、后获得会话列表仍可定位。正文刷新失败保留未读。",
+      "tests": [
+        "desktop-ui/features/runs/controller.test.js",
+        "desktop-ui/e2e/chatPage.browser.test.js",
+        "desktop-ui/e2e/reminderNotice.browser.test.js",
+        "scripts/native-shutdown.test.js"
+      ]
+    },
+    {
+      "id": "R18",
+      "title": "Android 提醒恢复",
+      "expected": "区分已认领和实际提交，重启补投未提交提醒，已交付不重复。",
+      "tests": [
+        "android/app/src/test/java/com/melo/android/ReminderScheduleTest.kt"
+      ]
+    }
+  ]
+}

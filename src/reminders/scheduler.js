@@ -169,11 +169,15 @@ export class ReminderScheduler {
     });
   }
 
-  addTask(input) {
+  addTask(input, prepare) {
     return this.enqueue(async () => {
       await this.load();
       if ([...this.records.values()].filter(isTask).length >= MAX_TASKS) throw taskError('TOO_MANY_TASKS', `Too many tasks (max ${MAX_TASKS}).`);
-      const task = newTask(input, this.now());
+      // Prepare inside the store queue and publish a single complete version.
+      // A crash during input inspection must leave no runnable skeleton.
+      const now = this.now(), task = newTask(input, now);
+      await prepare?.(task, now);
+      if (!validTask(task)) throw taskError('INVALID_TASK', 'The new task is not valid.');
       await this.persist(this.path, [...this.records.values(), task]);
       this.records.set(task.id, task);
       return structuredClone(task);

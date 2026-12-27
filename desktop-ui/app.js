@@ -25,7 +25,7 @@ import { installProjectsFeature } from './features/projects/index.js';
 import { installAgentsFeature } from './features/agents/index.js';
 import { installChatFeature } from './features/chat/index.js';
 import { installApprovalsFeature } from './features/approvals/index.js';
-import { installRunsFeature } from './features/runs/index.js';
+import { createNotificationOpener, installRunsFeature } from './features/runs/index.js';
 import { installSchedulesFeature } from './features/schedules/index.js';
 import { renderLocalSettings, installLocalSettings, applyLocalAppearance, shouldSendOnEnter, notifyLocalCompletion, nativeSettings } from './localSettings.js';
 import { installImagePreview } from './imagePreview.js';
@@ -388,10 +388,20 @@ const chatFeature = installChatFeature({
 featureActions.register(chatFeature.actions, 'chat');
 featureForms.register(chatFeature.forms, 'chat');
 const chatInView = () => (!uiState.neuralOverview && uiState.bootstrap?.settings?.activeView === 'chat' && activeChat()?.id) || null;
+let lastRenderedWorkspace = null;
+const refreshNoticeWorkspace = async () => (await loadBootstrap(uiState.searchQuery, { quiet: true })) === true;
+const noticeOpener = createNotificationOpener({
+  ready: () => !pageSuspended && !!uiState.bootstrap,
+  exists: id => uiState.bootstrap.chats.some(item => item.id === id),
+  refresh: refreshNoticeWorkspace,
+  open: openChat,
+  missing: () => notify({level:'error',text:t('没有找到通知对应的对话。')}),
+});
+const resumeNotice = () => noticeOpener.flush().catch(error => notify({level:'error',text:error.message}));
 const runsFeature = installRunsFeature({
   getBootstrap: () => uiState.bootstrap, api, render, bgRender, notify, escapeHtml,
-  refreshBootstrap: () => loadBootstrap(uiState.searchQuery, { quiet: true }),
-  chatInView, replyInView: () => chatInView() && chatFeature.savedReply(),
+  refreshBootstrap: async () => await refreshNoticeWorkspace() && lastRenderedWorkspace === uiState.bootstrap,
+  chatInView, replyInView: () => lastRenderedWorkspace === uiState.bootstrap && chatInView() && chatFeature.savedReply(),
   followRuns: runs => chatFeature.followRuns(runs),
   settledHere: requestId => chatFeature.settledHere(requestId),
   endedHere: requestId => chatFeature.endedHere(requestId),
@@ -1361,6 +1371,8 @@ async function loadBootstrap(query = uiState.searchQuery, { quiet = false } = {}
     uiState.error = '';
     syncSelectedArtifact();
     if (normalizedQuery === uiState.searchQuery.trim()) syncSearchFileStream(normalizedQuery);
+    queueMicrotask(resumeNotice);
+    return true;
   } catch (error) {
     if (pageSuspended || (signal && !searchSession.isCurrent(signal))) return;
     if (searching) stopSearchFileStream();
@@ -4744,6 +4756,7 @@ function render({ background = false, changedSections = null } = {}) {
   // reading (chat feature hook).
   chatFeature.restoreVizAnchorAfterRender(_savedThread);
   // The chat that came into view may have a run of its own (runs hook).
+  lastRenderedWorkspace = uiState.bootstrap;
   runsFeature.followAfterRender();
 }
 
@@ -6083,7 +6096,7 @@ document.addEventListener('visibilitychange', () => {
   else { runsFeature.refresh(); schedulesFeature.refreshOnReturn(); }
 });
 // Back from another app, also when this window stayed visible: what is on screen is seen now.
-window.addEventListener('focus', () => runsFeature.refresh());
+window.addEventListener('focus', () => { resumeNotice(); runsFeature.refresh(); });
 document.addEventListener('change', event => {
   if (event.target.matches?.('[data-voice-language]')) {
     uiState.voiceLanguage = event.target.value;
@@ -6099,10 +6112,9 @@ matchMedia('(prefers-reduced-motion: reduce)').addEventListener('change',()=>{if
 // A pressed macOS notification (desktop-app/RunMonitor.swift).
 window.addEventListener('melo-open-chat', event => {
   const chatId = event.detail?.chatId;
-  if (!uiState.bootstrap?.chats?.some(item => item.id === chatId)) return;
-  uiState.neuralOverview = false;
-  uiState.neuralGroup = null;
-  openChat(chatId).catch(error => notify({level:'error',text:error.message}));
+  if (typeof chatId !== 'string' || !chatId) return;
+  event.preventDefault(); // Acknowledge ownership of this target to the native monitor.
+  noticeOpener.request(chatId).catch(error => notify({level:'error',text:error.message}));
 });
 window.addEventListener('melo-open-settings',()=>patchSettings({activeView:'settings'}));
 

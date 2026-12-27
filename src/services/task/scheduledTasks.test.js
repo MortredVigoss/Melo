@@ -28,7 +28,7 @@ function bench({ outcome = () => 'completed', hold = false, limits } = {}) {
       },
       busy: task => chats.get(task.id)?.free || null,
       pause: id => store.changeTask(id, pauseTask), resume: id => store.changeTask(id, resumeTask),
-      approveCommand: (id, command) => store.changeTask(id, (task, at) => approveCommand(task, { command, inputs: [] }, at)),
+      prepareCommand: (task, command, at) => approveCommand(task, { command, inputs: [] }, at),
     };
     tasks = createScheduledTasks({ store, runner, now: () => now, onError: error => errors.push(error.message),
       setTimer: (work, delay) => { timer = { work, at: now + delay }; }, clearTimer: () => { timer = null; } });
@@ -141,7 +141,7 @@ test('the user can pause, stop, run now and delete', async () => {
   await b.tasks().runNow(id);
   assert.equal(b.runs.length, 1, 'answers once the run has started');
   await assert.rejects(b.tasks().runNow(id), { code: 'TASK_RUNNING' });
-  await b.tasks().stopRun(id);
+  await b.tasks().stopRun(id, (await b.one()).run.requestId);
   let task = await b.one();
   assert.deepEqual([task.run, task.runs[0].outcome, task.status], [null, 'cancelled', 'ready']);
   await b.tasks().runNow(id);
@@ -206,11 +206,11 @@ test('manual starts share automatic places and release them on stop and rejected
   assert.equal(b.runs.length, 2);
   await assert.rejects(b.tasks().runNow(c.id), { code: 'TASK_RUN_LIMIT' });
   assert.equal((await b.tasks().list()).find(t => t.id === c.id).usage.tokens, 0);
-  await b.tasks().stopRun(a.id);
+  await b.tasks().stopRun(a.id, (await b.tasks().list()).find(t=>t.id===a.id).run.requestId);
   await b.tasks().pause(a.id);
   await assert.rejects(b.tasks().runNow(a.id), { code: 'TASK_NOT_READY' });
   await b.tasks().runNow(c.id);
-  await b.tasks().stopRun(second.id);
+  await b.tasks().stopRun(second.id, (await b.tasks().list()).find(t=>t.id===second.id).run.requestId);
   await b.finish();
   assert.equal(b.runs.length, 3);
   assert.deepEqual(b.errors, []);
@@ -240,4 +240,42 @@ test('old delete confirmations cannot remove or stop a newer scheduled run', asy
   assert.ok(now.run);
   await b.tasks().remove(id, now.version);
   assert.deepEqual(b.file.saved, []);
+});
+
+test('stop is bound to the displayed run, including after it ends and is replaced', async () => {
+  const b = bench({hold:true});
+  await b.open();
+  const {id} = await b.add({kind:'interval',everyMinutes:30});
+  await b.tasks().runNow(id);
+  const first = (await b.one()).run.requestId;
+  await b.finish();
+  await b.pass(30*MINUTE);
+  const next = (await b.one()).run.requestId;
+  assert.notEqual(first,next);
+  for (const stale of [first,undefined,'']) await assert.rejects(b.tasks().stopRun(id,stale), {code:'TASK_CHANGED'});
+  assert.equal((await b.one()).run.requestId,next);
+  await b.tasks().stopRun(id,next);
+  assert.equal((await b.one()).runs[0].outcome,'cancelled');
+});
+
+test('a schedule is published once, only after all commands are prepared',async()=>{
+  const writes=[];
+  const store = new ReminderScheduler({home:'/unused',now:()=>START,read:async()=> '[]',
+    persist:async (_,tasks)=>writes.push(structuredClone(tasks))});
+  let fail=true;
+  const tasks=createScheduledTasks({store,runner:{
+    prepareCommand:async(record,command,now)=>{
+      if (fail && command==='second') throw new Error('bad input');
+      approveCommand(record,{command,inputs:[]},now);
+    }
+  }});
+  const input={title:'daily',prompt:'work',schedule:makeSchedule({kind:'once',at:START+MINUTE},START),commands:['first','second']};
+  await assert.rejects(tasks.add(input));
+  assert.equal(writes.length,0);
+  assert.deepEqual(await store.tasks(),[]);
+  fail=false;
+  await tasks.add(input);
+  assert.deepEqual(writes.map(items=>items[0].commands.map(c=>c.command)),[['first','second']]);
+  const after = new ReminderScheduler({home:'/unused',read:async()=>JSON.stringify(writes[0])});
+  assert.equal((await after.tasks())[0].commands.length,2);
 });

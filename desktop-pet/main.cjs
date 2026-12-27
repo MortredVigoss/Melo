@@ -85,7 +85,7 @@ const client = new MeloClient({
       run.permissions = run.permissions.filter(item => item.payload.requestId !== payload.requestId);
       run.permissions.push(message);
     }
-    if (event === 'permission_resolved' || event === 'capability_request_closed') run.permissions = run.permissions.filter(item => item.payload.requestId !== payload.requestId);
+    if (event === 'permission_resolved' || event === 'capability_request_closed' || event === 'tool_permission_closed') run.permissions = run.permissions.filter(item => item.payload.requestId !== payload.requestId);
     // Renderer receives the unmodified event, including execution_scene/tool details.
     sendUi('melo:event', message);
   },

@@ -277,13 +277,17 @@ import Foundation
         oldJSON["sources"] = (oldJSON["sources"] as! [[String: Any]]).map { item -> [String: Any] in var value = item; value.removeValue(forKey: "citationUrl"); value.removeValue(forKey: "citationLabel"); return value }
         let decodedOld = try JSONDecoder().decode(ExecutionRecord.self, from: JSONSerialization.data(withJSONObject: oldJSON))
         assert(decodedOld == beforeRepair, "Existing installs must decode without the new optional metadata")
-        let eventHistory = ExecutionRecord.executionHistory([cancelled, interrupted], chatID: "cancelled")
+        assert(ExecutionRecord.executionHistory([cancelled], chatID: "cancelled", scope: "new").isEmpty)
+        cancelled.historyScope = "original-binding"
+        assert(ExecutionRecord.executionHistory([cancelled], chatID: "cancelled", scope: "new").isEmpty)
+        let eventHistory = ExecutionRecord.executionHistory([cancelled, interrupted], chatID: "cancelled", scope: "original-binding")
+        assert(!eventHistory.contains("original-binding"))
         assert(eventHistory.contains(cancelled.runId + "/model/model%3Aresponse/started"))
         assert(eventHistory.contains(cancelled.runId + "/terminal/turn/finished"))
         assert(!eventHistory.contains(interrupted.runId))
-        assert(ExecutionRecord.executionHistory([cancelled], chatID: "cancelled", enabled: false).isEmpty)
+        assert(ExecutionRecord.executionHistory([cancelled], chatID: "cancelled", scope: "original-binding", enabled: false).isEmpty)
         let restoredCancelled = try JSONDecoder().decode(ExecutionRecord.self, from: JSONEncoder().encode(cancelled))
-        assert(ExecutionRecord.executionHistory([restoredCancelled], chatID: "cancelled") == eventHistory)
+        assert(ExecutionRecord.executionHistory([restoredCancelled], chatID: "cancelled", scope: "original-binding") == eventHistory)
         // 2026-11-10: every model request of a reply has its own stage in the record. With one shared id
         // the stage closed after the first response: the second request was never shown as running, and
         // model time and token totals covered that first request only.

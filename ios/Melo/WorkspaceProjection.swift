@@ -285,6 +285,12 @@ enum WorkspaceProjection {
                                 record.pipeline?[stage].api = local.first { $0.id == id }?.api
                             }
                             record.toolCalls = records[index].toolCalls
+                            // Only an unchanged echo may keep the local authority to replay observations.
+                            let stored = records[index]
+                            if stored.chatId == record.chatId && stored.query == record.query &&
+                                stored.operations == record.operations && stored.sources == record.sources {
+                                record.historyScope = stored.historyScope
+                            }
                             records[index]=record
                         }
                     } else { records.append(record) }

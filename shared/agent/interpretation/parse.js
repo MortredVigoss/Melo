@@ -83,7 +83,8 @@ function readEffects(value, input, resumes, denied) {
     // Only this message, or the message directly before one that resumes it,
     // can ask for an effect. Anything older may have been ended since.
     const verified = source === 'message' || (source === 1 && resumes === true);
-    rows.push({ kind: row.kind, medium: oneOf(row.medium, MEDIUMS), revises: flag(row.revises), target: verified ? row.target.trim() : '', confidence, verified, current: source === 'message', denied: denied.includes(row.kind) });
+    rows.push({ kind: row.kind, medium: oneOf(row.medium, MEDIUMS), revises: flag(row.revises),
+      ...(verified && row.kind === 'generate_media' && ['each','together'].includes(row.imageGrouping) ? {imageGrouping:row.imageGrouping} : {}), target: verified ? row.target.trim() : '', confidence, verified, current: source === 'message', denied: denied.includes(row.kind) });
   }
   return rows;
 }

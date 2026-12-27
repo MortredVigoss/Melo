@@ -8,6 +8,7 @@ import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { setTimeout as wait } from 'node:timers/promises';
+import { isDeepStrictEqual } from 'node:util';
 import { keychainKey } from './keychain.js';
 
 const seal = (key, name, value) => {
@@ -69,6 +70,9 @@ export class SignInStore {
   get(name) { return storage(this.#get(name)); }
   async #get(name) {
     const entry = Object.entries(await this.#read()).find(([id]) => id === name)?.[1];
+    return this.#decode(name, entry);
+  }
+  async #decode(name, entry) {
     if (!entry) return null;
     if (!entry.sealed) return entry.plain ?? null;
     this.#key ??= await this.#keys?.read() ?? null;
@@ -76,9 +80,16 @@ export class SignInStore {
     try { return open(this.#key, name, entry); } catch { return null; }
   }
   /** Saves `value`, or forgets the server when it is null. */
-  set(name, value) {
+  set(name, value, { expected } = {}) {
     const work = this.#queue.then(() => withWriter(this.#path, async () => {
       const servers = new Map(Object.entries(await this.#read()));
+      // Compare inside the existing interprocess lock. A late OAuth response
+      // cannot recreate a session that was cleared while the request ran.
+      if (expected !== undefined) {
+        const current = await this.#decode(name, servers.get(name));
+        if ((servers.has(name) && !current) || !isDeepStrictEqual(current, expected))
+          throw new SignInStorageError('The sign-in changed. Read its current state before retrying.');
+      }
       if (value === null) { if (!servers.delete(name)) return; }
       else {
         if (this.#keys) this.#key ??= await this.#keys.read() ?? await this.#keys.create();

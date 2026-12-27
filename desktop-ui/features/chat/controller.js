@@ -21,7 +21,7 @@ import { videoExtraction, videoKnowledgeNote } from '../../videoKnowledge.js';
 import { attachmentLimit, makeTransferCopy, uploadVideoFile, MB } from './transferCopy.js';
 import { supplementReceipt, settleSupplements, matchesRetry, isLiteralRecovery } from './turnDelivery.js';
 import { currentOwner, draftDestination, selectEditor, editorFor, forgetChatDraft, returnFailedDraft, recoverDraft, heldImageTasks, reconcileNotes, invalidateImageRetry, retireAttachmentReads, beginAttachmentRead, commandReceipt } from './drafts.js';
-import { imageTaskForSend, peekImageTask, resetImageDrafts, validateImageDraft } from '../../imageControls.js';
+import { consumeImageTask, imageTaskForSend, peekImageTask, resetImageDrafts, validateImageDraft } from '../../imageControls.js';
 import { connectionAppearance, syncConversationPortrait } from './conversationPortrait.js';
 import { chatReasoning } from './reasoningLevel.js';
 import { createTurnPresentation, deliveryPhase } from './turnPresentation.js';
@@ -1038,6 +1038,7 @@ async function handleSendMessage(prepared = null, source = 'task', form = null) 
     });
     if (recovery.decision === 'discard') return;
     if (recovery.decision === 'settle') {
+      receivedTerminal = true;
       turn.supplementReceipt = {replayed:true, usedSupplementIds:saved.metadata.usedSupplementIds};
       reconcileNotes(chatId, saved.metadata.usedSupplementIds);
       if (imageReplay) {
@@ -1073,7 +1074,7 @@ async function handleSendMessage(prepared = null, source = 'task', form = null) 
     if (!sendWasAborted && (!imageReplay || error.code !== 'STREAM_INTERRUPTED')) notify({level:'error',text:error.message});
   } finally {
     turn.delivered = sendSucceeded;
-    if (!turn.left) chatState.settledRuns.add(turnRequestId);
+    if (!turn.left && (receivedTerminal || turn.terminalFrame)) chatState.settledRuns.add(turnRequestId);
     turn.reservedImage = null;
     turn.followVoice = voiceTurn || voiceCall.activeFor(chatId);
     chatState.supplementsSent = [];
@@ -1122,9 +1123,30 @@ async function rejoinRun(error, turn, chatId, onEvent) {
   });
 }
 
+// A previous read may have left a recovery in the editor. Park the exact
+// request while observing it, never the user's newer text or image options.
+function parkInterruptedDraft(chatId, requestId) {
+  const editor = editorFor(chatId), retry = editor.composerRetry;
+  if (retry?.requestId !== requestId || !retry?.interrupted ||
+      !matchesRetry(retry, editor.composer, editor.composerAttachments, peekImageTask(chatId), retry.teamPlan, true)) return;
+  editor.recoveredDrafts.push({ composer:editor.composer, composerAttachments:editor.composerAttachments,
+    composerRetry:retry, imageTask:retry.imageTask ? consumeImageTask(chatId) : null });
+  Object.assign(editor, { composer:'', composerAttachments:[], composerRetry:null });
+}
+
+function retireInterruptedDraft(chatId, requestId) {
+  const editor = editorFor(chatId);
+  editor.recoveredDrafts = editor.recoveredDrafts.filter(item => item.composerRetry?.requestId !== requestId);
+  if (editor.composerRetry?.requestId === requestId) editor.composerRetry = null;
+  const retries = chatState.imageRetries.get(chatId);
+  retries?.delete(requestId);
+  if (!retries?.size) chatState.imageRetries.delete(chatId);
+}
+
 // Shows a run this window did not start, or left: the window was closed and
 // opened again, or the user came back to a chat whose run went on without it.
 async function attachRun({ chatId, requestId, startedAt }) {
+  parkInterruptedDraft(chatId, requestId);
   const portrait = chatReasoning(activeChat());
   const turn = Object.assign(createTurnPresentation(requestId), { phase:'waiting', tier:portrait.tier, sendMode:activeChat()?.mode || 'chat',
     supplements:[], continuationTarget:continuationTarget(chatId), revision:chatState.draftRevision });
@@ -1139,6 +1161,7 @@ async function attachRun({ chatId, requestId, startedAt }) {
     const result = await joinRun({ chatId, requestId }, { signal:controller.signal,
       onEvent:createTurnReceiver({ turn, chatId, speak:false, portraitKey:portrait.key, renderStreamingFast, patchLiveRunSteps }) });
     turn.delivered = deliveryPhase(result) === 'complete';
+    if (turn.delivered && result.messageSaved !== false && !turn.discarded) retireInterruptedDraft(chatId, requestId);
     // Notes sent by the window that is gone, and not used by the reply, come back here.
     const known = new Set(turn.supplements.map(entry => entry.id));
     (result.unusedSupplementIds || []).forEach((id, index) => {
@@ -1158,7 +1181,14 @@ async function attachRun({ chatId, requestId, startedAt }) {
     else if (error.code !== 'RUN_NOT_FOUND') notify({level:'error',text:error.message});
     if (currentOwner() === chatId) await refreshBootstrap().catch(() => {});
   } finally {
-    if (!turn.left) chatState.settledRuns.add(requestId);
+    if (!turn.left && turn.terminalFrame) chatState.settledRuns.add(requestId);
+    // A fresh live list is the authority for reattachment. Let the first
+    // retry go through immediately; repeated EOF must not spin on that list.
+    if (!turn.left && !turn.terminalFrame && !controller.signal.aborted) {
+      const tries = chatState.reconnect?.requestId === requestId ? chatState.reconnect.tries + 1 : 1;
+      const delay = tries === 1 ? 0 : Math.min(15000, 1000 * 2 ** (tries - 2));
+      chatState.reconnect = { requestId, tries, at:Date.now() + delay };
+    }
     chatState.supplementsSent = [];
     chatState.supplementsAfterTurn = [];
     reconcileTurn(turn, chatId);
@@ -1190,12 +1220,20 @@ const savedReply = () => {
 
 /** The runs of the service, whenever they are read and whenever the page changes: the chat in view shows its own run. */
 function followRuns(runs) {
+  const reconnect = chatState.reconnect;
+  clearTimeout(reconnect?.timer);
+  if (reconnect && !runs.some(row => row.requestId === reconnect.requestId)) chatState.reconnect = null;
   if (isOverview() || getBootstrap()?.settings?.activeView !== 'chat' || chatState.agentSelectionSaving || voiceCallActive(chatState.voiceCall)) return;
   const chatId = activeChat()?.id;
   // The list can be a few seconds old: a run that was stopped or ended here is over.
   const run = chatId && runs.find(row => row.chatId === chatId && row.status !== 'stopping' &&
     !chatState.stoppedRuns.has(row.requestId) && !chatState.settledRuns.has(row.requestId));
   if (!run || chatState.streamingChatId === chatId) return;
+  if (!chatState.sending && reconnect && run.requestId === reconnect.requestId && reconnect.at > Date.now()) {
+    reconnect.timer = setTimeout(() => followRuns(runs), reconnect.at - Date.now());
+    reconnect.timer.unref?.();
+    return;
+  }
   if (!chatState.sending) void attachRun(run);
   else if (runCanBeLeft()) void leaveRun().then(() => followRuns(runs));
 }

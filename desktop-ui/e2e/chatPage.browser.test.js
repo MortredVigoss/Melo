@@ -80,3 +80,15 @@ test('conversation files open under the bar, close from the keyboard or a click 
   await page.locator('.neural-chat-home').waitFor();
   assert.equal(await page.locator('.thread-heading,.thread-actions').count(), 0, 'the overview has no conversation in its bar');
 }));
+
+test('a Mac notification can open a conversation missing from the window snapshot', { timeout:60_000 }, journey(options, async ({melo,openPage})=>{
+  await melo.openChat('wide');
+  const page=await openPage({viewport:{width:760,height:668}});
+  const selection=id=>page.locator(`[data-action=save-chat-as-skill][data-chat-id="${id}"]`).waitFor({state:'attached'});
+  await selection('wide');
+  const id=(await melo.post('/api/chats',{projectId:null,mode:'chat'})).activeChat.id;
+  await melo.openChat('wide');
+  assert.equal(await page.evaluate(chatId=>!window.dispatchEvent(new CustomEvent('melo-open-chat',{cancelable:true,detail:{chatId}})),id),true);
+  await selection(id);
+  assert.equal((await melo.bootstrap()).activeChat.id,id);
+}));

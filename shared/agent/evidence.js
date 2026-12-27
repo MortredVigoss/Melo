@@ -76,7 +76,15 @@ const succeeded = row => row.ok === true && row.executed === true;
  * reading, and none covers "write it like that" about an earlier message; the answer always has its own word.
  */
 export function executionRecord(observations, delivery = null, claimed = '') {
-  const rows = Array.isArray(observations) ? observations.filter(Boolean) : [];
+  // Resumed observations are context and their fingerprints still prevent
+  // replay. A previous action (or its failure) says nothing about a new
+  // request. Saved source excerpts remain available for citations.
+  const history = Array.isArray(observations) ? observations.filter(Boolean) : [];
+  const earlier = new Set(history.filter(row => row.earlier && row.ok && row.executed && row.type === 'tool').map(row => row.name));
+  // A turn can acknowledge an exact duplicate it just tried to run, if
+  // the earlier result was restored in scope. It is not a new completed step.
+  const repeats = row => row.deduplicated === true && earlier.has(row.name);
+  const rows = history.filter(row => (!row.earlier || row.type === 'source') && !repeats(row));
   const tools = rows.filter(row => row.type === 'tool'), actions = tools.filter(row => !CHANGES_NOTHING.includes(row.effect));
   // A phone drops the oldest rows of a very long turn. An action that is no longer listed may have been
   // carried out: such a record cannot say that something was not done, or the Agent would do it twice.
@@ -104,6 +112,6 @@ export function executionRecord(observations, delivery = null, claimed = '') {
     // not be repeated because of this.
     // Looking at a screen can be all that was asked, and so can running a command that only reads.
     unperformed: !cut && (!!claimed || !!delivery?.requested.some(kind => !['operate_device', 'navigate'].includes(kind)) || rows.some(row => row.type === 'handoff' && row.role === 'execute')) &&
-      !tools.some(row => row.effect !== 'read' || row.name === 'bash'),
+      !tools.some(row => row.effect !== 'read' || row.name === 'bash') && !history.some(repeats),
   };
 }

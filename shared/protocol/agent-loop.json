@@ -349,7 +349,7 @@
         "recommended": "True for the one answer you would choose. Leave it out when nothing speaks for one of them.",
         "plans": "True when the user asked for plans or proposals and each answer is one of those written out in this response."
       },
-      "aloneOutput": "ask_user ends the turn and is answered only when called alone. Nothing was asked. Finish the other calls first, then send it by itself if the question is still open.",
+      "aloneOutput": "ask_user must be called alone. Nothing in this batch was run or asked. If a decision is needed, ask the question by itself before taking any action that depends on it.",
       "invalidTemplate": "The question was not asked: {problem} Correct it and call ask_user again, or go on without asking."
     },
     "askRule": "- Finish what can be finished; never stop halfway only to offer a choice. When ask_user is among your tools, end with it in two cases. Always when the user asked for plans or proposals to choose from: the plans stand above it, written out and numbered in the order of its answers. And when you cannot go on although you tried other ways: what is in the way stands above it. What the user then picks, by its words or its place, is carried out right away, with every condition they add.",

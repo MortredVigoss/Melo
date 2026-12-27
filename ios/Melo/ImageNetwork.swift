@@ -33,8 +33,13 @@ enum ImageNetwork {
         observation.stage("image:generate",name:task.action.title,status:"running",output:"等待图片服务返回",model:task.model);await onObservation?(observation)
         do {
             let gate = PhoneExecutionScope.dispatch.narrowed { _ in allowed?() != false }
-            let data = try await PhoneExecutionScope.$dispatch.withValue(gate) {
-                try await Network.post(url,token:token,body:body,session:session,headers:["Content-Type":type],maxBytes:48*1024*1024,timeout:180,usageModel:task.model)
+            // Keep the run's total budget, but charge the profile that actually receives this request.
+            let selected = task.connectionID.flatMap { $0.isEmpty ? nil : $0 } ?? NativeUsageBudget.currentConnectionID
+            let data = try await NativeUsageBudget.$currentConnectionID.withValue(selected) {
+                try await PhoneExecutionScope.$dispatch.withValue(gate) {
+                    try await Network.post(url, token: token, body: body, session: session, headers: ["Content-Type": type],
+                                           maxBytes: 48 * 1024 * 1024, timeout: 180, usageModel: task.model)
+                }
             }
             guard let object = try JSONSerialization.jsonObject(with:data) as? [String:Any], let rows = object["data"] as? [[String:Any]], !rows.isEmpty, rows.count <= 4 else { throw MeloError.message("图像服务没有返回完整图片。") }
             let images = try rows.map { try ImagePayload.decode(base64:$0["b64_json"] as? String,model:object["model"] as? String ?? "",prompt:$0["revised_prompt"] as? String ?? "") }

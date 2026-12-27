@@ -229,3 +229,33 @@ test('saved sign-ins are encrypted where there is a key; without the right key t
   await assert.rejects(new SignInStore(home, { keys: { read: async () => { throw new Error('locked'); } } }).get('a'), /locked/);
   assert.equal(await readFile(join(home, 'mcp-sign-ins.json'), 'utf8'), raw, 'a Keychain that does not answer loses nothing');
 });
+
+test('a failed local sign-out must not publish an in-memory logout or revoke a usable session', async () => {
+  const url='https://unit.invalid/', name='fixture';
+  const original={url,tokens:{access_token:'local-fixture'}};
+  let events=0;
+  const store={get:async()=>structuredClone(original), set:async()=>{throw new Error('disk unavailable');}};
+  const live=new ServerSignIn({name,url,store});
+  live.onChange=()=>events++;
+  assert.equal((await live.view()).signedIn,true);
+  await assert.rejects(live.signOut());
+  assert.equal((await live.view()).signedIn,true);
+  assert.equal(await live.transport.authProvider.token(),'local-fixture');
+  assert.equal(events,0);
+});
+
+test('a second instance observes replacement and sign-out before using a cached connection', async t=>{
+  const home=await mkdtemp(join(tmpdir(),'sign-in-shared-'));
+  t.after(()=>rm(home,{recursive:true,force:true}));
+  const url='https://unit.invalid/',name='sample';
+  const store=new SignInStore(home,{keys:null});
+  const other=new ServerSignIn({url,name,store:new SignInStore(home,{keys:null})});
+  const client=new ServerSignIn({url,name,store});
+  const save=value=>store.set(name,{url,tokens:{access_token:value}});
+  await save('v1'); assert.equal(await other.transport.authProvider.token(),'v1');
+  await save('v2'); assert.equal(await other.transport.authProvider.token(),'v2');
+  await client.signOut();
+  assert.equal((await other.view()).signedIn,false);
+  assert.equal(await other.transport.authProvider.token(),undefined);
+  assert.equal((await client.view()).revocation,'unconfirmed');
+});

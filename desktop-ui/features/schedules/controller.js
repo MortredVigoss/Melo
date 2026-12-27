@@ -6,9 +6,10 @@ import { bindSchedulesContext, bgRender, getBootstrap, notify, onHome, render, s
 const RUNNING_MS = 4_000, IDLE_MS = 20_000, HOME_MS = 60_000;
 const fresh = () => ({ tasks: [], loaded: false, loading: false, error: '', busy: '', confirming: '' });
 export let schedulesState = fresh();
-let timer = null;
+let timer = null, revision = 0;
 
 export function installSchedulesController(context) {
+  ++revision;
   bindSchedulesContext(context);
   clearTimeout(timer);
   timer = null;
@@ -25,13 +26,19 @@ function plan() {
 }
 
 async function load() {
-  if (schedulesState.loading) return;
+  if (schedulesState.loading || schedulesState.busy) return;
+  const started = revision;
   schedulesState.loading = true;
   const before = JSON.stringify([schedulesState.tasks, schedulesState.error, schedulesState.loaded]);
   try {
-    schedulesState.tasks = (await schedulesApi.list()).tasks;
+    const {tasks} = await schedulesApi.list();
+    if (started !== revision) return;
+    schedulesState.tasks = tasks;
     schedulesState.error = '';
-  } catch (error) { schedulesState.error = t('定时任务读取失败：{reason}', { reason: error.message }); }
+  } catch (error) {
+    if (started !== revision) return;
+    schedulesState.error = t('定时任务读取失败：{reason}', { reason: error.message });
+  }
   schedulesState.loading = false;
   schedulesState.loaded = true;
   plan();
@@ -61,14 +68,21 @@ const PROBLEMS = {
 
 async function act(id, action, extra = {}) {
   if (schedulesState.busy) return;
+  const started = ++revision;
+  schedulesState.loading = false;
   schedulesState.busy = id;
   schedulesState.confirming = '';
   render();
-  try { schedulesState.tasks = (await schedulesApi.act({ id, action, ...extra })).tasks; }
-  catch (error) {
+  try {
+    const {tasks} = await schedulesApi.act({id,action,...extra});
+    if (started !== revision) return;
+    Object.assign(schedulesState, { tasks, error:'', loaded:true });
+  } catch (error) {
+    if (started !== revision) return;
     notify({ level: 'error', text: PROBLEMS[error.message]?.() || t('没有完成：{reason}', { reason: error.message }) });
     schedulesState.busy = '';
     await load();
+    if (started !== revision) return;
   }
   schedulesState.busy = '';
   plan();
@@ -76,7 +90,8 @@ async function act(id, action, extra = {}) {
 }
 
 export const schedulesActions = {
-  'schedule-action': ({ trigger }) => act(trigger.dataset.taskId, trigger.dataset.taskAction),
+  'schedule-action': ({ trigger: {dataset: {taskId, taskAction, requestId}} }) =>
+    act(taskId, taskAction, taskAction === 'stop' ? {requestId} : {}),
   'schedule-approve-command': ({ trigger }) => act(trigger.dataset.taskId, 'approve-command', { command: trigger.dataset.command, version: trigger.dataset.version }),
   'schedule-delete': ({ trigger }) => {
     const { taskId: id, version } = trigger.dataset;

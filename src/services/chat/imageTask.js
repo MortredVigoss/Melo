@@ -17,7 +17,7 @@ import { generateApiImage } from '../../images/openaiImageEngine.js';
 import { generateImageViaCodex, editImageViaCodex } from '../../images/codexImageEngine.js';
 import { generateImageViaMinimax } from '../../images/imageGen.js';
 import { saveImageArtifact } from '../../images/imageArtifacts.js';
-import { requestedImageCount } from './requestedImageCount.js';
+import { outputQuantity, requestedImageCount } from './requestedImageCount.js';
 import { hydrateAttachments } from '../../media/attachments.js';
 import { createOpenAICompatibleReply } from '../../openai.js';
 import { detectImageMimeFromBytes } from '../../images/imageGen.js';
@@ -46,7 +46,12 @@ export function inferImageTask(text, messages, explicit, interpretation = null) 
   const supplied = hasPicture(latest) ? latest.content.filter(part => part.type === 'image_url').length : 0;
   // An earlier picture that is not at hand, or an unclear use of supplied ones, must not turn into a different paid request.
   if (!supplied && (revises !== false || read.refersToPreviousAttachment !== false) || typeof revises !== 'boolean') return otherwise;
-  if (revises) return taskFor('edit', supplied > 1 ? { separately: true } : {});
+  if (revises) {
+    const chosen = explicit?.count ?? outputQuantity(text);
+    const each = effects[0].imageGrouping === 'each' && supplied > 1 && !explicit?.references?.length && !explicit?.mask;
+    if (each && chosen != null && chosen !== supplied) throw new Error('逐图编辑与成品数量不一致，请选择要编辑的图片或调整数量。');
+    return taskFor('edit', each ? { separately: true, count: supplied } : { separately: false });
+  }
   // What a new picture shows may have to be looked up first.
   return read.needsCurrentData === false ? taskFor('generate') : otherwise;
 }
@@ -95,6 +100,7 @@ export async function runImageTaskWithReceipt({
   sseEmitter,
   onDelta,
   onImageProgress,
+  onJobs,
   selectedModel,
   home,
   dependencies = {},
@@ -145,6 +151,13 @@ export async function runImageTaskWithReceipt({
   }
   if (inputs.length && !['codex-oauth', 'openai-api'].includes(engine))
     throw new Error('当前引擎未接入参考图，请选择 Codex OAuth 或图像 API。');
+  const originals = attachments.filter(a => a.kind === 'image');
+  if (task.action === 'edit' && originals.length && !task.references.length)
+    inputs = originals.map(a => ({ type:'image_url', image_url:{url:a.url} }));
+  if (task.action === 'edit' && task.references.length) {
+    const subject = inputs.findIndex(part => part.role === 'subject');
+    if (subject > 0) inputs.unshift(...inputs.splice(subject,1));
+  }
   const images = [];
   for (const part of inputs) {
     const bytes = inlineImageBytes(part.image_url?.url);
@@ -175,8 +188,22 @@ export async function runImageTaskWithReceipt({
     kind: 'image-task',
     task: { action: task.action, count: task.count, engine, model: requestModel },
   });
+  const separately = task.separately === true && task.action === 'edit';
+  if (separately && (task.count !== images.length || task.references.length || task.mask))
+    throw new Error('逐图编辑需要每张原图对应一个成品，不能混用参考图或遮罩。');
+  const jobs = separately ? images.map(image => [image]) : Array.from({ length: task.count }, () => images);
+  // Store each item before a request starts. A crash, transport failure or
+  // failed local save cannot make this item look safe to submit again.
+  const slots = jobs.map((_, index) => ({ index, status:'pending',
+    ...(separately ? { sourceId:originals[index]?.id } : {}) }));
+  const checkpoint = async () => {
+    await onJobs?.(structuredClone(slots));
+    emit({kind:'image-jobs', retryable:slots.filter(s=>s.status === 'pending' || s.status === 'rejected').length,
+      uncertain:slots.filter(s=>s.status === 'unknown').length});
+  };
+  await checkpoint();
   let before;
-  if (images.length)
+  if (images.length && !separately)
     before = await saveImageArtifact(workspace.rootPath, images[0].buffer, {
       prefix: 'reference',
       signal,
@@ -186,10 +213,6 @@ export async function runImageTaskWithReceipt({
     artifacts = [],
     failures = [],
     reviews = [];
-  // Several photos + an edit request edit each photo on its own (one job per photo);
-  // otherwise the first photo is the base and the rest are references, repeated count times.
-  const separately = task.separately === true && task.action === 'edit' && images.length > 1;
-  const jobs = separately ? images.map(image => [image]) : Array.from({ length: task.count }, () => images);
   let revoked = false;
   const policy = currentRequestContext()?.requestToolPolicy;
   const permitted = remote => {
@@ -233,6 +256,17 @@ export async function runImageTaskWithReceipt({
     for (let pending; (pending = pendingTurnReading(policy, signal));) await pending;
     if (!permitted(engine !== 'sdcpp')) {
       observe('cancelled', { errorCode: 'IMAGE_PERMISSION_REVOKED' });
+      break;
+    }
+    const slot = slots[index];
+    slot.status = 'unknown';
+    await checkpoint();
+    signal?.throwIfAborted();
+    for (let pending; (pending = pendingTurnReading(policy, signal));) await pending;
+    if (!permitted(engine !== 'sdcpp')) {
+      slot.status = 'pending';
+      await checkpoint();
+      observe('cancelled', { errorCode:'IMAGE_PERMISSION_REVOKED' });
       break;
     }
     let generated = false;
@@ -322,6 +356,9 @@ export async function runImageTaskWithReceipt({
         ...(jobBefore ? { beforeUrl: jobBefore.url, beforePath: jobBefore.path } : {}),
       };
       generated = true;
+      slot.status = 'saved';
+      slot.artifactId = artifact.id;
+      await checkpoint();
       artifacts.push(artifact);
       links.push(`![${artifact.title}](${saved.url})`);
       observe('completed', {
@@ -409,6 +446,11 @@ export async function runImageTaskWithReceipt({
         if (!generated) observe('cancelled');
         throw error;
       }
+      if (generated) throw error;
+      if (error?.executionStarted === false || error?.code === 'REQUEST_TOOL_DENIED') {
+        slot.status = 'rejected';
+        await checkpoint();
+      }
       if (error?.code === 'REQUEST_TOOL_DENIED') {
         revoked = true;
         observe('cancelled', { errorCode: 'IMAGE_PERMISSION_REVOKED' });
@@ -418,6 +460,7 @@ export async function runImageTaskWithReceipt({
       for (const key of [config.apiKey, config.minimaxApiKey, api?.apiKey].filter(Boolean))
         message = message.split(key).join('[redacted]');
       message = message.slice(0, 500);
+      if (slot.status === 'unknown') message += '（结果未确认，请先核对服务端记录，避免重复收费。）';
       failures.push(`第 ${index + 1} 张：${message}`);
       observe('failed', { output: message, errorCode: 'IMAGE_GENERATION_FAILED' });
     }

@@ -148,6 +148,7 @@ test('signing in to a service opens its page, keeps the link while it is pending
   await act(form.querySelector('button'));
   assert.deepEqual(h.calls.filter(([path]) => path === '/api/mcp/sign-in').at(-1)[2], { name: 'far', action: 'app', clientId: 'id', clientSecret: 's', scope: '' });
   assert.deepEqual([h.opened.length, adv.signInPages.far], [1, undefined]);
+  assert.equal(form.querySelector('[name=clientSecret]').value, '', 'clear the submitted secret after success');
 });
 
 test('skill detail tab and the SKILL.md cache are feature state; the markdown tab fetches once per skill', async () => {
@@ -184,4 +185,31 @@ test("new skill form defaults to twelve rounds and preserves saved six-round ski
  assert.equal(globalThis.__meloUiInternals__.normalizeSkillFormBody(form).maxIterations, 12);
  form.set("maxIterations", "6");
  assert.equal(globalThis.__meloUiInternals__.normalizeSkillFormBody(form).maxIterations, 6);
+});
+
+test('sign-out never hides an uncommitted write and distinguishes local success from remote revocation', async () => {
+  const responses = {'/api/mcp/sign-in':new Error('internal detail unavailable'),'/api/mcp/servers':{servers:[],states:{far:{signIn:{status:'signed-in'}}}}};
+  const h = harness({responses}), act=()=>click(h,'manage-mcp-sign-in','<button data-server-name="far" data-sign-in-action="sign-out"></button>');
+  await act();
+  assert.equal(h.errors.length,1);
+  assert.doesNotMatch(h.errors[0],/internal detail/);
+  assert.equal(h.feature.getState().advanced.mcpStates.far.signIn.status,'signed-in');
+  responses['/api/mcp/sign-in']={ok:true};
+  responses['/api/mcp/servers'].states.far.signIn={status:'none',revocation:'unconfirmed'};
+  await act();
+  assert.match(h.errors.at(-1),/revocation|撤销/);
+});
+
+test('an MCP secret stays only with its own application and only on failed save',async () => {
+  const h=harness({responses:{'/api/mcp/sign-in':new Error('fixture'),'/api/mcp/servers':{servers:[],states:{}}}});
+  const panel=el('<details data-mcp-app><input name="clientId" value="a"><input type="password" name="clientSecret" value="draft"><input name="scope"><button data-server-name="far" data-sign-in-action="app"></button></details>');
+  const id=panel.querySelector('[name=clientId]'),secret=panel.querySelector('[name=clientSecret]');
+  const save=()=>h.feature.actions['manage-mcp-sign-in']({trigger:panel.querySelector('button')});
+  await save();
+  assert.equal(secret.value,'draft');
+  id.value='b';
+  assert.equal(h.feature.handleInput(id),true);
+  assert.equal(secret.value,'');
+  await save();
+  assert.equal(h.calls.filter(([path])=>path==='/api/mcp/sign-in').at(-1)[2].clientSecret,'');
 });

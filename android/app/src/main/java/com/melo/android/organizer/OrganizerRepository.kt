@@ -31,7 +31,7 @@ class OrganizerRepository(private val context: Context) {
         if (loaded) return@withLock
         mutable.value = database.document().load()?.let { MeloJson.decodeFromString<OrganizerData>(it.payload) } ?: OrganizerData()
         check(mutable.value.version == 1) { "Organizer 数据版本不兼容。" }
-        val interrupted = mutable.value.copy(deliveries = mutable.value.deliveries.map { if (it.status in setOf("received", "ringing")) it.copy(status = "missed") else it })
+        val interrupted = reminders.recoverClaims(mutable.value)
         if (interrupted != mutable.value) { database.document().save(OrganizerDocument(payload = MeloJson.encodeToString(interrupted))); mutable.value = interrupted }
         loaded = true
     }

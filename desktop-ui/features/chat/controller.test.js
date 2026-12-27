@@ -2752,3 +2752,44 @@ test('a shorter streaming placeholder can clamp the bottom before its scroll eve
   h.feature.updateThreadAutoFollow(view);
   assert.equal(h.chat().threadAutoFollow, false);
 });
+
+test('an unfinished attachment stays visible in Runs and can restore its approval without re-sending', async () => {
+  const h=harness(), sse=server();
+  const run={chatId:'chat-a',requestId:'waiting',runId:'running-1',status:'waiting',startedAt:1};
+  const prompt={requestId:'still-open',toolId:'file_edit',args:{}};
+  h.feature.followRuns([run]); await flush();
+  sse.send('started',run);sse.send('tool_permission',prompt);await flush();
+  assert.equal(h.state.permissions.length,1);
+  sse.close();await flush(15);
+  assert.equal(h.feature.endedHere(run.requestId),false);
+  h.feature.followRuns([run]);await flush();
+  assert.equal(sse.streams.length,2);
+  assert.ok(sse.streams.every(s=>s.url.startsWith('/api/runs/stream?')));
+  sse.send('started',run);sse.send('tool_permission',prompt);await flush();
+  assert.deepEqual(h.state.permissions.map(x=>x.requestId),['still-open']);
+  sse.send('tool_permission_closed',{requestId:prompt.requestId});await flush();
+  assert.equal(h.state.permissions.length,0);
+  sse.complete(run);sse.close();await flush(12);
+  assert.equal(h.feature.endedHere(run.requestId),true);
+});
+
+test('a send whose first rejoin also breaks follows the live request and retires only its literal draft', async () => {
+  for (const editing of [false,true]) {
+    const h=harness(),sse=server();
+    h.chat().composer='original';
+    const sending=h.send();await flush();
+    const run={chatId:'chat-a',requestId:sse.streams[0].body.requestId,runId:'active',startedAt:1,status:'running'};
+    sse.send('started',run);sse.close();await flush();
+    sse.streams.at(-1).controller.error(new TypeError('offline'));
+    await sending;
+    assert.equal(h.feature.endedHere(run.requestId),false);
+    if (editing) h.chat().composer='my new draft';
+    h.feature.followRuns([run]);await flush();
+    assert.equal(sse.streams.length,3);
+    assert.equal(sse.streams.filter(s=>s.body).length,1);
+    sse.send('started',run);sse.complete({...run,messageSaved:true});sse.close();await flush(20);
+    assert.equal(h.chat().composer,editing ? 'my new draft':'');
+    assert.equal(h.chat().recoveredDrafts.length,0);
+    h.feature.followRuns([run]);await flush();assert.equal(sse.streams.length,3);
+  }
+});

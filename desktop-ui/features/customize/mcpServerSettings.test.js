@@ -57,3 +57,16 @@ test('an application typed in for the sign-in stays when the connection drops', 
   assert.equal(find('[data-mcp-app]').open, true);
   assert.equal(find('[name=clientId]').value, 'my-app');
 });
+
+test('a changed saved registration does not retain the secret of the previous client', () => {
+  const app=(clientId,hasSecret=false)=>({ ...CONNECTED,signIn:{...signIn,clientId,hasSecret} });
+  const {redraw,find}=openPage({state:app('first')});
+  find('[name=clientSecret]').value='draft';
+  redraw({state:{...app('first'),status:'reconnecting'}});
+  assert.equal(find('[name=clientSecret]').value,'draft');
+  redraw({state:app('second')});
+  assert.equal(find('[name=clientSecret]').value,'');
+  find('[name=clientSecret]').value='new value';
+  redraw({state:app('second',true)});
+  assert.equal(find('[name=clientSecret]').value,'');
+});

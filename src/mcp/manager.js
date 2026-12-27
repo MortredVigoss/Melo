@@ -164,8 +164,8 @@ export async function mcpSignIn(name, { action, clientId, clientSecret, scope } 
   if (!signIn) throw new Error('This service has no sign-in.');
   if (action === 'start') return signIn.start({ language });
   if (action === 'cancel') signIn.cancel();
-  else if (action === 'sign-out') await signIn.signOut();
-  else if (action === 'app') await signIn.useApp({ clientId, clientSecret, scope });
+  else if (action === 'sign-out') return signIn.signOut();
+  else if (action === 'app') return signIn.useApp({ clientId, clientSecret, scope });
   else throw new Error('Unknown sign-in step.');
   return {};
 }

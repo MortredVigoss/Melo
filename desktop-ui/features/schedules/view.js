@@ -58,7 +58,7 @@ const chatNote = task => task.waitsForChat
 
 function actions(task) {
   const id = escapeHtml(task.id);
-  const button = (action, label, primary = false) => ui`<button class="small-button ${primary ? 'is-primary' : ''}" type="button" data-action="schedule-action" data-task-action="${action}" data-task-id="${id}">${escapeHtml(label)}</button>`;
+  const button = (action, label, primary = false) => ui`<button class="small-button ${primary ? 'is-primary' : ''}" type="button" data-action="schedule-action" data-task-action="${action}" data-task-id="${id}" data-request-id="${escapeHtml(task.runningRequestId || '')}">${escapeHtml(label)}</button>`;
   const once = task.schedule.kind === 'once';
   const main = task.runningSince ? button('stop', t('停止这一次'))
     : task.status !== 'ready' ? button('resume', once && task.schedule.at <= Date.now() ? t('再运行一次') : t('继续'), true)

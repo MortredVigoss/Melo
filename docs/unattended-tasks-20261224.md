@@ -9,6 +9,8 @@
 - 记录规则在 `src/reminders/taskRecord.js`，读写由 `src/reminders/scheduler.js` 统一排队。
 - 每个任务有自己的对话、工作文件夹、批准过的命令、用量上限和最近 20 次运行记录。删除对话会删掉其中的提醒，任务则暂停，命令批准清空。
 
+创建任务时，所有命令与其输入先在存储队列内准备完毕，再一次写入完整记录。准备失败不发布任务。运行中列表的 `runningRequestId` 只指向当前一次，调用停止接口必须把它作为 `requestId` 连同任务 ID 一起传回。任务已结束或换轮后返回 `TASK_CHANGED`，界面重新读取。已确认的操作优先于较早发出的列表请求。
+
 ## 运行
 
 `src/services/task/unattendedRun.js:createUnattendedRunner` → `sendChatMessage` → 与普通聊天相同的 prepare、invoke-model、finalize。

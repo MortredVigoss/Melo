@@ -60,7 +60,9 @@ export async function generateApiImage({
   });
   if (!response.ok) {
     const text = (await response.text()).split(connection.apiKey).join('[redacted]').slice(0, 600);
-    throw new Error(`图像 API 请求失败 (${response.status})：${text}`);
+    const error = new Error(`图像 API 请求失败 (${response.status})：${text}`);
+    if ([400,401,403,404,413,415,422,429].includes(response.status)) error.executionStarted = false;
+    throw error;
   }
   let encoded,
     usage,

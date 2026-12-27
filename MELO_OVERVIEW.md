@@ -253,6 +253,10 @@
 
 ## 4. 最新交接
 
+### 2026-12-27 — R01–R18 固定清单
+
+从主线 `95c97162` 开始，桌面、共享内核、iPhone 和 Android 按职责修正 18 组边界。覆盖图片、待答和审核、断流与退出、定时任务、MCP、价格及通知。固定清单见 [R01–R18 记录](docs/recheck-fixes-20261227.md) 和 [验收规则](docs/audit/recheck-groups.json)。本地集成 run-exb568 通过 6,071 项 JS、44 组 Swift、430 项 Android JVM。1 项 Linux 专用检查不适用于 Mac。两端模拟器已验续答，本批未覆盖安装。
+
 ### 2026-12-27 — 方案 C 合并前复测
 
 独立优化提交 20d1f34e，整合主线 77bd0c39 后验证 21f1905e。三类修正落在文件工具的定义和读回、atomicPublication 的最后一次现场确认、任务内结果的按需可见性。真实 gpt-6.1-sol 相邻配对，16 题按预设标准 15/16 到 16/16，忽略额外空行后两边相同。总 token 194,397 到 187,361，累计 95.745 到 105.546 秒。补充 4 题均通过，耗时少 15.97%、token 少 25.75%。[复测](docs/architecture-c-optimization-20261227.md) · [逐题记录](docs/evidence/architecture-c-optimization-20261227.json)。run-wSwrd8 选组 772 通过、1 项 Linux 专用跳过。未验证真实跨设备协作、付费服务或稳定加速。未推送、安装。

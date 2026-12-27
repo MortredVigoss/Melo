@@ -203,3 +203,27 @@ test('messagesHaveInputImages — defensive: bad shapes never throw', () => {
     );
   }
 });
+
+test('a switch after assembly cannot send the old turn from a new account, including delivery requests',async t=>{
+  const {mkdtemp,rm,writeFile}=await import('node:fs/promises');
+  const {tmpdir}=await import('node:os');
+  const {join}=await import('node:path');
+  const {withCodexRecipient,getCodexCredential}=await import('./codexAuth.js');
+  const {createOpenAICompatibleReply}=await import('./openai.js');
+  const previous=process.env.CODEX_HOME, home=await mkdtemp(join(tmpdir(),'melo-recipient-'));
+  process.env.CODEX_HOME=home;
+  t.after(async()=>{ if(previous===undefined)delete process.env.CODEX_HOME;else process.env.CODEX_HOME=previous;await rm(home,{recursive:true,force:true}); });
+  const login=(id,token)=>writeFile(join(home,'auth.json'),JSON.stringify({tokens:{account_id:id,access_token:token}}));
+  await login('first','dummy');
+  const sender=t.mock.method(globalThis,'fetch',async()=>{throw Error('unexpected network');});
+  await withCodexRecipient(async original=>{
+    assert.equal(original,'first');
+    await login('first','rotated');
+    assert.equal((await getCodexCredential()).accessToken,'rotated');
+    await login('second','other');
+    for(const purpose of ['loop','independent-review','limit-delivery']) {
+      await assert.rejects(createOpenAICompatibleReply({authMode:'codex',model:'fixture',purpose,messages:[{role:'user',content:'item'}]}),{code:'CONTINUATION_CHANGED'});
+    }
+    assert.equal(sender.mock.callCount(),0);
+  });
+});

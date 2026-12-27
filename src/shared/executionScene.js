@@ -124,6 +124,10 @@ export function applyExecutionEvent(scene, event) {
     scene.imageTask = { action:event.task.action, count:Math.max(1,Math.min(20,Number(event.task.count)||1)), engine:sceneText(event.task.engine,100), model:sceneText(event.task.model,200) };
     scene.requestedImages = scene.imageTask.count;
   }
+  if (event.kind === 'image-jobs' && scene.imageTask) {
+    scene.imageTask.retryable = Math.min(scene.imageTask.count, Math.max(0, Number(event.retryable) || 0));
+    scene.imageTask.uncertain = Math.min(scene.imageTask.count, Math.max(0, Number(event.uncertain) || 0));
+  }
   if (event.kind === 'preview' && event.id && sceneUrl(event.url)) {
     scene.previews ||= [];
     const previous=scene.previews.find(p=>p.operationId===event.id);

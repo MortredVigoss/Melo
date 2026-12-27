@@ -260,3 +260,17 @@ test('sends Melo local API token on every request when the desktop app passes on
   const plain = new MeloClient({ fetchImpl: async () => json({}) });
   assert.deepEqual(plain.headers({ a: '1' }), { a: '1' });
 });
+
+test('task decisions use the task scope and stale prompts cannot be answered', async () => {
+  let live;
+  const f = fixture({ stream: request => { live = liveStream(request); return live.response; } });
+  const sending = f.client.send('check the schedule'); await tick();
+  live.send('tool_permission',{requestId:'expired',kind:'task_scope',toolIds:['a']});
+  live.send('tool_permission_closed',{requestId:'expired',reason:'timeout'});
+  live.send('tool_permission',{requestId:'live',kind:'task_scope',toolIds:['a','b']});
+  await tick();
+  await assert.rejects(f.client.respondPermission('expired','allow'),{code:'PERMISSION_NOT_PENDING'});
+  await f.client.respondPermission('live','allow');
+  assert.deepEqual(f.requests.filter(x=>x.route.endsWith('permission-response')).map(x=>x.body),[{requestId:'live',granted:true,scope:'task'}]);
+  live.finish();await sending;
+});

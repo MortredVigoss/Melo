@@ -261,6 +261,8 @@ struct PhoneReplyCursor: Codable {
     var observations: Data?
     var budget: Data?
     var candidate: String?
+    // An option is not published until the same review as the accompanying answer ends.
+    var candidateQuestion: MessageChoices?
     var sources: [WebSource] = []
     var searched = false
     var receipts: [String: String] = [:]
@@ -450,6 +452,9 @@ final class AgentLoop: @unchecked Sendable {
         if let goalState { outcome.text = try goalState.safeReply(outcome.text, locale: locale, observations: completionObservations) }
         outcome.finalRound?.text = outcome.text
         outcome.completion = AgentCompletionReceipt.make(goal: latestUserMessage, reply: outcome.text, observations: completionObservations, terminalReason: outcome.stop == .budget ? "BUDGET_EXHAUSTED" : completionTerminalReason, task: goalState?.snapshot)
+        if let choices = outcome.choices, choices.isQuestion {
+            await stage(AgentStageEvent(id: "ask:user", name: "向你提问", status: "completed", output: choices.question ?? ""))
+        }
         if let receipt = outcome.completion { await hooks.onStage?("completion", "目标回执", receipt.outcome == "completed" || outcome.choices != nil ? "completed" : "failed", receipt.summary) }
         if outcome.choices == nil, hooks.asking.suggests, outcome.stop == .answered { outcome.choices = MessageChoices(goalState?.suggestions(written, outcome: outcome.completion?.outcome ?? "")) }
         return outcome
@@ -562,7 +567,7 @@ final class AgentLoop: @unchecked Sendable {
         let leadCore = try PhoneCoreTurn(tools: Array(offered), rounds: maxIterations, callsPerRound: maxCallsPerResponse, timeoutMs: budget.remainingMs())
         var core = leadCore
         let memberPolicy = (SharedLoopPolicy.value("taskEvaluation",["action":"policy"]) as? [String:Any])?["member"] as? [String:Int] ?? [:]
-        func finishJob(_ answer: String, limited: Bool = false, deliver: Bool = false) async {
+        func finishJob(_ answer: String, limited: Bool = false, deliver: Bool = false) async throws {
             guard let active = job else { return }
             var answer = answer
             if deliver && !Task.isCancelled && budget.exhausted(phase:"delivery") == nil {
@@ -590,6 +595,8 @@ final class AgentLoop: @unchecked Sendable {
                     "reply":answer, "observations":observations]]) as? [String:Any]
                 partial = receipt?["outcome"] as? String != "completed"
             }
+            // Capture the member's marker before making a presentation-only handoff.
+            try goal.update("inheritRisk", ["reply": answer])
             let handoff = SharedLoopPolicy.value("internalRouting", ["action":"handoff", "job":active, "answer":answer,
                 "observations":observations, "limited":partial]) as? String ?? "Unverified internal job."
             if let leadRound = leadAssignmentRound, let call = leadRound.calls.first {
@@ -684,6 +691,7 @@ final class AgentLoop: @unchecked Sendable {
                 completionObservations += resumed["observations"] as? [[String: Any]] ?? []
                 boundObservations()
                 try leadCore.event("inherit-effects", resumed["effects"] as? [String: Any] ?? [:])
+                if let risk = resumed["risk"] as? [String: Any] { try goal.update("inheritRisk", ["member": risk]) }
             }
             if let instructions = resumed["instructions"] as? String { transcript.append(.userText(instructions)) }
         }
@@ -706,7 +714,7 @@ final class AgentLoop: @unchecked Sendable {
         }
         func joinSupplements(_ supplements: [String]) async throws {
             guard !supplements.isEmpty else { return }
-            await finishJob("Interrupted by updated user instructions.", limited: true)
+            try await finishJob("Interrupted by updated user instructions.", limited: true)
             for index in assignments.indices {
                 assignments[index].removeValue(forKey: "submitted")
                 member.assignments[index].removeValue(forKey: "submitted")
@@ -717,6 +725,7 @@ final class AgentLoop: @unchecked Sendable {
             }
             member.disabled = catalog == nil
             candidateRound = nil
+            cursor.candidateQuestion = nil
             transcript.append(.userText(contract.supplementMessage(supplements)))
             await hooks.onSupplementsJoined?(supplements)
         }
@@ -742,13 +751,25 @@ final class AgentLoop: @unchecked Sendable {
             }
             searched = searched || round.searched
         }
+        func writtenOutcome(_ candidate: AgentRound) throws -> AgentLoopOutcome {
+            var outcome = AgentLoopOutcome(text: candidate.text, stop: .answered, finalRound: candidate, sources: sources, searched: searched, calls: records)
+            if let choices = cursor.candidateQuestion {
+                let effects = core.effects
+                let work = PhoneAsking.value("record", ["work": ["observations": completionObservations,
+                    "calls": givenArguments, "at": timestamp(), "goalState": goal.snapshot ?? [:],
+                    "effects": ["successful": effects["successfulEffects"] ?? [], "uncertain": effects["uncertainEffects"] ?? []]]])
+                outcome.choices = choices
+                outcome.work = try work.map { try JSONSerialization.data(withJSONObject: $0) }
+            }
+            return outcome
+        }
         /// The answer the Agent has written, for a turn that cannot go on; nil when there is none. It goes out as
         /// it stands, with what is still open named after it.
         func deliverWritten() throws -> AgentLoopOutcome? {
             guard goal.answered, let candidate = candidateRound else { return nil }
             try goal.update("stop", ["observations": completionObservations])
             writtenDelivered = true
-            return AgentLoopOutcome(text: candidate.text, stop: .answered, finalRound: candidate, sources: sources, searched: searched, calls: records)
+            return try writtenOutcome(candidate)
         }
         /// The loop was stopped (the same failure again and again, no progress …).
         func stoppedOutcome() throws -> AgentLoopOutcome {
@@ -761,8 +782,8 @@ final class AgentLoop: @unchecked Sendable {
             if iteration > 0 || hooks.resumeCursor != nil {
                 try await joinSupplements(await takeSupplements())
             }
-            if job != nil && core === leadCore { await finishJob("Lead input reserve reached; member did not start.", limited:true) }
-            if job != nil && (budget.exhausted() != nil || core.rounds >= (job?["roundLimit"] as? Int ?? 0) || !core.active) { await finishJob("Member allowance reached. Use recorded evidence and request only a specific missing gap.", limited:true, deliver:true) }
+            if job != nil && core === leadCore { try await finishJob("Lead input reserve reached; member did not start.", limited:true) }
+            if job != nil && (budget.exhausted() != nil || core.rounds >= (job?["roundLimit"] as? Int ?? 0) || !core.active) { try await finishJob("Member allowance reached. Use recorded evidence and request only a specific missing gap.", limited:true, deliver:true) }
             if let exhausted = rootBudget.exhausted() {
                 let text = await exhaustedStop(exhausted)
                 return try await deliverLimit("BUDGET_EXHAUSTED", fallback: text, pending: candidateRound, transport: transport, sources: sources, searched: searched, records: records, iteration: iteration)
@@ -832,7 +853,7 @@ final class AgentLoop: @unchecked Sendable {
                     if (error as? URLError)?.code == .cancelled || error is CancellationError { throw error }
                     if job != nil {
                         if !transport.metersBudget { budget.record(providerCalls:1) }
-                        try core.event("feedback"); await finishJob("Member model request failed before delivery.", limited:true)
+                        try core.event("feedback"); try await finishJob("Member model request failed before delivery.", limited:true)
                         iteration += 1; continue work
                     }
                     // A limit that does not allow another attempt: what failed is the service, as without a retry.
@@ -878,12 +899,16 @@ final class AgentLoop: @unchecked Sendable {
                 await stage(AgentStageEvent(id: "goal-check:\(iteration)", name: "核对任务交付", status: "completed", output: decision["explanation"] as? String ?? decision["reason"] as? String ?? "", goalReview: review))
                 if decision["decision"] as? String == "continue" {
                     try core.event("feedback", ["repair": true])
+                    if cursor.candidateQuestion != nil {
+                        cursor.candidateQuestion = nil
+                        candidateRound = nil
+                    }
                     transcript.append(.userText(decision["feedback"] as? String ?? ""))
                     iteration += 1
                     continue
                 }
                 try core.event("complete")
-                return AgentLoopOutcome(text: candidate.text, stop: .answered, finalRound: candidate, sources: sources, searched: searched, calls: records)
+                return try writtenOutcome(candidate)
             }
             let calls = (transport.offersTools && tools != nil || catalog != nil || hooks.asking.definition != nil) ? round.calls : []
             if job == nil, !checkingGoal { await hooks.onDraft?(calls.isEmpty ? Self.draftText(round.text) : "", true) }
@@ -908,14 +933,18 @@ final class AgentLoop: @unchecked Sendable {
                 let worked = completionObservations.contains { $0["executed"] as? Bool == true && $0["earlier"] as? Bool != true }
                 let asked = PhoneAsking.value("ask", ["arguments": args, "worked": worked, "reply": round.text]) as? [String: Any] ?? [:]
                 if let choices = MessageChoices(asked["choices"]), let reply = PhoneAsking.value("reply", ["reply": round.text, "choices": choices.object]) as? String {
-                    try goal.update("ask", ["reply": reply, "observations": completionObservations])
+                    try goal.update("inheritRisk", ["reply": round.text])
+                    try goal.update("ask", ["reply": reply, "choices": choices.object, "observations": completionObservations])
+                    round.text = reply
+                    candidateRound = round
+                    cursor.candidateQuestion = choices
+                    if goal.checking {
+                        try core.event("feedback")
+                        iteration += 1
+                        continue
+                    }
                     try core.event("complete")
-                    await stage(AgentStageEvent(id: "ask:user", name: "向你提问", status: "completed", output: choices.question ?? ""))
-                    let effects = core.effects
-                    let work = PhoneAsking.value("record", ["work": ["observations": completionObservations, "calls": givenArguments, "at": timestamp(),
-                        "effects": ["successful": effects["successfulEffects"] ?? [], "uncertain": effects["uncertainEffects"] ?? []]]])
-                    return AgentLoopOutcome(text: reply, stop: .answered, finalRound: round, sources: sources, searched: searched, calls: records, choices: choices,
-                                            work: try work.map { try JSONSerialization.data(withJSONObject: $0) })
+                    return try writtenOutcome(round)
                 }
                 transcript.append(.toolRound(round, [AgentToolResult(call: call, modelOutput: PhoneToolEnvelope.failure("INVALID_ARGS", asked["output"] as? String ?? contract.unknownToolOutput))]))
                 try core.event("feedback")
@@ -949,7 +978,7 @@ final class AgentLoop: @unchecked Sendable {
             var memberCandidate = false
             if let active = job, calls.isEmpty {
                 try core.event("feedback")
-                await finishJob(round.text)
+                try await finishJob(round.text)
                 let report = member.reports.last.flatMap { try? JSONSerialization.jsonObject(with: Data($0.utf8)) as? [String:Any] }
                 let ready = SharedLoopPolicy.value("internalRouting", ["action":"candidate", "job":active, "answer":round.text, "status":report?["status"] ?? ""]) as? String
                 guard let ready, !ready.isEmpty else { iteration += 1; continue }
@@ -993,8 +1022,11 @@ final class AgentLoop: @unchecked Sendable {
                 let args = OrderedJSON.arguments(call.arguments)
                 return ["id": call.callID, "name": call.name, "arguments":(try? JSONSerialization.jsonObject(with:Data(call.arguments.utf8))) as Any? ?? [:], "effect": PhoneCoreTurn.effect(call.name, arguments: call.arguments), "fingerprint": PhoneCoreTurn.fingerprint(call.name + args.canonicalJSON)]
             }])
-            if !core.active && job != nil { await finishJob("Member execution stopped: " + core.reason, limited:true); iteration += 1; continue }
+            if !core.active && job != nil { try await finishJob("Member execution stopped: " + core.reason, limited:true); iteration += 1; continue }
             if !core.active { return try stoppedOutcome() }
+            // Keep rejected proposals in the turn's round budget and pair every
+            // refusal with its original wire id, before capability prompts or tools.
+            let mixedQuestion = calls.count > 1 && calls.contains { $0.name == PhoneAsking.toolName }
             var results: [AgentToolResult] = []
             // A batch made only of independent page reads loads them side by side,
             // at most parallelPageReads at a time (2026-11-10 latency audit: a 20 s
@@ -1042,12 +1074,15 @@ final class AgentLoop: @unchecked Sendable {
                 var executed = false
                 var withheldBeforeStart = false
                 var replayed = false
+                var deduplicated = false
                 var cancelled = false
                 var image: (Data, String)? = nil
                 var capability: CapabilityAudit? = nil
                 let key = PhoneCoreTurn.fingerprint(call.name + args.canonicalJSON)
                 if Task.isCancelled {
                     outcome = PhoneToolEnvelope.finalize(ok: false, error: "ABORTED", output: "Aborted before execution.")
+                } else if mixedQuestion {
+                    outcome = PhoneToolEnvelope.finalize(ok: false, error: "QUESTION_MIXED", output: PhoneAsking.value("alone", [:]) as? String ?? contract.unknownToolOutput)
                 } else if (superseded || denied) && pageReads[call.callID] == nil {
                     outcome = Self.supersededOutcome()
                 } else if let job, !(job["tools"] as? [String] ?? []).contains(call.name) {
@@ -1062,6 +1097,7 @@ final class AgentLoop: @unchecked Sendable {
                     outcome = PhoneToolEnvelope.finalize(ok: false, error: "ROUTE_DENIED", output: PhoneAsking.value("alone", [:]) as? String ?? "")
                 } else if !core.permits(call.callID) {
                     let rejected = core.rejection(call.callID)
+                    deduplicated = rejected.code == "ALREADY_EXECUTED"
                     outcome = PhoneToolEnvelope.finalize(ok: false, error: rejected.code, output: rejected.code == "UNKNOWN_TOOL" ? contract.unknownToolOutput : rejected.output)
                 } else if offered.contains(call.name), let prior = hooks.resumeCursor?.receipts[key] {
                     // Enforce the current specialist's scope before showing a previous receipt.
@@ -1129,7 +1165,7 @@ final class AgentLoop: @unchecked Sendable {
                 record.capability = capability
                 records.append(record)
                 if hooks.asking.definition != nil, executed { givenArguments.append(["id": call.callID, "arguments": call.arguments]) }
-                if let rows = SharedLoopPolicy.value("completionObservation", ["observation": ["id": call.callID, "name": call.name, "ok": outcome.ok, "code": outcome.code ?? "", "executed": ran, "receipt": receipt, "output": outcome.output, "declaration": ["effect": PhoneCoreTurn.effect(call.name, arguments: call.arguments)]]]) as? [[String: Any]] {
+                if let rows = SharedLoopPolicy.value("completionObservation", ["observation": ["id": call.callID, "name": call.name, "ok": outcome.ok, "code": outcome.code ?? "", "deduplicated": deduplicated, "executed": ran, "receipt": receipt, "output": outcome.output, "declaration": ["effect": PhoneCoreTurn.effect(call.name, arguments: call.arguments)]]]) as? [[String: Any]] {
                     completionObservations.append(contentsOf: rows)
                     boundObservations()
                 }

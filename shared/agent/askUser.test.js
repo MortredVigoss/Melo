@@ -121,3 +121,20 @@ test('question identity and a bound scope are required at the shared host bridge
     assert.doesNotMatch(JSON.stringify(value),/opens at nine/);
   }
 });
+
+test('unanswered risks survive a question restart but only their flag may cross recipients', () => {
+  const call = input => evaluate({ version:1, op:'goal', ...input }).value;
+  const goalState = { highRisk: 'first draft', independentReview: { status: 'done', doubts: [{ statement: 'Only for original reader', problem: 'Verify this fact' }] } };
+  const record = JSON.parse(JSON.stringify(workRecord({ ...work, goalState })));
+  for (const scope of [recipient.scope, 'other']) {
+    const prior = resumedWork(record, { ...recipient, scope });
+    const start = call({ action:'start', goal:'Continue' });
+    const state = call({ action:'inheritRisk', state:start, member:prior.risk });
+    const checking = call({ action:'candidate', state, candidate:{ reply:'Next draft' } });
+    assert.equal(checking.phase, 'checking');
+    const request = call({action:'request',state:checking});
+    assert.equal(JSON.stringify(request).includes('Verify this fact'), scope === recipient.scope);
+    assert.equal(JSON.stringify(request).includes('Only for original reader'), scope === recipient.scope);
+    assert.equal(call({action:'review',state:checking,response:'{"decision":"pass"}'}).reason, 'INDEPENDENT_REVIEW_PASSED');
+  }
+});

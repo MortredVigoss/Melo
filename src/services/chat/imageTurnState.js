@@ -31,17 +31,32 @@ export async function imageFollowUpAttachments({ chat, attachments, imageTask, h
 
 export function restoreImageRetry(chat, task) {
   const source = chat.messages.find(m => m.role === 'user' && m.metadata?.runId === task.retryOf);
-  if (!source) throw new Error('原图像任务不可用，请重新附加图片。');
-  return {content:source.content, attachments:source.attachments || [],
-    imageTask:{...(source.metadata?.imageTask || task),count:task.count,retryOf:task.retryOf}};
+  const original = source?.metadata.imageTask;
+  const slots = source?.metadata.imageJobs;
+  if (!original || !Array.isArray(slots) || slots.length !== original.count ||
+      chat.messages.some(m=>m.role==='user' && m.metadata?.imageTask?.retryOf===task.retryOf && Array.isArray(m.metadata.imageJobs)))
+    throw new Error('无法确认重试范围或该批已补做，请核对最新任务。');
+  const retry = slots.filter(row => row.status === 'pending' || row.status === 'rejected');
+  if (!retry.length || retry.length !== task.count) throw new Error('可重试的图片数量有变，请核对最新任务。');
+  let attachments = source.attachments || [];
+  if (original.separately) {
+    const images = attachments.filter(a=>a.kind==='image');
+    if (images.length !== slots.length || new Set(images.map(a=>a.id)).size !== images.length ||
+        slots.some((row,index)=>row.index !== index || !row.sourceId || images[index].id !== row.sourceId))
+      throw new Error('重试原图已变更，请重新选择。');
+    attachments = retry.map(row=>images[row.index]);
+  }
+  return {content:source.content, attachments,
+    imageTask:{...original, count:retry.length, retryOf:task.retryOf}};
 }
 
-export async function persistResolvedImageTask(context, task) {
+export async function persistResolvedImageTask(context, task, slots) {
   await updateStateAtomically(state => {
     requireOpenTurn(state, context);
     const message = state.chats.find(c => c.id === context.chatId)?.messages.find(m => m.role === 'user' && m.metadata?.runId === context.runId);
     if (!message) throw new Error('原图像请求已不存在。');
     message.metadata.imageTask = task;
+    if (slots) message.metadata.imageJobs = slots;
   }, {home:context.home});
 }
 

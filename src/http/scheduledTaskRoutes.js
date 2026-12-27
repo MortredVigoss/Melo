@@ -6,7 +6,7 @@ import { readJsonBody, sendJson } from './transport.js';
 const TASK_ID = /^task_[0-9a-f-]{36}$/i;
 const ACTIONS = {
   run: (tasks, { id }) => tasks.runNow(id),
-  stop: (tasks, { id }) => tasks.stopRun(id),
+  stop: (tasks, { id, requestId }) => tasks.stopRun(id, requestId),
   pause: (tasks, { id }) => tasks.pause(id),
   resume: (tasks, { id }) => tasks.resume(id),
   delete: (tasks, { id, version }) => tasks.remove(id, version),
@@ -16,7 +16,7 @@ const CONFLICTS = new Set(['TASK_RUNNING', 'TASK_CHANGED', 'TASK_RUN_LIMIT', 'TA
 
 const view = ({ id, version, agentId, title, prompt, chatId, status, pausedFor = null, schedule, nextRunAt, failures, limits, usage, commands, run, runs, createdAt, waitsForChat }) => ({
   id, version, agentId, title, prompt, chatId, status, pausedFor, schedule, nextRunAt, failures, limits, usage, createdAt,
-  commands: commands.map(row => row.command), runningSince: run?.startedAt || null, waitsForChat, runs,
+  commands: commands.map(row => row.command), runningSince: run?.startedAt || null, runningRequestId: run?.requestId || null, waitsForChat, runs,
 });
 
 export function createScheduledTaskRoutes({ tasks, plannedCount = () => 0 }) {

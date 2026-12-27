@@ -58,3 +58,14 @@ test('two independent processes retain every server while updating the same home
   const db = store(home);
   for(const id of ['a','b']) for(let i=0;i<12;i++) assert.deepEqual(await db.get(id+i),{i});
 });
+
+test('a delayed write cannot republish the sign-in another instance has removed', async t => {
+  const home=await folder(t), a=store(home), b=store(home);
+  const before={url:'https://fixture.invalid/',tokens:{access_token:'old'}};
+  await a.set('item',before);
+  await b.set('item',null);
+  await assert.rejects(a.set('item',{...before,tokens:{access_token:'late'}},{expected:before}),/changed/);
+  assert.equal(await b.get('item'),null);
+  await a.set('item',before,{expected:null});
+  assert.deepEqual(await b.get('item'),before);
+});

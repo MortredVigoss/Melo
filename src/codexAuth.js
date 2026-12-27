@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { access, readFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
@@ -172,8 +173,24 @@ async function resolveBestCodexCredential() {
   return cacheResolvedCredential(codexCredential);
 }
 
+// The same receiver must handle the lead, its reviewer, delegated
+// requests and any delivery fallback. Never cache credentials inside a
+// resumed turn: the external login can change without Melo being told.
+const recipient = new AsyncLocalStorage();
+export const expectedCodexAccount = () => recipient.getStore();
+export async function withCodexRecipient(work) {
+  const previous = expectedCodexAccount();
+  if (previous) return work(previous);
+  const account = resolveCodexFileCredential(await readCodexAuthFile()).accountId;
+  return recipient.run(account, () => work(account));
+}
 export async function getCodexCredential() {
-  return resolveBestCodexCredential();
+  const expected = expectedCodexAccount();
+  if (expected === undefined) return resolveBestCodexCredential();
+  const current = resolveCodexFileCredential(await readCodexAuthFile());
+  if (current.accountId !== expected)
+    throw Object.assign(new Error('The account changed before the request was sent.'), {code:'CONTINUATION_CHANGED'});
+  return current;
 }
 
 export async function getCodexAuthState() {

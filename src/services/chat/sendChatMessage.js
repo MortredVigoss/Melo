@@ -463,7 +463,7 @@ async function executeChatTurn({
       latestUserMessage: trimmed,
       imageTask,
       teamPlan,
-      onImageTaskResolved: task => persistResolvedImageTask(context, task),
+      onImageTaskResolved: (task, slots) => persistResolvedImageTask(context, task, slots),
       onImageProgress: async progress => {
         partialImageMessage = await persistImageProgress(context, progress, {id:effectiveAgentId,name:activeAgentProfile.name});
       },

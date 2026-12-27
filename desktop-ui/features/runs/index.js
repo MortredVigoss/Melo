@@ -3,6 +3,8 @@ import { installRunsController, runsActions, refreshRuns, followAfterRender, clo
 import { runsState } from './state.js';
 import { renderLiveRuns, waitingRuns } from './view.js';
 
+export { createNotificationOpener } from './controller.js';
+
 export function installRunsFeature(context) {
   installRunsController(context);
   return {

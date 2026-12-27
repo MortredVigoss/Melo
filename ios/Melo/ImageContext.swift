@@ -169,8 +169,13 @@ final class PictureDispatch: @unchecked Sendable {
                         let attempt = PictureDispatch()
                         do {
                             let checked = try plan.checked(), inputs = try self.library.inputs(plan.references)
-                            let reply = try await PictureDispatch.$current.withValue(attempt) {
-                                try await self.make(checked, prompt, inputs)
+                            // A child can outlive its admission to this batch. Carry the plan's
+                            // freshness check to *each* transport attempt, including size fallbacks.
+                            let gate = PhoneExecutionScope.dispatch.narrowed { _ in !self.interrupted() }
+                            let reply = try await PhoneExecutionScope.$dispatch.withValue(gate) {
+                                try await PictureDispatch.$current.withValue(attempt) {
+                                    try await self.make(checked, prompt, inputs)
+                                }
                             }
                             return (index, .success(reply), false)
                         } catch {

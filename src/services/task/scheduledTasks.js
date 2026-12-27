@@ -88,10 +88,13 @@ export function createScheduledTasks({ store, runner, now = Date.now, setTimer =
     return task;
   }
 
-  async function stopRun(id) {
+  async function stopRun(id, requestId) {
     const run = running.get(id);
-    run?.controller.abort(new DOMException('Stopped by the user.', 'AbortError'));
-    await run?.work.catch(() => {});
+    if (!run || !requestId || (await find(id)).run?.requestId !== requestId || running.get(id) !== run)
+      throw taskError('TASK_CHANGED', 'The displayed run has ended or changed. Refresh the task.');
+
+    run.controller.abort(new DOMException('Stopped by the user.', 'AbortError'));
+    await run.work.catch(() => {});
   }
 
   return {
@@ -114,10 +117,9 @@ export function createScheduledTasks({ store, runner, now = Date.now, setTimer =
     },
     /** `commands` were on the card the user agreed to, so they are approved with the task. */
     async add({ commands = [], ...input }) {
-      const { id } = await store.addTask(input);
-      try { for (const command of commands) await runner.approveCommand(id, command); }
-      catch (error) { await store.removeTask(id); throw error; }
-      return changed(find(id));
+      return changed(store.addTask(input, async (record, now) => {
+        for (const command of commands) await runner.prepareCommand(record, command, now);
+      }));
     },
     // The card grants one change to one snapshot. Check again inside the
     // store queue. A newly running task must never be stopped by an old card.
@@ -151,7 +153,7 @@ export function createScheduledTasks({ store, runner, now = Date.now, setTimer =
       if (taskVersion(before) !== version) stale();
       // Only the same run shown on the page can be stopped. Never take a
       // completed or replacement run as implicit consent to a new deletion.
-      if (before.run) await stopRun(id);
+      if (before.run) await stopRun(id, before.run.requestId);
       const removed = await store.removeTask(id, current => {
         if (!before.run) {
           if (taskVersion(current) !== version) stale();

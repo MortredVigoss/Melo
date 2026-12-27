@@ -43,6 +43,10 @@ final class RunMonitor: NSObject, UNUserNotificationCenterDelegate {
 
   /// Everything the service runs now. Read and changed on the main thread only.
   private(set) var runs: [Run] = []
+  /// An unavailable service says nothing about completion, even if the last
+  /// snapshot was empty. Only an authoritative stop clears an unknown state.
+  private(set) var stateUnknown = false
+  var protectsWork: Bool { stateUnknown || !runs.isEmpty }
   /// Whether the user can see Melo's own window; then a notification would only repeat it.
   var windowInFront: () -> Bool = { false }
   /// The user pressed a notification: show this conversation.
@@ -92,6 +96,7 @@ final class RunMonitor: NSObject, UNUserNotificationCenterDelegate {
     let attempt = UUID()
     self.attempt = attempt
     service = (origin, token)
+    stateUnknown = true
     follow(attempt: attempt, origin: origin, token: token, after: nil)
   }
 
@@ -100,6 +105,7 @@ final class RunMonitor: NSObject, UNUserNotificationCenterDelegate {
     request?.cancel()
     request = nil
     service = nil
+    stateUnknown = false
     update([])
     // The runs of a service that is gone cannot be answered any more.
     let unanswerable = Set(shown.filter { $0.value.waiting }.keys)
@@ -109,16 +115,18 @@ final class RunMonitor: NSObject, UNUserNotificationCenterDelegate {
   }
 
   /// Whether a reminder or a scheduled task is still to come (src/http/scheduledTaskRoutes.js).
-  /// Always answers later, on the main thread; false when the service cannot say it soon.
+  /// When the active service cannot answer in time, closing the window keeps it running.
   func somethingIsPlanned(_ answer: @escaping (Bool) -> Void) {
     guard let service = service else { DispatchQueue.main.async { answer(false) }; return }
     struct Planned: Decodable { let pending: Int }
     var urlRequest = URLRequest(url: service.origin.appendingPathComponent("api/scheduled-tasks/pending"))
     urlRequest.timeoutInterval = 2
     urlRequest.setValue(service.token, forHTTPHeaderField: "x-melo-token")
-    session.dataTask(with: urlRequest) { data, _, _ in
-      let planned = data.flatMap { try? JSONDecoder().decode(Planned.self, from: $0) }
-      DispatchQueue.main.async { answer((planned?.pending ?? 0) > 0) }
+    let attempt = self.attempt
+    session.dataTask(with: urlRequest) { [weak self] data, response, error in
+      let answered = error == nil && (response as? HTTPURLResponse)?.statusCode == 200
+      let planned = answered ? data.flatMap { try? JSONDecoder().decode(Planned.self, from: $0) } : nil
+      DispatchQueue.main.async { answer(self?.attempt != attempt || planned?.pending != 0) }
     }.resume()
   }
 
@@ -135,19 +143,21 @@ final class RunMonitor: NSObject, UNUserNotificationCenterDelegate {
     if !query.isEmpty { components.queryItems = query }
     var urlRequest = URLRequest(url: components.url!)
     urlRequest.setValue(token, forHTTPHeaderField: "x-melo-token")
-    let task = session.dataTask(with: urlRequest) { [weak self] data, response, _ in
-      let answered = (response as? HTTPURLResponse)?.statusCode == 200
+    let task = session.dataTask(with: urlRequest) { [weak self] data, response, error in
+      let answered = error == nil && (response as? HTTPURLResponse)?.statusCode == 200
       let state = answered ? data.flatMap { try? JSONDecoder().decode(State.self, from: $0) } : nil
       DispatchQueue.main.async {
         guard let self = self, self.attempt == attempt else { return }
         guard let state = state else {
-          // The service is starting again or has stopped. Nothing is known to run meanwhile.
-          self.update([])
+          // Preserve work and approvals until a successful snapshot. Failing
+          // a long poll invalidates the revision, not the notice cursor.
+          self.stateUnknown = true
           DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in
-            self?.follow(attempt: attempt, origin: origin, token: token, after: after)
+            self?.follow(attempt: attempt, origin: origin, token: token, after: nil)
           }
           return
         }
+        self.stateUnknown = false
         self.update(state.runs)
         self.lastNotice = state.notice
         self.tell(state)

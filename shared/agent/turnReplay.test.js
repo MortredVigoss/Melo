@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { startTurn, advanceTurn } from './turn.js';
 import { evaluateJSON } from './index.js';
+import { workRecord, resumedWork } from './askUser.js';
 import { completionReceipt, completionSummary } from './completion.js';
 import { createCoreTurn } from '../../src/runtime/sharedAgentCore.js';
 
@@ -126,4 +127,52 @@ test('a timeout before dispatch does not mark a write as attempted', () => {
   t.step('result', { callId: 'not-started', ok: false, code: 'TIMEOUT', executionStarted: false });
   t.step('request');
   assert.deepEqual(t.step('calls', { calls: [write('retry')] }).permitted, ['retry']);
+});
+
+test('resuming a question keeps the history and replay fence, never a receipt for a new effect', () => {
+  const scope = 'same-owner', goal = 'Deliver the new output.', answer = 'Ready.\n[DONE: delivered the requested result]';
+  const build = () => createCoreTurn({ goal, allowedTools: ['file_write'], tools: [{ id: 'file_write', effect: 'write' }] });
+  const record = workRecord({ scope, messageId: 'question', effects: { successful: ['already'], uncertain: ['pending'] },
+    observations: [
+      { type: 'tool', name: 'send', id: 'm', ok: true, executed: true, output: 'sent earlier', effect: 'write' },
+      { type: 'tool', name: 'file_write', id: 'w', ok: true, executed: true, binding: { target: 'plan.txt' }, effect: 'write' },
+    ] });
+  for (const perform of [false, true]) {
+    const core = build();
+    const resumed = resumedWork(record, { scope, questionId: 'question' });
+    core.resume(resumed);
+    assert.match(resumed.instructions, /sent earlier/);
+    assert.deepEqual(core.effects, { successful: ['already'], uncertain: ['pending'] });
+    core.update('request');
+    if (perform) {
+      const call = write('this-turn');
+      core.update('calls', { calls: [call] });
+      core.results([{ call, result: { ok: true, output: 'written', meta: { path: 'a.txt', executionStarted: true } } }]);
+      core.update('request');
+    }
+    core.candidate(answer, { reviewer: true });
+    assert.equal(core.repairPending, !perform);
+    if (core.repairPending) {
+      core.update('feedback', { repair: true }); core.update('request');
+      core.candidate(answer, { reviewer: true });
+    }
+    core.update('complete');
+    const receipt = core.receipt(goal, answer);
+    assert.equal(receipt.outcome, perform ? 'completed' : 'partial');
+    assert.equal(receipt.reason, perform ? 'ACTIONS_RECORDED' : 'REQUESTED_ACTION_NOT_PERFORMED');
+    assert.equal(receipt.completedSteps, perform ? 1 : 0);
+    assert.deepEqual(receipt.evidenceIds, perform ? ['this-turn'] : []);
+  }
+});
+
+test('a mixed question fences all calls, including members and overflow beyond the admission window', () => {
+  for (const order of ['before', 'after', 'beyond']) {
+    const t = turn();
+    const batch = [write('w1'), command('c1')];
+    if (order === 'beyond') for (let i = 0; i < 33; i++) batch.push(write('later' + i));
+    batch[order === 'before' ? 'unshift' : 'push']({ id:'ask', name:'ask_user', arguments:{} });
+    const result = t.run(batch, false);
+    assert.deepEqual(result.permitted, []);
+    assert.ok(batch.every(call => result.rejections[call.id] === 'QUESTION_MIXED'));
+  }
 });

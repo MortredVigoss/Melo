@@ -137,13 +137,17 @@ function watchMcpStates() {
 }
 
 async function refreshMcpStates() {
+  const state = customizeState.advanced, marker = state.mcpRead = Symbol();
   try {
     const resp = await api('/api/mcp/servers');
+    if (state !== customizeState.advanced || state.mcpRead !== marker) return;
     const next = { cliServers: Array.isArray(resp?.servers) ? resp.servers : [], mcpStates: resp?.states || {} };
     const now = customizeState.advanced;
-    if (JSON.stringify(next) === JSON.stringify({ cliServers: now.cliServers, mcpStates: now.mcpStates || {} })) return;
-    Object.assign(now, next);
-    bgRender();
+    if (JSON.stringify(next) !== JSON.stringify({ cliServers: now.cliServers, mcpStates: now.mcpStates || {} })) {
+      Object.assign(now, next);
+      bgRender();
+    }
+    return next;
   } catch { /* the page keeps what it last knew; its own refresh reports errors */ }
 }
 
@@ -306,6 +310,7 @@ async function refreshSkillMarkdown(skillId) {
 async function refreshAdvancedStatus() {
   if (customizeState.advanced.loading) return;
   customizeState.advanced.loading = true;
+  const marker = customizeState.advanced.mcpRead = Symbol();
   customizeState.advanced.error = null;
   bgRender();
   try {
@@ -322,8 +327,10 @@ async function refreshAdvancedStatus() {
     if (errors.length === 3) {
       customizeState.advanced.error = errors.join(' · ');
     } else {
-      customizeState.advanced.cliServers = Array.isArray(serversResp?.servers) ? serversResp.servers : [];
-      customizeState.advanced.mcpStates=serversResp?.states || {};
+      if (customizeState.advanced.mcpRead === marker && !serversResp?._error) {
+        customizeState.advanced.cliServers = Array.isArray(serversResp?.servers) ? serversResp.servers : [];
+        customizeState.advanced.mcpStates = serversResp?.states || {};
+      }
       customizeState.advanced.diagnostics = diagnosticsResp?._error ? null : diagnosticsResp;
       customizeState.advanced.retainedFiles = retainedResp?._error ? null : retainedResp;
       customizeState.advanced.loaded = true;
@@ -344,6 +351,14 @@ async function refreshAdvancedStatus() {
 // the skills search box, then the domain-cookie host / cookie inputs.
 // Returns true when it handled the event.
 export function handleInput(target) {
+  if (target.name === 'clientId' && target.closest('[data-mcp-app]')) {
+    const secret = target.closest('[data-mcp-app]').querySelector('[name=clientSecret]');
+    if (secret) {
+      secret.value = '';
+      secret.placeholder = target.value.trim() === target.defaultValue.trim() && secret.dataset.saved === 'yes' ? t('已保存') : '';
+    }
+    return true;
+  }
   if (target.dataset?.action === 'set-skill-filter-query') {
     customizeState.skillFilter.query = target.value;
     render();
@@ -612,16 +627,37 @@ export const customizeActions = {
   },
   'manage-mcp-sign-in': async ({trigger}) => {
     const { serverName: name, signInAction: action } = trigger.dataset, adv = customizeState.advanced, pages = adv.signInPages ||= {};
-    const field = key => trigger.closest('[data-mcp-app]')?.querySelector(`[name="${key}"]`)?.value.trim();
+    const busy = adv.signInBusy ||= new Set();
+    if (busy.has(name)) return;
+    busy.add(name);
+    const field = key => trigger.closest('[data-mcp-app]')?.querySelector(`[name="${key}"]`);
+    const registration = action === 'app' ? {clientId:field('clientId')?.value.trim(), clientSecret:field('clientSecret')?.value.trim(), scope:field('scope')?.value.trim()} : null;
     trigger.disabled = true;
+    adv.mcpRead = null; // A poll issued before this decision cannot override its result.
     delete pages[name];
     try {
-      const { url } = await api('/api/mcp/sign-in', { method: 'POST', body: { name, action, ...(action === 'app' ? { clientId: field('clientId'), clientSecret: field('clientSecret'), scope: field('scope') } : {}) } });
+      const result = await api('/api/mcp/sign-in', { method:'POST', body:{name,action,...registration} });
+      if (!result?.ok) throw new Error();
       // The link stays on the page in case the browser did not open.
-      if (url) { pages[name] = url; openExternalUrl(url); }
-      if (action === 'app') notify({ level: 'success', text: t('已保存') });
-    } catch { /* the reason is part of the state read below */ } finally { trigger.disabled = false; }
-    await refreshMcpStates();
+      if (result.url) { pages[name] = result.url; openExternalUrl(result.url); }
+      if (registration) {
+        const secret = field('clientSecret');
+        if (secret && secret.value.trim() === registration.clientSecret && field('clientId')?.value.trim() === registration.clientId) secret.value = '';
+        notify({level:'success',text:t('已保存')});
+      }
+      const next = await refreshMcpStates();
+      const status = next?.mcpStates?.[name]?.signIn;
+      if (result.revocation === 'unconfirmed' || status?.revocation === 'unconfirmed') {
+        notify({level:'warning',text:t('已在本机退出登录，服务端是否撤销授权尚未确认。请在该服务中检查。')});
+      } else if (!next) notify({level:'warning',text:t('无法读取状态')});
+    } catch {
+      // Do not echo service errors into a notification: they may include credentials.
+      notify({level:'error',text:registration ? t('保存失败，输入已保留') : t('登录状态变更未确认，请刷新后重试。')});
+      await refreshMcpStates();
+    } finally {
+      trigger.disabled = false;
+      busy.delete(name);
+    }
   },
   'manage-platform-login': async ({trigger})=>{
     const name=trigger.dataset.serverName;

@@ -634,6 +634,32 @@ func pageFixture(_ call: ResponsesFunctionCall, text: String) -> PhoneToolResult
             }
         }
 
+        // A question can contain actionable advice. Only publish the corrected
+        // options, and carry the decision's risk into the next answer.
+        do {
+            let log = Log(), question = ChatMessage(role: "user", content: "Compare my contract options.")
+            var h = hooks(log), reviews = 0, answers = 0
+            h.asking.definition = PhoneAsking.definition(messages: [question], inputTokens: 100_000)
+            let stream = ScriptedTransport { input in
+                if let review = input.goalReview {
+                    reviews += 1
+                    let payload = object((review["messages"] as? [[String:String]])?.first?["content"] ?? "")
+                    assert((payload["answer"] as? String)?.contains(reviews == 1 ? "Old choice" : "New choice") == true)
+                    return answer(reviews == 1 ? #"{"decision":"revise","problems":[{"statement":"Old plan","problem":"missing date","basis":"agreement"}]}"# : #"{"open":[]}"#)
+                }
+                answers += 1
+                let label = answers == 1 ? "Old choice" : "New choice"
+                var written = calls([fc("ask\(answers)", PhoneAsking.toolName, #"{"question":"Which?","plans":true,"options":[{"label":"\#(label)"},{"label":"Other"}]}"#)])
+                written.text = answers == 1 ? "Old plan\n[HIGH RISK: contract]" : "Corrected plan with date"
+                return written
+            }
+            let reply = try await AgentLoop(transport: stream, tools: loopTools(log), budget: PhoneRunBudget(), latestUserMessage: question.content, hooks: h).run()
+            assert(reviews == 2 && answers == 2 && reply.choices?.options.first?.label == "New choice")
+            assert(!reply.text.contains("Old plan") && reply.completion?.outcome == "needs_user")
+            let record = try JSONSerialization.jsonObject(with: reply.work!) as! [String: Any]
+            assert((record["risk"] as? [String:Any])?["highRisk"] as? Bool == true)
+        }
+
         // Every round counts, and the write-up at the end of the allowance has no tools.
         do {
             var agent = AgentProfile(id: "rounds-qa", name: "QA", subtitle: "", symbol: "sparkles", instructions: "")
@@ -1625,7 +1651,13 @@ func pageFixture(_ call: ResponsesFunctionCall, text: String) -> PhoneToolResult
                 switch input.iteration {
                 case 0: return calls([write])
                 case 1: return calls([fc("a0", PhoneAsking.toolName, ask), fc("r1")])
-                case 2: return calls([fc("a1", PhoneAsking.toolName, #"{"question":"Which day?","options":[{"label":"Saturday"}]}"#)])
+                case 2:
+                    assert(log.performed.map(\.name) == ["reminders_create"])
+                    if case .toolRound(_, let refused)? = input.transcript.last {
+                        assert(refused.count == 2 && refused.allSatisfy { $0.modelOutput.contains("QUESTION_MIXED") })
+                    } else { assertionFailure("mixed proposal was not refused as one batch") }
+                    return calls([fc("r2")])
+                case 3: return calls([fc("a1", PhoneAsking.toolName, #"{"question":"Which day?","options":[{"label":"Saturday"}]}"#)])
                 default: var round = calls([fc("a2", PhoneAsking.toolName, ask)]); round.text = "The reminder is set."; return round
                 }
             }

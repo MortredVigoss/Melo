@@ -30,6 +30,9 @@ export function createTurnReceiver({ turn, chatId, callObserver = null, speak = 
   }
   return message => {
     if (chatState.activeTurn !== turn || (message.event === 'delta' && replyDelivery.finalReceived)) return;
+    // Only an explicit terminal frame retires a server run. EOF, malformed
+    // frames and a request to leave the window are not acknowledgements.
+    if (['done', 'error', 'aborted'].includes(message.event)) turn.terminalFrame = true;
     const visibleChat = viewingChat(chatId);
     // The stream (re)starts and repeats every question and tool that is still open. What ended while it was cut is not repeated.
     if (message.event === 'started') {

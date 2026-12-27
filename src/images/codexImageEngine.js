@@ -396,6 +396,7 @@ export async function generateImageViaCodex({
       if (raw) message += `: ${raw.slice(0, 200)}`;
     }
     const err = new Error(message);
+    if ([400,401,403,404,413,415,422,429].includes(response.status)) err.executionStarted = false;
     err.code = response.status === 401 || response.status === 403
       ? 'NOT_CONFIGURED'
       : 'GENERATE_FAILED';

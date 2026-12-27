@@ -50,7 +50,8 @@ function normalized(raw) {
 export function goalReviewOf(state, correctionLimit = 0) {
   const goal = object(state);
   if (!goal) return null;
-  return normalizeGoalReview({ v: 1, decision: goal.decision, reason: goal.reason, corrections: goal.corrections, correctionLimit,
+  return normalizeGoalReview({ v: 1, decision: goal.decision,
+    reason: goal.independentReview?.status === 'unavailable' ? 'INDEPENDENT_REVIEW_UNAVAILABLE' : goal.reason, corrections: goal.corrections, correctionLimit,
     explanation: goal.explanation, requirements: goal.requirements, independent: ['done', 'returned'].includes(goal.independentReview?.status) });
 }
 

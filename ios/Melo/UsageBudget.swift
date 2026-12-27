@@ -80,11 +80,19 @@ enum NativeUsageBudget {
         registry=try load("connections",fallback:[:])
         #endif
         let hash=digest(key)
+        let picture = reserve["images"] != nil
         let matches = registry.filter { _, raw in
-            guard let row = raw as? [String: Any], row["keyHash"] as? String == hash, let base = row["endpoint"] as? String else { return false }
+            guard let row = raw as? [String: Any], row["keyHash"] as? String == hash, var base = row["endpoint"] as? String else { return false }
+            // A saved full chat URL and its image endpoint are siblings.
+            if picture {
+                for suffix in ["/chat/completions", "/responses", "/images/generations", "/images/edits"] where base.hasSuffix(suffix) {
+                    base.removeLast(suffix.count)
+                    break
+                }
+            }
             return endpoint == base || endpoint.hasPrefix(base + "/")
         }
-        if json == nil, let selected=currentConnectionID, registry[selected] != nil, matches[selected] == nil {
+        if json == nil, let selected=currentConnectionID, (picture || registry[selected] != nil), matches[selected] == nil {
             throw UsageBudgetFailure(code:"BUDGET_CONNECTION",message:"Connection credentials changed. Reload the connection before continuing.")
         }
         let selectedID = connectionID ?? (currentConnectionID.flatMap { matches[$0] != nil ? $0 : nil })

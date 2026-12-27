@@ -180,7 +180,7 @@ function renderCandidates(scene) {
   const delivery = ui`<div class="execution-pipeline" aria-label="模型与交付记录">${stages.map(stage => ui`<button data-execution-action="inspect" data-operation="${escapeHtml(stage.id)}" data-stage-status="${escapeHtml(stage.status)}"><strong>${escapeHtml(runtimeStageName(stage, currentLanguage()))}</strong><span>${escapeHtml(statusNames[stage.status] || stage.status)}</span><small>${escapeHtml(runtimeStageOutput(stage) || stage.input || t("等待返回"))}</small>${stage.api ? ui`<small class="execution-api-line">${escapeHtml(executionApiLine(stage))}</small>` : ''}</button>`).join('')}</div>`;
   const previews = (scene?.previews || []).filter(p => !artifacts.some(a=>a.operationId===p.operationId));
   const previewCards = previews.map(p => ui`<article class="execution-candidate execution-preview"><img src="${escapeHtml(p.url)}" alt="服务返回的生成预览"><p>${sceneFinished(scene)?t('生成未完成的预览'):t('生成中的预览')} · 非最终成果</p></article>`).join('');
-  const missing = Math.max(0,(scene?.imageTask?.count || 0)-artifacts.filter(a=>a.kind==='image').length);
+  const missing = scene?.imageTask?.retryable || 0;
   const retry = imageRetryHandler && sceneFinished(scene) && missing ? ui`<button class="execution-image-retry" data-execution-action="retry-images">重试缺少的 ${missing} 张 · 发起新请求</button>` : '';
   if (!artifacts.length) return stages.length || previews.length ? ui`<div class="execution-outcomes">${delivery}<div class="execution-candidates">${previewCards}</div>${retry}</div>` : ui`<div class="execution-empty"><strong>还没有模型与交付记录</strong>旧任务未记录的接收、整理与保存过程不会补造</div>`;
   const images = artifacts.filter(a => a.kind === 'image'), selected = scene.selectedImageIds || [];
@@ -433,7 +433,7 @@ document.addEventListener('click', async event => {
   } else if (action === 'inspect') { if (!opened) setOpen(true, { focus: true }); warRoom?.showRecord(trigger.dataset.operation); }
   else if (action === 'close-inspector') warRoom?.back();
   else if (action === 'retry-images') {
-    const scene=selectedScene(), count=Math.max(0,(scene?.imageTask?.count || 0)-(scene?.artifacts || []).filter(a=>a.kind==='image').length);
+    const scene=selectedScene(), count=scene?.imageTask?.retryable || 0;
     if (sceneFinished(scene) && count) imageRetryHandler?.({chatId:scene.chatId,query:scene.query,task:{...scene.imageTask,count,retryOf:scene.runId}});
   } else if (action === 'select-image' && !selectionBusy) {
     const scene = selectedScene(); if (!scene) return;

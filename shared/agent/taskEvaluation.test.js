@@ -262,3 +262,31 @@ test('a page that was read is cited by its record or its address, whatever the q
  for(const other of [{...page,reading:'snippet'},{...page,reading:'provider'},{...page,executed:false},{...page,url:'https://elsewhere.example/'}])assert.deepEqual(ledger(url,[other]),[0,[]]);
  assert.deepEqual(ledger('turn752184view1',[page]),[0,[]]);
 });
+
+test('numeric constraints compare exact quantities and leave mismatched or ambiguous units open', () => {
+ const page={id:'q',url:'https://example.test/item',type:'source',ok:true,executed:true,reading:'extracted',text:'item'};
+ function sample(value, limit=200, quote='200 AUD',op='lte', full=quote) {
+   const ctx={goal:'1 event, '+full, revision:1, observations:[page]};
+   const state=updateTaskEvaluation(null,{action:'contract',data:{category:'events',explicitCount:{value:1,quote:'1 event'},constraints:[{field:'price',op,value:limit,quote}]}},ctx);
+   const submit=(source,price)=>updateTaskEvaluation(source,{action:'batch',data:{items:[{fields:{name:'Show',startsAt:'2027-01-16',place:'Town',participation:'available',price},evidence:[{id:'q'}],match:40,diversity:10,reason:'sample'}]}},ctx);
+   return {result:submit(state,value),submit};
+ }
+ for(const value of [250,'250','A$250','AUD 1,250.50','230 AUD']) {
+   const {result}=sample(value);
+   assert.equal(result.summary.verified,0,String(value));assert.equal(result.summary.recommended,0);
+   assert.equal(result.items[0].status,'excluded');assert.equal(result.summary.stop,'continue');
+ }
+ for(const value of ['US$30','12 to 25','1,25','unknown',true,'190 + tax','€15']) {
+   const {result,submit}=sample(value);
+   assert.equal(result.summary.verified,0,String(value));assert.ok(result.items[0].missing.includes('price'));
+   assert.equal(submit(result,'A$99.50').summary.verified,1);
+ }
+ for(const value of [175,'200','A$120.30','AUD 36','90.00 AUD']) assert.equal(sample(value).result.summary.verified,1);
+ for (const q of ['under 200 AUD','200']) {
+   assert.equal(sample('US$190',200,q,'lte','under 200 AUD').result.summary.verified,0);
+   assert.equal(sample('AU$190',200,q,'lte','under 200 AUD').result.summary.verified,1);
+ }
+ assert.equal(sample('35 kg','30 kg','30 kg').result.items[0].status,'excluded');
+ assert.equal(sample('35 lb','30 kg','30 kg').result.items[0].status,'read');
+ assert.equal(sample('35','30','30','gte').result.summary.verified,1);
+});

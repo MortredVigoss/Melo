@@ -67,7 +67,12 @@ enum Network {
         if headers["x-api-key"] == nil { request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization") }
         for (key, value) in headers { request.setValue(value, forHTTPHeaderField: key) }
         request.httpBody = body
-        if usageModel != nil { PictureDispatch.current?.sending() }
+        if usageModel != nil {
+            // Reserving the budget and encoding the request can take time.
+            // Check the live plan again before crossing the billing boundary.
+            try await PhoneExecutionScope.dispatch.authorize(["image_generation"])
+            PictureDispatch.current?.sending()
+        }
         let (data, response) = try await session.data(for: request)
         guard let http = response as? HTTPURLResponse else { throw MeloError.message("服务未返回有效响应。") }
         if usageModel != nil { PictureDispatch.current?.received(status: http.statusCode) }

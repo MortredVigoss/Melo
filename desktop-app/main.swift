@@ -73,6 +73,7 @@ final class MeloAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, 
   ) ?? 43127
   private lazy var port = configuredPort
   private var hasLoadedServer = false
+  private var pendingChatNotice: (id: UUID, chatId: String)?
   private var launchingServer = false
   private var stoppedStaleServerPID: pid_t?
   private var terminationSignalSources: [DispatchSourceSignal] = []
@@ -169,7 +170,7 @@ final class MeloAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, 
 
   func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
     // Without a choice of the user, windowShouldClose decides and quits by itself.
-    closeBehavior == "quit" && runMonitor.runs.isEmpty
+    closeBehavior == "quit" && !runMonitor.protectsWork
   }
 
   /// What the user chose for closing the window, or "auto" while they have not chosen.
@@ -229,7 +230,7 @@ final class MeloAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, 
     if closeBehavior == "background" { return true }
     // Closing the window ends the showing, not the work: with a task running,
     // Melo stays in the Dock whatever the preference says.
-    if !runMonitor.runs.isEmpty { leaveRunning(); return false }
+    if runMonitor.protectsWork { leaveRunning(); return false }
     if closeBehavior == "quit" { NSApp.terminate(nil); return false }
     // Not chosen: a reminder or a scheduled task that is still to come would be
     // late if Melo quit now, so the window goes and Melo stays.
@@ -239,7 +240,7 @@ final class MeloAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, 
       guard let self = self else { return }
       self.closingWindow = false
       guard !self.checkingUnsavedSettings, !self.terminatingServer else { return }
-      if planned || !self.runMonitor.runs.isEmpty { self.leaveRunning() } else { NSApp.terminate(nil) }
+      if planned || self.runMonitor.protectsWork { self.leaveRunning() } else { NSApp.terminate(nil) }
     }
     return false
   }
@@ -258,9 +259,11 @@ final class MeloAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, 
   /// The last question before Melo quits: the tasks that still run would be stopped.
   private func finishUnlessTasksRun(_ sender: NSApplication, asked: Bool) {
     let count = runMonitor.runs.count
-    guard asked, count > 0 else { finishTermination(sender); return }
+    guard asked, runMonitor.protectsWork else { finishTermination(sender); return }
     let alert = NSAlert()
-    alert.messageText = localText("还有 {count} 个任务没有完成", ["count": "\(count)"])
+    alert.messageText = runMonitor.stateUnknown
+      ? localText("任务") + " · " + localText("未知")
+      : localText("还有 {count} 个任务没有完成", ["count": "\(count)"])
     alert.informativeText = localText("退出 Melo 会停止它们。已经做完的部分会保留，下次打开不会自动继续。也可以只关窗口，让任务在后台做完。")
     alert.addButton(withTitle: localText("只关窗口，继续运行"))
     alert.addButton(withTitle: localText("停止任务并退出"))
@@ -577,6 +580,10 @@ final class MeloAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, 
     bindServerOutput(outputPipe)
     process.terminationHandler = { [weak self] terminated in
       guard let self = self, !self.terminatingServer else { return }
+      DispatchQueue.main.async { [weak self] in
+        guard let self, self.serverProcess === terminated else { return }
+        self.runMonitor.stop()
+      }
       self.writeDebug(
         """
         status=server-exited
@@ -947,10 +954,24 @@ final class MeloAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, 
   /// A pressed notification: the window comes back with the conversation it is about.
   private func showChat(_ chatId: String?) {
     NSApp.activate(ignoringOtherApps: true)
-    window.makeKeyAndOrderFront(nil)
-    guard let chatId = chatId, let data = try? JSONSerialization.data(withJSONObject: ["chatId": chatId]),
+    window?.makeKeyAndOrderFront(nil)
+    guard let chatId, !chatId.isEmpty else { return }
+    pendingChatNotice = (UUID(), chatId)
+    if webView?.isLoading == false { handOffChatNotice() }
+  }
+
+  // A cold launch may still be showing the launch screen. Keep the target
+  // until the actual workspace listener takes ownership of this exact click.
+  private func handOffChatNotice() {
+    guard let pending = pendingChatNotice, hasLoadedServer,
+          let url = webView.url, isMeloServerUrl(url),
+          let data = try? JSONSerialization.data(withJSONObject: ["chatId": pending.chatId]),
           let json = String(data: data, encoding: .utf8) else { return }
-    webView.evaluateJavaScript("window.dispatchEvent(new CustomEvent('melo-open-chat',{detail:\(json)}));")
+    let script = "!window.dispatchEvent(new CustomEvent('melo-open-chat',{cancelable:true,detail:\(json)}))"
+    webView.evaluateJavaScript(script) { [weak self] handled, _ in
+      guard let self, self.pendingChatNotice?.id == pending.id, handled as? Bool == true else { return }
+      self.pendingChatNotice = nil
+    }
   }
 
   private func localSettingsReply(_ requestID: String, extra: [String: Any] = [:]) {
@@ -1497,6 +1518,7 @@ final class MeloAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, 
 
   func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
     guard hasLoadedServer else { return }
+    handOffChatNotice()
 
     // Also cancels permission requests and invalidates their late callbacks.
     voiceInput.cancel()

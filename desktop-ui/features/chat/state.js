@@ -18,6 +18,7 @@ function createChatState() {
     stoppedRuns: new Set(),
     // Requests whose end this window received itself; the runs feature says nothing about them.
     settledRuns: new Set(),
+    reconnect: null,
     activeTurn: null,
     portraitPoses: Object.create(null),
     portraitReports: Object.create(null),
@@ -107,6 +108,7 @@ function createChatState() {
 export let chatState = createChatState();
 
 export function resetChatState() {
+  clearTimeout(chatState.reconnect?.timer);
   chatState = createChatState();
   return chatState;
 }

@@ -1082,7 +1082,7 @@
     }
   },
   {
-    "name": "products: a price the host cannot compare is left to the Agent",
+    "name": "products: an unknown final price cannot count as verified",
     "steps": [
       {
         "args": {
@@ -1118,7 +1118,9 @@
       }
     ],
     "expected": {
-      "verified": 1
+      "verified": 0,
+      "recommended": 0,
+      "stop": "continue"
     }
   },
   {

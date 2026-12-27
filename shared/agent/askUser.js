@@ -95,7 +95,7 @@ function fit(steps, max) {
  * completion.js, `calls` the arguments the host kept of its calls and `effects` the fingerprints of the reducer.
  * Secrets are taken out here; the record stays on the device that made it.
  */
-export function workRecord({ observations = [], calls = [], effects = {}, messageId = '', scope = '', at = '' } = {}) {
+export function workRecord({ goalState, observations = [], calls = [], effects = {}, messageId = '', scope = '', at = '' } = {}) {
   const given = new Map((Array.isArray(calls) ? calls : []).filter(call => call?.id).map(call => [String(call.id), call.arguments]));
   const steps = (Array.isArray(observations) ? observations : []).flatMap(row => {
     // The lines of a result list are in the output of the search itself.
@@ -107,14 +107,20 @@ export function workRecord({ observations = [], calls = [], effects = {}, messag
       ...(['read', 'compute', 'none', undefined].includes(row.effect) ? {} : { changes: true }), ...(row.output ? { result: safe(row.output, LIMITS.resultChars) } : {}) }];
   });
   const prints = rows => [...new Set((Array.isArray(rows) ? rows : []).filter(value => typeof value === 'string' && value.length <= 256))].slice(-256);
-  return { version: 1, messageId: String(messageId), ...(typeof scope === 'string' && scope ? { scope } : {}), at: String(at), steps: fit(steps, LIMITS.recordChars),
+  // Do not store a draft, the whole goal or member messages in a handoff.
+  const doubts = goalState?.independentReview?.doubts?.slice(0, 8).map(row => ({
+    statement: safe(row.statement, 300), problem: safe(row.problem, 600), basis: safe(row.basis, 300),
+  }));
+  const risk = goalState?.highRisk || goalState?.urgent || doubts?.length ? { highRisk: true,
+    ...(goalState?.urgent && { urgent: true }), ...(doubts?.length && { independentReview: { doubts } }) } : null;
+  return { version: 1, ...(risk && { risk }), messageId: String(messageId), ...(typeof scope === 'string' && scope ? { scope } : {}), at: String(at), steps: fit(steps, LIMITS.recordChars),
     effects: { successful: prints(effects?.successful), uncertain: prints(effects?.uncertain) } };
 }
 
 /**
  * The saved work for the turn that answers; null when there is none. `instructions` is null when nothing had been
- * done. `observations` put the saved steps on the record of the new turn, so that an answer which rests on them, or says
- * what was carried out, is judged by all that was done.
+ * done. `earlier` distinguishes context from the new turn's execution receipts.
+ * This never lifts the replay fence for actions that already took place.
  */
 export function resumedWork(record, { questionId, scope, maxChars = LIMITS.recordChars } = {}) {
   if (record?.version !== 1 || typeof questionId !== 'string' || !questionId || record.messageId !== questionId) return null;
@@ -125,7 +131,8 @@ export function resumedWork(record, { questionId, scope, maxChars = LIMITS.recor
   const observations = steps.map((row, index) => ({ id: `earlier:${index}`, earlier: true, ok: row.ok !== false, executed: !row.member,
     ...(row.page ? { type: 'source', url: row.page, reading: row.reading, text: row.result } : row.member ? { type: 'handoff', name: row.member, text: row.result }
       : { type: 'tool', name: row.tool, effect: row.changes ? 'write' : 'read', output: row.result || '', ...(row.arguments ? { binding: row.arguments } : {}) }) }));
-  return { instructions: steps.length ? POLICY.resumeInstruction + '\n' + JSON.stringify(steps) : null, observations,
+  return { ...(record.risk?.highRisk && { risk: same ? record.risk : { highRisk: true } }),
+    instructions: steps.length ? POLICY.resumeInstruction + '\n' + JSON.stringify(steps) : null, observations,
     effects: { successfulEffects: record.effects?.successful || [], uncertainEffects: record.effects?.uncertain || [], continued: true } };
 }
 

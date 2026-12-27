@@ -22,6 +22,20 @@ class ReminderEngine(private val context: Context, private val repository: Organ
     data class Capability(val notifications: Boolean, val exact: Boolean, val fullScreen: Boolean, val normalChannel: Boolean, val alarmChannel: Boolean) {
         fun json() = buildJsonObject { put("notifications", notifications); put("exact", exact); put("fullScreen", fullScreen); put("normalChannel", normalChannel); put("alarmChannel", alarmChannel) }
     }
+    // Revision and time distinguish a replacement or snooze using the same stable notification ID.
+    internal fun recoverClaims(state: OrganizerData): OrganizerData {
+        if (state.deliveries.none { it.status == "received" || it.status == "ringing" }) return state
+        val visible = runCatching {
+            notifications.activeNotifications.mapNotNull { notice ->
+                val receipt = notice.notification.extras
+                val key = receipt.getString(RECEIPT_KEY) ?: return@mapNotNull null
+                if (notice.id != notificationId(key)) return@mapNotNull null
+                Posted(key, receipt.getInt(RECEIPT_REVISION), receipt.getLong(RECEIPT_TIME))
+            }.toSet()
+        }.getOrDefault(emptySet())
+        return recoverClaims(state, visible)
+    }
+
     fun channels() {
         notifications.createNotificationChannel(NotificationChannel(NORMAL, "待办与日程", NotificationManager.IMPORTANCE_HIGH).apply { description = "到期提醒、声音与振动"; enableVibration(true) })
         notifications.createNotificationChannel(NotificationChannel(ALARM, "闹钟式提醒", NotificationManager.IMPORTANCE_HIGH).apply { description = "用户选择的持续响铃提醒"; enableVibration(true); setSound(null, null) })
@@ -59,13 +73,36 @@ class ReminderEngine(private val context: Context, private val repository: Organ
     fun action(plan: PlannedReminder, action: String): PendingIntent = PendingIntent.getBroadcast(context, 0, Intent(context, ReminderReceiver::class.java).setAction(action).setData(Uri.parse("melo-organizer://$action/" + Uri.encode(plan.key))).putExtra("key", plan.key).putExtra("revision", plan.revision).putExtra("fireAt", plan.fireAt).putExtra("ownerId", plan.ownerId).putExtra("kind", plan.kind), PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
     fun notification(plan: PlannedReminder, strong: Boolean): Notification {
         val builder = NotificationCompat.Builder(context, if (strong) ALARM else NORMAL).setSmallIcon(android.R.drawable.ic_lock_idle_alarm).setContentTitle(plan.title).setContentText(detail(plan, strong, System.currentTimeMillis())).setContentIntent(openPage(plan.kind)).setCategory(if (strong) NotificationCompat.CATEGORY_ALARM else NotificationCompat.CATEGORY_REMINDER).setPriority(NotificationCompat.PRIORITY_HIGH).setVisibility(NotificationCompat.VISIBILITY_PRIVATE).setAutoCancel(!strong).setOngoing(strong).setDeleteIntent(action(plan,"dismiss")).addAction(0,"稍后 5 分钟",action(plan,"snooze5")).addAction(0,"稍后 10 分钟",action(plan,"snooze10")).addAction(0,if (plan.kind == "todo") "完成" else "关闭",action(plan,if (plan.kind == "todo") "complete" else "dismiss"))
+        builder.setOnlyAlertOnce(true).addExtras(android.os.Bundle().apply {
+            putString(RECEIPT_KEY, plan.key)
+            putInt(RECEIPT_REVISION, plan.revision)
+            putLong(RECEIPT_TIME, plan.fireAt)
+        })
         if (strong && capability().fullScreen) {
             val activity = PendingIntent.getActivity(context, 0, Intent(context, AlarmActivity::class.java).setData(Uri.parse("melo-organizer://alert/" + Uri.encode(plan.key))).putExtra("key", plan.key), PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
             builder.setFullScreenIntent(activity, true)
         }
         return builder.build()
     }
+    internal data class Posted(val key: String, val revision: Int, val fireAt: Long)
+
     companion object {
+        private const val RECEIPT_KEY = "melo.reminder.key"
+        private const val RECEIPT_REVISION = "melo.reminder.revision"
+        private const val RECEIPT_TIME = "melo.reminder.fireAt"
+
+        // A durable claim precedes NotificationManager.notify. It cannot prove that a
+        // notice was posted. A ringing alarm, on the other hand, already started.
+        internal fun recoverClaims(state: OrganizerData, visible: Set<Posted>): OrganizerData =
+            state.copy(deliveries = state.deliveries.map { delivery ->
+                if (delivery.status !in setOf("received", "ringing")) delivery
+                else delivery.copy(status = when {
+                    Posted(delivery.key, delivery.revision, delivery.fireAt) in visible -> "posted"
+                    delivery.status == "ringing" -> "missed"
+                    else -> "retry"
+                })
+            })
+
         const val NORMAL = "melo-organizer-reminders"; const val ALARM = "melo-organizer-alarms"; const val MAX_ARMED = 64
         fun notificationId(key: String) = 0x40000000 or (key.hashCode() and 0x0fffffff)
         /** From this long after its time a reminder is late: it is still delivered, and says when it was meant for. */
@@ -117,6 +154,7 @@ class ReminderEngine(private val context: Context, private val repository: Organ
             val underway = state.deliveries.mapNotNull { delivery ->
                 val resumeAt = when (delivery.status) {
                     "snoozed" -> delivery.snoozeUntil
+                    "retry" -> delivery.fireAt
                     // An alert rings for two minutes at most.
                     "received", "ringing" -> delivery.fireAt.takeIf { maxOf(it, delivery.at) >= now - 2 * LATE_MS }
                     else -> null
@@ -145,7 +183,7 @@ class ReminderEngine(private val context: Context, private val repository: Organ
             val unseen = unseen(state, now, systemCalendarAllowed).mapTo(mutableSetOf()) { it.key }
             return desired(state, now, systemCalendarAllowed).filter { plan ->
                 val delivery = state.deliveries.find { it.key == plan.key && it.revision == plan.revision }
-                if (delivery != null && delivery.status !in setOf("snoozed", "received", "ringing")) false else plan.fireAt >= now - LATE_MS || plan.key in unseen
+                if (delivery != null && delivery.status !in setOf("snoozed", "retry", "received", "ringing")) false else plan.fireAt >= now - LATE_MS || plan.key in unseen
             }.sortedBy { it.fireAt }.take(MAX_ARMED)
         }
     }

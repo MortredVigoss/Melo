@@ -43,6 +43,15 @@ export function createUnattendedRunner({ home, store, send = sendChatMessage, up
     } catch { return { status: 'unavailable' }; }
   }
 
+  async function prepareCommand(record, command, now, expected) {
+    if (typeof command !== 'string' || !command.trim()) throw taskError('INVALID_COMMAND', 'A command is required.');
+    const inputs = await commandInputs(command, await folder(record));
+    if (expected !== undefined && inputVersion(record, command, inputs) !== expected) {
+      throw taskError('COMMAND_CHANGED', 'The task or its files changed. Review the latest version.');
+    }
+    approveCommand(record, { command, inputs }, now);
+  }
+
   async function openConversation(task) {
     await update(state => {
       if (state.chats.some(chat => chat.id === task.chatId)) return state;
@@ -114,17 +123,8 @@ export function createUnattendedRunner({ home, store, send = sendChatMessage, up
     busy: task => chatBusy({ home, chatId: task.chatId }),
     /** The user approved this exact command, in the task's own folder as it is now. */
     reviewCommand,
-    async approveCommand(taskId, command, expected) {
-      if (typeof command !== 'string' || !command.trim()) throw taskError('INVALID_COMMAND', 'A command is required.');
-      return store.changeTask(taskId, async (record, now) => {
-        const inputs = await commandInputs(command, await folder(record));
-        // Only creation on the original card comes without a separate page snapshot.
-        if (expected !== undefined && inputVersion(record, command, inputs) !== expected) {
-          throw taskError('COMMAND_CHANGED', 'The task or its files changed. Review the latest version.');
-        }
-        approveCommand(record, { command, inputs }, now);
-      });
-    },
+    prepareCommand,
+    approveCommand: (id, command, expected) => store.changeTask(id, (task, now) => prepareCommand(task,command,now,expected)),
     /** The user looked at what waited, or at the pause, and lets the task run again. */
     resume: taskId => store.changeTask(taskId, resumeTask),
     pause: taskId => store.changeTask(taskId, pauseTask),

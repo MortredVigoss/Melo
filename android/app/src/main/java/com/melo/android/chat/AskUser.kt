@@ -3,6 +3,7 @@ package com.melo.android.chat
 import com.melo.android.core.SharedCoreRuntime
 import com.melo.android.core.value
 import com.melo.android.data.Message
+import com.melo.android.data.RunRecord
 import com.melo.android.data.Connection
 import com.melo.android.data.Conversation
 import java.security.MessageDigest
@@ -16,9 +17,9 @@ import kotlinx.serialization.json.*
  */
 class ChatAsking(val suggestNext: Boolean, val work: JsonObject? = null, val scope: String = "")
 
-// Include recipient and grants, never credentials, messages or transient UI state.
+// Only persist the final opaque binding. A key rotation can change recipients without changing the profile ID.
 internal fun questionScope(chat: Conversation, connection: Connection, sources: Map<String, Boolean>,
-                           calendar: Boolean, calendars: List<String>, shell: Boolean, accessibility: Boolean): String {
+                           calendar: Boolean, calendars: List<String>, shell: Boolean, accessibility: Boolean, credential: String): String {
     val binding = buildJsonArray {
         add(chat.id); add(chat.agentId); add(JsonPrimitive(chat.projectId)); add(chat.phoneUseEnabled)
         add(connection.id); add(connection.protocol); add(connection.endpoint); add(connection.model)
@@ -26,7 +27,16 @@ internal fun questionScope(chat: Conversation, connection: Connection, sources: 
         add(calendar); add(buildJsonArray { calendars.sorted().forEach { add(it) } })
         add(shell); add(accessibility)
     }
-    return MessageDigest.getInstance("SHA-256").digest(binding.toString().toByteArray()).joinToString("") { "%02x".format(it) }
+    val digest = MessageDigest.getInstance("SHA-256")
+    digest.update(binding.toString().toByteArray())
+    digest.update(0)
+    return digest.digest(credential.toByteArray()).joinToString("") { "%02x".format(it) }
+}
+
+/** Restore only the scenes created for this exact recipient. Legacy and imported scenes remain viewable locally. */
+internal fun scopedHistory(runs: List<RunRecord>, chatId: String, scope: String): List<JsonObject?> {
+    if (scope.isEmpty()) return emptyList()
+    return runs.filter { it.chatId == chatId }.takeLast(3).mapNotNull { if (it.historyScope == scope) it.sharedScene else null }
 }
 
 internal fun questionBeforeAnswer(messages: List<Message>): String? {

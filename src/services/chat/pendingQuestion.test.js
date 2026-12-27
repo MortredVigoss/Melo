@@ -57,3 +57,25 @@ test('a local failed delivery keeps the question pending only for its own retry'
   assert.equal(await resume(prior,{...failed,metadata:{runId:'different',executionError:'failure'}}),null);
   assert.equal(await resume(prior,failed,{role:'assistant',id:'new'}),null);
 });
+
+test('saved work is local to the actual account even when a connection is edited in place', async t=>{
+  const home=await mkdtemp(join(tmpdir(),'question-account-'));
+  t.after(()=>rm(home,{recursive:true,force:true}));
+  const marker='local-only-fixture';
+  for(const [authMode,field] of [['api-key','apiKey'],['codex','accountId']]) {
+    const scoped=(value,model='m')=>pendingWorkScope({...binding,connection:{...binding.connection,model,authMode,[field]:value}});
+    const scope=scoped('first');
+    const saved=workRecord({scope,messageId:q.id,effects:{successful:['same-action']},
+      observations:[{type:'tool',executed:true,effect:'read',name:'calendar',output:marker}]});
+    await savePendingWork(home,chat.id,saved);
+    const restore=await readPendingWork(home,chat,reply.id);
+    assert.ok(restore(scoped('first')).instructions.includes(marker));
+    for(const changed of [scoped('second'),scoped('first','m2'),scoped('')]) {
+      const result=restore(changed);
+      assert.equal(result.instructions,null);
+      assert.deepEqual(result.observations,[]);
+      assert.deepEqual(result.effects.successfulEffects,['same-action']);
+    }
+    assert.ok(!JSON.stringify(saved).includes('first'));
+  }
+});

@@ -43,6 +43,26 @@ class ReminderScheduleTest {
                 assertTrue(status, schedule(delivered(state, status, at + 72 * hour), at + 72 * hour).isEmpty())
         }
     }
+    @Test fun processDeathBeforeNotificationPostRetriesOnlyThatOccurrence() {
+        for (kind in kinds) {
+            val claimed = delivered(reconciled(kind, at - hour), "received", at)
+            val plan = claimed.planned.single()
+            val receipt = ReminderEngine.Posted(plan.key, plan.revision, plan.fireAt)
+            for (shown in listOf(emptySet(), setOf(receipt.copy(revision = plan.revision + 1)), setOf(receipt.copy(fireAt = at - hour)))) {
+                val recovered = ReminderEngine.recoverClaims(claimed, shown)
+                assertEquals("retry", recovered.deliveries.single().status)
+                for (time in listOf(at + 2000, at + 72 * hour)) assertEquals(plan.fireAt, schedule(recovered, time).single().fireAt)
+                assertTrue(schedule(recovered.copy(core = OrganizerCore(), external = emptyList()), at + 2000).isEmpty())
+            }
+            val alreadyShown = ReminderEngine.recoverClaims(claimed, setOf(receipt))
+            assertEquals("posted", alreadyShown.deliveries.single().status)
+            assertTrue(schedule(alreadyShown, at + 2000).isEmpty())
+            assertEquals(alreadyShown, ReminderEngine.recoverClaims(alreadyShown, emptySet()))
+            val ringing = delivered(claimed, "ringing", at)
+            assertTrue(schedule(ReminderEngine.recoverClaims(ringing, emptySet()), at + 2000).isEmpty())
+        }
+    }
+
     @Test fun aLateNoticeStaysUntilThePersonDealsWithItAndGoesWithItsOwner() {
         for (kind in kinds) {
             val now = at + 5 * hour

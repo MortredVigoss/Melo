@@ -5,6 +5,7 @@ import com.melo.android.chat.completionData
 import com.melo.android.chat.ChatPhoneUse
 import com.melo.android.chat.PhoneDispatchEvidence
 import com.melo.android.chat.dispatchAdmitted
+import com.melo.android.chat.mixedQuestion
 import com.melo.android.data.text
 import com.melo.android.device.DeviceCall
 import com.melo.android.device.DeviceToolResult
@@ -40,6 +41,15 @@ class ChatBatchAdmissionTest {
                 })
             })
         }, jpeg = "image-payload")
+
+    @Test fun unansweredQuestionBlocksAllSiblingsInAnyOrder() {
+        val ask = DeviceCall("choice", "ask_user", buildJsonObject {})
+        assertTrue(mixedQuestion(listOf(action("tap"), ask)))
+        assertTrue(mixedQuestion(listOf(ask, action("type_text"))))
+        assertTrue(mixedQuestion(listOf(ask, ask.copy(id = "another"))))
+        assertFalse(mixedQuestion(listOf(ask)))
+        assertFalse(mixedQuestion(listOf(action("tap"), action("screen"))))
+    }
 
     @Test fun allDeviceAdaptersStopBeforeDispatchAndTheirSiblingsStayStopped() = runBlocking {
         for (name in listOf("phone_action", "run_workflow", "phone_workflow", "phone_use")) {

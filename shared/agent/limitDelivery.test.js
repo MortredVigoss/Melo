@@ -83,3 +83,16 @@ test('phones run the same steps through one operation', () => {
   assert.throws(() => deliveryOperation({ action: 'check', state }));
   assert.deepEqual(['ROUND_LIMIT', 'CANCELLED'].map(isDeliveryLimit), [true, false]);
 });
+
+test('a fresh write-up at a limit cannot use a verdict for a different version', () => {
+  const state = goalCandidate(startGoal('advice'), { reply: 'Draft 1\n[HIGH RISK: consequential advice]' });
+  const pass = reviewGoal(state, '{"decision":"pass"}');
+  for (const written of [false, true]) {
+    const reused = deliveryCandidate(pass, 'Different answer', 'TOKEN_LIMIT', written);
+    assert.equal(reused.independentReview.status, 'unavailable');
+    assert.match(goalReply(reused, 'Different answer', 'en'), /Review not completed/);
+  }
+  const back = reviewGoal(state, '{"decision":"revise","problems":[{"problem":"Check the date."}]}');
+  const limited = deliveryCandidate(back, 'Updated', 'TOKEN_LIMIT', false);
+  assert.match(goalReply(limited, 'Updated', 'en'), /Check the date/);
+});

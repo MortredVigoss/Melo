@@ -19,7 +19,8 @@ test('supplied pictures are changed or used as the request says', () => {
   assert.deepEqual(short(infer(0, [effect()])), ['generate', false]);
   assert.deepEqual(short(infer(2, [effect()])), ['generate', false], 'one picture from two references');
   assert.deepEqual(short(infer(1, [effect({ revises: true })])), ['edit', false]);
-  assert.deepEqual(short(infer(2, [effect({ revises: true })])), ['edit', true]);
+  assert.deepEqual(short(infer(2, [effect({ revises: true })])), ['edit', false], 'attachment count alone conveys no permission to pay per input');
+  assert.deepEqual(short(infer(2, [effect({ revises: true, imageGrouping: 'each' })])), ['edit', true]);
   assert.equal(infer(2, [effect({ revises: undefined })]), null);
 });
 
@@ -51,4 +52,13 @@ test('without a reading no words start a picture; the model decides with the ima
   const missing = { modes: { authorization: 'model' }, ok: false, reason: 'TIMEOUT' };
   for (const words of ['生成一张海报', 'draw a picture of a lighthouse', '你好']) assert.equal(inferImageTask(words, [message(0, words)], null, missing), null, words);
   assert.equal(initialTurnPolicy(missing).mediaUnconfirmed, true);
+});
+
+test('references and a user-selected output limit take precedence over input cardinality',()=>{
+ const change=[effect({revises:true,imageGrouping:'each'})];
+ const task=infer(2,change,{}, {action:'auto',count:1,references:[{attachmentId:'r',role:'style'}]});
+ assert.equal(task.count,1);
+ assert.notEqual(task.separately,true);
+ assert.equal(infer(3,change).count,3);
+ assert.equal(infer(3,change).separately,true);
 });

@@ -4,6 +4,7 @@ export { INTERFACE_TERMS as interfaceTermKeys } from './interfaceLanguages.js';
 // Authored interface copy only. User messages, names and provider output never enter this catalog.
 // Columns: Chinese source / English / Japanese / Korean / Spanish.
 const rows = [
+["没有找到通知对应的对话。","The conversation for this notification could not be found.","通知に対応する会話が見つかりませんでした。","알림에 해당하는 대화를 찾을 수 없습니다.","No se encontró la conversación de esta notificación."],
 ["切换侧栏","Toggle sidebar","サイドバーの表示を切り替え","사이드바 전환","Mostrar u ocultar la barra lateral"],
 ["代码改动","Code changes","コードの変更","코드 변경 사항","Cambios de código"],
 ["工作空间","Workspace","ワークスペース","작업 공간","Espacio de trabajo"],
@@ -1731,6 +1732,8 @@ const rows = [
 ["需要登录","Sign-in needed","ログインが必要です","로그인 필요","Hay que iniciar sesión"],
 ["登录","Sign in","ログイン","로그인","Iniciar sesión"],
 ["退出登录","Sign out","ログアウト","로그아웃","Cerrar sesión"],
+["已在本机退出登录，服务端是否撤销授权尚未确认。请在该服务中检查。","Signed out locally. Remote revocation is unconfirmed. Check access on the service.","この端末ではログアウトしました。サービス側での認可の取り消しは未確認です。サービス側でご確認ください。","이 기기에서 로그아웃했습니다. 서비스의 권한 취소 여부는 확인되지 않았습니다. 해당 서비스에서 확인하세요.","Has cerrado la sesión en este dispositivo. Comprueba en el servicio si se ha revocado el acceso."],
+["登录状态变更未确认，请刷新后重试。","The sign-in change was not confirmed. Refresh and try again.","ログイン状態の変更を確認できませんでした。更新して再試行してください。","로그인 상태 변경을 확인할 수 없습니다. 새로 고침 후 다시 시도하세요.","No se pudo confirmar el cambio de sesión. Actualiza la página y vuelve a intentarlo."],
 ["取消登录","Cancel sign-in","ログインを中止","로그인 취소","Cancelar acceso"],
 ["打开登录页面","Open the sign-in page","ログインページを開く","로그인 페이지 열기","Abrir la página de inicio de sesión"],
 ["已登录。有的操作还需要更多权限，再登录一次并同意就能用。","Signed in. Some actions need more permission. Sign in again and allow it to use them.","ログイン済みです。一部の操作には追加の権限が必要です。もう一度ログインして許可すると使えます。","로그인되었습니다. 일부 작업에는 추가 권한이 필요합니다. 다시 로그인하여 허용하면 사용할 수 있습니다.","Sesión iniciada. Algunas acciones necesitan más permisos. Vuelve a iniciar sesión y acéptalos para usarlas."],

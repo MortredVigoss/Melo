@@ -662,7 +662,31 @@ import Combine
         var turnParts = [resolvedContext.knowledge]
         // Current local date + continuity rule (2026-10-18).
         instructions += "\n\n" + ConversationHistory.dateInstructions()
-        turnParts.append(ExecutionRecord.executionHistory(executionRecords, chatID: chatID, enabled: selectedAgent.contextSources?["memory"].bool != false))
+        // Use the actual selected ID; equal endpoints/keys do not imply equal declarations.
+        if selectedConnection == nil && !useChatGPT {
+            let matches = ((try? loadConnections()) ?? []).filter { (try? $0.endpoint()) == endpoint && $0.key == key && $0.apiProtocol == apiProtocol }
+            selectedConnection = matches.first { $0.id == UserDefaults.standard.string(forKey: "activeLLMConnection") }
+                ?? (matches.count == 1 ? matches[0] : nil)
+        }
+        let connectionCapabilities = useChatGPT ? [:] : (selectedConnection?.capabilities(for: model) ?? [:])
+        let requested = useChatGPT ? chatGPTModel : model
+        let devicePolicy = DeviceToolPolicy.load()
+        let deviceScope = devicePolicy.enabled.map(\.rawValue).sorted().joined(separator: ",")
+        let bindingFields: [String] = [chatID, selectedAgent.id, project(for: chatID)?.id ?? "", selectedConnection?.id ?? "",
+                             useChatGPT ? account.activeID ?? "chatgpt" : endpoint, requested, apiProtocol,
+                             useChatGPT ? "" : PhoneCoreTurn.fingerprint(key), leadSnapshot.map(\.rawValue).sorted().joined(separator: ","),
+                             deviceScope]
+        let binding = PhoneCoreTurn.fingerprint(bindingFields.map { String($0.utf8.count) + ":" + $0 }.joined())
+        let priorScope = pendingScope(chatID: chatID, route: binding, capabilities: connectionCapabilities)
+        // Resolve once per turn, not once per job. A changed profile is never a replacement recipient.
+        // Defer a missing image profile error until this turn actually asks to make a picture.
+        let pictureService = Result {
+            try resolvePictureService(plan, conversation: PictureService(useChatGPT: useChatGPT, codexModel: chatGPTModel,
+                connection: selectedConnection, endpoint: endpoint, key: key, apiProtocol: apiProtocol))
+        }
+        let pictureAccountID = account.activeID
+        let historyNote = ExecutionRecord.executionHistory(executionRecords, chatID: chatID, scope: priorScope, enabled: selectedAgent.contextSources?["memory"].bool != false)
+        turnParts.append(historyNote)
         // The final instructions — desktop compact summary, date lines and
         // recalled memory — are assembled now, before the pre-check and before
         // the question is stored, so reply() can never reject what the
@@ -711,32 +735,17 @@ import Combine
             } catch { fail(error.localizedDescription); return }
         }
         // Preflight before saving messages, binding originals or marking a run as sending.
-        // Use the actual selected ID; equal endpoints/keys do not imply equal declarations.
-        if selectedConnection == nil && !useChatGPT {
-            let matches = ((try? loadConnections()) ?? []).filter { (try? $0.endpoint()) == endpoint && $0.key == key && $0.apiProtocol == apiProtocol }
-            selectedConnection = matches.first { $0.id == UserDefaults.standard.string(forKey: "activeLLMConnection") }
-                ?? (matches.count == 1 ? matches[0] : nil)
-        }
-        let connectionCapabilities = useChatGPT ? [:] : (selectedConnection?.capabilities(for: model) ?? [:])
-        let requested = useChatGPT ? chatGPTModel : model
-        let devicePolicy = DeviceToolPolicy.load()
-        let deviceScope = devicePolicy.enabled.map(\.rawValue).sorted().joined(separator: ",")
-        let bindingFields: [String] = [chatID, selectedAgent.id, project(for: chatID)?.id ?? "", selectedConnection?.id ?? "",
-                             useChatGPT ? account.activeID ?? "chatgpt" : endpoint, requested, apiProtocol,
-                             useChatGPT ? "" : PhoneCoreTurn.fingerprint(key), leadSnapshot.map(\.rawValue).sorted().joined(separator: ","),
-                             deviceScope]
-        let binding = PhoneCoreTurn.fingerprint(bindingFields.map { String($0.utf8.count) + ":" + $0 }.joined())
-        let priorScope = pendingScope(chatID: chatID, route: binding, capabilities: connectionCapabilities)
         let recipient = useChatGPT ? account.activeID : nil
         let sameScope: @MainActor () -> Bool = { [weak self] in
             guard let self, !priorScope.isEmpty, !useChatGPT || recipient == self.account.activeID else { return false }
             return self.pendingScope(chatID: chatID, route: binding, capabilities: connectionCapabilities) == priorScope
         }
+        if !historyNote.isEmpty { asking.workIsCurrent = sameScope }
         if runsLoop, let pendingID = PhonePendingWork.pendingID(prospectiveMessages) {
             // Even a small window can keep the action fingerprints without copying text.
             let mayCopy = video == nil && PhoneAsking.hasRoom(inputTokens: contextBudget.input)
             asking.resumed = pendingWork.resumed(prospectiveMessages, chatID: chatID, scope: mayCopy ? priorScope : "")
-            if asking.resumed?["instructions"] is String {
+            if asking.resumed?["instructions"] is String || (asking.resumed?["risk"] as? [String: Any])?["independentReview"] != nil {
                 asking.workIsCurrent = sameScope
                 asking.workBinding = PhoneCoreTurn.fingerprint(priorScope + ":" + pendingID)
             }
@@ -848,7 +857,7 @@ import Combine
             record = executionRecords[idx]; record.status = "running"; record.finishedAt = nil; record.completion = nil; record.beginActivity()
             executionRecords[idx] = record
         } else {
-            record = ExecutionRecord(chatId: chatID, query: history.last?.content ?? "", requestedModel: requested); record.beginActivity(newRun: true)
+            record = ExecutionRecord(chatId: chatID, query: history.last?.content ?? "", requestedModel: requested, historyScope: priorScope); record.beginActivity(newRun: true)
             saved = ReplyCheckpoint(runID: record.runId, chatID: chatID, questionID: history.last!.id, binding: binding,
                                     supportsContinuation: teamPlan == nil && video == nil)
             do { try persist(saved) } catch { fail(error.localizedDescription); return }
@@ -1044,7 +1053,15 @@ import Combine
                                           onProgress: { [weak self] wanted, made in self?.pictureProgress(record.runId, wanted: wanted, made: made) },
                                           make: { [weak self] plan, prompt, inputs in
                     guard let self else { throw CancellationError() }
-                    return try await self.makePicture(plan, prompt: prompt, inputs: inputs, chatID: chatID, conversation: PictureService(useChatGPT: useChatGPT, codexModel: chatGPTModel, connection: selectedConnection, endpoint: endpoint, key: key, apiProtocol: apiProtocol), allowed: { supplements.allows("image_generation") })
+                    let service = try pictureService.get()
+                    return try await self.makePicture(plan, prompt: prompt, inputs: inputs, chatID: chatID, service: service) { [weak self] in
+                        guard let self, supplements.allows("image_generation") else { return false }
+                        if service.useChatGPT { return self.account.activeID == pictureAccountID }
+                        guard let captured = service.connection else { return Secrets.read("modelKey") == service.key }
+                        guard let current = try? self.loadConnections().first(where: { $0.id == captured.id }) else { return false }
+                        return current.key == captured.key && current.apiProtocol == captured.apiProtocol &&
+                            (try? current.endpoint()) == service.endpoint && current.capabilities(for: plan.model)["imageGen"] != false
+                    }
                 })
                 let phoneTools = deviceToolContext(runID: record.runId, binding: leadBinding,
                                                    surfaceAtStart: surfaceAtStart, chatID: chatID, screenshots: screenshots, readHistory: selectedAgent.contextSources?["memory"].bool != false,
@@ -1127,7 +1144,7 @@ import Combine
     }
     /// Where a picture request goes when the picture settings name no connection: the conversation's own.
     private struct PictureService { var useChatGPT: Bool, codexModel: String, connection: LLMConnection?, endpoint: String, key: String, apiProtocol: String }
-    private func makePicture(_ plan: ImageTaskPlan, prompt: String, inputs: [ImageInput], chatID: String, conversation: PictureService, allowed: @escaping @MainActor () -> Bool) async throws -> ModelReply {
+    private func resolvePictureService(_ plan: ImageTaskPlan, conversation: PictureService) throws -> PictureService {
         var service = conversation
         if plan.connectionID == "chatgpt" {
             if !service.useChatGPT { service.codexModel = UserDefaults.standard.string(forKey: "chatgptModel") ?? "" }
@@ -1136,6 +1153,9 @@ import Combine
             guard let connection = try loadConnections().first(where: { $0.id == id }) else { throw MeloError.message("所选图片连接尚未在此手机配置，请重新选择；原图和要求已保留。") }
             service = PictureService(useChatGPT: false, codexModel: "", connection: connection, endpoint: try connection.endpoint(), key: connection.key, apiProtocol: connection.apiProtocol)
         }
+        return service
+    }
+    private func makePicture(_ plan: ImageTaskPlan, prompt: String, inputs: [ImageInput], chatID: String, service: PictureService, allowed: @escaping @MainActor () -> Bool) async throws -> ModelReply {
         try plan.validateRoute(useChatGPT: service.useChatGPT, apiProtocol: service.apiProtocol)
         activeImageActions[chatID] = plan.action
         defer { activeImageActions[chatID] = nil }

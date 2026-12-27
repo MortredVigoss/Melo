@@ -23,10 +23,13 @@ export async function clearPendingWork(home, chatId) {
   if (path) await rm(path, { force: true });
 }
 
-// Only recipient and grant metadata go into this local key. Never include
-// credentials, human-readable answers, volatile run ids, or tool output.
+// Only the final opaque, local scope is persisted. A profile id survives
+// an in-place edit, so bind its actual principal too. An OAuth refresh
+// for the same account must not be mistaken for a different account.
 export function pendingWorkScope({ chat, agentId, agent, connection, capabilityScope, location, project, audience, grants = [] }) {
-  const identity = [chat.id, chat.projectId, agentId, audience, chat.contextArtifactIds, project?.knowledgeIds, project?.workspacePath,
+  const principal = connection.authMode === 'codex' ? connection.accountId : connection.apiKey;
+  if (['api-key','codex'].includes(connection.authMode) && !principal) return '';
+  const identity = ['recipient-v2', principal || null, chat.id, chat.projectId, agentId, audience, chat.contextArtifactIds, project?.knowledgeIds, project?.workspacePath,
     connection.activeLlmProfileId, connection.authMode, connection.apiProtocol, connection.baseUrl, connection.model,
     capabilityScope?.legacy, capabilityScope?.capabilities, capabilityScope?.allowedToolIds,
     agent?.contextSources, agent?.enabledMcpServerIds, agent?.enabledConnectorIds, location !== false, [...grants].sort()];

@@ -121,7 +121,8 @@ test('cancelling inspection keeps the delivered image and cancellation state in 
 });
 
 test('missing-image retry restores the full original text and the task, ignoring the shortened UI summary', async t=>{
-  const f=await fixture(t,n=>n===2?{status:500}:{bytes:blue});
+  // A provider rejection is known; a 5xx response is checked separately as uncertain.
+  const f=await fixture(t,n=>n===2?{status:400}:{bytes:blue});
   const content='生成两张海报。'+'保持柔和光线和清晰布局。'.repeat(370)+'最终必须写出 TAIL-KEEP。';
   const first=await f.send('first',{content});
   const scene=await f.scene(first.runId);
@@ -156,7 +157,7 @@ test('an artifact in another chat cannot be inherited through a forged run refer
 test('retry preserves source references, mask and inspection instead of caller overrides', ()=>{
   const original={action:'edit',count:3,inspect:true,mask:'original-mask',references:[{attachmentId:'source',role:'subject'}]};
   const attachment={id:'source',kind:'image',url:dataUrl(red)};
-  const result=restoreImageRetry({messages:[{role:'user',content:'完整原请求',attachments:[attachment],metadata:{runId:'first',imageTask:original}}]},
+  const result=restoreImageRetry({messages:[{role:'user',content:'完整原请求',attachments:[attachment],metadata:{runId:'first',imageTask:original,imageJobs:[{status:'saved'},{status:'rejected'},{status:'saved'}]}}]},
     {action:'generate',count:1,retryOf:'first',inspect:false,references:[]});
   assert.equal(result.content,'完整原请求');
   assert.deepEqual(result.attachments,[attachment]);
@@ -383,4 +384,26 @@ test('an unread or superseding supplement never silently continues a batch selec
     assert.equal(result.outcome, 'partial', id);
     endSupplements('chat', run);
   }
+});
+
+test('one refused edit is retried by identity, never the successful neighbours or the same parent twice', async t => {
+  const f = await fixture(t, n => n === 2 ? {status:400} : {bytes:blue});
+  const attachments = [red,blue,red].map((bytes,i) => ({id:'input-'+i,kind:'image',url:dataUrl(bytes)}));
+  const first = await f.send('batch',{attachments,imageTask:{action:'edit',count:3,separately:true}});
+  assert.equal(f.requests.length,3);
+  const retry={content:'again',imageTask:{action:'edit',count:1,retryOf:first.runId}};
+  await f.send('single', retry);
+  assert.equal(f.requests.length,4);
+  assert.deepEqual(f.requests[3].images,[blue]);
+  await assert.rejects(f.send('stale',retry),/重试/);
+  assert.equal(f.requests.length,4);
+});
+
+test('unknown server outcome never becomes a missing output that is safe to retry', async t => {
+  const f=await fixture(t, () => ({status:500}));
+  const first=await f.send('unconfirmed',{imageTask:{action:'generate',count:1}});
+  const scene=await f.scene(first.runId);
+  assert.equal(scene.imageTask.retryable,0);
+  await assert.rejects(f.send('again',{imageTask:{action:'generate',count:1,retryOf:first.runId}}),/重试/);
+  assert.equal(f.requests.length,1);
 });

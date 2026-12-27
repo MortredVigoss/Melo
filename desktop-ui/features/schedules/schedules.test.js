@@ -133,3 +133,26 @@ test('refreshing a task between clicks requires a new delete confirmation', asyn
   await click('after-change');
   assert.deepEqual(p.sent, [{ id: base.id, action: 'delete', version: 'after-change' }]);
 });
+
+test('a stop carries the displayed request id even when a later run exists',async()=>{
+  const p=page([{...base,runningSince:new Date().toISOString(),runningRequestId:'attempt-one'}]);
+  assert.match(await p.html(),/data-request-id="attempt-one"/);
+  await p.press('schedule-action',{taskId:base.id,taskAction:'stop',requestId:'attempt-one'});
+  assert.deepEqual(p.sent,[{id:base.id,action:'stop',requestId:'attempt-one'}]);
+});
+
+test('a list arriving after an action cannot overwrite the acknowledged result',async()=>{
+  for(const reject of [false,true]){
+    const late=Promise.withResolvers();
+    const feature=installSchedulesFeature({api:(_,options)=>options?Promise.resolve({tasks:[{...base,status:'paused'}]}):late.promise,
+      getBootstrap:()=>({settings:{activeView:'customize',selectedCustomizeSection:'schedules'}}),onHome:()=>false,
+      render(){},bgRender(){},notify(){},escapeHtml});
+    feature.renderPane();await tick();
+    await feature.actions['schedule-action']({trigger:{dataset:{taskAction:'pause',taskId:base.id}}});
+    if(reject) late.reject(new Error('old read')); else late.resolve({tasks:[base]});
+    await tick();
+    assert.equal(feature.getState().tasks[0].status,'paused');
+    assert.equal(feature.getState().error,'');
+    assert.equal(feature.getState().loading,false);
+  }
+});

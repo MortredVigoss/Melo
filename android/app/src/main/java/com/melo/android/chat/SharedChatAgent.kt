@@ -483,6 +483,7 @@ class SharedChatAgent(private val context: Context, private val client: ModelCli
                 suggests = asking.suggestNext && runtime.askUser("room", buildJsonObject { put("inputTokens", room) }) == JsonPrimitive(true)
                 earlier = runtime.earlierWork(asking, messages)
                 (earlier?.get("observations") as? JsonArray)?.let(observations::addAll)
+                (earlier?.get("risk") as? JsonObject)?.let { inheritRisk(member = it) }
                 trimObservations(observations) { citedObservations(goalState) }
             }
             backgroundEnabled = runCatching { context.getSharedPreferences("melo.background", Context.MODE_PRIVATE).getBoolean("enabled", false) }.getOrDefault(false)
@@ -723,11 +724,21 @@ class SharedChatAgent(private val context: Context, private val client: ModelCli
             return added
         }
 
-        private suspend fun checkCandidate(turn: SharedCoreTurn, reply: DeviceTurn, memberCandidate: Boolean = false): Boolean {
+        private suspend fun inheritRisk(reply: String = "", member: JsonObject? = null) {
+            goalState = runtime.value("goal", buildJsonObject {
+                put("action", "inheritRisk"); put("state", goalState!!); put("reply", reply)
+                member?.let { put("member", it) }
+            }).jsonObject
+        }
+
+        private suspend fun checkCandidate(turn: SharedCoreTurn, reply: DeviceTurn, memberCandidate: Boolean = false, question: JsonObject? = null): Boolean {
             validateOwner()
             lastCandidate = reply
-            val goalSkills = if (names.any { it in setOf("run_workflow", "phone_workflow") }) workflowCatalog() else emptyList()
-            goalState = runtime.value("goal", buildJsonObject {
+            val goalSkills = if (question == null && names.any { it in setOf("run_workflow", "phone_workflow") }) workflowCatalog() else emptyList()
+            goalState = if (question != null) runtime.value("goal", buildJsonObject {
+                put("action", "ask"); put("state", goalState!!); put("reply", reply.text)
+                put("choices", question); put("observations", JsonArray(observations))
+            }).jsonObject else runtime.value("goal", buildJsonObject {
                 put("action", "candidate"); put("state", goalState!!); put("observations", JsonArray(observations))
                 put("candidate", buildJsonObject { put("context", buildJsonObject { put("messages", JsonArray(messages.takeLast(8).map { buildJsonObject { put("role", it.role); put("content", it.content) } })); put("capabilities", JsonArray(names.map(::JsonPrimitive))); put("skills", JsonArray(goalSkills)) }); put("reply", reply.text); put("tools", JsonArray((names + (if (plan["nativeSearchAvailable"]?.jsonPrimitive?.booleanOrNull == true) listOf("native_web_search") else emptyList()) + (if (internalCatalog != null && internalJob == null) listOf("task_progress") else emptyList())).map { JsonPrimitive(it) })) })
             }).jsonObject
@@ -774,7 +785,8 @@ class SharedChatAgent(private val context: Context, private val client: ModelCli
             if (goalState!!.text("decision") == "continue") {
                 onDelta(""); onPhase("核对后继续补充…")
                 turn.event("feedback", buildJsonObject { put("repair", true) })
-                if (!memberCandidate) history += reply.wire
+                if (question != null) lastCandidate = null
+                else if (!memberCandidate) history += reply.wire
                 history += buildJsonObject { put("role", "user"); put("content", goalState!!.text("feedback")) }
                 return false
             }
@@ -825,6 +837,8 @@ class SharedChatAgent(private val context: Context, private val client: ModelCli
                     if (result.calls.isEmpty() && result.text.isNotBlank()) delivered = result.text
                 } catch (error: Exception) { currentCoroutineContext().ensureActive() }
             }
+            // Preserve the risk of a step before rendering the member's handoff.
+            inheritRisk(reply = delivered)
             val report = runtime.value("internalRouting", buildJsonObject {
                 put("action","handoff"); put("job",job); put("answer",delivered); put("limited",limited); put("observations",JsonArray(memberObservations))
             }).jsonPrimitive.content
@@ -848,14 +862,14 @@ class SharedChatAgent(private val context: Context, private val client: ModelCli
         }
 
         /** Ends the turn with a question. What was done so far goes with it, for the turn that answers. */
-        private suspend fun endWithQuestion(turn: SharedCoreTurn, written: DeviceTurn, choices: JsonObject): ModelReply {
+        private suspend fun endWithQuestion(turn: SharedCoreTurn, written: DeviceTurn, choices: JsonObject): ModelReply? {
             val text = runtime.askUser("reply", buildJsonObject { put("reply", written.text); put("choices", choices) }).jsonPrimitive.content
-            goalState = runtime.value("goal", buildJsonObject { put("action", "ask"); put("state", goalState!!); put("reply", text); put("observations", JsonArray(observations)) }).jsonObject
-            turn.event("complete")
+            inheritRisk(reply = written.text)
+            if (!checkCandidate(turn, written.copy(text = text), question = choices)) return null
             journal.event("ask:user", "向你提问", output = choices.text("question"), status = "completed")
             val work = runtime.askUser("record", buildJsonObject { put("work", buildJsonObject {
                 put("observations", JsonArray(observations)); put("calls", JsonArray(givenArguments)); put("at", now())
-                put("scope", asking?.scope.orEmpty())
+                put("scope", asking?.scope.orEmpty()); put("goalState", goalState!!)
                 put("effects", buildJsonObject { put("successful", turn.effects.getValue("successfulEffects")); put("uncertain", turn.effects.getValue("uncertainEffects")) })
             }) }).jsonObject
             val reply = finish(text, written.model)
@@ -936,7 +950,11 @@ class SharedChatAgent(private val context: Context, private val client: ModelCli
                         val call = reply.calls.single()
                         val worked = observations.any { (it as? JsonObject)?.let { row -> row["executed"] == JsonPrimitive(true) && row["earlier"] != JsonPrimitive(true) } == true }
                         val asked = runtime.askUser("ask", buildJsonObject { put("arguments", call.arguments); put("worked", worked); put("reply", reply.text) }).jsonObject
-                        (asked["choices"] as? JsonObject)?.let { return endWithQuestion(turn, reply, it) }
+                        val choices = asked["choices"] as? JsonObject
+                        if (choices != null) {
+                            endWithQuestion(turn, reply, choices)?.let { return it }
+                            continue
+                        }
                         history += reply.wire
                         DeviceAgentClient.appendResult(history, connection.protocol, call, DeviceToolResult.error(asked.text("output"), "INVALID_ARGS"))
                         turn.event("feedback"); continue
@@ -975,6 +993,8 @@ class SharedChatAgent(private val context: Context, private val client: ModelCli
                         }
                     }
                     turn.calls(scopedCalls.map { it.id to it.name }, scopedCalls.associate { it.id to it.arguments }, requireAll = false)
+                    // Count the rejected batch, but do not even replay a former organizer result.
+                    val questionBlocksBatch = mixedQuestion(scopedCalls)
                     history += reply.wire
                     val phoneBatch = ChatDeviceBatch(lastPhoneScreen)
                     var deviceStop: DeviceOutcome? = null
@@ -999,7 +1019,9 @@ class SharedChatAgent(private val context: Context, private val client: ModelCli
                         val effectiveArgs = (batchDecision as? PhoneBatchGuard.Decision.Ready)?.arguments ?: call.arguments
                         val organizerKey = call.name + ":" + effectiveArgs.toSortedMap().toString()
                         var replayOf: String? = null
-                        val result = if (tools != null && call.name !in tools)
+                        var deduplicated = false
+                        val result = if (questionBlocksBatch) DeviceToolResult.error(runtime.askUser("alone").jsonPrimitive.content, "QUESTION_MIXED")
+                        else if (tools != null && call.name !in tools)
                             DeviceToolResult.error("Tool outside the internal job scope.", "CAPABILITY_DENIED") else if (batchDecision is PhoneBatchGuard.Decision.Skipped)
                             DeviceToolResult.error(batchDecision.message, batchDecision.code) else if (call.name in organizerNames && organizerWrites.containsKey(organizerKey)) organizerWrites.getValue(organizerKey).let { (id, prior) ->
                                 replayOf = id
@@ -1010,7 +1032,10 @@ class SharedChatAgent(private val context: Context, private val client: ModelCli
                             if (scopedCalls.size > 1) "route_task and task_progress are answered only when called alone, one call per response. Nothing was assigned or recorded: send that single call by itself."
                             else routeRefusal ?: "This call cannot be answered now. Continue as the lead with the gathered results.", "ROUTE_DENIED")
                         else if (job == null && questionTool != null && call.name == ASK_USER) DeviceToolResult.error(runtime.askUser("alone").jsonPrimitive.content, "ROUTE_DENIED")
-                        else if (!turn.permits(call.id)) turn.rejection(call.id).ifBlank { turn.reason.ifBlank { "TURN_CLOSED" } }.let { code -> DeviceToolResult.error(refusedCall(code, turn.rejectionNote(call.id)), code) } else if (prefetched != null) withContext(LoopTrace.ToolScope(call.id)) {
+                        else if (!turn.permits(call.id)) turn.rejection(call.id).ifBlank { turn.reason.ifBlank { "TURN_CLOSED" } }.let { code ->
+                            deduplicated = code == "ALREADY_EXECUTED"
+                            DeviceToolResult.error(refusedCall(code, turn.rejectionNote(call.id)), code)
+                        } else if (prefetched != null) withContext(LoopTrace.ToolScope(call.id)) {
                             // Already loading beside the other reads of this batch: validated, admitted and traced when it started.
                             executed = true
                             search.page(runtime, effectiveArgs, prefetched.await())
@@ -1085,6 +1110,7 @@ class SharedChatAgent(private val context: Context, private val client: ModelCli
                         val performed = settled.getValue("executed").jsonPrimitive.boolean
                         val held = settled.getValue("hold").jsonPrimitive.boolean
                         val newObservations = runtime.value("completionObservation", buildJsonObject { put("observation", buildJsonObject {
+                            put("deduplicated", deduplicated)
                             put("id", call.id); put("name", call.name); put("arguments", effectiveArgs); put("ok", result.ok); put("executed", performed); put("code", result.data.text("code")); put("receipt", settled.getValue("receipt")); put("data", completionData(call.name, effectiveArgs, result, executed)); put("output", (if (call.name == "phone_action") DeviceModelText.render(result.data) else result.data.toString()).take(4000))
                         }) }).jsonArray
                         retainEvidence(newObservations, job != null)
@@ -1136,6 +1162,8 @@ class SharedChatAgent(private val context: Context, private val client: ModelCli
         }
     }
 }
+
+internal fun mixedQuestion(calls: List<DeviceCall>) = calls.size > 1 && calls.any { it.name == ASK_USER }
 
 private fun JsonObject.strings(key: String) = (get(key) as? JsonArray).orEmpty().map { it.jsonPrimitive.content }
 

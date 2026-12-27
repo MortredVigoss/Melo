@@ -64,6 +64,7 @@ class MeloClient {
   async ensureChat(signal) {
     const saved = (await this.readState())?.chatId;
     const bootstrap = await this.json('/api/bootstrap', undefined, signal);
+    this.language = bootstrap.settings?.localPreferences?.interfaceLanguage;
     const summary = saved && bootstrap.chats?.find(chat => chat.id === saved);
     if (saved && (summary || bootstrap.activeChat?.id === saved)) {
       // Melo's sidebar summaries deliberately omit agentId. Never interpret a
@@ -122,9 +123,11 @@ class MeloClient {
         const { event, payload } = message;
         // File-safety events do not carry turn identity; other permission events do.
         const belongsToTurn = !payload?.turnRequestId || payload.turnRequestId === requestId;
-        if (belongsToTurn && ['tool_permission', 'capability_request'].includes(event) && payload?.requestId) {
+        if (['tool_permission', 'capability_request'].includes(event)) {
+          if (!belongsToTurn || !payload?.requestId) return;
+          if (this.language) message.language = this.language;
           this.pendingPermissions.set(payload.requestId, { event, payload, controller, submitting: false });
-        } else if (event === 'capability_request_closed') {
+        } else if (event === 'capability_request_closed' || event === 'tool_permission_closed') {
           this.pendingPermissions.delete(payload?.requestId);
         }
         this.emit(message);
@@ -180,7 +183,7 @@ class MeloClient {
         response = await this.json('/api/capability-requests/respond', { requestId, decision: granted ? 'run' : 'deny' }, controller.signal);
       } else {
         response = await this.json('/api/tools/permission-response', {
-          requestId, granted, scope: 'once',
+          requestId, granted, scope: payload.kind === 'task_scope' ? 'task' : 'once',
           ...(payload.kind === 'file_safety' ? { kind: 'file_safety', confirmInput: String(confirmInput), persistent: false } : { toolId: payload.toolId }),
         }, controller.signal);
       }

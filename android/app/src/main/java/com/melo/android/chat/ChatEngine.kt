@@ -33,13 +33,13 @@ class ChatEngine(private val context: Context, val repository: Repository) {
     fun work(block: suspend () -> Unit) = scope.launch {
         try { block() } catch (error: Exception) { if (error !is CancellationException) mutable.update { it.copy(error = error.message ?: "操作失败，原记录已保留。") } }
     }
-    private fun askScope(state: AppData, chat: Conversation, connection: Connection): String {
+    private fun askScope(state: AppData, chat: Conversation, connection: Connection, key: String): String {
         val organizer = (context.applicationContext as com.melo.android.MeloApplication).organizer
         val calendar = organizer.systemAllowed()
         val calendars = com.melo.android.organizer.visibleCalendarSources(organizer.data.value, calendar)
         val shell = context.getSharedPreferences("melo.shell", Context.MODE_PRIVATE).getBoolean("enabled", false)
         return questionScope(chat, connection, state.agents.find { it.id == chat.agentId }?.contextSources.orEmpty(),
-            calendar, calendars.map { it.id }, shell, DeviceAccess.service != null)
+            calendar, calendars.map { it.id }, shell, DeviceAccess.service != null, key)
     }
     fun dismissError() { mutable.update { it.copy(error = null) } }
     fun send(chatId: String, text: String, attachments: List<Attachment> = emptyList(), retry: Boolean = false, keepDraft: Boolean = false): Boolean {
@@ -65,7 +65,9 @@ class ChatEngine(private val context: Context, val repository: Repository) {
                 ConnectionPolicy.validate(connection, key, BuildConfig.DEBUG)
                 val message = if (retry) chat.messages.lastOrNull { it.role == "user" } ?: error("没有可重试的提问。") else Message(role = "user", content = text.trim(), attachments = capturedAttachments)
                 require(message.content.isNotBlank() || message.attachments.isNotEmpty()) { "请输入内容或选择图片。" }
-                record = RunRecord(chatId = chatId, prompt = message.content, requestedModel = connection.model, simulated = connection.protocol == "fixture")
+                val asking = ChatAsking(state.settings.suggestNext, state.askedWork[chatId], askScope(state, chat, connection, key))
+                val previous = if (historyEnabled) scopedHistory(state.runs, chatId, asking.scope) else emptyList()
+                record = RunRecord(chatId = chatId, historyScope = asking.scope, prompt = message.content, requestedModel = connection.model, simulated = connection.protocol == "fixture")
                 val run = record
                 repository.change { current ->
                     require(current.chats.any { it.id == chatId }) { "对话已删除。" }
@@ -83,7 +85,6 @@ class ChatEngine(private val context: Context, val repository: Repository) {
                 // Never look up another turn's Job by chat id after suspension.
                 val owner = currentCoroutineContext().job
                 val binding = ChatDeviceContext(chat, connection, key, instructions, run.id)
-                val asking = ChatAsking(state.settings.suggestNext, state.askedWork[chatId], askScope(state, chat, connection))
                 val workflows = PhoneWorkflowHost(context, repository,
                     (context.applicationContext as com.melo.android.MeloApplication).deviceAgent, binding, owner = owner)
                 suspend fun deviceBinding() = binding.copy(budget = currentCoroutineContext()[com.melo.android.core.SharedRunBudget.Scope]?.budget)
@@ -111,8 +112,8 @@ class ChatEngine(private val context: Context, val repository: Repository) {
                                     active.agentId == chat.agentId && active.projectId == chat.projectId &&
                                     (!phoneUse || active.phoneUseEnabled) && deviceConnection(live, active) == connection &&
                                     liveKey == key && live.settings.agentRuntime == state.settings.agentRuntime &&
-                                    (asking.work == null || active.messages.lastOrNull()?.id == message.id &&
-                                        askScope(live, active, connection) == asking.scope) &&
+                                    (asking.work == null || active.messages.lastOrNull()?.id == message.id) &&
+                                    (asking.work == null && previous.isEmpty() || askScope(live, active, connection, liveKey) == asking.scope) &&
                                     repository.instructions(active, live) == instructions) { "对话、连接或权限已改变，本次任务已停止。" }
                             },
                             boardCredential = { board -> if (board.text("credentialRef") == "board") repository.credential(BoardSkillsAdapter.credentialId(board.text("endpoint"), BuildConfig.DEBUG)) else "" },
@@ -129,7 +130,7 @@ class ChatEngine(private val context: Context, val repository: Repository) {
                             invokeWorkflow = { args -> workflows.invoke(args) },
                             onPhase = { phase -> updateTurn(chatId) { it.copy(phase = phase) } },
                             onDelta = { partial -> updateTurn(chatId) { it.withDraft(partial) } },
-                            previousScenes = if (historyEnabled) state.runs.filter { it.chatId == chatId }.takeLast(3).map { it.sharedScene } else emptyList(),
+                            previousScenes = previous,
                             historyEnabled = historyEnabled, contextLedger = chat.contextLedger,
                             onContextLedger = { ledger -> repository.change { current -> current.copy(chats = current.chats.map { if (it.id == chatId) it.copy(contextLedger = ledger) else it }) } },
                             onScene = { scene -> repository.change { current -> current.copy(runs = current.runs.map { if (it.id == run.id && it.status == "running") it.copy(sharedScene = scene) else it }) } },

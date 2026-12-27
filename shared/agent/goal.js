@@ -86,7 +86,8 @@ export function amendGoal(state, amendment, interpretation = null) {
   // An answer that was written before the amendment is superseded, also while it still waits for its
   // reviewer: passing it would close the turn, and the amendment would be recorded as used although no
   // answer ever saw it. The turn goes back to work instead, and what the reviewer said was about the old answer.
-  return { ...state, ...(state.phase === 'checking' ? { phase: 'working' } : {}), ...(state.independentReview?.doubts ? { independentReview: { status: 'pending' } } : {}), revision: state.revision + 1, ...(state.evaluation ? { evaluation: { ...state.evaluation, stale: true } } : {}), goalTruncated: amendment.length > remainingAmendmentChars(state),
+  const { questionOptions, ...updated } = state;
+  return { ...updated, ...(state.phase === 'checking' ? { phase: 'working' } : {}), ...(state.independentReview?.doubts ? { independentReview: { status: 'pending', inherited: true, doubts: state.independentReview.doubts } } : {}), revision: state.revision + 1, ...(state.evaluation ? { evaluation: { ...state.evaluation, stale: true } } : {}), goalTruncated: amendment.length > remainingAmendmentChars(state),
     amendments: [...state.amendments, text(amendment, AGENT_LOOP_CONTRACT.supplement.maxChars)].slice(-MAX_AMENDMENTS), requirements: [], decision: null, reason: '', candidate: '', doneClaim: undefined, asked: undefined };
 }
 
@@ -96,7 +97,7 @@ export function amendGoal(state, amendment, interpretation = null) {
 const ledgerView = evaluation => { if (!evaluation) return evaluation; const { availableEvidence, ...view } = evaluation; return view; };
 export function goalSnapshot(state) {
   if (!state) return undefined;
-  const { candidate, phase, feedback, availableTools, context, reviewReused, asked, ...snapshot } = state;
+  const { candidate, phase, feedback, availableTools, context, reviewReused, asked, questionOptions, ...snapshot } = state;
   return snapshot.evaluation ? { ...snapshot, evaluation: ledgerView(snapshot.evaluation) } : snapshot;
 }
 
@@ -165,27 +166,31 @@ export function withRecord({ unperformed, ...state }, observations, record = goa
  * `member`: the goal state of the member that wrote this answer. What it could not settle, after it had gone
  * on about it itself, and the risk it named hold for the answer.
  */
-export function goalCandidate(state, { reply = '', observations = [], tools = [], context = state.context || {}, reviewer = true, member = null } = {}) {
-  const { feedback, reviewReused, openClaim, doneClaim, nativeProof, unperformed, context: earlierContext, ...current } = state;
+export function goalCandidate(state, { reply = '', observations = [], tools = [], context = state.context || {}, reviewer = true, member = null, questionOptions = null } = {}) {
+  const { feedback, reviewReused, openClaim, doneClaim, nativeProof, unperformed, context: earlierContext, questionOptions: previousOptions, ...current } = state;
   const previous = state.candidate, answer = String(reply || ''), goal = goalText(state);
   const said = settleOpenClaim(answer), memberClaim = text(member?.openClaim, 600), claim = said.claim || memberClaim;
   // Once an answer of this turn named a serious matter, leaving the line out of the next one does not end it.
   const risk = said.risk || member?.highRisk || state.highRisk;
   const next = { ...current, ...(said.urgent || member?.urgent ? { urgent: true } : {}), ...(risk ? { highRisk: risk } : {}), ...(memberClaim ? { asked: { ...state.asked, claim: true } } : {}), ...(claim ? { openClaim: claim } : {}), ...(said.done ? { doneClaim: said.done } : {}), decision: null, reason: '', explanation: '', requirements: [],
-    candidate: text(answer, state.fullSource ? FULL_REVIEW_CHARS : GOAL_LIMITS.answerChars),
+    ...(questionOptions ? { questionOptions } : {}),
+    candidate: text(answer, state.fullSource || risk || said.urgent || member?.urgent || state.urgent || state.independentReview ? FULL_REVIEW_CHARS : GOAL_LIMITS.answerChars),
     context: { messages: (Array.isArray(context?.messages) ? context.messages : []).slice(-8).map(row => ({ role: text(row.role, 32), content: text(row.content, 1200) })) },
     availableTools: [...new Set((Array.isArray(tools) ? tools : []).filter(name => typeof name === 'string'))].slice(0, 256) };
   const finish = (written, fields) => ({ ...written, phase: 'finished', decision: 'deliver', reason: 'ANSWER_DELIVERED', ...fields });
-  const proof = deviceProof(goal, observations);
+  const proof = !questionOptions && deviceProof(goal, observations);
   const review = state.independentReview, wanted = reviewer && Boolean(risk || next.urgent);
   if (proof && !wanted && !review) return finish(next, { decision: 'complete', reason: 'GOAL_DELIVERY_SUPPORTED', requirements: [proof.requirement], nativeProof: proof.nativeProof, explanation: proof.explanation });
   const record = goalRecord(next, observations);
-  const gap = proof ? null : unfinished(next, record);
+  const gap = proof || questionOptions ? null : unfinished(next, record);
   if (gap) return { ...next, phase: 'working', decision: 'continue', reason: 'GOAL_INCOMPLETE', reviewReused: true, asked: { ...next.asked, [gap.asked]: true }, explanation: gap.explanation, feedback: sentBack(gap.feedback) };
-  const settled = withRecord(next, observations, record);
+  const settled = questionOptions && !next.doneClaim ? next : withRecord(next, observations, record);
   if (!wanted && !review || review?.status === 'unavailable') return finish(settled);
-  // The Agent stands by the answer that was sent back: the reviewer has nothing new to read.
-  if (review?.status === 'returned' && next.candidate === previous) return finish(settled, { reason: 'INDEPENDENT_REVIEW_DOUBTS', independentReview: { status: 'done', doubts: review.doubts } });
+  // Never grant a whole-answer verdict to a clipped request or answer. A
+  // host can still deliver its original text, with a visible review notice.
+  if (next.candidate !== answer || next.goalTruncated) return skipIndependentReview({ ...settled, independentReview: { ...review, status: 'pending' } });
+  // A replaced choice may change the decision even when the prose is unchanged.
+  if (review?.status === 'returned' && next.candidate === previous && JSON.stringify(questionOptions || null) === JSON.stringify(previousOptions || null)) return finish(settled, { reason: 'INDEPENDENT_REVIEW_DOUBTS', independentReview: { status: 'done', doubts: review.doubts } });
   return { ...settled, phase: 'checking', independentReview: { ...review, status: 'pending' } };
 }
 
@@ -196,7 +201,8 @@ export function goalReviewRequest(state, observations = [], tokens) {
 
 /** The state after the reviewer's reply. A reply that is no verdict is no review: the answer is delivered with a note. */
 export function reviewGoal(state, raw) {
-  return state.independentReview?.status === 'pending' ? applyReview(state, raw, GOAL_LIMITS.corrections) : stopGoal(state);
+  if (state.independentReview?.status !== 'pending') return stopGoal(state);
+  return questionResult(applyReview(state, raw, GOAL_LIMITS.corrections));
 }
 
 /**
@@ -206,18 +212,29 @@ export function reviewGoal(state, raw) {
 export function stopGoal(state, observations) {
   const stopped = skipIndependentReview(state), settled = { ...(observations ? withRecord(stopped, observations) : stopped), phase: 'finished' };
   if (settled.independentReview?.status === 'returned') return { ...settled, decision: 'deliver', reason: 'INDEPENDENT_REVIEW_DOUBTS', independentReview: { status: 'done', doubts: settled.independentReview.doubts } };
-  return ['complete', 'deliver'].includes(settled.decision) ? settled : { ...settled, decision: 'deliver', reason: 'ANSWER_DELIVERED' };
+  return questionResult(['complete', 'deliver'].includes(settled.decision) ? settled : { ...settled, decision: 'deliver', reason: 'ANSWER_DELIVERED' });
 }
 
-/**
- * The turn ends with a question to the user (askUser.js). It is finished without being an answer: nothing is
- * sent back because the work is not done yet, and nobody reviews it. Only what the Agent says it has carried
- * out before it asked is held against the record of its tools.
- */
-export function askedGoal(state, reply = '', observations = []) {
-  const { feedback, reviewReused, openClaim, unperformed, independentReview, highRisk, ...current } = state, said = settleOpenClaim(reply);
-  const next = { ...current, ...(said.urgent ? { urgent: true } : {}), ...(said.done ? { doneClaim: said.done } : {}), requirements: [], explanation: '', candidate: '' };
-  return { ...(said.done ? withRecord(next, observations) : next), phase: 'finished', decision: 'deliver', reason: 'USER_QUESTION' };
+// A member may only increase the review requirement. A previous review
+// is never an approval of this turn. Recheck the complete new proposal,
+// supplying unresolved objections only when the host restored their scope.
+export function inheritRisk(state, member, reply = '') {
+  const said = settleOpenClaim(reply);
+  const doubts = member?.independentReview?.doubts;
+  if (!said.risk && !said.urgent && !member?.highRisk && !member?.urgent && !doubts?.length) return state;
+  const next = { ...state, highRisk: true, ...(said.urgent || member?.urgent ? { urgent: true } : {}) };
+  if (Array.isArray(doubts) && doubts.length) next.independentReview = { status: 'pending', inherited: true,
+    doubts: [...(state.independentReview?.doubts || []), ...doubts].slice(0, 8) };
+  return next;
+}
+
+// A question needs a different delivery receipt but it is still user-facing
+// content. Review its prose AND options before the host publishes either.
+function questionResult(state) {
+  return state.questionOptions && state.phase === 'finished' ? { ...state, reason: 'USER_QUESTION' } : state;
+}
+export function askedGoal(state, reply = '', observations = [], choices) {
+  return questionResult(goalCandidate(state, { reply, observations, questionOptions: choices?.options || [] }));
 }
 
 /**
@@ -235,7 +252,7 @@ export function goalReply(state, reply = '', locale) {
   return withNotices(state.urgent === true ? [runtimeMessage('urgentHelp', language)] : [], answer, notes);
 }
 
-export function goalOperation({ action, state, goal, messages, id, interpretation, amendment, candidate, observations, response, progress, resourceUse, evaluationMode, reply, locale } = {}) {
+export function goalOperation({ action, state, member, choices, goal, messages, id, interpretation, amendment, candidate, observations, response, progress, resourceUse, evaluationMode, reply, locale } = {}) {
   if (action === 'start') return startGoal(goal, id, messages, interpretation);
   if (!state || state.version !== 1) throw new Error('Unknown goal state');
   if (action === 'reply') return goalReply(state, reply, locale);
@@ -251,7 +268,8 @@ export function goalOperation({ action, state, goal, messages, id, interpretatio
   if (action === 'review') return reviewGoal(state, response);
   if (action === 'snapshot') return goalSnapshot(state);
   if (action === 'stop') return stopGoal(state, observations);
-  if (action === 'ask') return askedGoal(state, reply, observations);
+  if (action === 'ask') return askedGoal(state, reply, observations, choices);
+  if (action === 'inheritRisk') return inheritRisk(state, member, reply);
   if (action === 'urgent') return { ...state, urgent: true };
   throw new Error('Unknown goal operation');
 }

@@ -308,3 +308,50 @@ test('the same risk reading triggers review on the first message and on later am
     assert.equal(answer(amendGoal(ordinary, risk.text, bad), 'draft').phase, 'finished');
   }
 });
+
+test('risk belongs to the turn across handoffs, corrections and an answer asking for a choice', () => {
+  const ask = (state, reply = 'Plan A or Plan B?') => goalOperation({ action: 'ask', state, reply,
+    choices: { kind:'question', question:'Which plan?', options:[{label:'A',detail:'Keep it'},{label:'B'}] } });
+  const high = goalOperation({ action:'inheritRisk', state:startGoal('plan'), reply:'handoff\n[HIGH RISK: important consequence]' });
+  const inherited = goalOperation({ action:'inheritRisk', state:high, member:{ highRisk:false }, reply:'ordinary' });
+  const initial = ask(inherited);
+  assert.equal(initial.phase,'checking');
+  assert.ok(JSON.stringify(goalReviewRequest(initial)).includes('Keep it'), 'the reviewer sees the actual options');
+  const back = reviewGoal(initial, verdict([DOUBT]));
+  assert.equal(back.decision,'continue');
+  const again = ask(back, 'Updated plan');
+  assert.equal(again.phase,'checking');
+  const rejected = reviewGoal(again, '{"open":[1]}');
+  assert.ok(goalReply(rejected,'Updated plan','zh').includes(DOUBT.problem));
+  assert.equal(completionResult({ goal:'plan', reply:'Updated plan', task:goalSnapshot(rejected) }).outcome,'needs_user');
+  const approved = reviewGoal(again, '{"open":[]}');
+  assert.equal(approved.reason,'USER_QUESTION');
+  assert.ok(!goalReply(approved,'Updated plan','zh').includes(DOUBT.problem));
+  assert.equal(ask(startGoal('ordinary')).phase,'finished');
+});
+
+test('the reviewer sees the entire deliverable or the host says it was not reviewed', () => {
+  const full = 'Body'.repeat(7000) + ' END-OF-DELIVERY';
+  const missing = 'Body'.repeat(26000) + ' END-OF-DELIVERY';
+  const draft = answer(risky(),full);
+  assert.ok(JSON.parse(goalReviewRequest(draft).messages[0].content).answer.endsWith('END-OF-DELIVERY'));
+  for (const state of [risky(),startGoal(RISKY,'',[{role:'user',content:RISKY}])]) {
+    const long = answer(state, missing + '\n[HIGH RISK: important]');
+    assert.equal(long.phase, 'finished');
+    assert.equal(long.independentReview.status, 'unavailable');
+    assert.notEqual(reviewGoal(long,verdict()).reason, 'INDEPENDENT_REVIEW_PASSED');
+    assert.ok(goalReply(long,missing,'en').startsWith(missing));
+  }
+});
+
+test('ambiguous or duplicate verdicts do not silently settle high-risk objections', () => {
+  const draft = answer(risky(),'Answer');
+  const back = reviewGoal(draft,verdict([DOUBT]));
+  for (const raw of [verdict() + '\n' + verdict([DOUBT]), verdict([DOUBT]) + verdict(),
+    '{"decision":"revise","decision":"pass","problems":[]}',verdict() + ' {"decision":']) {
+    assert.equal(reviewGoal(draft,raw).independentReview.status,'unavailable');
+  }
+  const conflict = reviewGoal(answer(back,'Edited'), '{"open":[]}\n{"open":[1]}');
+  assert.equal(conflict.independentReview.status, 'unavailable');
+  assert.deepEqual(conflict.independentReview.doubts, [DOUBT]);
+});

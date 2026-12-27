@@ -393,10 +393,14 @@ struct ExecutionRecord: Codable, Identifiable, Equatable {
     /// Phone tool calls of this run (redacted digest, hash, status/code, timing).
     /// Local only: the frozen v1 sync scene does not carry them.
     var toolCalls: [ExecutionToolCall]?
-    static func executionHistory(_ records: [ExecutionRecord], chatID: String, enabled: Bool = true) -> String {
-        guard enabled else { return "" }
+    /// Local only, never part of the workspace sync projection.
+    var historyScope: String?
+    static func executionHistory(_ records: [ExecutionRecord], chatID: String, scope: String, enabled: Bool = true) -> String {
+        guard enabled, !scope.isEmpty else { return "" }
         let scenes: [[String: Any]] = records.filter { $0.chatId == chatID }.suffix(3).compactMap { record in
+            guard record.historyScope == scope else { return nil }
             var snapshot = record
+            snapshot.historyScope = nil
             if !snapshot.terminal { snapshot.status = "interrupted" }
             guard let data = try? JSONEncoder().encode(snapshot) else { return nil }
             return (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]

@@ -107,18 +107,24 @@ export function createCoreTurn({ runId = currentLoopTrace()?.context.runId || ra
     goalReply(reply, locale) { return task ? goalOperation({ action: 'reply', state: task, reply, locale }) : reply; },
     receipt(goal, reply, terminalReason = this.reason) { return completionResult({ goal: task ? goalText(task) : goal, reply, terminalReason, observations, task: goalSnapshot(task) }); },
     get reporting() { return task?.phase !== 'checking' && (state.awaitingModel ? state.requestMode === 'report' : state.rounds >= state.limits.rounds && !state.reportIssued); },
-    /** The Agent asks the user something, and the turn ends with it (askUser.js). `output` says why nothing was asked. */
+    inheritRisk(member, reply) {
+      if (task) task = goalOperation({ action: 'inheritRisk', state: task, member, reply });
+    },
+    /** A risky proposal with buttons takes the same review path as prose. */
     ask(args, written = '') {
       const asked = askedQuestion(args, { worked: observations.some(row => row.executed && !row.earlier), written });
       if (!asked.ok) return asked;
       const reply = questionReply(written, asked.choices);
-      if (task) task = askedGoal(task, reply, observations);
-      advance({ type: 'complete', runId, turnId });
+      if (task) task = askedGoal(task, reply, observations, asked.choices);
+      candidateReply = reply;
+      candidateRevision = task?.revision || 0;
+      if (!this.checking) advance({ type: 'complete', runId, turnId });
       traceEvent('goal.updated', { asked: true }, goalSnapshot(task));
       return { ...asked, reply };
     },
     /** Goes on with what was done before the question that the user has now answered. */
     resume(work) {
+      if (work.risk) this.inheritRisk(work.risk);
       observations.push(...work.observations);
       advance({ ...work.effects, type: 'inherit-effects', runId, turnId });
     },
@@ -127,7 +133,7 @@ export function createCoreTurn({ runId = currentLoopTrace()?.context.runId || ra
     get repairFeedback() { return task?.feedback || ''; },
     get checking() { return task?.phase === 'checking'; },
     /** The answer was corrected: only the points the reviewer had raised are looked at, and nothing has to be looked up. */
-    get recheck() { return task?.phase === 'checking' && !!task.independentReview?.doubts; },
+    get recheck() { return task?.phase === 'checking' && !task.independentReview?.inherited && !!task.independentReview?.doubts; },
     get repairing() { return state.repairing; },
     /** Whether this turn may use the tool at all. */
     offers(id) { return allowedTools.includes(id); },
@@ -188,6 +194,7 @@ export function createCoreTurn({ runId = currentLoopTrace()?.context.runId || ra
       for (const { call, result } of pairs) {
         const started = result?.meta?.executionStarted !== false && !result?.meta?.denied;
         const admitted = (state.draining || state.permitted).includes(call.id);
+        if (admitted && ['agent', 'delegate'].includes(call.name)) this.inheritRisk(result?.meta?.completion?.task);
         const receipt = hostReceipt(call.name,result,admitted,started);
         const files = admitted && (started || receipt.replayed) ? fileResults(call.name, result?.meta, workspacePath) : {};
         const executed = admitted && started && !receipt.replayed && (result?.ok === true || Boolean(files.removed?.length || files.restored?.length));
@@ -195,6 +202,7 @@ export function createCoreTurn({ runId = currentLoopTrace()?.context.runId || ra
         if (executed && !['read', 'compute'].includes(effect)) writes += 1;
         // A note to the host is neither evidence nor work: an answer after it is judged like one without tools.
         if (!result?.meta?.bookkeeping) observations.push(...completionObservation({ id: call.id, name: call.name, ok: result?.ok, executed, receipt,
+          deduplicated: state.rejections?.[call.id] === 'ALREADY_EXECUTED',
           code: state.rejections?.[call.id] || result?.error || result?.meta?.code || result?.code,
           output: result?.output, arguments: call.arguments, declaration: { effect }, data: { ...files, url: result?.meta?.canonicalUrl || result?.meta?.url, reading:result?.meta?.reading,truncated:result?.meta?.truncated, text: call.name === 'fetch_url' ? String(result?.output || '').replace(/\n\n\[source:[\s\S]*$/u, '') : '' }, sources: result?.completionSources || result?.meta?.contentItems || [] }));
 

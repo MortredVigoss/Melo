@@ -16,6 +16,7 @@ import { traceEvent } from '../../../runtime/loopTrace.js';
 import { runtimeMessage } from '../../../../shared/agent/runtimeMessages.js';
 import { turnStopReply } from '../../../../shared/agent/turn.js';
 import { goalOperation } from '../../../../shared/agent/goal.js';
+import { familyReading } from '../../../../shared/agent/interpretation/reading.js';
 import { chosenEffort } from '../../../shared/reasoningLevel.js';
 import { connectionForModel, resolvedModelCapabilities } from '../../../../shared/agent/modelCapabilities.js';
 import { teamCompletion } from '../../../../shared/agent/completion.js';
@@ -52,6 +53,7 @@ import { toolsForAgent as mcpToolsForAgent, indexMcpTools } from '../../../tools
 import { executeToolCalls } from '../../../tools/executor.js';
 import { buildToolInvocationRecord, appendToolInvocationRecord, noteToolInvocationStart, modelFacingOutputsFor, redactToolArgs } from '../../../tools/toolInvocationRecord.js';
 import { inferImageTask, runImageTaskWithReceipt, imageCompletion } from '../imageTask.js';
+import { withCodexRecipient } from '../../../codexAuth.js';
 import { pendingWorkScope } from '../pendingQuestion.js';
 import { latestPictures } from '../conversationPictures.js';
 import { messagesHaveInputImages } from '../../../openai.js';
@@ -78,14 +80,19 @@ export function createInvokeModelNode(turn) {
   // Members run on the unbudgeted reply provider: runSubAgent admits their
   // requests against the member's own child pool (charged to this turn's pool).
   const rawReplyProvider = turn._dependencies?.createReply;
-  return graphState => withTaskResults({context,workspacePath:workspace?.rootPath,signal,chatSource:chat.source || 'desktop',
-    policy:()=>supplementPolicy(chat.id,context.requestToolPolicy || {},context)},()=>invokeModel(graphState));
-  async function invokeModel(graphState) {
+  return graphState => {
+    const run = account => withTaskResults({context,workspacePath:workspace?.rootPath,signal,chatSource:chat.source || 'desktop',
+      policy:()=>supplementPolicy(chat.id,context.requestToolPolicy || {},context)},()=>invokeModel(graphState,account));
+    const visionId = config.imageSettings?.visionProfileId;
+    return config.authMode === 'codex' || (visionId && config.llmProfiles?.[visionId]?.authMode === 'codex')
+      ? withCodexRecipient(run) : run(null);
+  };
+  async function invokeModel(graphState, recipientAccount) {
     const results=taskResultsFor({caller:context,allowedToolIds:graphState.visibleToolIds,signal});
     const selectedModel = modelOverrides.model || graphState.activeAgentProfile.model || config.model;
     const delegatedModelConfig = { ...config, ...modelOverrides, model: selectedModel, modelResolvedForTurn: true,
       toolCalling: env.MELO_FUNCTION_CALLING || config.toolCalling };
-    let continuationTeam = null;
+    let continuationTeam = null, summaryRisk;
     const teamTask = state.tasks?.find(t=>t.execution?.requestId===context.requestId && t.execution?.teamPlan);
     const preparedPolicy = context.requestToolPolicy || {};
     const currentPolicy = (base = preparedPolicy) => supplementPolicy(chat.id, base, context);
@@ -101,7 +108,10 @@ export function createInvokeModelNode(turn) {
         extraTools:extras.filter(tool=>requestAllowsTool(tool,teamPolicy)),plan:teamTask?.execution.teamPlan || teamPlan,task:teamTask?.execution.content || latestUserMessage,config:delegatedModelConfig,workspacePath:workspace?.rootPath,signal,sseEmitter,chatId:chat.id,allowedToolIds:(graphState.visibleToolIds || []).filter(id=>requestAllowsTool(id,teamPolicy)),capabilities:context.capabilityScope.capabilities,agentProfiles:Object.fromEntries(Object.keys(state.agentProfiles).map(id=>[id,effectiveAgentProfile(state,id,chat.projectId)])),lead:graphState.activeAgentProfile,background:buildMemberBackground({chat,projectContext:graphState.projectContext}),chatSource:chat.source || 'desktop',projectId:chat.projectId}));
       modelResponses.push(...team.results.flatMap(r=>r.receipts),...team.summaryReceipts);
       // A summary that names a serious matter goes on to the lead, whose answer is reviewed independently; a team that ran out or was stopped cannot.
-      const summary = settleOpenClaim(team.summary), highRiskTeam = Boolean(summary.risk || summary.urgent);
+      const summary = settleOpenClaim(team.summary);
+      summaryRisk = { highRisk: Boolean(summary.risk) || familyReading(context.interpretation, 'intent')?.risk === 'high', urgent: summary.urgent };
+      const highRiskTeam = summaryRisk.highRisk || summaryRisk.urgent || team.results.some(row =>
+        row.meta?.completion?.task?.highRisk || row.meta?.completion?.task?.urgent);
       team.summary = summary.text;
       if ((team.needsContinuation || highRiskTeam && !team.budgetExceeded && !team.cancelled) && !userSignal?.aborted) {
         continuationTeam = team;
@@ -163,7 +173,8 @@ export function createInvokeModelNode(turn) {
     if (task && task.action !== 'analyze') {
       if (!(await confirmImage())) return { reply: runtimeMessage(openTopics().at(-1) + 'Unconfirmed', config.replyLanguage), next: 'finalize',
         completionForReply: () => ({ ...imageCompletion([], task.count), reason: 'IMAGE_PERMISSION_DENIED' }) };
-      const { reply, completion } = await runImageTaskWithReceipt({task,config,imageAllowed,messages:graphState.modelMessages,attachments,workspace,signal,sseEmitter,onDelta,onImageProgress,selectedModel,home});
+      const { reply, completion } = await runImageTaskWithReceipt({task,config,imageAllowed,messages:graphState.modelMessages,attachments,workspace,signal,sseEmitter,onDelta,onImageProgress,selectedModel,home,
+        onJobs: slots => onImageTaskResolved?.(task, slots)});
       return { reply, completionForReply: () => completion, next: 'finalize' };
     }
     if (task?.action === 'analyze') {
@@ -233,11 +244,18 @@ export function createInvokeModelNode(turn) {
     const coreTurn = createCoreTurn({ budget, workspacePath:workspace?.rootPath, runId: String(context.requestId), turnId: chat.id,
       goal: graphState.searchPlan.resolvedGoal || latestUserMessage, messages: planningMessages(graphState.modelMessages), interpretation: context.interpretation, tools: declaredTools,
       allowedTools: turnTools.initialToolIds, limits: { rounds: MAX_TOOL_ITERATIONS, timeoutMs: Math.max(1, Math.ceil(remainingMs(budget))) } });
+    if (continuationTeam) {
+      coreTurn.inheritRisk(summaryRisk);
+      for (const row of continuationTeam.results) coreTurn.inheritRisk(row.meta?.completion?.task);
+    }
     if (continuationTeam) coreTurn.observations.push(...continuationTeam.results.flatMap((member,index)=>(member.meta?.observations || []).map(row=>({...row,id:`member:${index}:${row.id}`}))));
     if (continuationTeam) coreTurn.update('inherit-effects', { successfulEffects: continuationTeam.results.flatMap(member => member.meta?.effects?.successful || []), uncertainEffects: continuationTeam.results.flatMap(member => member.meta?.effects?.uncertain || []) });
     // What an earlier turn had done before it asked the user (pendingQuestion.js). It joins like a supplement: the
     // fitter keeps it with this turn, and neither the planning nor the reviewer takes it for words of the user.
     let question = null;
+    const publishQuestion = () => {
+      if (question) sseEmitter?.('execution_event', { kind: 'pipeline', id: 'ask:user', module: 'compute', messageId: 'stage.askUser', status: 'completed', output: question.question });
+    };
     const workScope = () => pendingWorkScope({
       grants: privateTurn.workGrants?.() || [],
       chat, agentId, agent: graphState.activeAgentProfile, capabilityScope: context.capabilityScope,
@@ -245,9 +263,11 @@ export function createInvokeModelNode(turn) {
       audience: turn.channelContext?.channelId || chat.source || 'desktop',
       connection: { activeLlmProfileId: vision?.activeLlmProfileId || config.activeLlmProfileId,
         authMode: vision?.authMode || config.authMode, apiProtocol: vision?.apiProtocol || config.apiProtocol,
+        apiKey: vision?.apiKey ?? modelOverrides.apiKey, accountId: recipientAccount,
         baseUrl: vision?.baseUrl || modelOverrides.baseUrl, model: vision?.model || selectedModel },
     });
-    const resumedWork = privateTurn.pendingAnswer?.(workScope());
+    const initialScope = workScope();
+    const resumedWork = privateTurn.pendingAnswer?.(initialScope);
     if (resumedWork) {
       coreTurn.resume(resumedWork);
       if (resumedWork.instructions) loopMessages.push({ role: 'user', content: resumedWork.instructions, isSupplement: true, isLoopFeedback: true });
@@ -299,6 +319,7 @@ export function createInvokeModelNode(turn) {
     };
 
     const joinSupplements = async entries => {
+      question = null;
       const readings = await supplementReadings(chat.id, entries, context);
       const supplements = entries.map((entry, index) => ({ ...entry, reading: readings[index] }));
       turnTools.amend(supplements);
@@ -349,7 +370,7 @@ export function createInvokeModelNode(turn) {
         if (coreTurn.urgent) await showUrgentNotice(coreTurn.candidateReply);
         if (verdict === null) checkStage('failed', runtimeMessage('output.reviewUnavailable', config.replyLanguage));
         else checkStage('completed', decision.explanation, checkView());
-        if (decision.decision === 'continue') { askToGoOn(); continue; }
+        if (decision.decision === 'continue') { question = null; askToGoOn(); continue; }
         coreTurn.update('complete');
         finalReply = coreTurn.candidateReply;
         // The verdict belongs to the answer text. Resolve provider citations now, after a review may have
@@ -419,6 +440,8 @@ export function createInvokeModelNode(turn) {
         model: vision?.model || selectedModel,
       };
       try {
+        if (resumedWork?.instructions && workScope() !== initialScope)
+          throw Object.assign(new Error('The permissions for this answer have changed.'), {code:'CONTINUATION_CHANGED'});
         rawReply = await runWithRequestContext(dispatchContext, () => createReply({
         purpose: 'loop',
         ...roundSession.requestOptions(),
@@ -507,6 +530,17 @@ export function createInvokeModelNode(turn) {
         coreTurn.update('feedback');
         continue;
       }
+      if (toolCalls.length > 1 && toolCalls.some(call => call.name === ASK_USER_NAME)) {
+        // No internal routing, definition loading, approval card or user
+        // facing progress should start for an undecided batch. Pair each
+        // refusal with its call so all wire formats and budgets stay valid.
+        coreTurn.update('calls', { calls: toolCalls });
+        if (coreTurn.status !== 'running') { finalReply = coreTurn.stopReply(latestUserMessage, config.replyLanguage); break; }
+        const refusals = toolCalls.map(call => ({ call, result: coreTurn.rejectionResult(call.id) }));
+        coreTurn.results(refusals);
+        loopMessages = roundSession.append(loopMessages, turn, refusals);
+        continue;
+      }
       const progressCalls = toolCalls.filter(call => call.name === TASK_PROGRESS_NAME);
       if (ledgerOffered && progressCalls.length === 1 && toolCalls.length === 1 && !progressCalls[0].rejectedResult) {
         const result = coreTurn.progress(progressCalls[0].arguments, graphState.activeAgentProfile?.evaluationMode);
@@ -525,11 +559,13 @@ export function createInvokeModelNode(turn) {
       // A question to the user ends the turn (shared/agent/askUser.js). Nothing waits here for the answer.
       const askCalls = toolCalls.filter(call => call.name === ASK_USER_NAME && !call.rejectedResult);
       if (askOffered && askCalls.length === 1 && toolCalls.length === 1) {
-        const asked = coreTurn.ask(askCalls[0].arguments, turn.text);
+        // XML keeps the raw message for protocol replay. Only its prose
+        // belongs in the delivered question, or in the review of that text.
+        const asked = coreTurn.ask(askCalls[0].arguments, turn.thinking ?? turn.text);
         if (asked.ok) {
           question = asked.choices;
+          if (coreTurn.checking) { coreTurn.update('feedback'); continue; }
           finalReply = asked.reply;
-          sseEmitter?.('execution_event', { kind: 'pipeline', id: 'ask:user', module: 'compute', messageId: 'stage.askUser', status: 'completed', output: question.question });
           break;
         }
         askCalls[0].rejectedResult = { ok: false, output: asked.output, meta: { executionStarted: false } };
@@ -572,6 +608,7 @@ export function createInvokeModelNode(turn) {
           onProviderResponse: receipt => { if (!signal?.aborted) modelResponses.push(receipt); } })) : [];
         for (const outcome of outcomes) {
           outcome.job.handoff = outcome.handoff;
+          if (outcome.started) coreTurn.inheritRisk(outcome.result?.meta?.completion?.task);
           // What a member's tools did is part of this reply's record, as it already is for a team run. An
           // assignment is answered by the host and leaves no tool record of its own, so the saved message
           // of a routed turn listed nothing: after a reload it did not show which searches and pages the
@@ -877,9 +914,10 @@ export function createInvokeModelNode(turn) {
     }
     // Finalize puts the host's notes on the answer, whichever way it ended.
     const out = { goalReplyForText: reply => coreTurn.goalReply(reply, config.replyLanguage), completionForReply: reply => coreTurn.receipt(latestUserMessage, reply, terminalReason || coreTurn.reason), reply: finalReply, hadToolCalls, limitFallback: deliveredAtLimit && !userSignal?.aborted, next: 'finalize' };
-    if (question) {
+    if (question && coreTurn.goalState?.reason === 'USER_QUESTION') {
+      publishQuestion();
       out.choices = question;
-      out.work = workRecord({ scope: workScope(), observations: coreTurn.observations, effects: coreTurn.effects, at: nowIso(),
+      out.work = workRecord({ goalState: coreTurn.goalState, scope: workScope(), observations: coreTurn.observations, effects: coreTurn.effects, at: nowIso(),
         calls: toolChainTurns.flatMap(row => row.toolCalls) });
     } else out.suggestionsFor = outcome => suggestedNext(finalReply, { state: coreTurn.goalState, outcome });
     if (continuationTeam) out.team = continuationTeam;

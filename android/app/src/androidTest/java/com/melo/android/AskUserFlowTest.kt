@@ -80,7 +80,7 @@ class AskUserFlowTest {
             val asked = app.repository.data.value.chats.first { it.id == id }.messages.last()
             assertEquals(app.engine.runtime.value.error, "The todo is saved.\n\nWhich day?", asked.content)
             assertEquals(listOf("Saturday", "Sunday"), asked.question!!.getValue("options").jsonArray.map { it.jsonObject.text("label") })
-            assertTrue("called together it is refused", requests[2].contains("ROUTE_DENIED"))
+            assertEquals("every mixed call receives a refusal before any dispatch", 2, Regex("QUESTION_MIXED").findAll(requests[2]).count())
             val run = app.repository.data.value.runs.last { it.chatId == id }
             assertEquals("needs_user", run.status); assertTrue(run.partial, run.partial.contains("Saturday"))
             // What a new start of Melo reads: the question, and the work before it.

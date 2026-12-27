@@ -39,12 +39,13 @@ const CORRECTION_RULES = `An answer to a high-risk matter was reviewed, and its 
 Reply with JSON only, the numbers of the points that are NOT settled, or an empty list:
 {"open":[1]}`;
 
-const raisedPoints = state => state.independentReview?.doubts || [];
+const raisedPoints = state => state.independentReview?.inherited ? [] : state.independentReview?.doubts || [];
 
 /** The answer as its reader gets it, and what its author already calls open: that is no finding. */
-function answerToReview({ candidate }) {
+function answerToReview({ candidate, questionOptions }) {
   const { text, claim } = settleOpenClaim(candidate);
-  return claim ? `${text}\n[UNCERTAIN: ${claim}]` : text;
+  const answer = claim ? `${text}\n[UNCERTAIN: ${claim}]` : text;
+  return questionOptions?.length ? answer + '\n' + JSON.stringify({ options: questionOptions }) : answer;
 }
 
 /** The reviewer's request. `tokens`: how much page text the host's model can take. */
@@ -55,21 +56,41 @@ export function reviewRequest(state, goal, observations = [], tokens) {
   // model wrote with it, and until 2026-12-26 the reviewer got that answer once per page, as if the page said it.
   const rows = observations.map(row => ({ id: row?.id, tool: row?.name, url: row?.url, ok: row?.ok === true && row?.executed === true, ...(row?.truncated === true ? { truncated: true } : {}), text: row?.type === 'source' && row.reading === 'provider' ? '' : String(row?.text || row?.output || '') })).filter(row => row.text.trim());
   return { systemPrompt: INDEPENDENT_REVIEW_RULES, messages: [{ role: 'user', content: JSON.stringify({ request: goal, conversation: state.context?.messages || [], answer: answerToReview(state),
+    ...(state.independentReview?.inherited && { priorObjections: state.independentReview.doubts }),
     urgentNoticeShown: state.urgent === true, evidence: fitTexts(rows, tokens) }) }] };
 }
 
 const clip = (value, max) => typeof value === 'string' ? value.trim().slice(0, max) : '';
-// Models wrap JSON in a sentence or a fence. The first balanced object in the reply is the verdict.
+// A fence or introduction is fine. Two objects, an unfinished second
+// verdict, or duplicate fields are ambiguous. JSON.parse alone would
+// silently let the last occurrence of a duplicated key win.
 function verdictOf(raw) {
   const reply = String(raw ?? ''), start = reply.indexOf('{');
-  let depth = 0, quoted = false;
-  for (let at = start; at >= 0 && at < reply.length; at++) {
-    const char = reply[at];
-    if (quoted) { if (char === '\\') at++; else if (char === '"') quoted = false; continue; }
-    if (char === '"') quoted = true;
-    else if (char === '{') depth++;
-    else if (char === '}' && --depth === 0) { try { return JSON.parse(reply.slice(start, at + 1)); } catch { return null; } }
-  }
+  if (start < 0) return null;
+  const keys = [];
+  let quote = -1;
+  try {
+    for (let at = start; at < reply.length; at++) {
+      const char = reply[at];
+      if (quote >= 0) {
+        if (char === '\\') { at++; continue; }
+        if (char !== '"') continue;
+        let next = at + 1;
+        while (next < reply.length && /\s/.test(reply[next])) next++;
+        if (reply[next] === ':') {
+          const key = JSON.parse(reply.slice(quote, at + 1)), seen = keys.at(-1);
+          if (seen.has(key)) return null;
+          seen.add(key);
+        }
+        quote = -1;
+      } else if (char === '"') quote = at;
+      else if (char === '{') keys.push(new Set());
+      else if (char === '}') {
+        keys.pop();
+        if (!keys.length) return /[{}]/.test(reply.slice(at + 1)) ? null : JSON.parse(reply.slice(start, at + 1));
+      }
+    }
+  } catch { return null; }
   return null;
 }
 

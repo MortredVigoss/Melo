@@ -4,6 +4,10 @@
 
 运行：`node scripts/audit-inventory.mjs`（全量，写 `docs/audit/inventory-<日期>.json` 与 `report-<日期>.md`）；`node scripts/audit-inventory.mjs --baseline docs/audit/inventory-<上次>.json` 只看增量。`--check --out .tmp/audit` 使新增命中返回非零（按出现次数比较，不能拿关闭项抵消新增项）；CI 同时检查当前基线与目标分支 / push 前一提交基线。规则清单在脚本顶部 `RULES`，机器探针在 `LEDGER`。
 
+## 12 月 25 至 26 日的固定行为复查
+
+同一范围使用 [R01–R18 清单](recheck-groups.json) 和 [963 个变更路径](recheck-scope.tsv)。从产品根目录运行 `npm run audit:recheck` 先核对范围和测试入口，需要复测行为时再运行 `npm run test:recheck`。每次沿用原编号，新增变体补到相同规则下。和 H1–H20 的静态命中分开记录。[证据、脚本和未验项](../recheck-fixes-20261227.md)
+
 ## 一、机器探针（来自 10-23 / 10-24 三份报告的具体结论）
 
 | 编号 | 问题 | 位置 | 首见 | 2026-10-26 状态 |

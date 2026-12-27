@@ -64,7 +64,7 @@ function receiptWithRecord({ goal = '', kind = 'answer', reply = '', observation
 // (which may contain an echoed query). These bounded rows are ephemeral; only
 // the final receipt and evidence IDs may be persisted.
 export const SOURCE_TEXT_CHARS = PAGE_WINDOW_CHARS + 200;
-export function completionObservation({ id, name, ok, executed, output = '', data = {}, sources = [], arguments: args = {}, declaration = {}, receipt: operationInfo, code } = {}) {
+export function completionObservation({ id, name, ok, executed, output = '', data = {}, sources = [], arguments: args = {}, declaration = {}, receipt: operationInfo, code, deduplicated = false } = {}) {
   const effect = toolEffect(name, args, declaration);
   const effects = ['phone_action', 'phone_workflow', 'run_workflow'].includes(name) && Array.isArray(data.applied_effects) ? JSON.stringify(data.applied_effects).slice(0, 2400) : '';
   const native = ['phone_action', 'phone_workflow', 'run_workflow', 'phone_use'].includes(name);
@@ -73,6 +73,9 @@ export function completionObservation({ id, name, ok, executed, output = '', dat
   if (receipt && Array.isArray(data.nodes)) receipt.observed_texts = [...new Set(data.nodes.flatMap(row => [row.text, row.description]).filter(value => typeof value === 'string' && value.trim()))].slice(0, 64).map(value => value.slice(0, 300));
   const prefix = (receipt ? `Native receipt: ${JSON.stringify(receipt).slice(0, 6000)}\n` : '') + (effects ? `Cumulative native applied effects (not proof of the whole task): ${effects}\n` : '');
   const rows = [{ id: String(id || '').slice(0, 256), name, type: 'tool', effect, ok: ok === true, executed: executed === true, output: prefix + String(output || data.text || '').slice(0, Math.max(0, (native ? 8000 : 4000) - prefix.length)) }];
+  // Only the local reducer can attest to the exact request fingerprint.
+  // Never take duplicate proof from a tool's own output or error code.
+  if (deduplicated === true && !ok && !executed) rows[0].deduplicated = true;
   if (native) rows[0].nativeAction = args.action;
   if (native && args.action === 'finish' && data.native_completion && typeof data.native_completion === 'object' && !Array.isArray(data.native_completion)) rows[0].nativeCompletion = data.native_completion;
   if (effect === 'write' || effect === 'unknown') {

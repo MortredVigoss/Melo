@@ -25,7 +25,7 @@
     ],
     "graph": {
       "modules": 815,
-      "edges": 2884,
+      "edges": 2886,
       "roots": [
         "src",
         "desktop-ui",
@@ -1335,7 +1335,7 @@
         "memory": 29,
         "platform": 96,
         "projects": 10,
-        "settings": 12,
+        "settings": 13,
         "sync": 2,
         "tools": 54,
         "voice": 8
@@ -2331,7 +2331,7 @@
         "agents": 4,
         "approvals": 8,
         "channels": 2,
-        "chat": 12,
+        "chat": 13,
         "desktop-shell": 18,
         "development": 1,
         "knowledge": 1,
@@ -5429,6 +5429,7 @@
           "scripts/ios-test-selection.test.js",
           "scripts/native-shutdown.test.js",
           "scripts/native-translations.test.js",
+          "scripts/recheck-audit.test.js",
           "scripts/release-policy.test.js",
           "scripts/review-evidence.test.js",
           "scripts/review-policy.test.js",

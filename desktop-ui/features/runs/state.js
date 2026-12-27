@@ -2,7 +2,7 @@
 function createRunsState() {
   return { runs: [], unread: [], open: false, notice: 0, revision: 0, request: null, stopping: new Set(), timer: null, chat: null, sending: false,
     // Requests whose saved reply was on screen while the user was at this window.
-    shown: new Set() };
+    presented: null, reloadRequired:false, shown: new Set() };
 }
 
 export let runsState = createRunsState();

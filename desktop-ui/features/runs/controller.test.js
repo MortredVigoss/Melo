@@ -23,7 +23,7 @@ function harness(t) {
       if (options.signal) return new Promise((resolve, reject) => { state.wake = resolve; options.signal.addEventListener('abort', () => reject(options.signal.reason)); });
       return { runs: state.runs, unread: state.unread, notice: 7, notices: state.notices.splice(0), ...(state.revision ? { revision: state.revision } : {}) };
     },
-    render: paint, bgRender: paint, notify: ({ text }) => toasts.push(text), refreshBootstrap: async () => { refreshes++; },
+    render: paint, bgRender: paint, notify: ({ text }) => toasts.push(text), refreshBootstrap: async () => { refreshes++; return state.refreshPage?.(); },
     chatInView: () => state.view, followRuns: runs => followed.push(runs.map(run => run.runId)), settledHere: id => id === undefined || id === 'request-mine', endedHere: id => state.ended === id,
     sendingHere: () => state.sending, pageIdle: () => state.idle, userHere: () => state.here, replyInView: () => state.reply,
     escapeHtml: value => String(value ?? '').replace(/[&<>"]/g, c => `&#${c.charCodeAt(0)};`),
@@ -180,4 +180,62 @@ test('a reminder wakes the page, which reads its chat again and says it there to
   h.state.idle = false;
   await h.feature.refresh();
   assert.equal(h.calls.filter(([path]) => path === '/api/runs?notice=8').length, 1);
+});
+
+test('notice acknowledgment follows a successful read of the right chat, even after a lost refresh', async t => {
+  for (const failure of ['throw','unapplied','switched']) {
+    const h=harness(t), log=[];
+    h.state.view='chat-a';
+    h.state.notices=[news('a')]; h.state.unread=[mark('a')];
+    const acks=()=>h.calls.filter(([path])=>path==='/api/runs/seen');
+    h.state.refreshPage=()=>{
+      log.push('read');
+      if (failure==='throw') throw Error('offline');
+      if (failure==='unapplied') return false;
+      h.state.view='chat-b';
+      return true;
+    };
+    await h.feature.refresh();
+    assert.deepEqual(log,['read']);
+    assert.equal(acks().length,0,failure);
+    assert.equal(h.feature.getState().unread.length,1);
+    h.state.view='chat-a';
+    h.state.refreshPage=()=>{assert.equal(acks().length,0);log.push('read');return true;};
+    await h.feature.refresh();
+    assert.equal(log.length,2);
+    assert.deepEqual(acks(),[['/api/runs/seen',{chatId:'chat-a',notice:1}]]);
+  }
+});
+
+test('notification selection survives cold startup, refreshes stale lists and respects the newest selection',async () => {
+  const { createNotificationOpener } = await import('./controller.js');
+  let ready=false, chats=[], read=0, fail=true;
+  const opened=[],missing=[];
+  const opener=createNotificationOpener({
+    ready:()=>ready, exists:id=>chats.includes(id),
+    refresh:async()=>{ read++; if (fail) return false; chats=['first','newest'];return true; },
+    open:async id=>opened.push(id), missing:id=>missing.push(id),
+  });
+  await opener.request('first');assert.equal(read,0);
+  ready=true;
+  await opener.flush();assert.deepEqual(opened,[]);
+  fail=false;await opener.flush();assert.deepEqual(opened,['first']);
+  chats=[];await Promise.all([opener.request('first'),opener.request('newest')]);
+  assert.deepEqual(opened,['first','newest']);
+  await opener.request('deleted');assert.deepEqual(missing,['deleted']);
+  assert.deepEqual(opened,['first','newest']);
+});
+
+test('a read acknowledged during refresh clears the temporarily rendered unread badge', async t => {
+  const h=harness(t);
+  h.state.view='chat-a';
+  h.state.notices=[news('a')];h.state.unread=[mark('a')];
+  h.state.refreshPage=()=>{
+    h.main.innerHTML=h.feature.renderLiveRuns();
+    assert.ok(h.main.querySelector('.live-runs.has-news'));
+    return true;
+  };
+  await h.feature.refresh();
+  assert.equal(h.main.querySelector('.live-runs'),null);
+  assert.equal(h.calls.filter(([path])=>path==='/api/runs/seen').length,1);
 });
