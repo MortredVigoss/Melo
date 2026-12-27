@@ -1,9 +1,7 @@
 name: File safety
 
 on:
-  push:
-    branches: [master]
-  pull_request:
+  # Automatic runs include this entire group in the Linux test plan.
   workflow_dispatch:
 
 defaults:
@@ -13,44 +11,12 @@ defaults:
 permissions:
   contents: read
 
-concurrency:
-  # A new push replaces the previous run of its pull request. On master every merge
-  # finishes its own run: the next one only covers its own changes.
-  group: file-safety-${{ github.ref == 'refs/heads/master' && github.run_id || github.ref }}
-  cancel-in-progress: true
-
 jobs:
-  plan:
-    name: Test impact plan
-    runs-on: ubuntu-latest
-    outputs:
-      linux: ${{ steps.plan.outputs.linux }}
-      swift: ${{ steps.plan.outputs.swift }}
-      safety: ${{ steps.plan.outputs.safety }}
-      android: ${{ steps.plan.outputs.android }}
-      full: ${{ steps.plan.outputs.full }}
-      replay: ${{ steps.plan.outputs.replay }}
-    steps:
-      - uses: actions/checkout@v7.0.1
-        with:
-          fetch-depth: 0
-      - uses: actions/setup-node@v7.1.0
-        with:
-          node-version: '22.22.2'
-      - id: plan
-        run: node scripts/ci-test-plan.js
-
   safety:
-    needs: plan
-    if: ${{ always() && (needs.plan.result != 'success' || needs.plan.outputs.safety == 'true') }}
-    # The Mac half is a step of the Mac job in verification.yml. After a merge this
-    # job simply runs again: it is shorter than looking up the earlier result.
     name: safety (ubuntu-latest)
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
-      - name: Require a valid plan
-        run: test "${{ needs.plan.result }}" = success
       - uses: actions/checkout@v7.0.1
         with:
           fetch-depth: 0

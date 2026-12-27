@@ -5,6 +5,9 @@ on:
     branches: [master]
   pull_request:
   workflow_dispatch:
+  # Weekly Apple coverage is independent of local receipts and PR results.
+  schedule:
+    - cron: '37 16 * * 6'
 
 defaults:
   run:
@@ -20,6 +23,7 @@ concurrency:
 
 jobs:
   audit:
+    if: github.event_name != 'schedule'
     name: Audit inventory must not grow
     runs-on: ubuntu-latest
     steps:
@@ -47,6 +51,9 @@ jobs:
       linuxShards: ${{ steps.plan.outputs.linuxShards }}
       linuxJobs: ${{ steps.plan.outputs.linuxJobs }}
       proof: ${{ steps.plan.outputs.proof }}
+      merge: ${{ steps.plan.outputs.merge }}
+      mac: ${{ steps.plan.outputs.mac }}
+      iphone: ${{ steps.plan.outputs.iphone }}
       swift: ${{ steps.plan.outputs.swift }}
       safety: ${{ steps.plan.outputs.safety }}
       android: ${{ steps.plan.outputs.android }}
@@ -60,7 +67,21 @@ jobs:
         with:
           node-version: '22.22.2'
       - id: plan
+        env:
+          MELO_APPLE_VERIFICATION: ${{ github.event_name == 'push' && vars.MELO_APPLE_VERIFICATION || '' }}
         run: node scripts/ci-test-plan.js
+      - name: Reject an incomplete plan before allocating runners
+        env:
+          PLAN: ${{ toJSON(steps.plan.outputs) }}
+        run: |
+          node <<'JS'
+          const plan = JSON.parse(process.env.PLAN)
+          for (const key of ['linux','mac','swift','iphone','safety','android','full','replay','merge']) {
+            if (!['true','false'].includes(plan[key])) throw Error('Missing selection: ' + key)
+          }
+          if (!plan.proof || !JSON.parse(plan.linuxShards).length || !JSON.parse(plan.linuxJobs).length)
+            throw Error('Incomplete plan')
+          JS
       # Lets master recognize these exact files after the merge.
       - uses: actions/upload-artifact@v7.0.2
         if: github.event_name == 'pull_request'
@@ -71,17 +92,21 @@ jobs:
           overwrite: true
           retention-days: 7
 
-  # After a merge the pull request may have run these jobs on exactly the same
-  # files. Only finished green jobs count; otherwise they run here as usual.
+  # Look up only merge commits. A Mac queue must not hold up Linux or Android.
   reuse:
-    name: Reuse finished pull request checks
+    name: Reuse Linux pull request checks
     needs: plan
-    if: ${{ github.event_name == 'push' && needs.plan.outputs.linux == 'true' }}
+    if: needs.plan.outputs.merge == 'true' && needs.plan.outputs.linux == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 60
-    outputs:
+    permissions: &lookupAccess
+      contents: read
+      actions: read
+    env:
+      JOBS: '${{ needs.plan.outputs.linuxJobs }}'
+    outputs: &lookupOutputs
       tested: ${{ steps.reuse.outputs.tested }}
-    steps:
+    steps: &lookupSteps
       - uses: actions/checkout@v7.0.1
         with:
           fetch-depth: 2
@@ -92,49 +117,72 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ github.token }}
           PROOF: ${{ needs.plan.outputs.proof }}
-          JOBS: '${{ needs.plan.outputs.linuxJobs }}'
         run: node scripts/ci-test-plan.js reuse verification.yml "$PROOF" "$JOBS"
 
-  # The Mac job is looked up on its own, because a Mac can take long to become free.
   reuseMac:
-    name: Reuse the finished pull request check on macOS
+    name: Reuse macOS pull request checks
     needs: plan
-    if: ${{ github.event_name == 'push' && (needs.plan.outputs.swift == 'true' || needs.plan.outputs.safety == 'true') }}
+    if: needs.plan.outputs.merge == 'true' && needs.plan.outputs.mac == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 60
-    outputs:
-      tested: ${{ steps.reuse.outputs.tested }}
-    steps:
-      - uses: actions/checkout@v7.0.1
-        with:
-          fetch-depth: 2
-      - uses: actions/setup-node@v7.1.0
-        with:
-          node-version: '22.22.2'
-      - id: reuse
-        env:
-          GITHUB_TOKEN: ${{ github.token }}
-          PROOF: ${{ needs.plan.outputs.proof }}
-          JOBS: '["macOS Swift and shared rendering"]'
-        run: node scripts/ci-test-plan.js reuse verification.yml "$PROOF" "$JOBS"
+    permissions: *lookupAccess
+    env:
+      JOBS: '["macOS Swift and shared rendering"]'
+    outputs: *lookupOutputs
+    steps: *lookupSteps
+
+  reuseAndroid:
+    name: Reuse Android pull request checks
+    needs: plan
+    if: needs.plan.outputs.merge == 'true' && needs.plan.outputs.android == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions: *lookupAccess
+    env:
+      JOBS: '["Android / android","Android / android emulator (core flows)"]'
+    outputs: *lookupOutputs
+    steps: *lookupSteps
+
+  reusePhone:
+    name: Reuse iPhone pull request checks
+    needs: plan
+    if: needs.plan.outputs.merge == 'true' && needs.plan.outputs.iphone == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions: *lookupAccess
+    env:
+      JOBS: '["iPhone / Save a connection, reopen, chat"]'
+    outputs: *lookupOutputs
+    steps: *lookupSteps
+
+  android:
+    name: Android
+    needs: [plan, reuseAndroid]
+    if: ${{ !cancelled() && github.event_name != 'schedule' && needs.plan.result == 'success' && needs.plan.outputs.android == 'true' && needs.reuseAndroid.outputs.tested != 'true' }}
+    uses: ./.github/workflows/android.yml
+    with:
+      planned: true
+
+  iphone:
+    name: iPhone
+    needs: [plan, reusePhone]
+    if: ${{ !cancelled() && needs.plan.result == 'success' && needs.plan.outputs.iphone == 'true' && needs.reusePhone.outputs.tested != 'true' }}
+    uses: ./.github/workflows/ios-ui.yml
 
   linux:
     needs: [plan, reuse]
-    if: ${{ always() && (needs.plan.result != 'success' || needs.plan.outputs.linux == 'true' && needs.reuse.outputs.tested != 'true') }}
+    if: ${{ !cancelled() && github.event_name != 'schedule' && needs.plan.result == 'success' && needs.plan.outputs.linux == 'true' && needs.reuse.outputs.tested != 'true' }}
     name: Linux Node, HTTP and browser (${{ matrix.shard }})
     strategy:
       fail-fast: false
       matrix:
-        # A failed plan has no outputs; one machine then reports it.
-        shard: ${{ fromJSON(needs.plan.outputs.linuxShards || '["1/1"]') }}
+        shard: ${{ fromJSON(needs.plan.outputs.linuxShards) }}
     runs-on: ubuntu-latest
     timeout-minutes: 25
     env:
       LANG: C.UTF-8
       LC_ALL: C.UTF-8
     steps:
-      - name: Require a valid plan
-        run: test "${{ needs.plan.result }}" = success
       - uses: actions/checkout@v7.0.1
         with:
           fetch-depth: 0
@@ -197,21 +245,13 @@ jobs:
             .tmp/agent-task-eval-jscore.json
           retention-days: 7
 
-  # Also runs on master when the pull request passed: only a cache saved there can
-  # be restored by later pull requests. Such a run is only worth having for the newest
-  # files, so while one is going, a newer merge replaces the one that waits behind it.
   swift:
     needs: [plan, reuseMac]
-    if: ${{ always() && (needs.plan.result != 'success' || needs.plan.outputs.swift == 'true' || needs.plan.outputs.safety == 'true') }}
+    if: ${{ !cancelled() && needs.plan.result == 'success' && needs.plan.outputs.mac == 'true' && needs.reuseMac.outputs.tested != 'true' }}
     name: macOS Swift and shared rendering
-    concurrency:
-      group: swift-${{ needs.reuseMac.outputs.tested == 'true' && 'master-cache' || github.run_id }}
-      cancel-in-progress: false
     runs-on: macos-latest
     timeout-minutes: 25
     steps:
-      - name: Require a valid plan
-        run: test "${{ needs.plan.result }}" = success
       - uses: actions/checkout@v7.0.1
         with:
           fetch-depth: 0

@@ -4,7 +4,8 @@ import { mkdtemp, writeFile, rm, readFile } from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {execFileSync} from 'node:child_process';
-import {ciChangedPaths,ciJobs,failureReport,fileCosts,findTestedRun,linuxJobNames,linuxShardPlan,linuxShards,parseShard,shardFiles,testedProof} from './ci-test-plan.js';
+import {expandPatterns} from './run-focused-tests.js';
+import {appleChecks,cloudSelection,cloudTargets,localAppleResults,needsPhoneUI,ciChangedPaths,ciJobs,failureReport,fileCosts,findTestedRun,linuxJobNames,linuxShardPlan,linuxShards,parseShard,shardFiles,testedProof} from './ci-test-plan.js';
 import {planTests} from './test-plan.js';
 import {discoverRunnableTests} from './test-discovery.js';
 import {dailyStages} from './test-stages.js';
@@ -34,25 +35,79 @@ test('CI range includes entire push, PR merge base and both sides of rename; mis
   } finally {await rm(root,{recursive:true,force:true});}
 });
 
-test('each CI workflow plans before setup and propagates plan failure into existing gates',async()=>{
-  for(const name of ['verification','file-safety','android']) {
-    const source=await readFile(new URL(`../.github/workflows/${name}.yml`,import.meta.url),'utf8');
-    assert.match(source,/run: node scripts\/ci-test-plan.js/);
-    assert.match(source,/needs: plan/);
-    assert.match(source,/always\(\) && \(needs.plan.result != 'success'/);
-    assert.match(source,/test "\$\{\{ needs.plan.result \}\}" = success/);
-    assert.match(source,/fetch-depth: 0/);
+const workflow=name=>readFile(new URL('../.github/workflows/'+name+'.yml',import.meta.url),'utf8');
+
+test('one impact plan owns automatic gates, with independent manual and scheduled coverage',async()=>{
+  const [main,android,ios,safety]=await Promise.all(['verification','android','ios-ui','file-safety'].map(workflow));
+  for(const source of [main,android,ios,safety]) {
+    assert.match(source,/permissions:\n  contents: read\n(?! )/);
+    assert.match(source,/^  workflow_dispatch:/m);
     assert.doesNotMatch(source,/continue-on-error/);
-    if(name==='verification') {
-      // Each machine gets its own share, reports even when another one failed,
-      // and uploads under its own name.
-      assert.match(source,/shard: \$\{\{ fromJSON\(needs\.plan\.outputs\.linuxShards \|\| '\["1\/1"\]'\) \}\}/);
-      assert.match(source,/fail-fast: false/);
-      assert.match(source,/ci-test-plan\.js linux "\$SHARD"/);
-      assert.match(source,/name: linux-verification-\$\{\{ strategy\.job-index \}\}/);
-    }
-    assert.match(source,/cancel-in-progress: true/);
   }
+  assert.match(main,/push:\n    branches: \[master\]\n  pull_request:/);
+  assert.equal(main.match(/run: node scripts\/ci-test-plan.js$/gm).length,1);
+  assert.match(main,/fetch-depth: 0/);
+  assert.match(main,/Reject an incomplete plan before allocating runners/);
+  assert.equal(main.split("needs.plan.result == 'success'").length-1,4);
+  assert.match(main,/shard: \$\{\{ fromJSON\(needs\.plan\.outputs\.linuxShards\) \}\}/);
+  assert.match(main,/fail-fast: false/);
+  assert.match(main,/ci-test-plan\.js linux "\$SHARD"/);
+  assert.match(main,/name: linux-verification-\$\{\{ strategy\.job-index \}\}/);
+  assert.match(main,/^  schedule:/m);
+  assert.equal(main.match(/github\.event_name != 'schedule'/g).length,3,'weekly Apple checks do not launch Linux, audit or Android');
+  assert.match(main,/uses: \.\/\.github\/workflows\/android\.yml\n    with:\n      planned: true/);
+  assert.match(main,/uses: \.\/\.github\/workflows\/ios-ui\.yml/);
+  for(const source of [ios,safety])assert.doesNotMatch(source,/^  (push|pull_request):|ci-test-plan\.js/m);
+  for(const source of [ios,android])assert.match(source,/^  workflow_call:/m);
+  assert.doesNotMatch(android,/^  pull_request:|branches: \[master/m);
+  assert.match(android,/branches: \['codex\/mobile-use-features'\]/);
+  assert.match(android,/name: Test impact plan\n    if: \$\{\{ !inputs\.planned \}\}/);
+  assert.match(android,/run: node scripts\/ci-test-plan\.js/);
+  assert.equal(android.split('test "${{ needs.plan.result }}" = success').length-1,2);
+  assert.match(android,/run: npm run check:agent-core/);
+  assert.match(android,/Standalone Node regressions\n        if: \$\{\{ !inputs\.planned \}\}[\s\S]*npm run test:agent-core/);
+  assert.match(android,/run: npm run check:android/);
+  assert.match(android,/github\.event_name == 'schedule' \|\| inputs\.suite == 'full'\) && 'connected' \|\| 'core'/);
+  assert.match(android,/node scripts\/android\.mjs "\$SUITE"/);
+  assert.match(android,/npm run eval:tasks -- --compare/);
+  assert.match(safety,/node --test src\/safety\/\*\.test\.js src\/tools\/builtins\/phase2a\.fileTools\.test\.js/);
+});
+
+test('Linux covers exactly the old JS union on full and partial selections without changing local plans',async()=>{
+  const {files}=await discoverRunnableTests();
+  const safety=await expandPatterns(['src/safety/*.test.js','src/tools/builtins/phase2a.fileTools.test.js']);
+  const android=await expandPatterns(['shared/agent/*.test.js','shared/agent/interpretation/*.test.js',
+    'scripts/android-task-report.test.js','scripts/android-target.test.js','scripts/android-test-results.test.js']);
+  for(const [path,extra] of [['package.json',[...safety,...android]],[safety[0],safety],
+    ['android/app/src/test/java/Example.kt',android],['README.md',[]],['scripts/ci-test-plan.test.js',[]]]) {
+    const local=planTests([path],files), original=structuredClone(local);
+    const {plan,jobs}=cloudSelection(local,files);
+    assert.deepEqual(local,original);
+    assert.deepEqual(plan.files,[...new Set([...original.files,...extra])].sort(),path);
+    assert.equal(jobs.linux,Boolean(plan.files.length),path);
+    const shards=await Promise.all(['1/3','2/3','3/3'].map(value=>linuxShardPlan(process.cwd(),plan,parseShard(value))));
+    assert.deepEqual(shards.flatMap(shard=>shard.files).sort(),plan.files,path);
+  }
+  const full=planTests(['package.json'],files);
+  for(const missing of ['scripts/android-target.test.js','src/tools/builtins/phase2a.fileTools.test.js'])
+    assert.throws(()=>cloudSelection(full,files.filter(file=>file!==missing)),/Incomplete/);
+  assert.throws(()=>cloudSelection(full,files,{[safety[0]]:{}}),/Incomplete/);
+});
+
+test('iPhone selection keeps the app paths and isolates both flows without suppressing failures',async()=>{
+  for(const paths of [null,['ios/Melo/App.swift'],['ios/UITests/Test.swift'],['desktop-ui/opening/app.js'],
+    ['.github/workflows/ios-ui.yml'],['ios/Tests/a.swift','ios/Melo/Info.plist']])assert.equal(needsPhoneUI(paths),true);
+  for(const paths of [[],['ios/Tests/a.swift'],['ios/Melo/notes.md'],['desktop-ui/opening/test.md'],['src/server.js']])
+    assert.equal(needsPhoneUI(paths),false);
+  const source=await workflow('ios-ui');
+  const commands=source.split('\n').filter(line=>line.includes('test-connection-save-ui.py'));
+  assert.deepEqual(commands.map(line=>line.split(' --only ').slice(1)),[
+    ['testSaveKeyThenReopenAndUseConnection'],['testAQuestionOutlivesARestartAndATappedAnswerGoesOn']]);
+  assert.match(source,/id: question\n        if: \$\{\{ !cancelled\(\) && steps\.prepared\.outcome == 'success'/);
+  assert.match(source,/failure\(\) \|\| cancelled\(\) \|\| steps\.flow\.outputs\.rerun == 'true' \|\| steps\.question\.outputs\.rerun == 'true'/);
+  assert.match(source,/result != 'Passed' or name not in pending/);
+  assert.match(source,/if not receipts or not all\(ok is True/);
+  assert.match(source,/if pending:\n +raise SystemExit/);
 });
 
 test('a full Linux run is split over machines without losing or repeating a file or a stage',async()=>{
@@ -155,35 +210,66 @@ test('master waits for a pull request run that is still going, but not for ever'
   assert.equal(stuck.polls(),11);
 });
 
-test('workflows skip on master only through a reused result, and never cancel a master run',async()=>{
-  const read=name=>readFile(new URL(`../.github/workflows/${name}.yml`,import.meta.url),'utf8');
-  const [verification,android,ios,safety]=await Promise.all(['verification','android','ios-ui','file-safety'].map(read));
-  for(const [name,source] of Object.entries({verification,android,ios,safety})) {
-    assert.match(source,/github\.ref == 'refs\/heads\/master'[^\n]*&& github\.run_id \|\| github\.ref/,name);
-    assert.match(source,/permissions:\n  contents: read\n(?! )/,name);
+test('only a matching direct push can reuse each independently complete Apple result',()=>{
+  const head='a'.repeat(40),tree='b'.repeat(40),base='c'.repeat(40),repository='example/repo',now=Date.now();
+  const jobs={swift:true,safety:true,replay:true,iphone:true};
+  const mac=['nativeShell','swift','iosBuild','macFileSafety','taskReplay'];
+  const iphone=['iosBuild','testSaveKeyThenReopenAndUseConnection','testAQuestionOutlivesARestartAndATappedAnswerGoesOn'];
+  assert.deepEqual(appleChecks(jobs),{mac,iphone});
+  assert.deepEqual(appleChecks({safety:true}),{mac:['macFileSafety'],iphone:[]});
+  const checks=Object.fromEntries([...mac,...iphone].map(key=>[key,'passed']));
+  const proof=testedProof(tree,planTests(['package.json'],[]),jobs);
+  const record={version:1,repository,base,head,tree,proof,verifiedAt:new Date(now-1000).toISOString(),platform:'darwin',status:'passed',checks};
+  const env={GITHUB_REPOSITORY:repository,GITHUB_SHA:head,GITHUB_REF:'refs/heads/master',GITHUB_EVENT_NAME:'push',MELO_APPLE_VERIFICATION:JSON.stringify(record)};
+  const input={env,event:{before:base,after:head},head,tree,parents:[base],jobs,proof,knownRange:true,now};
+  const targets=(patch={},options={})=>cloudTargets({...input,env:{...env,MELO_APPLE_VERIFICATION:JSON.stringify({...record,...patch})},...options});
+  const both={mac:true,iphone:true,merge:false};
+  assert.deepEqual(targets(),{mac:false,iphone:false,merge:false});
+  assert.deepEqual(targets({},{parents:[base,'d'.repeat(40)]}),{...both,merge:true});
+  assert.deepEqual(targets({},{parents:[]}),both);
+  assert.deepEqual(targets({},{knownRange:false}),both);
+  assert.deepEqual(targets({proof:testedProof(tree,planTests(['README.md'],[]),jobs)}),both);
+  for(const key of Object.keys(checks))for(const value of [undefined,'skipped','rerun','failed',true])
+    assert.deepEqual(targets({checks:{...checks,[key]:value}}),{merge:false,mac:mac.includes(key),iphone:iphone.includes(key)},key);
+  for(const patch of [{version:2},{repository:'other/repo'},{base:tree},{tree:base},{head:base},{checks:null},
+    {status:'failed'},{platform:'linux'},{verifiedAt:'bad'},{verifiedAt:new Date(now+1).toISOString()},
+    {verifiedAt:new Date(now-86400001).toISOString()}])assert.deepEqual(targets(patch),both);
+  for(const extra of [{GITHUB_EVENT_NAME:'pull_request'},{GITHUB_EVENT_NAME:'schedule'},{GITHUB_EVENT_NAME:'workflow_dispatch'},
+    {GITHUB_REF:'refs/heads/else'},{GITHUB_SHA:tree},{MELO_APPLE_VERIFICATION:undefined},{MELO_APPLE_VERIFICATION:'{'},{MELO_APPLE_VERIFICATION:'null'}])
+    assert.deepEqual(targets({},{env:{...env,...extra}}),both);
+  assert.deepEqual(localAppleResults({...input,event:{before:base,after:tree}}),{mac:false,iphone:false});
+  assert.deepEqual(targets({},{jobs:{safety:true},env:{}}),{merge:false,mac:true,iphone:false});
+});
+
+test('only merges look up completed jobs and the matched Mac really skips',async()=>{
+  const [verification,android,ios]=await Promise.all(['verification','android','ios-ui'].map(workflow));
+  for(const source of [verification,android]) {
+    assert.match(source,/github\.ref == 'refs\/heads\/master'[^\n]*&& github\.run_id \|\| github\.ref/);
+    assert.match(source,/cancel-in-progress: true/);
   }
-  // The names looked up are the names the jobs carry.
+  assert.match(verification,/MELO_APPLE_VERIFICATION: .*github.event_name == 'push' && vars\.MELO_APPLE_VERIFICATION/);
+  assert.match(verification,/if: github\.event_name == 'pull_request'\n        with:\n          name: \$\{\{ steps\.plan\.outputs\.proof \}\}/);
+  assert.match(verification,/run: node scripts\/ci-test-plan\.js reuse verification\.yml "\$PROOF" "\$JOBS"/);
+  assert.match(verification,/contents: read\n      actions: read/);
   assert.deepEqual(linuxJobNames(['1/1']),['Linux Node, HTTP and browser (1/1)']);
   assert.match(verification,/name: Linux Node, HTTP and browser \(\$\{\{ matrix\.shard \}\}\)/);
-  assert.match(android,/JOBS: '\["android","android emulator \(core flows\)"\]'/);
-  assert.match(android,/\n  android:\n/);assert.match(android,/'android emulator \(core flows\)'/);
-  assert.match(ios,/reuse ios-ui\.yml "\$PROOF" '\["Save a connection, reopen, chat"\]'/);
+  assert.match(verification,/JOBS: '\["Android \/ android","Android \/ android emulator \(core flows\)"\]'/);
+  assert.match(android,/\n  android:\n    name: android\n/);
+  assert.match(android,/'android emulator \(core flows\)'/);
+  assert.match(verification,/JOBS: '\["iPhone \/ Save a connection, reopen, chat"\]'/);
   assert.match(ios,/\n    name: Save a connection, reopen, chat\n/);
-  for(const [name,source,guards] of [['verification',verification,1],['android',android,2],['ios',ios,1]]) {
-    assert.match(source,/name: Test impact plan/,name);
-    assert.match(source,/if: github\.event_name == 'pull_request'\n        with:\n          name: \$\{\{ steps\.\w+\.outputs\.proof \}\}/,name);
-    assert.equal(source.split(".outputs.tested != 'true'").length-1,guards,name);
-  }
-  // The Mac job always runs on master: it saves the compiler cache for later pull requests.
-  const mac=verification.slice(verification.indexOf('\n  swift:'));
-  // Only a run whose files already passed on a Mac may give way to a newer one.
-  assert.match(mac,/needs: \[plan, reuseMac\]\n    if: \$\{\{ always\(\) && \([^\n]*\) \}\}\n    name: macOS Swift and shared rendering\n/);
-  assert.doesNotMatch(mac.match(/\n    if: [^\n]*/)[0],/reuseMac/);
-  assert.match(mac,/group: swift-\$\{\{ needs\.reuseMac\.outputs\.tested == 'true' && 'master-cache' \|\| github\.run_id \}\}\n      cancel-in-progress: false/);
   assert.match(verification,/JOBS: '\["macOS Swift and shared rendering"\]'/);
+  for(const [gate,lookup,flag] of [['linux','reuse','linux'],['swift','reuseMac','mac'],['android','reuseAndroid','android'],['iphone','reusePhone','iphone']]) {
+    const job=id=>verification.split('\n  '+id+':\n')[1].split(/\n  \w+:\n/)[0];
+    assert.ok(job(lookup).includes("needs.plan.outputs.merge == 'true' && needs.plan.outputs."+flag+" == 'true'"),lookup);
+    const condition=job(gate).split('\n').find(line=>line.startsWith('    if:'));
+    assert.ok(job(gate).includes('needs: [plan, '+lookup+']'));
+    assert.ok(condition.includes('!cancelled()')&&condition.includes('needs.plan.result'));
+    assert.ok(condition.includes("needs.plan.outputs."+flag+" == 'true' && needs."+lookup+".outputs.tested != 'true'"),gate);
+  }
+  const mac=verification.slice(verification.indexOf('\n  swift:'));
+  assert.match(mac,/name: macOS Swift and shared rendering/);
   assert.match(mac,/needs\.plan\.outputs\.safety == 'true'/);
-  // It is also the only place where macOS file safety runs, after the short shell tests and before Swift.
   const order=['ci-test-plan.js shell','src/safety/*.test.js src/tools/builtins/phase2a.fileTools.test.js','ci-test-plan.js swift','xcodebuild -project','actions/cache/save'].map(text=>mac.indexOf(text));
   assert.ok(order.every((at,index)=>at>0&&(!index||at>order[index-1])),order.join(' '));
-  assert.match(safety,/node --test src\/safety\/\*\.test\.js src\/tools\/builtins\/phase2a\.fileTools\.test\.js/);
 });

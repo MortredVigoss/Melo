@@ -1,16 +1,8 @@
 name: iPhone UI flow
 
 on:
-  push:
-    branches: [master]
-    paths: &app # Shared code reaches the app only as generated copies under ios/Melo.
-      - 'ios/**'
-      - 'desktop-ui/opening/**'
-      - '.github/workflows/ios-ui.yml'
-      - '!ios/Tests/**'
-      - '!**/*.md'
-  pull_request:
-    paths: *app
+  # The parent plan filters paths and checks prior results before requesting a Mac.
+  workflow_call:
   workflow_dispatch:
 
 defaults:
@@ -20,65 +12,66 @@ defaults:
 permissions:
   contents: read
 
-concurrency:
-  # A new push replaces the previous run of its pull request. On master every merge
-  # finishes its own run: the next one only covers its own changes.
-  group: ios-ui-${{ github.ref == 'refs/heads/master' && github.run_id || github.ref }}
-  cancel-in-progress: true
-
 jobs:
-  # The paths above already decide whether this flow runs. This job names the files
-  # it runs on, and after a merge skips it when the pull request passed on the same ones.
-  plan:
-    name: Test impact plan
-    runs-on: ubuntu-latest
-    timeout-minutes: 60
-    outputs:
-      tested: ${{ steps.reuse.outputs.tested }}
-    steps:
-      - uses: actions/checkout@v7.0.1
-        with:
-          fetch-depth: 2
-      - uses: actions/setup-node@v7.1.0
-        with:
-          node-version: '22.22.2'
-      - id: files
-        run: |
-          mkdir -p .tmp/ci
-          echo "proof=tested-$(git rev-parse 'HEAD^{tree}')" | tee .tmp/ci/files.txt >> "$GITHUB_OUTPUT"
-      - uses: actions/upload-artifact@v7.0.2
-        if: github.event_name == 'pull_request'
-        with:
-          name: ${{ steps.files.outputs.proof }}
-          include-hidden-files: true
-          path: .tmp/ci/files.txt
-          overwrite: true
-          retention-days: 7
-      - id: reuse
-        if: github.event_name == 'push'
-        env:
-          GITHUB_TOKEN: ${{ github.token }}
-          PROOF: ${{ steps.files.outputs.proof }}
-        run: node scripts/ci-test-plan.js reuse ios-ui.yml "$PROOF" '["Save a connection, reopen, chat"]'
-
   flow:
-    needs: plan
-    # Runs whatever happened above, unless those exact files passed already.
-    if: ${{ !cancelled() && needs.plan.outputs.tested != 'true' }}
     name: Save a connection, reopen, chat
     runs-on: macos-latest
     timeout-minutes: 55
+    env:
+      # Share compilation only. The script creates a separate device for each step.
+      MELO_UI_DERIVED_DATA: ${{ github.workspace }}/.tmp/ios-ui-build
     steps:
       - uses: actions/checkout@v7.0.1
       # A new simulator downloads certificate data after it boots. While it installs that, every TLS
       # connection waits a minute or more, the app's included. Only this disposable runner is changed.
       - name: Keep the simulator from updating its certificate data mid-run
+        id: prepared
         run: echo '127.0.0.1 gdmf.apple.com mesu.apple.com valid.apple.com' | sudo tee -a /etc/hosts
+      # A failed edit is correctly restored across relaunches. Each flow needs
+      # its own simulator and keychain, but keeps its data across its own launches.
       - name: Connection to chat on an isolated simulator
         id: flow
-        run: python3 ios/scripts/test-connection-save-ui.py --only testSaveKeyThenReopenAndUseConnection --only testAQuestionOutlivesARestartAndATappedAnswerGoesOn
+        run: python3 ios/scripts/test-connection-save-ui.py --only testSaveKeyThenReopenAndUseConnection
+      - name: Continue a question on a separate simulator
+        id: question
+        if: ${{ !cancelled() && steps.prepared.outcome == 'success' }}
+        run: python3 ios/scripts/test-connection-save-ui.py --only testAQuestionOutlivesARestartAndATappedAnswerGoesOn
+      - name: Require both executed cases and authenticated fixture requests
+        run: |
+          python3 - <<'PY'
+          import json, subprocess
+          from pathlib import Path
+          def cases(node):
+              if node['nodeType'] == 'Test Case':
+                  yield node['name'].removesuffix('()'), node['result']
+              for child in node.get('children', []):
+                  yield from cases(child)
+          connection = 'testSaveKeyThenReopenAndUseConnection'
+          question = 'testAQuestionOutlivesARestartAndATappedAnswerGoesOn'
+          pending = {connection, question}
+          for run in Path('.tmp/key-save-ui-results').glob('run-*'):
+              if (run/'rerun').is_dir():
+                  run = run/'rerun'
+              report = json.loads(subprocess.check_output(['xcrun', 'xcresulttool', 'get', 'test-results', 'tests', '--path', str(run/'test.xcresult'), '--compact']))
+              [(name, result)] = [case for node in report['testNodes'] for case in cases(node)]
+              if result != 'Passed' or name not in pending:
+                  raise SystemExit(f'Unexpected UI result: {name} {result}')
+              receipts = json.loads((run/'receipts.json').read_text())
+              if not receipts or not all(ok is True for _, ok in receipts):
+                  raise SystemExit(f'{name} has missing or rejected requests')
+              if name == question:
+                  asked = json.loads((run/'asked.json').read_text())
+                  if len(asked) != len(receipts) or not any(turn[-1]['content'].splitlines()[0] == 'By bike + my notes' for turn in asked):
+                      raise SystemExit('The continued conversation did not reach the fixture intact')
+              elif [kind for kind, _ in receipts] != ['probe', 'chat', 'chat']:
+                  raise SystemExit('Expected the saved connection probe and both chats')
+              print(name, result, len(receipts), 'accepted requests')
+              pending.remove(name)
+          if pending:
+              raise SystemExit(f'Missing UI cases: {sorted(pending)}')
+          PY
       - uses: actions/upload-artifact@v7.0.2
-        if: failure() || cancelled() || steps.flow.outputs.rerun == 'true'
+        if: failure() || cancelled() || steps.flow.outputs.rerun == 'true' || steps.question.outputs.rerun == 'true'
         with:
           name: ios-ui-evidence
           include-hidden-files: true
@@ -86,4 +79,5 @@ jobs:
             .tmp/key-save-ui-results/**/screenshots/
             .tmp/key-save-ui-results/**/*.log
             .tmp/key-save-ui-results/**/receipts.json
+            .tmp/key-save-ui-results/**/asked.json
           retention-days: 7

@@ -125,39 +125,31 @@ Swift suite 的输入列表只在 `ios/scripts/test.py` 定义。`--list-suites`
 
 审计背景：[选组与重复执行审计](test-selection-audit-20261020.md)。实施证据：[2026-10-20 实施与验证](test-selection-implementation-20261020.md)。
 
-## CI gates（GitHub #9，2026-10-20）
+## CI 门禁（2026-12-27）
 
 | Gate | 环境与执行 | 证据边界 |
 | --- | --- | --- |
-| File safety | Linux / macOS，Node 22.22.2，本机编译 dirfd addon；全部 safety 与文件工具回归；macOS 那一半是 macOS Swift job 里的一步（2026-12-25） | 两个平台的真实临时文件系统；不安装产品 |
+| File safety | Linux / macOS，Node 22.22.2，本机编译 dirfd addon；全部 safety 与文件工具回归；Ubuntu 并入 Linux 分片，macOS 在 Swift 作业中执行，单独手动入口仍可用 | 两个平台的真实临时文件系统；不安装产品 |
 | Linux Node / HTTP / Browser | 新 checkout；Node、Python、Ruby、FFmpeg/ffprobe、ripgrep、CJK 字体、UTF-8；固定 Playwright 版本的 Chromium；带校验的内置 embedding 模型；计划选中的 JS，公共/未知边界执行全部；选中的浏览器和真实服务测试达到 9 个时分到 3 台机器，JS 以外的检查只在第 1 台跑 | 模型/外网多数使用夹具；内置 embedding 是实际本地推理；不依赖开发机 Chrome 路径 |
 | macOS Swift | 计划选中的 Swift 套件（公共/未知边界全部）、共用渲染、相关 JavaScriptCore Replay、unsigned iOS Simulator App 编译、native shell shutdown | 编译及本机夹具，不等于 iPhone 设备/账号验收 |
-| Android | 两个 job 同时跑：Core 源码与 bundle、JVM、Lint、Debug/R8；Android 16 Emulator 上标了 `@CoreFlow` 的 13 条核心流程。全部模拟器测试每晚跑一次（UTC 15:20），也可手动选 `full` | 与共享 Core 变更联动；失败的测试名和错误写在日志与运行摘要里；不等于 Fold6 真机通过 |
-| iPhone UI flow | `ios/`（不含 `ios/Tests/` 和 Markdown）、`desktop-ui/opening/` 或该工作流本身有改动时，在模拟器里跑一条从保存连接到聊天的流程，模型是本机夹具 | 其余 UI 测试仍要在 Mac 上手动跑；不等于实体 iPhone 或真实模型通过 |
+| Android | 主线与 PR 将 Core 的 JS 和 Android 报告测试并入 Linux。另两项并行验证 Core 生成物、JVM、Lint、Debug/R8 和 Android 16 模拟器上的 `@CoreFlow` 核心流程。全部模拟器测试每晚跑一次（UTC 15:20），也可手动选 `full` | 与共享 Core 变更联动；失败的测试名和错误写在日志与运行摘要里；不等于 Fold6 真机通过 |
+| iPhone UI flow | `ios/`（不含 `ios/Tests/` 和 Markdown）、`desktop-ui/opening/` 或该工作流本身有改动时，分别新建两台模拟器，共用编译产物。验证保存连接、冷启动和聊天，以及重启后续答、保留草稿和附条件发送。服务使用回环夹具 | 其余 UI 测试仍要在 Mac 上手动跑；不等于实体 iPhone 或真实模型通过 |
 
 端到端测试用 `src/testSupport/e2e/journey.js`：真实服务、本机假模型，需要时加真实浏览器页面。页面报错、意外的模型请求和服务崩溃都算失败，证据存在 `.tmp/e2e/`。同一个文件里的流程共用一份时限，到 100 秒会自行收尾并报失败；启动服务的测试要在自己的源码里写出 `src/server.js`，选组靠它识别。现有流程和写法见[端到端测试整理](e2e-journeys-20261222.md)。
 
-主线定义在 `.github/workflows/verification.yml`、`.github/workflows/file-safety.yml`；Android 定义在 `.github/workflows/android.yml`，iPhone 流程定义在 `.github/workflows/ios-ui.yml`。环境准备与 preflight 单列：缺依赖先修环境，产品断言失败保留红色；不增加 continue-on-error、不对失败测试静默重试。macOS job 先跑几十秒的原生壳测试和文件安全，再跑 Swift；前面失败也继续跑后面的，等一次 Mac 就能看到全部问题。iPhone 流程只在系统没能按时交出屏幕内容（XCTest 的 `Timed out while evaluating UI query`）时，抹掉模拟器再跑一次，并留下警告和两次的证据，其他失败直接红。所有 job 输出日志保留 7 天，iPhone 流程只在失败、取消或重跑时上传证据。失败的测试名写在 job 日志末尾和运行页面上。平台专用测试只在对应系统运行，Linux 不执行的原生 Swift 壳测试在 macOS 明确运行。`desktop-ui/localSettings.launchAtLogin.test.js` 与 `scripts/desktop-install-paths.test.js` 里有只在 macOS 执行的用例，CI 目前会跳过，改到对应源码时由 Mac 本机的快速档覆盖。
+主线由 `.github/workflows/verification.yml` 统一选组，调用同提交的 `android.yml` 和 `ios-ui.yml`。独立 `file-safety.yml` 仅供手动验证。环境准备与 preflight 单列：缺依赖先修环境，产品断言失败保留红色；不增加 continue-on-error、不对失败测试静默重试。macOS job 先跑几十秒的原生壳测试和文件安全，再跑 Swift；前面失败也继续跑后面的，等一次 Mac 就能看到全部问题。iPhone 流程只在系统没能按时交出屏幕内容（XCTest 的 `Timed out while evaluating UI query`）时，抹掉模拟器再跑一次，并留下警告和两次的证据，其他失败直接红。所有 job 输出日志保留 7 天，iPhone 流程只在失败、取消或重跑时上传证据。失败的测试名写在 job 日志末尾和运行页面上。平台专用测试只在对应系统运行，Linux 不执行的原生 Swift 壳测试在 macOS 明确运行。`desktop-ui/localSettings.launchAtLogin.test.js` 与 `scripts/desktop-install-paths.test.js` 里有只在 macOS 执行的用例，CI 目前会跳过，改到对应源码时由 Mac 本机的快速档覆盖。
 
 跨平台 UI 夹具需要中文字体与 UTF-8 locale；流式补充回归由受控事件释放模型响应，不假定浏览器能在固定 4 秒内完成动作。工作流不运行 `test:full`，不打包安装桌面/iPhone 应用，也不访问用户账号与数据。
 
-### CI 先计划、后准备环境（2026-10-21）
+### 云端选组和同版本验证
 
-iPhone 流程按改动路径触发，其余三个工作流先用 Node 运行 `scripts/ci-test-plan.js`，复用本地选择器。push 比较 `before..HEAD`，PR 使用目标基准的 merge-base，重命名两端均计入；缺基准、历史不全和手动运行保守扩大。纯文档只查链接，不安装 npm、浏览器、Java 或启动 macOS / Android 重型任务。工作流本身仍产生状态，保留原 required job 名称，只有 Linux job 带上第几台（如 `(1/3)`）；计划失败会使对应 gate 失败。
+1. 主线 push 比较 `before..HEAD`，PR 比较与基准的合并起点到 HEAD，重命名看两端。缺少基准或历史、手动运行都保守扩大。计划失败或输出不全时由 Ubuntu 直接报错，不分配产品测试机器。纯文档检查链接，审计和依赖扫描各自维持原触发条件。后续执行环境按同一提交的选择器还原计划。
+2. `scripts/ci-test-plan.js` 先用现有本机选组，再对所涉 Ubuntu 文件安全、Android 共享核心及报告测试取并集。相关组缺失会报错。先去重再分片，保留每组特有的环境检查、Mac 文件安全、Android 生成物与原生验证。Android 专用分支、手动和夜间仍有独立入口。主线每次运行单独完成，同一 PR 只保留最新运行。
+3. 普通单父直推省去 PR 查找。双父合并按第二父提交查 PR 的 `tested-<Git 文件树>-<选组摘要>`。Linux、Mac、Android、iPhone 分组查验具名作业，全部相关作业成功才能复用。缺失、跳过、取消、失败、内容不匹配、查询异常或 50 分钟超时都回到原检查。只有查询作业额外读取 Actions。成功复用 Mac 后不再为预热缓存重跑，后续 PR 可能需要冷编译。
+4. PR、手动和定时运行不接受本机豁免。每周六 UTC 16:37 自动验证完整的 Mac 与 iPhone 两条流程，Android 保留每天 UTC 15:20 的模拟器全量。Mac 仍按[开发规范第 5 节](../MELO_DEVELOPMENT_STANDARD.md#5-按影响范围验证)以同版本本机结果交付，不另行排队补绿。
+5. 仅 master 单父直推可以按[同版本验证记录](ci-b-20261227.md)逐组免跑。没有可信记录就按影响范围执行。GitHub 无法直接读取开发机的 `.tmp`，现有本机命令不发布记录。两条 iPhone 流程由云端额外核对 Xcode 具名通过和独立的模拟服务回执。只共用编译目录，不共用设备、连接草稿或钥匙串。
 
-局部 UI 保留整个功能 UI 测试组，再通过真实依赖补选后端测试（包括文件安全）；后端仍保留整功能组。Swift 按真实编译输入选组，相关时才执行 JavaScriptCore Replay；原生 shell 测试仍在 macOS 执行。共享 / 未知 / 检测基础设施变更保留跨平台全检，File safety 的两个操作系统不去重。Android CI 仍保留 Release/R8 与模拟器。四个工作流均取消同一 PR 的过时运行，Android 的每晚和手动运行除外。master 上每次合并的运行都跑完，不被下一次合并取消，因为下一次只比较它自己的改动。
-
-### 本机验收与自动工作流
-
-按[开发规范第 5 节](../MELO_DEVELOPMENT_STANDARD.md#5-按影响范围验证)，Mac 本地检查通过后即可交付。下文的排队和缓存行为由 GitHub 自动执行。开发者和 Agent 不为补绿手动重排 macOS 或 iPhone 模拟器作业。
-
-### 合并后不重跑相同的代码（2026-12-25）
-
-合并不再等 CI，所以合并时 PR 的检查往往还在跑。PR 的计划 job 会上传一个 artifact，名字是 `tested-<文件树>-<选中内容的摘要>`。master 上的 `Reuse finished pull request checks` 按合并提交的第二个父提交找到 PR 的运行，名字完全一致才算同一份代码、同一批检查。那几个 job 还在跑就等，全部成功才跳过 Linux、Android 或 iPhone 流程；失败、取消、跳过、缺少、查询出错、等满 50 分钟或不是合并提交，都在 master 照常运行。逻辑在 `scripts/ci-test-plan.js` 的 `findTestedRun`，读取的是公开仓库的运行记录，权限仍只有 `contents: read`；仓库改为私有后会查询失败并照常全跑。
-
-macOS Swift job 在 master 不跳过：只有 master 存下的编译缓存能给后面的 PR 用。GitHub 的 Mac 很紧张，所以先等 PR 的 Mac 检查，通过后这一次只为存缓存，连续合并时排队的只留最新一次（被替换的显示为取消）。PR 没通过或没跑成的，每次合并各自跑完，不会被替换。审计和 Linux 文件安全不到一分钟，也不跳过。
-
-Swift 只复用编译缓存和 DerivedData，按操作系统、架构、Xcode、源文件和依赖标识隔离；测试每次真实执行。CI 设 `MELO_SWIFT_COMPILE_JOBS=3`（托管 Mac 只有 3 核，默认算出来是一次一组）；iOS 应用编译成功就保存缓存，测试失败也保存。当前选组对比（相同源码基线，JS 文件数，非耗时承诺）：customize/view.js 103 → 26，chat/controller.js 98 → 40，chat.css 80 → 22。证据见 `.tmp/test-cost-camera-20261021/selection-after.json`；专项和完整校准结果见 [本轮计划与验收](test-cost-camera-plan-20261021.md)。
+需要执行的 Swift 作业只复用编译缓存和 DerivedData，按操作系统、架构、Xcode、源文件和依赖标识隔离。CI 设 `MELO_SWIFT_COMPILE_JOBS=3`（托管 Mac 只有 3 核，默认算出来是一次一组）；iOS 应用编译成功就保存缓存，测试失败也保存。当前选组对比（相同源码基线，JS 文件数，非耗时承诺）：customize/view.js 103 → 26，chat/controller.js 98 → 40，chat.css 80 → 22。证据见 `.tmp/test-cost-camera-20261021/selection-after.json`；专项和完整校准结果见 [本轮计划与验收](test-cost-camera-plan-20261021.md)。
 
 ### 审计基线（2026-10-26）
 

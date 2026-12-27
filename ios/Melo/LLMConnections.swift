@@ -242,6 +242,7 @@ struct LLMConnectionsView: View {
             if editing || storedOriginal?.key.isEmpty != false {
                 Text("API Key").font(.caption).foregroundStyle(.secondary)
                 SecureField(storedOriginal?.key.isEmpty == false ? "已保存密钥；留空保留" : "API Key", text: $key).meloInput()
+                    .accessibilityIdentifier("connection.apiKey")
             }
             Text("服务地址").font(.caption).foregroundStyle(.secondary)
             TextField("服务 Base URL（HTTPS）", text: Binding(get: { draft.baseURL }, set: { draft.baseURL = $0; draft.modelCapabilities = nil; draft.modelMetadata = nil; draft.modelReasoningDefaults = nil })).keyboardType(.URL).meloInput()

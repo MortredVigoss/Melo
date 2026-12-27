@@ -12,16 +12,16 @@ import { createStageRunner } from './test-stage-runner.js';
 import { heavyTests } from './test-pool.js';
 import { parseTapSummary, describeFailures } from './test-tap-summary.js';
 
-export function ciChangedPaths(root, eventName, event) {
+export function ciChangedPaths(root, eventName, event, fallback=['package.json']) {
   const git = args => execFileSync('git', args, {cwd:root,encoding:'utf8',stdio:['ignore','pipe','pipe']});
   // Manual/initial/missing history must run all checks, never a guessed range.
-  if(!['push','pull_request'].includes(eventName))return ['package.json'];
+  if(!['push','pull_request'].includes(eventName))return fallback;
   const base = eventName==='pull_request' ? event.pull_request?.base?.sha : event.before;
-  if(!/^[a-f0-9]{40}$/i.test(base||'')||/^0+$/.test(base))return ['package.json'];
+  if(!/^[a-f0-9]{40}$/i.test(base||'')||/^0+$/.test(base))return fallback;
   try {
     const start=eventName==='pull_request' ? git(['merge-base',base,'HEAD']).trim() : base;
     return git(['diff','--no-renames','--name-only','-z',start,'HEAD','--']).split('\0').filter(Boolean);
-  } catch { return ['package.json']; }
+  } catch { return fallback; }
 }
 
 // Native shell tests compile desktop-app/ sources, so only the macOS job runs them.
@@ -38,13 +38,43 @@ export function ciJobs(plan) {
   };
 }
 
+// The old Ubuntu safety and Android jobs ran whole groups even for a narrow
+// change. Take their union before sharding, without changing the local selector.
+const FILE_TOOLS='src/tools/builtins/phase2a.fileTools.test.js';
+const ANDROID_REPORTS=['scripts/android-task-report.test.js','scripts/android-target.test.js','scripts/android-test-results.test.js'];
+export function cloudSelection(plan, files, excluded={}) {
+  const jobs=ciJobs(plan);
+  const selected=new Set(plan.files);
+  const requireGroup=(pattern,required=[])=>{
+    const group=files.filter(file=>pattern.test(file));
+    if(!group.length||Object.keys(excluded).some(file=>pattern.test(file))||required.some(file=>!files.includes(file)))
+      throw Error(`Incomplete CI regression group: ${pattern}`);
+    for(const file of [...group,...required])selected.add(file);
+  };
+  if(jobs.safety)requireGroup(/^src\/safety\/[^/]+\.test\.js$/, [FILE_TOOLS]);
+  if(jobs.android) {
+    requireGroup(/^shared\/agent\/[^/]+\.test\.js$/, ANDROID_REPORTS);
+    requireGroup(/^shared\/agent\/interpretation\/[^/]+\.test\.js$/);
+  }
+  const combined={...plan,files:[...selected].sort()};
+  return {plan:combined,jobs:ciJobs(combined)};
+}
+
+export function needsPhoneUI(paths) {
+  return paths===null||paths.some(path=>!path.endsWith('.md')&&!path.startsWith('ios/Tests/')&&
+    (path.startsWith('ios/')||path.startsWith('desktop-ui/opening/')||path==='.github/workflows/ios-ui.yml'));
+}
+
 export async function createCIPlan(root, eventName, event) {
-  const changed=ciChangedPaths(root,eventName,event);
-  const {files}=await discoverRunnableTests(root);
+  const range=ciChangedPaths(root,eventName,event,null);
+  const changed=range??['package.json'];
+  const {files,excluded}=await discoverRunnableTests(root);
   const provisional=planTests(changed,files);
   const impact=provisional.docs.length===changed.length ? null : await buildTestImpact(root);
   const plan=planTests(changed,files,impact);
-  return {plan,jobs:ciJobs(plan)};
+  const selection=cloudSelection(plan,files,excluded);
+  selection.jobs.iphone=needsPhoneUI(range);
+  return {...selection,knownRange:range!==null};
 }
 
 // Hosted Linux runs one real browser or server at a time (MELO_TEST_HEAVY_MAX),
@@ -114,6 +144,46 @@ export function testedProof(tree, plan, jobs) {
 
 export const linuxJobNames=shards=>shards.map(shard=>`Linux Node, HTTP and browser (${shard})`);
 
+// A maintainer can attest to a local run via repository configuration. Never
+// read an exemption from the checkout, commit message, PR body or workflow input.
+export function appleChecks(jobs) {
+  return {
+    mac:[
+      ...(jobs.swift?['nativeShell','swift','iosBuild']:[]),
+      ...(jobs.safety?['macFileSafety']:[]),
+      ...(jobs.swift&&jobs.replay?['taskReplay']:[]),
+    ],
+    iphone:jobs.iphone?['iosBuild','testSaveKeyThenReopenAndUseConnection','testAQuestionOutlivesARestartAndATappedAnswerGoesOn']:[],
+  };
+}
+
+export function localAppleResults({env,event,head,tree,parents,jobs,proof,knownRange,now=Date.now()}) {
+  const none={mac:false,iphone:false};
+  if(!knownRange||!proof||env.GITHUB_EVENT_NAME!=='push'||env.GITHUB_REF!=='refs/heads/master'||parents.length!==1||
+    env.GITHUB_SHA!==head||event.after!==head||!env.GITHUB_REPOSITORY||!event.before||
+    ![head,tree,event.before].every(id=>/^[a-f0-9]{40}$/.test(id)&&!/^0+$/.test(id)))return none;
+  let receipt;
+  try { receipt=JSON.parse(env.MELO_APPLE_VERIFICATION); } catch { return none; }
+  if(receipt?.version!==1||receipt.proof!==proof||receipt.repository!==env.GITHUB_REPOSITORY||receipt.base!==event.before||
+    receipt.head!==head||receipt.tree!==tree||receipt.platform!=='darwin'||receipt.status!=='passed'||
+    typeof receipt.verifiedAt!=='string')return none;
+  const time=Date.parse(receipt.verifiedAt);
+  if(!Number.isFinite(time)||time>now||now-time>24*60*60*1000)return none;
+  const covers=checks=>checks.length>0&&checks.every(name=>receipt.checks?.[name]==='passed');
+  const required=appleChecks(jobs);
+  return {mac:covers(required.mac),iphone:covers(required.iphone)};
+}
+
+export function cloudTargets(context) {
+  const {env,parents,jobs,knownRange}=context;
+  const local=localAppleResults(context);
+  return {
+    merge:Boolean(knownRange)&&env.GITHUB_EVENT_NAME==='push'&&parents.length===2,
+    mac:Boolean(jobs.swift||jobs.safety)&&!local.mac,
+    iphone:Boolean(jobs.iphone)&&!local.iphone,
+  };
+}
+
 // The first job of every pull request run uploads the proof.
 const PROOF_JOB='Test impact plan', REUSE_POLL_MS=60_000, REUSE_WAIT_MS=50*60_000;
 async function pullRequestState(read, run, proof, names) {
@@ -173,15 +243,18 @@ async function main() {
   const shard=parseShard(extra[0]);
   const root=process.cwd(), env={...process.env};
   const event=JSON.parse(await readFile(env.GITHUB_EVENT_PATH,'utf8'));
-  const {plan,jobs}=await createCIPlan(root,env.GITHUB_EVENT_NAME,event);
+  const {plan,jobs,knownRange}=await createCIPlan(root,env.GITHUB_EVENT_NAME,event);
   await mkdir(resolve(root,'.tmp/ci'),{recursive:true});
   await writeFile(resolve(root,`.tmp/ci/plan-${mode}.json`),JSON.stringify({plan,jobs},null,2)+'\n');
   console.log(JSON.stringify({changed:plan.changed,jsFiles:plan.files.length,jobs,reasons:plan.reasons}));
   if(mode==='plan') {
     const {heavyCount}=await fileCosts(root,plan.files);
     const shards=linuxShards(heavyCount);
-    const tree=execFileSync('git',['rev-parse','HEAD^{tree}'],{cwd:root,encoding:'utf8'}).trim();
-    const outputs={...jobs,linuxShards:JSON.stringify(shards),linuxJobs:JSON.stringify(linuxJobNames(shards)),proof:testedProof(tree,plan,jobs)};
+    const [head,tree,...parents]=execFileSync('git',['show','-s','--format=%H %T %P','HEAD'],{cwd:root,encoding:'utf8'}).trim().split(' ');
+    const proof=testedProof(tree,plan,jobs);
+    const targets=cloudTargets({env,event,head,tree,parents,jobs,knownRange,proof});
+    const outputs={...jobs,...targets,linuxShards:JSON.stringify(shards),linuxJobs:JSON.stringify(linuxJobNames(shards)),proof};
+    console.log(JSON.stringify({targets,requiredAppleChecks:appleChecks(jobs)}));
     if(env.GITHUB_OUTPUT)await appendFile(env.GITHUB_OUTPUT,Object.entries(outputs).map(([k,v])=>`${k}=${v}\n`).join(''));
     // Cheap documentation validation runs even if every product job is omitted.
     if(plan.docs.length)execFileSync(process.execPath,['scripts/check-doc-links.js',...plan.docs],{cwd:root,stdio:'inherit'});

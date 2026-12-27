@@ -541,17 +541,39 @@ final class ConnectionSaveTests: XCTestCase {
         wait(for: [done], timeout: stepTimeout)
     }
 
-    /// A tap that lands while a menu is still closing or the form is still moving does nothing, and typing
-    /// then fails for want of keyboard focus. Taps again until this field has the focus, and only then types.
-    private func enter(_ text: String, into field: XCUIElement) {
-        XCTAssertTrue(field.waitForExistence(timeout: stepTimeout))
+    /// Taps can land during a sheet transition. Retry focus, never the input.
+    private func enter(_ text: String, into field: XCUIElement, expected: String? = nil, secure: Bool = false,
+                       file: StaticString = #filePath, line: UInt = #line) {
+        guard field.waitForExistence(timeout: stepTimeout) else {
+            return XCTFail("The requested input did not appear.", file: file, line: line)
+        }
         let end = Date().addingTimeInterval(stepTimeout)
         repeat {
             field.tap()
             let focus = XCTNSPredicateExpectation(predicate: NSPredicate(format: "hasKeyboardFocus == true"), object: field)
-            if XCTWaiter.wait(for: [focus], timeout: 10) == .completed { break }
+            if XCTWaiter.wait(for: [focus], timeout: 10) == .completed {
+                field.typeText(text)
+                // A saved credential is proved by the fixture's authenticated
+                // requests, never by printing or reading a password field.
+                if !secure { waitForText(expected ?? text, in: field, file: file, line: line) }
+                return
+            }
         } while Date() < end
-        field.typeText(text)
+        XCTFail("The requested input never acquired keyboard focus.", file: file, line: line)
+    }
+
+    /// Keyboard event delivery and the accessibility value can settle on different frames.
+    private func waitForText(_ text: String, in field: XCUIElement, file: StaticString = #filePath, line: UInt = #line) {
+        let match = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", text), object: field)
+        XCTAssertEqual(XCTWaiter.wait(for: [match], timeout: stepTimeout), .completed,
+                       "The input did not reach its expected value.", file: file, line: line)
+    }
+
+    private func enterFixtureConnection(_ url: String) {
+        // Resolve the named key field while the whole new profile is on screen,
+        // before typing into the URL field brings up the URL keyboard.
+        enter("melo-ui-fixture-key", into: app.secureTextFields["connection.apiKey"], secure: true)
+        enter(url, into: app.textFields["服务 Base URL（HTTPS）"])
     }
 
     /// Melo does a step, asks, and is closed. Opened again, the answers can still be tapped, and the tapped one
@@ -565,8 +587,7 @@ final class ConnectionSaveTests: XCTestCase {
         methods.buttons["API Key"].tap()
         app.buttons["添加 API Key 连接"].tap()
         app.buttons["自定义兼容服务"].tap()
-        enter(fixture, into: app.textFields["服务 Base URL（HTTPS）"])
-        enter("melo-ui-fixture-key", into: app.secureTextFields.firstMatch)
+        enterFixtureConnection(fixture)
         saveConnection()
         XCTAssertTrue(app.staticTexts["API Key 已保存"].waitForExistence(timeout: stepTimeout))
         app.buttons["connection.edit"].tap()
@@ -579,7 +600,7 @@ final class ConnectionSaveTests: XCTestCase {
         app.launch()
         let home = app.descendants(matching: .any)["home.composer"]
         XCTAssertTrue(home.waitForExistence(timeout: stepTimeout))
-        home.tap(); home.typeText("MELO_ASK two tickets")
+        enter("MELO_ASK two tickets", into: home)
         app.buttons["发送消息"].tap()
         let choices = app.buttons.matching(identifier: "chat.choice")
         XCTAssertTrue(choices.firstMatch.waitForExistence(timeout: stepTimeout), "A question offers its answers.")
@@ -593,7 +614,7 @@ final class ConnectionSaveTests: XCTestCase {
         XCTAssertEqual(choices.count, 2)
         XCTAssertTrue(choices.element(boundBy: 1).label.contains("Sunday"), "The answers keep their order.")
         let composer = app.descendants(matching: .any)["chat.composer"]
-        composer.tap(); composer.typeText("my notes")
+        enter("my notes", into: composer)
         capture("After a restart, with a draft")
         choices.element(boundBy: 1).tap()
         XCTAssertTrue(app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "Sunday, for 4242 in all.")).firstMatch.waitForExistence(timeout: stepTimeout), "The next turn has the earlier step.")
@@ -606,6 +627,8 @@ final class ConnectionSaveTests: XCTestCase {
 
         // Plans the user asked for. While they are written the user reads further up, and the page stays there.
         composer.tap(); composer.typeText(" three plans ")
+        let combined = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value CONTAINS %@ AND value CONTAINS %@", "my notes", "three plans"), object: composer)
+        XCTAssertEqual(XCTWaiter.wait(for: [combined], timeout: stepTimeout), .completed)
         app.buttons["发送消息"].tap()
         let messages = app.scrollViews["chat.messages"], extend = app.buttons.matching(identifier: "chat.choice.extend")
         for _ in 0..<3 { messages.swipeDown() }
@@ -615,8 +638,12 @@ final class ConnectionSaveTests: XCTestCase {
         // The plus takes an answer into the composer, where a condition is added.
         XCTAssertTrue(extend.element(boundBy: 2).waitForExistence(timeout: stepTimeout), "Each plan can be taken with conditions.")
         capture("An answer to tap for each plan")
-        extend.element(boundBy: 0).tap(); extend.element(boundBy: 2).tap()
+        extend.element(boundBy: 0).tap()
+        waitForText("By train + ", in: composer)
+        extend.element(boundBy: 2).tap()
+        waitForText("By bike + ", in: composer)
         composer.typeText("my notes")
+        waitForText("By bike + my notes", in: composer)
         XCTAssertEqual(composer.value as? String, "By bike + my notes")
         capture("Plans, and the third with a condition")
         app.buttons["发送消息"].tap()
@@ -628,24 +655,23 @@ final class ConnectionSaveTests: XCTestCase {
         openSettings()
         let methods = app.segmentedControls["connection.method"]
         XCTAssertTrue(methods.waitForExistence(timeout: stepTimeout))
-        XCTAssertFalse(app.secureTextFields.firstMatch.exists)
+        XCTAssertTrue(app.secureTextFields.firstMatch.waitForNonExistence(timeout: stepTimeout))
         capture("ChatGPT login form")
         methods.buttons["API Key"].tap()
         XCTAssertTrue(app.buttons["添加 API Key 连接"].waitForExistence(timeout: stepTimeout))
         methods.buttons["ChatGPT 账号登录"].tap()
-        XCTAssertFalse(app.secureTextFields.firstMatch.exists)
+        XCTAssertTrue(app.buttons["添加 API Key 连接"].waitForNonExistence(timeout: stepTimeout))
+        XCTAssertTrue(app.secureTextFields.firstMatch.waitForNonExistence(timeout: stepTimeout))
         methods.buttons["API Key"].tap()
         app.buttons["添加 API Key 连接"].tap()
         app.buttons["自定义兼容服务"].tap()
-        let endpoint = app.textFields["服务 Base URL（HTTPS）"]
         let fixture = ProcessInfo.processInfo.environment["MELO_CONNECTION_QA_URL"]
         if let fixture {
             XCTAssertEqual(URL(string: fixture)?.host, "127.0.0.1")
         }
         let service = fixture ?? "https://example.invalid/v1"
-        enter(service, into: endpoint)
+        enterFixtureConnection(service)
         capture("Custom API connection form")
-        enter("melo-ui-fixture-key", into: app.secureTextFields.firstMatch)
         saveConnection()
         let saved = app.staticTexts["API Key 已保存"]
         XCTAssertTrue(saved.waitForExistence(timeout: stepTimeout), "The saved credential needs a visible receipt alongside the account.")
@@ -667,8 +693,7 @@ final class ConnectionSaveTests: XCTestCase {
             app.launch()
             let home = app.descendants(matching: .any)["home.composer"]
             XCTAssertTrue(home.waitForExistence(timeout: stepTimeout), "The reopened app must offer the home composer.")
-            home.tap()
-            home.typeText("Hello")
+            enter("Hello", into: home)
             let composer = app.descendants(matching: .any)["chat.composer"]
             app.buttons["发送消息"].tap()
             let draft = app.descendants(matching: .any)["chat.replyDraft"].firstMatch
@@ -680,7 +705,7 @@ final class ConnectionSaveTests: XCTestCase {
             XCTAssertEqual(XCTWaiter.wait(for: [finished], timeout: stepTimeout), .completed)
             XCTAssertTrue(app.staticTexts["MELO_CHAT_ACCEPTED"].firstMatch.waitForExistence(timeout: stepTimeout), "The finished reply must stay in the conversation.")
             capture("Verified reply replaces provisional draft")
-            composer.tap(); composer.typeText("Hello again")
+            enter("Hello again", into: composer)
             app.buttons["发送消息"].tap()
             XCTAssertTrue(draft.waitForExistence(timeout: stepTimeout))
             app.buttons["停止"].tap()
