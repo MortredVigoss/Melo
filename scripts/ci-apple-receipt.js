@@ -56,14 +56,14 @@ export async function beginApple({root,plan,files,excluded,evidence,started}) {
   if(git(root,'config','--local','--get','--default','false','melo.appleReceipts')!=='true')return;
   if(!meloOrigin(git(root,'remote','get-url','--push','origin')))return;
   const {base,before:source}=evidence;
-  const path=join(common,'melo-apple',base+'-'+source+'.json');
-  // A new attempt supersedes an old success even if it is interrupted.
-  await save(path,{status:'pending',started});
   const {quickChecks,...integration}=plan;
   const {plan:cloud,jobs}=cloudSelection(integration,files,excluded);
   jobs.iphone=needsPhoneUI(plan.changed);
   const required=appleChecks(jobs);
   if(!required.mac.length&&!required.iphone.length)return;
+  const path=join(common,'melo-apple',base+'-'+source+'.json');
+  // A new Apple attempt supersedes an old success even if interrupted.
+  await save(path,{status:'pending',started});
   return {path,started,source,base,cloud,jobs,required};
 }
 
@@ -96,7 +96,7 @@ async function assessMac({root,runner,summary,cloud,jobs,started,run}) {
 
 export async function finishApple(context,{root,runner,summary}) {
   const {path,source,base,cloud,jobs,required,started}=context;
-  if(!validIntegration(summary,source,base))return;
+  if(!validIntegration(summary,source,base))throw Error('集成缺项、复测或源码不一致，不能声明通过');
   const checks={};
   const run=(label,cmd,args)=>runner.run(label,cmd,args);
   const mark=names=>{for(const name of names)checks[name]='passed';};

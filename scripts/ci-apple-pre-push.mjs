@@ -1,7 +1,7 @@
 // Installed in this repository's private Git directory. No code is loaded from
 // the working tree at push time, including when pushing from another worktree.
 import {execFileSync} from 'node:child_process';
-import {readFileSync,writeFileSync,copyFileSync,mkdirSync,existsSync,renameSync,unlinkSync,lstatSync} from 'node:fs';
+import {readFileSync,writeFileSync,copyFileSync,mkdirSync,existsSync,renameSync,unlinkSync,lstatSync,symlinkSync} from 'node:fs';
 import {resolve,join,dirname} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {reviewSnapshot} from './review-evidence.mjs';
@@ -45,8 +45,17 @@ function install() {
   const home=area(),hook=resolve(home,'../hooks/pre-push');
   if(!meloOrigin(git('remote','get-url','--push','origin')))throw Error('Unexpected origin');
   if(git('config','--get-regexp','^core\\..*').match(/^core\.hookspath /im))throw Error('Custom hooks path already configured');
-  const content='#!/bin/sh\n# Melo Apple receipt v1\nexec node "$(dirname "$0")/../melo-apple/ci-apple-pre-push.mjs" "$@"\n';
-  if(existsSync(hook)&&(lstatSync(hook).isSymbolicLink()||readFileSync(hook,'utf8')!==content))throw Error('Refusing to replace an existing hook');
+  const legacy='#!/bin/sh\n# Melo Apple receipt v1\nexec node "$(dirname "$0")/../melo-apple/ci-apple-pre-push.mjs" "$@"\n';
+  // GUI Git clients often launch without nvm or Homebrew on PATH. Resolve the
+  // tools at install time and propagate publisher failures to Git.
+  const content=`#!/bin/sh
+# Melo Apple receipt v2
+home="$(dirname "$0")/../melo-apple"
+export PATH="$home:$PATH"
+exec node "$home/ci-apple-pre-push.mjs" "$@"
+`;
+  if(existsSync(hook)&&(lstatSync(hook).isSymbolicLink()||![content,legacy].includes(readFileSync(hook,'utf8'))))throw Error('Refusing to replace an existing hook');
+  const gh=execFileSync('/usr/bin/which',['gh'],{encoding:'utf8'}).trim();
   mkdirSync(home,{recursive:true,mode:0o700});
   mkdirSync(dirname(hook),{recursive:true});
   for(const name of ['review-evidence.mjs','ci-apple-pre-push.mjs']) {
@@ -54,7 +63,14 @@ function install() {
     copyFileSync(join(dirname(self),name),next);
     renameSync(next,join(home,name));
   }
-  if(!existsSync(hook))writeFileSync(hook,content,{mode:0o755,flag:'wx'});
+  for(const [name,tool] of [['node',process.execPath],['gh',gh]]) {
+    const next=join(home,name+'.'+process.pid);
+    symlinkSync(tool,next);
+    renameSync(next,join(home,name));
+  }
+  const next=hook+'.'+process.pid;
+  writeFileSync(next,content,{mode:0o755,flag:'wx'});
+  renameSync(next,hook);
   git('config','--local','melo.appleReceipts','true');
   console.log('Melo Apple receipt sync enabled in this Git repository.');
 }
@@ -79,6 +95,7 @@ async function sync([remote,url]) {
   const record=source&&existsSync(file)?JSON.parse(readFileSync(file,'utf8')):null;
   const receipt=publicReceipt(record,{head,tree,base,source});
   if(!receipt) {
+    if(record)throw Error('Missing confirmation for recorded checks');
     console.log('Melo: no matching Apple receipt. CI will run selected checks.');
     return;
   }
@@ -93,6 +110,7 @@ async function sync([remote,url]) {
 if(process.argv[1]&&resolve(process.argv[1])===self) {
   if(process.argv.length===3&&process.argv[2]==='--install')install();
   else await sync(process.argv.slice(2)).catch(()=>{
-    console.warn('Melo: Apple receipt sync not confirmed. No CI exemption assumed.');
+    console.error('Melo: Apple receipt is incomplete, expired, or could not be synced. Push stopped.');
+    process.exitCode=1;
   });
 }

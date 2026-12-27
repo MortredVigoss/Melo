@@ -70,6 +70,38 @@ test('only allowlisted checks leave the Mac, with the same proof the push plan e
   assert.equal(calls[0][1].at(-1),'github.com/'+repository);
   assert.equal(calls[1][0],'gh');
   assert.throws(()=>publish(data,()=>''),/readback/);
+  let attempts=0;
+  assert.throws(()=>publish(data,()=>{attempts++;throw Error('offline');}),/offline/);
+  assert.equal(attempts,1,'never automatically resend a write with unknown status');
   assert.deepEqual(appleChecks({swift:true,nativeShell:false,suites:true}),{mac:['swift','iosBuild'],iphone:[]});
   assert.deepEqual(appleChecks({swift:true,nativeShell:true,suites:false}),{mac:['nativeShell','iosBuild'],iphone:[]});
+});
+
+test('the real hook blocks a pending result, without invoking the publisher',async t=>{
+  const {execFileSync,spawnSync}=await import('node:child_process');
+  const {fileURLToPath}=await import('node:url');
+  const {mkdtemp,writeFile,mkdir,rm}=await import('node:fs/promises');
+  const {tmpdir}=await import('node:os');
+  const {join}=await import('node:path');
+  const {reviewSnapshot}=await import('./review-evidence.mjs');
+  const root=await mkdtemp(join(tmpdir(),'melo-hook-'));
+  t.after(()=>rm(root,{recursive:true,force:true}));
+  const git=(...args)=>execFileSync('git',args,{cwd:root,encoding:'utf8',stdio:'pipe'}).trim();
+  git('init');git('config','user.name','Fixture');git('config','user.email','fixture@example.invalid');
+  git('config','melo.appleReceipts','true');
+  git('commit','--allow-empty','-m','base');
+  const old=git('rev-parse','HEAD');
+  await writeFile(join(root,'example.js'),'test');
+  git('add','example.js');git('commit','-m','candidate');
+  const next=git('rev-parse','HEAD'),digest=await reviewSnapshot({root,ref:next});
+  const hook=fileURLToPath(new URL('./ci-apple-pre-push.mjs',import.meta.url));
+  const run=()=>spawnSync(process.execPath,[hook,'origin',origin],{cwd:root,encoding:'utf8',
+    input:'HEAD '+next+' refs/heads/master '+old+'\n'});
+  assert.equal(run().status,0,'unrelated pushes remain eligible for full CI');
+  const dir=join(root,'.git','melo-apple');
+  await mkdir(dir);
+  await writeFile(join(dir,old+'-'+digest+'.json'),JSON.stringify({status:'pending'}));
+  const result=run();
+  assert.equal(result.status,1);
+  assert.match(result.stderr,/Push stopped/);
 });

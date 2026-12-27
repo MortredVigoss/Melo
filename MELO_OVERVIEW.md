@@ -259,7 +259,7 @@
 
 ### 2026-12-27 — 方案 B 的自动回执与推送
 
-在 26bcc740 上接通 verify-daily.js、ci-apple-receipt.js、ci-apple-pre-push.mjs 和共享的 check-ui-receipts.py。已在本机 Melo 仓库启用。只有真实 Git 更新的基准、源码、集成计划和逐项结果匹配才复用。62 项定向回归、9 项快查通过，随后在隔离检出执行推送前集成。检查本批实际用时需分开核对本机 summary.json、apple.json 和 GitHub 作业。[机制和测量边界](docs/ci-b-20261227.md)
+在 26bcc740 上接通 verify-daily.js、ci-apple-receipt.js、ci-apple-pre-push.mjs 和共享的 check-ui-receipts.py。已在本机 Melo 仓库启用。启动、同步或读回失败会阻止推送，待验回执已通过拦截实测。只有真实 Git 更新的基准、源码、集成计划和逐项结果匹配才复用。62 项定向回归、9 项快查通过，另验钩子 5 项通过，随后在隔离检出执行推送前集成。检查本批实际用时需分开核对本机 summary.json、apple.json 和 GitHub 作业。[机制和测量边界](docs/ci-b-20261227.md)
 
 ### 2026-12-27 — iPhone UI 隔离与云端方案 B
 
