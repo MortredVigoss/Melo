@@ -128,7 +128,7 @@ if(preview) {
   try {
     if(!nested&&evidence?.base&&platform==='darwin'&&process.platform==='darwin'&&!platformFlag&&!env.MELO_TEST_PLATFORM) {
       appleTools=await import('./ci-apple-receipt.js');
-      apple=await appleTools.beginApple({root,plan,files,excluded,evidence,started});
+      apple=await appleTools.beginApple({root,plan,files,excluded,evidence,started,lock,env});
       if(apple) {
         process.on('SIGINT',interrupt);
         process.on('SIGTERM',interrupt);

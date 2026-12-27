@@ -117,11 +117,13 @@ export async function runTestPool({ root = process.cwd(), files, env = { ...proc
   // device cleanup. Restore the normal limit as soon as that work is done.
   const {MELO_TEST_ACTIVE_UI:activeUI,...testEnv}=env;
   const shared={...limits,heavyMax:Math.min(2,limits.heavyMax??Infinity)};
+  const booting={...shared,heavyMax:Math.min(1,shared.heavyMax)};
   write(`# pool ${files.length} files (${heavy.size} heavy), ${limits.slots} slots, heavy cost ${limits.heavyCost}, at most ${limits.heavyMax ?? 'any number of'} heavy at once\n`);
   if(activeUI)write(`# at most ${shared.heavyMax} heavy while iPhone UI is running\n`);
   await new Promise(done => {
     const start = () => {
-      const current=activeUI&&existsSync(activeUI)?shared:limits;
+      let current=limits;
+      if(activeUI&&existsSync(activeUI))current=existsSync(join(activeUI,'booted'))?shared:booting;
       for (;;) {
         const index = nextJob(queue, heavy, used, current, heavyRunning);
         if (index < 0) break;

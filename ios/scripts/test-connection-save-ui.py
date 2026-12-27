@@ -270,7 +270,7 @@ def xcodebuild(run, log, action, device, *extra, env=None, timeout=600):
     with (run/log).open('w') as output:
         subprocess.run(args,cwd=ROOT,env={**os.environ,**(env or {})},stdout=output,stderr=subprocess.STDOUT,timeout=timeout,check=True)
 
-def run_tests(run, device, selected, rerun=False):
+def run_tests(run, device, selected, rerun=False, ready_marker=None):
     chat = not selected or CHAT_FLOW in selected
     voice = not selected or VOICE_FLOW in selected
     with step('Boot the simulator'):
@@ -288,6 +288,8 @@ def run_tests(run, device, selected, rerun=False):
             except subprocess.SubprocessError:
                 report(run, selected, 'The simulator did not accept the local certificate')
                 raise
+        if ready_marker is not None:
+            ready_marker.touch(exist_ok=False)
         tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
         tls.load_cert_chain(folder/'host.crt', folder/'host.key')
         server.socket = tls.wrap_socket(server.socket, server_side=True, do_handshake_on_connect=False)
@@ -337,7 +339,7 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('--only', action='append', default=[], metavar='TEST', help='run this test of ConnectionSaveTests; repeatable')
     mode = parser.add_mutually_exclusive_group()
-    mode.add_argument('--prepare', action='store_true', help='build once in an empty per-run MELO_UI_DERIVED_DATA')
+    mode.add_argument('--prepare', action='store_true', help='build once and issue a fresh readiness marker')
     mode.add_argument('--prepared', action='store_true', help='use this run’s prepared build on a new simulator')
     args = parser.parse_args()
     selected = args.only
@@ -345,11 +347,14 @@ def main():
         derived = Path(os.environ.get('MELO_UI_DERIVED_DATA', ''))
         if not derived.is_absolute() or derived.is_symlink():
             parser.error('A dedicated absolute MELO_UI_DERIVED_DATA is required')
-        if args.prepare and (selected or derived.exists()):
-            parser.error('--prepare needs a new directory and no test selection')
+        ticket = os.environ.get('MELO_UI_BUILD_TICKET')
+        marker = Path(ticket) if ticket else derived/'melo-ui-ready'
+        if not marker.is_absolute() or marker.is_symlink():
+            parser.error('Invalid UI preparation marker')
+        if args.prepare and (selected or marker.exists() or (not ticket and derived.exists())):
+            parser.error('--prepare needs a fresh marker and no test selection')
         if args.prepared and len(selected) != 1:
             parser.error('--prepared runs one selected flow per simulator')
-        marker = derived/'melo-ui-ready'
     known = set(re.findall(r'func (test\w+)\(', (ROOT/'ios/UITests/ConnectionSaveTests.swift').read_text()))
     if set(selected) - known:
         parser.error(f'unknown test: {", ".join(sorted(set(selected)-known))}')
@@ -361,7 +366,7 @@ def main():
                 # The newest one, or the one named: a new simulator of another version can take twice the disk space.
                 and r['version'].startswith(os.environ.get('MELO_UI_IOS_VERSION',''))]
     runtime = max(runtimes, key=lambda r:tuple(map(int,r['version'].split('.'))))['identifier']
-    if args.prepared and (not marker.is_file() or marker.read_text() != runtime):
+    if args.prepared and (not marker.is_file() or marker.read_text() != json.dumps([runtime, str(derived)])):
         parser.error('No completed UI build for this simulator runtime')
     # For interruptible local runs, finish obtaining the device ID before
     # unwinding, and never interrupt shutdown/delete halfway through.
@@ -390,10 +395,12 @@ def main():
                     report(run, selected, cut_off(error))
                     raise
             if args.prepare:
-                marker.write_text(runtime)
+                with marker.open('x') as ready:
+                    ready.write(json.dumps([runtime, str(derived)]))
                 return
         try:
-            run_tests(run, device, selected, rerun=True)
+            ready_marker = marker.parent/'booted' if args.prepared and ticket else None
+            run_tests(run, device, selected, rerun=True, ready_marker=ready_marker)
         except ScreenReadTimeout as error:
             # One recorded re-run on an erased simulator, as the JavaScript stage does for pure timeouts.
             # Anything else a test finds wrong fails at once, and so does a second timeout.

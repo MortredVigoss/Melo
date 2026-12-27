@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {verifiedFiles,swiftPassed,validIntegration,canOverlapUI,appleTiming,startIOS,finishApple} from './ci-apple-receipt.js';
-import {mkdtemp,writeFile,readFile,stat,rm} from 'node:fs/promises';
+import {verifiedFiles,swiftPassed,validIntegration,canOverlapUI,appleTiming,startIOS,finishApple,buildDirectory} from './ci-apple-receipt.js';
+import {mkdtemp,writeFile,readFile,stat,rm,mkdir} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {execFileSync} from 'node:child_process';
@@ -14,6 +14,40 @@ import {discoverRunnableTests} from './test-discovery.js';
 const base='a'.repeat(40),head='b'.repeat(40),tree='c'.repeat(40),source='d'.repeat(64);
 const repository='MortredVigoss/Melo',origin=new URL(repository+'.git','https://github.com').href;
 const update='HEAD '+head+' refs/heads/master '+base+'\n';
+
+test('incremental Xcode artifacts are local to the checkout, matching inputs and toolchain',async t=>{
+  const root=await mkdtemp(join(tmpdir(),'melo-xcode-cache-'));
+  t.after(()=>rm(root,{recursive:true,force:true}));
+  const git=(...args)=>execFileSync('git',args,{cwd:root,stdio:'pipe'});
+  git('init','-q');
+  const inputs=['ios/Melo/App.swift','ios/UITests/Check.swift','ios/Melo.xcodeproj/project.pbxproj','desktop-ui/opening/page.js'];
+  for(const file of inputs) {
+    await mkdir(join(root,file,'..'),{recursive:true});
+    await writeFile(join(root,file),'initial');
+  }
+  const commit=()=>{
+    git('add','--',...inputs);
+    git('-c','user.name=Fixture','-c','user.email=test@example.invalid','commit','-m','inputs');
+  };
+  commit();
+  const dir=()=>buildDirectory(root,{},['toolchain','26.4']);
+  let current=await dir();
+  assert.ok(current);
+  await writeFile(join(current,'object'),'cached');
+  await writeFile(join(root,'unrelated.js'),'new');
+  assert.equal(await dir(),current);
+  assert.equal(await readFile(join(current,'object'),'utf8'),'cached');
+  for(const file of inputs) {
+    await writeFile(join(root,file),'changed');
+    assert.equal(await dir(),undefined,'dirty inputs use private output');
+    commit();
+    const next=await dir();
+    assert.notEqual(next,current);
+    await assert.rejects(stat(current),{code:'ENOENT'});
+    current=next;
+  }
+  assert.notEqual(await buildDirectory(root,{},['another toolchain','26.4']),current);
+});
 
 test('overlap requires a selected device, real lock and capacity beyond the existing JS pool',()=>{
   const context={required:{iphone:['iosBuild','one','two']}};
@@ -58,6 +92,7 @@ test('no second boot until the first finishes, no early publication and no recei
   const ios=await startIOS(context,params);
   assert.deepEqual(calls.map(c=>c.label),['Apple · iOS 无签名构建','Apple · 编译 UI 测试','Apple · testOne']);
   assert.ok(calls[1].args.includes('--prepare'));
+  assert.ok(calls[1].args[1].startsWith('MELO_UI_BUILD_TICKET='));
   const dir=calls[0].args[calls[0].args.indexOf('-derivedDataPath')+1];
   const completion=finishApple(context,{...params,ios});
   assert.equal(JSON.parse(await readFile(context.path)).status,'pending');
@@ -66,6 +101,7 @@ test('no second boot until the first finishes, no early publication and no recei
   await assert.rejects(completion,/源码或本次记录/);
   assert.deepEqual(calls.slice(3).map(c=>c.label),['Apple · testTwo','Apple · 两条 UI 回执']);
   assert.ok(calls.slice(2,4).every(c=>c.args.includes('--prepared')&&c.args[0]===calls[1].args[0]));
+  assert.ok(calls.slice(2,4).every(c=>c.args[1]===calls[1].args[1]));
   assert.notEqual(calls[4].args.at(-1),calls[4].args.at(-2));
   await assert.rejects(stat(join(dir,'..')),{code:'ENOENT'});
   assert.equal(JSON.parse(await readFile(context.path)).status,'pending');
@@ -200,7 +236,6 @@ test('only allowlisted checks leave the Mac, with the same proof the push plan e
 test('the real hook blocks a pending result, without invoking the publisher',async t=>{
   const {spawnSync}=await import('node:child_process');
   const {fileURLToPath}=await import('node:url');
-  const {mkdir}=await import('node:fs/promises');
   const root=await mkdtemp(join(tmpdir(),'melo-hook-'));
   t.after(()=>rm(root,{recursive:true,force:true}));
   const git=(...args)=>execFileSync('git',args,{cwd:root,encoding:'utf8',stdio:'pipe'}).trim();

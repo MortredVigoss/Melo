@@ -569,6 +569,28 @@ final class ConnectionSaveTests: XCTestCase {
                        "The input did not reach its expected value.", file: file, line: line)
     }
 
+    private func chooseConnectionMethod(_ method: String) {
+        let segment = app.segmentedControls["connection.method"].buttons[method]
+        XCTAssertTrue(segment.waitForExistence(timeout: stepTimeout))
+        let ready = XCTNSPredicateExpectation(predicate: NSPredicate(format: "isHittable == true AND isEnabled == true"), object: segment)
+        XCTAssertEqual(XCTWaiter.wait(for: [ready], timeout: stepTimeout), .completed)
+        // A short, single press keeps the segment touched across a busy frame.
+        // The selection must actually change before we use the new form.
+        segment.press(forDuration: 0.2)
+        let selected = XCTNSPredicateExpectation(predicate: NSPredicate(format: "isSelected == true"), object: segment)
+        XCTAssertEqual(XCTWaiter.wait(for: [selected], timeout: stepTimeout), .completed)
+    }
+
+    private func openCustomConnection() {
+        chooseConnectionMethod("API Key")
+        let add = app.buttons["添加 API Key 连接"]
+        XCTAssertTrue(add.waitForExistence(timeout: stepTimeout))
+        add.tap()
+        let custom = app.buttons["自定义兼容服务"]
+        XCTAssertTrue(custom.waitForExistence(timeout: stepTimeout))
+        custom.tap()
+    }
+
     private func enterFixtureConnection(_ url: String) {
         // Resolve the named key field while the whole new profile is on screen,
         // before typing into the URL field brings up the URL keyboard.
@@ -582,11 +604,7 @@ final class ConnectionSaveTests: XCTestCase {
         guard let fixture = ProcessInfo.processInfo.environment["MELO_CONNECTION_QA_URL"] else { throw XCTSkip("Needs the mock service of test-connection-save-ui.py.") }
         continueAfterFailure = false
         openSettings()
-        let methods = app.segmentedControls["connection.method"]
-        XCTAssertTrue(methods.waitForExistence(timeout: stepTimeout))
-        methods.buttons["API Key"].tap()
-        app.buttons["添加 API Key 连接"].tap()
-        app.buttons["自定义兼容服务"].tap()
+        openCustomConnection()
         enterFixtureConnection(fixture)
         saveConnection()
         XCTAssertTrue(app.staticTexts["API Key 已保存"].waitForExistence(timeout: stepTimeout))
@@ -657,14 +675,12 @@ final class ConnectionSaveTests: XCTestCase {
         XCTAssertTrue(methods.waitForExistence(timeout: stepTimeout))
         XCTAssertTrue(app.secureTextFields.firstMatch.waitForNonExistence(timeout: stepTimeout))
         capture("ChatGPT login form")
-        methods.buttons["API Key"].tap()
+        chooseConnectionMethod("API Key")
         XCTAssertTrue(app.buttons["添加 API Key 连接"].waitForExistence(timeout: stepTimeout))
-        methods.buttons["ChatGPT 账号登录"].tap()
+        chooseConnectionMethod("ChatGPT 账号登录")
         XCTAssertTrue(app.buttons["添加 API Key 连接"].waitForNonExistence(timeout: stepTimeout))
         XCTAssertTrue(app.secureTextFields.firstMatch.waitForNonExistence(timeout: stepTimeout))
-        methods.buttons["API Key"].tap()
-        app.buttons["添加 API Key 连接"].tap()
-        app.buttons["自定义兼容服务"].tap()
+        openCustomConnection()
         let fixture = ProcessInfo.processInfo.environment["MELO_CONNECTION_QA_URL"]
         if let fixture {
             XCTAssertEqual(URL(string: fixture)?.host, "127.0.0.1")

@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
-import { rmSync } from 'node:fs';
+import { rmSync,writeFileSync } from 'node:fs';
 import { mkdtemp, mkdir, writeFile, readFile, access, rm } from 'node:fs/promises';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
@@ -91,6 +91,7 @@ test('device work limits only heavy files, respects lower limits and releases ca
   await Promise.all(files.map(name=>writeFile(join(root,name),'')));
   for(const [limit,release,expected] of [[3,false,2],[1,false,1],[3,true,3]]) {
     const log=[],dir=await mkdtemp(join(root,'ui-')), spawn=fakeSpawn(log);
+    await writeFile(join(dir,'booted'),'');
     const {code,results}=await runTestPool({root,files,browser:'any',limits:{slots:4,heavyCost:1,heavyMax:limit},
       env:{MELO_TEST_ACTIVE_UI:dir},write(){},spawnTest:(command,args,opts)=>{
         assert.ok(!('MELO_TEST_ACTIVE_UI' in opts.env));
@@ -103,6 +104,22 @@ test('device work limits only heavy files, respects lower limits and releases ca
     assert.equal(Math.max(...log.map(row=>row.heavyRunning)),expected);
     assert.deepEqual(results.map(row=>row.file).sort(),[...files].sort());
   }
+});
+
+test('a fresh device releases its extra reserved slot only once boot and certificate setup complete',async t=>{
+  const root=await mkdtemp(join(tmpdir(),'melo-boot-pool-'));
+  t.after(()=>rm(root,{recursive:true,force:true}));
+  const files=Array.from({length:6},(_,i)=>i+'.browser.test.js');
+  const log=[],spawn=fakeSpawn(log),ui=await mkdtemp(join(root,'ui-'));
+  const {code}=await runTestPool({root,files,browser:'any',limits:{slots:4,heavyCost:1,heavyMax:3},
+    env:{MELO_TEST_ACTIVE_UI:ui},write(){},spawnTest:(command,args,opts)=>{
+      const child=spawn(command,args,opts);
+      if(log.length===2)child.prependOnceListener('close',()=>writeFileSync(join(ui,'booted'),''));
+      return child;
+    }});
+  assert.equal(code,0);
+  assert.deepEqual(log.slice(0,4).map(r=>r.heavyRunning),[1,1,1,2]);
+  assert.deepEqual(log.map(row=>row.file).sort(),files);
 });
 
 test('every file runs exactly once, never more heavy files than the limit, never more than the slots', async t => {

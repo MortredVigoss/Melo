@@ -1,8 +1,8 @@
 // Opt-in on a developer Mac. Keep verification local until an actual master push.
 import {execFileSync} from 'node:child_process';
 import {openSync,closeSync,readFileSync,renameSync,unlinkSync} from 'node:fs';
-import {randomUUID} from 'node:crypto';
-import {readFile,writeFile,stat,mkdtemp,rm} from 'node:fs/promises';
+import {createHash,randomUUID} from 'node:crypto';
+import {readFile,writeFile,stat,mkdtemp,rm,mkdir,lstat} from 'node:fs/promises';
 import {resolve,join,dirname} from 'node:path';
 import {cpus,tmpdir,totalmem} from 'node:os';
 import {reviewSnapshot} from './review-evidence.mjs';
@@ -63,7 +63,7 @@ async function save(file,value,guard) {
   }
 }
 
-export async function beginApple({root,plan,files,excluded,evidence,started}) {
+export async function beginApple({root,plan,files,excluded,evidence,started,lock,env}) {
   if(!evidence?.base||!evidence.before||evidence.all||process.platform!=='darwin')return;
   const common=resolve(root,git(root,'rev-parse','--git-common-dir'));
   if(git(root,'config','--local','--get','--default','false','melo.appleReceipts')!=='true')return;
@@ -78,7 +78,8 @@ export async function beginApple({root,plan,files,excluded,evidence,started}) {
   // A new Apple attempt supersedes an old success even if interrupted.
   const attempt=randomUUID();
   await save(path,{status:'pending',started,attempt});
-  return {path,started,source,base,cloud,jobs,required,attempt};
+  return {path,started,source,base,cloud,jobs,required,attempt,
+    incremental:lock?.acquired===true&&env?.MELO_APPLE_CLEAN!=='1',env};
 }
 
 async function assessMac({root,runner,summary,cloud,jobs,started,run}) {
@@ -129,23 +130,56 @@ export function appleTiming(records,{started,preparationMs,parallel,ok,now=Date.
   return {ok,parallel,preparationSeconds:preparationMs/1000,overlapSeconds:overlap/1000,totalSeconds:(now-started)/1000};
 }
 
-// Build before either timing-sensitive workload starts. Two boots are still
-// necessary for isolation, but both launches use the same fresh build.
-export async function startIOS({required},{root,runner,signal}) {
+// Only the machine-lock owner may use this checkout's Xcode intermediates.
+// Unknown inputs and unstaged app changes always get a private cold build.
+export async function buildDirectory(root,env,toolchain) {
+  const inputs=['ios/Melo','ios/Melo.xcodeproj','ios/UITests','desktop-ui/opening'];
+  if(git(root,'diff','--name-only','--',...inputs)||git(root,'ls-files','--others','--exclude-standard','--',...inputs))return;
+  const sources=git(root,'ls-files','--stage','--',...inputs);
+  if(!sources)return;
+  const identity=toolchain??[
+    execFileSync('xcodebuild',['-version'],{cwd:root,env,encoding:'utf8'}),
+    execFileSync('xcrun',['--sdk','iphonesimulator','--show-sdk-version'],{cwd:root,env,encoding:'utf8'}),
+    env.DEVELOPER_DIR,env.MELO_UI_IOS_VERSION,process.arch,
+  ];
+  const key=createHash('sha256').update(JSON.stringify([root,sources,identity])).digest('hex');
+  const home=join(root,'.tmp','apple-xcode-v1');
+  await mkdir(home,{recursive:true,mode:0o700});
+  if(!(await lstat(home)).isDirectory())return;
+  const marker=join(home,'inputs');
+  const previous=await read(marker).then(JSON.parse,error=>{if(error.code!=='ENOENT')throw error;});
+  if(previous!==key) {
+    if(previous!==undefined&&(typeof previous!=='string'||!/^[a-f0-9]{64}$/.test(previous)))return;
+    if(previous)await rm(join(home,previous),{recursive:true,force:true});
+    await save(marker,key);
+  }
+  const folder=join(home,key);
+  await mkdir(folder,{recursive:true,mode:0o700});
+  if((await lstat(folder)).isDirectory())return folder;
+}
+
+// Xcode always builds, even on a cache hit. The readiness marker, devices,
+// credentials, test results and the JS pool's activity signal are run-local.
+export async function startIOS({required,incremental,env},{root,runner,signal}) {
   const derived=await mkdtemp(join(tmpdir(),'melo-apple-'));
   const cancel=new AbortController();
   const active=signal?AbortSignal.any([signal,cancel.signal]):cancel.signal;
-  const uiArgs=['MELO_UI_DERIVED_DATA='+join(derived,'ui'),'python3','ios/scripts/test-connection-save-ui.py'];
+  let uiArgs;
   const cleanup=()=>rm(derived,{recursive:true,force:true});
   const run=(label,cmd,args)=>{
     active.throwIfAborted();
     return runner.run('Apple · '+label,cmd,args,{signal:active,ownsDevice:cmd==='env'});
   };
   try {
-    if(required.mac.includes('iosBuild')||required.iphone.length) {
+    const build=required.mac.includes('iosBuild')||required.iphone.length>0;
+    const cached=build&&incremental?await buildDirectory(root,env).catch(()=>null):null;
+    const products=cached||derived;
+    uiArgs=['MELO_UI_DERIVED_DATA='+join(products,'ui'),
+      'MELO_UI_BUILD_TICKET='+join(derived,'ui-ready'),'python3','ios/scripts/test-connection-save-ui.py'];
+    if(build) {
       await run('iOS 无签名构建','xcodebuild',['-project','ios/Melo.xcodeproj','-scheme','Melo',
         '-configuration','Debug','-sdk','iphonesimulator','-destination','generic/platform=iOS Simulator',
-        '-derivedDataPath',join(derived,'app'),'CODE_SIGNING_ALLOWED=NO','build']);
+        '-derivedDataPath',join(products,'app'),'CODE_SIGNING_ALLOWED=NO','build']);
     }
     if(required.iphone.length)await run('编译 UI 测试','env',[...uiArgs,'--prepare']);
     signal?.throwIfAborted();
@@ -157,6 +191,7 @@ export async function startIOS({required},{root,runner,signal}) {
     for(const name of required.iphone.filter(key=>key!=='iosBuild')) {
       if(stopped)return;
       const result=await run(name,'env',[...uiArgs,'--prepared','--only',name]);
+      await rm(join(derived,'booted'),{force:true});
       const dir=(await read(result.log)).split('\n',1)[0];
       if(dirname(dir)!==join(root,'.tmp/key-save-ui-results'))throw Error('未找到本次 iPhone 回执');
       dirs.push(dir);
