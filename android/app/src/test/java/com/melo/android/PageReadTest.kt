@@ -10,6 +10,32 @@ import org.junit.Test
 
 // 2026-11-10 follow-up to the Agent audit (Android 10b, 10c): which addresses a page read opens.
 class PageReadTest {
+    @Test fun queuedAndRedirectedPageRequestsRequireTheSameOwner() = runBlocking {
+        for (withdraw in listOf(0,1,2)) MockWebServer().use { server ->
+            val current = java.util.concurrent.atomic.AtomicBoolean(true)
+            server.dispatcher = object : Dispatcher() {
+                override fun dispatch(request: RecordedRequest): MockResponse {
+                    if (server.requestCount==1) {
+                        if (withdraw==1) current.set(false)
+                        return MockResponse().setResponseCode(302).setHeader("Location", "/next")
+                    }
+                    return page("normal")
+                }
+            }
+            server.start()
+            val http=okhttp3.OkHttpClient.Builder().addInterceptor {
+                if (withdraw==0) current.set(false)
+                it.proceed(it.request())
+            }.build()
+            val adapter=SharedSearchAdapter(true,http) { check(current.get()) }
+            val url=server.url("/first").toString()
+            val result=runCatching { adapter.load(args(url),listOf(url)) }.getOrNull()
+            assertEquals(withdraw,server.requestCount)
+            assertEquals(withdraw==2,result?.ok==true)
+        }
+    }
+
+
     private fun args(url: String) = buildJsonObject { put("url", url) }
     private fun page(body: String) = MockResponse().setHeader("Content-Type", "text/html; charset=utf-8").setBody(body)
     private fun moved(location: String, code: Int = 302) = MockResponse().setResponseCode(code).setHeader("Location", location)

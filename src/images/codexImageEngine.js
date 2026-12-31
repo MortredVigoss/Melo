@@ -1,4 +1,4 @@
-import { pendingImageReading, requireImageAccess } from '../runtime/providerDispatch.js';
+import { bindProviderOwner, pendingImageReading, requireImageAccess } from '../runtime/providerDispatch.js';
 import { buildImagePromptText, validateImagePrompt, IMAGE_INTENT_RULES } from './imagePrompts.js';
 import { DEFAULT_CHAT_MODEL } from '../shared/modelCatalog.js';
 // ─── Codex OAuth image generation (gpt-image-2 via /codex/responses) ────────
@@ -329,22 +329,6 @@ export async function generateImageViaCodex({
   }
 
   validateImagePrompt(prompt);
-  const credential = await credentialProvider();
-  if (!credential?.loggedIn) {
-    const err = new Error(
-      credential?.expired
-        ? 'Codex login has expired. Reconnect Codex OAuth inside Melo and then retry.'
-        : 'Codex login is not available. Connect Codex OAuth inside Melo and then retry.',
-    );
-    err.code = 'NOT_CONFIGURED';
-    throw err;
-  }
-  if (!credential.accountId) {
-    const err = new Error('Codex login is missing the ChatGPT account id.');
-    err.code = 'NOT_CONFIGURED';
-    throw err;
-  }
-
   const sessionId = randomUUID();
 
   // Keep the tool config minimal — only forward keys the user actually set,
@@ -394,7 +378,29 @@ export async function generateImageViaCodex({
   const tracePrefix = `[codex-img sid=${sessionId.slice(0, 8)}]`;
   await debugLog(`${tracePrefix} start generation`);
 
-  for (let pending; (pending = pendingImageReading(fetchSignal));) await pending;
+  const credential = {...await credentialProvider()};
+  if (credential.loggedIn && credential.accountId) credential.confirmOwner=bindProviderOwner(credential.accountId,credentialProvider);
+  if (!credential?.loggedIn) {
+    const err = new Error(
+      credential?.expired
+        ? 'Codex login has expired. Reconnect Codex OAuth inside Melo and then retry.'
+        : 'Codex login is not available. Connect Codex OAuth inside Melo and then retry.',
+    );
+    err.code = 'NOT_CONFIGURED';
+    throw err;
+  }
+  if (!credential.accountId) {
+    const err = new Error('Codex login is missing the ChatGPT account id.');
+    err.code = 'NOT_CONFIGURED';
+    throw err;
+  }
+  for (let pending; (pending = pendingImageReading(fetchSignal));) {
+    await pending;
+    fetchSignal.throwIfAborted();
+    requireImageAccess();
+    await credential.confirmOwner();
+  }
+  fetchSignal.throwIfAborted();
   requireImageAccess();
   const response = await fetchImpl(CODEX_RESPONSES_ENDPOINT, {
     method: 'POST',
@@ -597,7 +603,14 @@ async function runCodexResponsesTextRequest({
   };
 
   const fetchSignal = composeSignals(signal, AbortSignal.timeout(timeoutMs));
-  for (let pending; (pending = pendingImageReading(fetchSignal));) await pending;
+  await credential.confirmOwner();
+  for (let pending; (pending = pendingImageReading(fetchSignal));) {
+    await pending;
+    fetchSignal.throwIfAborted();
+    requireImageAccess();
+    await credential.confirmOwner();
+  }
+  fetchSignal.throwIfAborted();
   requireImageAccess();
   const response = await fetchImpl(CODEX_RESPONSES_ENDPOINT, {
     method: 'POST',
@@ -714,7 +727,14 @@ async function runCodexResponsesImageRequest({
   const requestStart = Date.now();
   await debugLog(`${tracePrefix} → POST ${CODEX_RESPONSES_ENDPOINT} (image stage)`);
 
-  for (let pending; (pending = pendingImageReading(fetchSignal));) await pending;
+  await credential.confirmOwner();
+  for (let pending; (pending = pendingImageReading(fetchSignal));) {
+    await pending;
+    fetchSignal.throwIfAborted();
+    requireImageAccess();
+    await credential.confirmOwner();
+  }
+  fetchSignal.throwIfAborted();
   requireImageAccess();
   const response = await fetchImpl(CODEX_RESPONSES_ENDPOINT, {
     method: 'POST',
@@ -811,7 +831,8 @@ export async function editImageViaCodex({
 
   validateImagePrompt(prompt);
   if (!['auto', 'low', 'medium', 'high'].includes(quality)) throw new Error('Invalid image quality.');
-  const credential = await credentialProvider();
+  const credential = {...await credentialProvider()};
+  if (credential.loggedIn && credential.accountId) credential.confirmOwner=bindProviderOwner(credential.accountId,credentialProvider);
   if (!credential?.loggedIn) {
     const err = new Error(
       credential?.expired

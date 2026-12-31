@@ -82,6 +82,7 @@ async function executeToolWithTraceContext(tool, args, options = {}) {
   // that view denies — so a revocation applies to the very next call.
   let capabilityScope=liveCapabilityScope(narrowCapabilityScope(resolved.capabilityScope,{capabilities:options.capabilities,allowedToolIds:options.allowedToolIds}));
   let capabilityElevation=null;
+  let validGrant=()=>scopeAllowsTool(capabilityScope,tool,args);
   if (!scopeAllowsTool(capabilityScope,tool,args)) {
     // Capability elevation (2026-10-20): beyond-parent / just-in-time prompts on
     // an interactive surface; otherwise the same CAPABILITY_DENIED as before.
@@ -91,6 +92,7 @@ async function executeToolWithTraceContext(tool, args, options = {}) {
     if (!outcome.allowed) return finalizeToolResult(outcome.result || {ok:false,error:'CAPABILITY_DENIED',output:`Agent ${capabilityScope.agentId} is not allowed to execute ${tool.id}.`,meta:{denied:true,executionStarted:false}});
     if (!requestAllowsTool(tool, resolved.requestToolPolicy, args)) return finalizeToolResult(requestDenial());
     capabilityScope=outcome.scope;
+    validGrant=outcome.current;
     capabilityElevation=outcome.meta;
   }
   let workspacePath;
@@ -98,7 +100,10 @@ async function executeToolWithTraceContext(tool, args, options = {}) {
   catch(error) {return finalizeToolResult({ok:false,error:error.code || 'WORKSPACE_UNAVAILABLE',output:error.message,meta:{denied:true,executionStarted:false}});}
   const ownedWorkspace=await ownedWorkspaceSafety(resolved,workspacePath);
   const permissionScope=await operationScope(resolved,workspacePath,capabilityScope.agentId);
-  const requestContext=Object.freeze({...resolved,config:options.config || resolved.config,workspacePath,ownedWorkspace,capabilityScope,permissionScope});
+  const capabilityCurrent=()=>!options.signal?.aborted && validGrant() &&
+    (!resolved.capabilityCurrent || resolved.capabilityCurrent());
+  const requestContext=Object.freeze({...resolved,config:options.config || resolved.config,
+    workspacePath,ownedWorkspace,capabilityScope,permissionScope,capabilityCurrent});
   const scopedOptions={...options,workspacePath,requestContext,capabilities:capabilityScope.capabilities,agentId:capabilityScope.agentId,
     allowedToolIds:capabilityScope.allowedToolIds,taskId:resolved.turnBinding?.taskId || null};
   const result=await runWithRequestContext(requestContext,()=>executeScopedTool(tool,args,scopedOptions));
@@ -414,6 +419,7 @@ async function runObservedTool(tool, args, options = {}) {
       if (controller.signal.aborted) throw cancelError;
       // Approvals, workspace resolution and tracing can all yield.
       if (!requestAllowsTool(tool, requestContext.requestToolPolicy, args)) return requestDenial();
+      if (!requestContext.capabilityCurrent()) return requestDenial();
       // Before dispatch a denial is known to have done nothing. After
       // dispatch revoke the signal used for internal approvals and I/O;
       // the operation may have started, so keep its uncertain receipt.
@@ -421,6 +427,7 @@ async function runObservedTool(tool, args, options = {}) {
         cancel(Object.assign(new Error('Tool authorization revoked.'), {code:'REQUEST_TOOL_DENIED'})));
       if (controller.signal.aborted) throw cancelError;
       return measureStage('tool.run', () => {
+        if (!requestContext.capabilityCurrent()) return requestDenial();
         if (!tool.observesOwnLifecycle) options.dispatched();
         if (controller.signal.aborted) throw cancelError;
         traceToolDispatch(tool.id);

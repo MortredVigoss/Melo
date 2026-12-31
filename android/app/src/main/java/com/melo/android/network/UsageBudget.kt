@@ -67,6 +67,18 @@ object UsageBudget {
         active.add(id)
         return Reservation(id,connection)
     }
+    // Only a terminal admission decision that won the race with sending
+    // can release the pending request without billing.
+    internal suspend fun releaseUnsent(reservation: Reservation?) {
+        if (reservation == null) return
+        try { withContext(NonCancellable) {
+            check(active.contains(reservation.id))
+            change(buildJsonObject {
+                put("action","release"); put("id",reservation.id); put("connection",reservation.connection.id)
+                put("dispatched",false); put("now",System.currentTimeMillis())
+            })
+        } } finally { active.remove(reservation.id) }
+    }
     suspend fun settle(reservation: Reservation?, usage: JsonObject?, status: String) {
         if (reservation == null) return
         try { withContext(NonCancellable) {

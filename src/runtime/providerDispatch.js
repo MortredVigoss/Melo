@@ -6,6 +6,28 @@ import { traceProviderPayload, traceEvent } from './loopTrace.js';
 import { hostedToolAllowed, requestAllowsTool } from '../../shared/agent/retrieval/requestPolicy.js';
 
 const HOSTED = new Set(['web_search', 'web_search_preview']);
+// A turn owns an account identity, not an access token. Different
+// provider calls can refresh a token but cannot silently switch users.
+const accounts=new WeakMap();
+export function bindProviderOwner(accountId,load) {
+  const context=currentRequestContext();
+  const owner=context?.turnEffects ?? context?.budget ?? context;
+  const pinned=owner && accounts.get(owner);
+  const expected=context?.config?.codexAuth?.accountId;
+  const changed=()=>Object.assign(new Error('连接账号已经改变，请确认后重新发送。'),{code:'PROVIDER_ACCOUNT_CHANGED'});
+  if (!accountId || (pinned && pinned!==accountId) || (expected && expected!==accountId)) throw changed();
+  if (owner) accounts.set(owner,accountId);
+  return async()=>{
+    const next=await load();
+    if (!next?.loggedIn || next.accountId!==accountId) throw changed();
+  };
+}
+
+function requireCapability() {
+  const current=currentRequestContext()?.capabilityCurrent;
+  if (current && !current()) throw Object.assign(new Error('Tool authorization expired.'),{code:'REQUEST_TOOL_DENIED'});
+}
+
 function toolId(spec) {
   if (spec.type === 'web_search' || spec.type === 'web_search_preview') return 'native_web_search';
   return spec.function?.name || spec.name || spec.type;
@@ -41,7 +63,7 @@ export function scopeProviderPayload(payload, policy) {
 // The trace writer can yield. Reproject until the serialized body still
 // matches the live grant. Each iteration must remove at least one tool.
 // There is no await between the final check and the transport invocation.
-export async function sendModelRequest(fetchImpl, endpoint, init, payload, attempt = {}, transport) {
+export async function sendModelRequest(fetchImpl, endpoint, init, payload, attempt = {}, transport, checkOwner) {
   const policy = currentRequestContext()?.requestToolPolicy;
   let request = scopeProviderPayload(payload,policy);
   for (;;) {
@@ -50,7 +72,17 @@ export async function sendModelRequest(fetchImpl, endpoint, init, payload, attem
     if (request.tools?.length) {
       for (let pending; (pending = pendingTurnReading(policy, init.signal));) await pending;
     }
+    if (checkOwner) {
+      await checkOwner();
+      // An amendment can arrive during credential refresh. Project again
+      // after it settles, and refresh the owner on the next iteration.
+      if (request.tools?.length) {
+        const pending=pendingTurnReading(policy,init.signal);
+        if (pending) { await pending; continue; }
+      }
+    }
     init.signal?.throwIfAborted();
+    requireCapability();
     const current = scopeProviderPayload(request, turnNeedsMessage(policy) ? { ...policy, networkUnconfirmed: true } : policy);
     if (current === request) {
       // Only the final, authorized body owns an attempt. Reprojection and
@@ -70,6 +102,7 @@ export async function sendModelRequest(fetchImpl, endpoint, init, payload, attem
 // each provider operation, including a size fallback or subsequent download.
 export const pendingImageReading = signal => pendingTurnReading(currentRequestContext()?.requestToolPolicy, signal);
 export function requireImageAccess() {
+  requireCapability();
   const policy = currentRequestContext()?.requestToolPolicy;
   if (turnNeedsMessage(policy) || !requestAllowsTool('image_generation',policy)) {
     throw Object.assign(new Error('Image request no longer authorized.'), {code:'REQUEST_TOOL_DENIED'});

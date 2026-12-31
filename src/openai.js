@@ -1,6 +1,6 @@
 import { beginUsage } from './runtime/usageLedger.js';
 import { payloadAppearance, reasoningAppearance } from './shared/reasoningAppearance.js';
-import { sendModelRequest } from './runtime/providerDispatch.js';
+import { bindProviderOwner, sendModelRequest } from './runtime/providerDispatch.js';
 import { withModelRetry } from './runtime/modelRetry.js';
 import { emptyFailure, httpFailure } from './providers/requestFailure.js';
 import { traceModelCall, traceEvent } from './runtime/loopTrace.js';
@@ -588,6 +588,7 @@ export async function createCodexResponsesReply({
     throw new Error('Codex login is missing the ChatGPT account id.');
   }
 
+  const checkOwner=bindProviderOwner(credential.accountId,_credentialProvider);
   const accessToken = credential.accessToken;
   const promptCacheKey = buildPromptCacheKey({
     home: capturedHome, accountId: credential.accountId, endpoint, model, scope: cacheScope, profile: providerProfile,
@@ -629,7 +630,7 @@ export async function createCodexResponsesReply({
       sessionId,
     }),
     signal: withTimeoutSignal(timeoutMs, signal),
-  }, payload, attempt, 'codex-responses');
+  }, payload, attempt, 'codex-responses',checkOwner);
 
   if (!response.ok) {
     throw await codexHttpFailure(response);

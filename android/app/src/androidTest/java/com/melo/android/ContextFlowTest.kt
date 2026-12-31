@@ -20,6 +20,35 @@ class ContextFlowTest {
 
     private val app get() = ApplicationProvider.getApplicationContext<MeloApplication>()
     @Before fun emulatorOnly() { Assume.assumeTrue(Build.FINGERPRINT.contains("generic") || Build.MODEL.contains("sdk_gphone")) }
+    @Test fun queuedDenialReleasesThePersistentReservationBeforeNextAdmission() = runBlocking {
+        app.repository.initialize()
+        MockWebServer().use { server ->
+            server.start()
+            val saved=Connection(name="request budget",model="fixture-model",protocol="anthropic",
+                endpoint=server.url("/v1/messages").toString(),
+                usageBudget=Json.parseToJsonElement("""{"limits":[{"period":"day","metric":"requests","max":1}]}""").jsonObject)
+            app.repository.change { it.copy(settings=it.settings.copy(connections=it.settings.connections+saved)) }
+            try {
+                val current=java.util.concurrent.atomic.AtomicBoolean(true)
+                val http=okhttp3.OkHttpClient.Builder().addInterceptor { chain ->
+                    current.set(false)
+                    chain.proceed(chain.request())
+                }.build()
+                val client=com.melo.android.device.DeviceAgentClient(true,http,{check(current.get())},{})
+                val initial=com.melo.android.device.DeviceAgentClient.initial("anthropic","fixture")
+                val denied=runCatching { client.next(saved,"synthetic",initial,"persona",true,com.melo.android.device.PhoneTools.specs) }
+                assertTrue(denied.isFailure)
+                assertFalse(current.get())
+                assertEquals(0,server.requestCount)
+                val next=checkNotNull(UsageBudget.begin(saved))
+                UsageBudget.settle(next,null,"completed")
+                assertTrue(runCatching { UsageBudget.begin(saved) }.isFailure)
+            } finally {
+                app.repository.change { it.copy(settings=it.settings.copy(connections=it.settings.connections.filterNot { c->c.id==saved.id })) }
+            }
+        }
+    }
+
     @Test fun reopeningStorageDoesNotChangeWhichConnectionAuthorizesRequests() = runBlocking {
         app.repository.initialize()
         val stale = Connection(name = "budget ownership fixture", model = "fixture-model")

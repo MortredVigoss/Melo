@@ -15,7 +15,8 @@ import okhttp3.Dns
 import kotlin.coroutines.resume
 
 /** HTTP / TLS / credentials only. Schema, defaults and receipts come from Core. */
-class SharedSearchAdapter(private val debug: Boolean, http: OkHttpClient) {
+class SharedSearchAdapter(private val debug: Boolean, http: OkHttpClient,
+    private val validateOwner: suspend () -> Unit = {}) {
     companion object {
         fun credentialId(endpoint: String, debug: Boolean): String {
             val target = EndpointPolicy.validate(endpoint, debug).toString()
@@ -85,6 +86,7 @@ class SharedSearchAdapter(private val debug: Boolean, http: OkHttpClient) {
         // "#section" names a place inside a page and is never sent to its server: the page is the same
         // source with or without it. A link with a fragment (most documentation links) was refused as
         // "手机只能直接读取 HTTPS 网页", because the rule for service addresses forbids fragments.
+        validateOwner()
         val target = args.text("url").substringBefore('#')
         if (requestedUrls.none { it.substringBefore('#') == target }) return DeviceToolResult.error("只能读取用户指定或本轮 Search 实际返回的来源 URL。", "FETCH_URL_NOT_IN_EVIDENCE")
         synchronized(pages) { pages[target] }?.let { return it }
@@ -133,8 +135,9 @@ class SharedSearchAdapter(private val debug: Boolean, http: OkHttpClient) {
             if (!(debug && hostname in fixtureHosts) && addresses.any(::privateAddress)) throw java.net.UnknownHostException("网页来源不能读取本地或私有网络地址。")
             addresses
         }.build()
-        val call = pageClient.newCall(request)
+        val call = pageClient.authorizedTransport(continuation.context, validateOwner).newCall(request)
         continuation.invokeOnCancellation { call.cancel() }
+        if (!continuation.isActive) return@suspendCancellableCoroutine
         call.enqueue(object : Callback {
             override fun onFailure(call: Call, error: IOException) {
                 if (continuation.isActive) continuation.resume(DeviceToolResult.error("检索请求中断，未切换到手机屏幕。", "SEARCH_REQUEST_FAILED"))

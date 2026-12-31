@@ -102,3 +102,18 @@ test('a reader failure cannot retain hosted search, and an unrelated reading doe
     endSupplements(mode, run);
   }
 });
+
+test('owner is checked after preparation and at every transport attempt, including retries',async()=>{
+  const { bindProviderOwner }=await import('./providerDispatch.js');
+  const sent=[],ledger={};
+  const run=(id,after,turnEffects=ledger)=>runWithRequestContext({turnEffects},async()=>{
+    const check=bindProviderOwner(id,async()=>({loggedIn:true,accountId:after}));
+    return sendModelRequest(async()=>sent.push(id),'mock',{}, {}, {},'fixture',check);
+  });
+  await run('a','a');
+  await assert.rejects(run('a','b'),{code:'PROVIDER_ACCOUNT_CHANGED'});
+  await assert.rejects(run('b','b'),{code:'PROVIDER_ACCOUNT_CHANGED'});
+  await run('b','b',{});
+  await assert.rejects(runWithRequestContext({capabilityCurrent:()=>false},()=>sendModelRequest(async()=>sent.push('late'),'mock',{},{})),{code:'REQUEST_TOOL_DENIED'});
+  assert.deepEqual(sent,['a','b']);
+});

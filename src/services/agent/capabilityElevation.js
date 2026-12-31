@@ -180,11 +180,24 @@ export async function requestCapabilityElevation({ scope, tool, args, context, s
     context: { ...binding, surface: elevation.surface, allowedToolIds: scope.allowedToolIds },
     now: clock(),
   });
+  // Only the original live grant(s) may support this call. A later
+  // unrelated grant must not revive an in-flight, revoked approval.
+  const accepted=(decision,meta)=>{
+    const ids=new Set(decision.grantIds);
+    const current=()=>{
+      try {
+        const next=decide();
+        return !signal?.aborted && next.decision==='allowed' &&
+          next.grantIds.length===ids.size && next.grantIds.every(id=>ids.has(id));
+      } catch { return false; }
+    };
+    return {allowed:true,scope:elevatedCapabilityScope(scope,decision.effective),meta,current};
+  };
   let decision;
   try { decision = decide(); }
   catch { return { allowed: false, result: deniedResult(scope, tool) }; }
   const summary = d => ({ decision: d.decision, ...(d.reason ? { reason: d.reason } : {}), ...(d.wouldPrompt ? { wouldPrompt: d.wouldPrompt } : {}), missing: d.missing, ...(d.grantIds.length ? { grantIds: d.grantIds } : {}) });
-  if (decision.decision === 'allowed') return { allowed: true, scope: elevatedCapabilityScope(scope, decision.effective), meta: summary(decision) };
+  if (decision.decision === 'allowed') return accepted(decision,summary(decision));
   if (!isPromptDecision(decision.decision)) return { allowed: false, result: deniedResult(scope, tool, { capabilityElevation: summary(decision) }) };
 
   // A prompt needs names and, for enable-own, which settings scope "一直开启" writes.
@@ -192,7 +205,7 @@ export async function requestCapabilityElevation({ scope, tool, args, context, s
   const info = agentInfo(state, scope.agentId, binding.projectId);
   const parentName = elevation.parentAgentId ? agentInfo(state, elevation.parentAgentId, binding.projectId).name : '';
   decision = decide(info);
-  if (decision.decision === 'allowed') return { allowed: true, scope: elevatedCapabilityScope(scope, decision.effective), meta: summary(decision) };
+  if (decision.decision === 'allowed') return accepted(decision,summary(decision));
   if (!isPromptDecision(decision.decision)) return { allowed: false, result: deniedResult(scope, tool, { capabilityElevation: summary(decision) }) };
   if (!info.known) return { allowed: false, result: deniedResult(scope, tool, { capabilityElevation: { ...summary(decision), decision: 'deny-ceiling', reason: 'unknown-agent' } }) };
 
@@ -202,8 +215,7 @@ export async function requestCapabilityElevation({ scope, tool, args, context, s
   if (outcome.status === 'granted') {
     const after = decide(info);
     if (after.decision === 'allowed') {
-      return { allowed: true, scope: elevatedCapabilityScope(scope, after.effective),
-        meta: { ...meta, grantId: outcome.grant?.id || null, grantScope: outcome.grant?.scope || null, expiresAt: outcome.grant?.expiresAt || null, decidedBy: 'user', ...(outcome.receipt ? { settingsScope: outcome.receipt.scope } : {}) } };
+      return accepted(after,{ ...meta, grantId: outcome.grant?.id || null, grantScope: outcome.grant?.scope || null, expiresAt: outcome.grant?.expiresAt || null, decidedBy: 'user', ...(outcome.receipt ? { settingsScope: outcome.receipt.scope } : {}) });
     }
     return { allowed: false, result: deniedResult(scope, tool, { capabilityElevation: { ...meta, status: 'changed' } }) };
   }

@@ -149,6 +149,105 @@ class DeviceAgentClientTest {
         // The standalone device loop asks for it in the same place.
         assertNotNull(DeviceAgentClient.payload(lowEffort("anthropic"), afterCall("anthropic", "phone_scroll"))["output_config"])
     }
+    @Test fun optionalFieldFallbackRequiresTheOriginalOwnerAtEveryActualAttempt() = runBlocking {
+        val accepted = """{"content":[{"type":"text","text":"ok"}],"stop_reason":"end_turn","usage":{"input_tokens":1,"output_tokens":1}}"""
+        for (denyAfter in listOf(0,1,2,null)) MockWebServer().use { server ->
+            val secret = "fixture-credential"
+            val authorized = java.util.concurrent.atomic.AtomicBoolean(denyAfter != 0)
+            server.dispatcher = object : Dispatcher() {
+                override fun dispatch(request: RecordedRequest): MockResponse {
+                    val n = server.requestCount
+                    if (n == denyAfter) authorized.set(false)
+                    return when (n) {
+                        1 -> MockResponse().setResponseCode(422)
+                        2 -> MockResponse().setResponseCode(400)
+                        else -> MockResponse().setBody(accepted)
+                    }
+                }
+            }
+            server.start()
+            val connection = lowEffort("anthropic", server.url("/authority-$denyAfter/v1/messages").toString())
+            val validate: suspend () -> Unit = { yield(); check(authorized.get()) { "stale owner" } }
+            val answer = runCatching {
+                DeviceAgentClient(true,validateOwner=validate).next(connection,secret,afterCall("anthropic","phone_tap"),"persona",chatTools=true,toolSpecs=PhoneTools.specs)
+            }
+            assertEquals("withdrawn after $denyAfter",denyAfter ?: 3,server.requestCount)
+            if (denyAfter == null) assertEquals("ok", answer.getOrThrow().text)
+            else assertEquals("stale owner",answer.exceptionOrNull()?.message)
+            repeat(server.requestCount) { step ->
+                val request = server.takeRequest()
+                assertEquals(secret,request.getHeader("x-api-key"))
+                val body = request.body.readUtf8()
+                assertEquals(step == 0,body.contains("output_config"))
+                assertEquals(step < 2,body.contains("cache_control"))
+            }
+        }
+    }
+
+    @Test fun bothPlainAndToolRequestsRecheckLiveCredentialsAfterTheHttpQueue() = runBlocking {
+        for (tools in listOf(true,false)) for (rotate in listOf(true,false)) MockWebServer().use { server ->
+            server.enqueue(MockResponse().setBody("""{"content":[{"type":"text","text":"ok"}],"stop_reason":"end_turn","usage":{"input_tokens":1,"output_tokens":1}}"""))
+            server.start()
+            val secret = "fixture-credential"
+            val current = java.util.concurrent.atomic.AtomicReference(secret)
+            val started = java.util.concurrent.atomic.AtomicInteger()
+            val queued = java.util.concurrent.atomic.AtomicInteger()
+            val http = okhttp3.OkHttpClient.Builder().addInterceptor { chain ->
+                queued.incrementAndGet()
+                if (rotate) current.set("rotated")
+                chain.proceed(chain.request())
+            }.build()
+            val check: suspend () -> Unit = { yield(); check(current.get() == secret) }
+            val counted: () -> Unit = { started.incrementAndGet() }
+            val connection = lowEffort("anthropic",server.url("/queued-$tools-$rotate/v1/messages").toString())
+            val history = DeviceAgentClient.initial("anthropic","hello")
+            val result = runCatching {
+                if (tools) DeviceAgentClient(true,http,check,counted).next(connection,secret,history,"persona",true,PhoneTools.specs).text
+                else com.melo.android.network.ModelClient(true,http).replyOwned(connection,secret,listOf(Message(role="user",content="hello")),"persona",{ "" },check,counted) {}.text
+            }
+            assertEquals(1,queued.get())
+            assertEquals(if (rotate) 0 else 1,server.requestCount)
+            assertEquals(server.requestCount,started.get())
+            if (rotate) assertTrue(result.isFailure) else assertEquals("ok",result.getOrThrow())
+        }
+    }
+
+    @Test fun cancellationWhileCheckingARetryDoesNotEnterTheHttpQueue() = runBlocking {
+        MockWebServer().use { server ->
+            server.enqueue(MockResponse().setResponseCode(400))
+            server.enqueue(MockResponse().setResponseCode(422))
+            server.start()
+            val validating = CompletableDeferred<Unit>()
+            val connection = lowEffort("anthropic",server.url("/cancel-retry/v1/messages").toString())
+            val queued = java.util.concurrent.atomic.AtomicInteger()
+            val http = okhttp3.OkHttpClient.Builder().addInterceptor { chain ->
+                queued.incrementAndGet()
+                chain.proceed(chain.request())
+            }.build()
+            val owner = launch {
+                DeviceAgentClient(true,http,validateOwner={
+                    if (server.requestCount > 0) { validating.complete(Unit); awaitCancellation() }
+                }).next(connection,"fixture-credential",afterCall("anthropic","phone_tap"),"persona",true,PhoneTools.specs)
+            }
+            try { withTimeout(5000) { validating.await() } } finally { owner.cancelAndJoin() }
+            assertEquals(1,queued.get())
+            assertEquals(1,server.requestCount)
+        }
+    }
+
+    @Test fun providerRetryHeadersMustNotSilentlyRepeatAPaidModelOperation() = runBlocking {
+        MockWebServer().use { server ->
+            server.enqueue(MockResponse().setResponseCode(503).setHeader("Retry-After","0"))
+            server.enqueue(MockResponse().setBody("""{"content":[{"type":"text","text":"unexpected"}],"stop_reason":"end_turn"}"""))
+            server.start()
+            val connection = lowEffort("anthropic", server.url("/no-replay/v1/messages").toString())
+            val answer = runCatching {
+                DeviceAgentClient(true).next(connection,"fixture-credential",afterCall("anthropic","phone_tap"),"persona",chatTools=true,toolSpecs=PhoneTools.specs)
+            }
+            assertEquals(1,server.requestCount)
+            assertEquals(503,(answer.exceptionOrNull() as? ModelRequestFailure)?.httpStatus)
+        }
+    }
     @Test fun aServiceThatRefusesTheEffortFieldKeepsItsCacheAndIsNotAskedForEffortAgain() = runBlocking {
         val reply = """{"content":[{"type":"text","text":"ok"}],"stop_reason":"end_turn","usage":{"input_tokens":1,"output_tokens":1}}"""
         MockWebServer().use { server ->

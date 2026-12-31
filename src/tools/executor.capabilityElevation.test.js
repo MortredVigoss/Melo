@@ -219,3 +219,34 @@ test('network withdrawal while approving a remote PDF write overrides the elevat
   assert.equal(result.error,'REQUEST_TOOL_DENIED');
   assert.equal(result.meta.executionStarted,false);
 });
+
+test('permission that expires after dispatch cannot publish a file using an already consumed token',async t=>{
+  const gate=await import('../safety/fileSafetyGate.js');
+  const {FileIdentityOwner}=await import('../safety/dirfdOps.js');
+  const home=await makeHome(t);
+  const workspacePath=await mkdtemp(join(tmpdir(),'melo-effect-'));
+  t.after(()=>rm(workspacePath,{recursive:true,force:true}));
+  for (const revoked of [false,true]) {
+    const ctx=turn(home,{runId:'task-'+revoked});
+    const decisions=answering(home,'run');
+    let writes=0, checked=false;
+    const tool={id:'file_write',requiresPermission:false,async run(_,context){
+      const owner=new FileIdentityOwner();
+      try {
+        const token=await gate.requestWrite({path:join(workspacePath,'result'),workspacePath,chatId:ctx.chatId,
+          signal:context.signal,isCreate:true,sseEmitter:(_,event)=>gate.resolveFileSafety(event.requestId,'once')});
+        const hold=await gate.commitOperation(token.operationToken,{identityOwner:owner,expectedKinds:[gate.OP_KIND.WRITE_NEW]});
+        hold.assertActive();
+        if(revoked)revokeGrant(listGrants({home}).find(g=>g.runId===ctx.runId).id,{home});
+        checked=true;
+        hold.assertActive();
+        writes++;
+        return {ok:true,output:'saved'};
+      } finally {owner.close();}
+    }};
+    const result=await runWithRequestContext(ctx,()=>executeTool(tool,{},{workspacePath,sseEmitter:decisions.emit}));
+    assert.equal(checked,true,result.output);
+    assert.equal(writes,revoked?0:1);
+    assert.equal(result.ok,!revoked);
+  }
+});

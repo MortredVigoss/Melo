@@ -34,7 +34,12 @@ class ModelClient(private val debug: Boolean, val http: OkHttpClient = OkHttpCli
     .followRedirects(false).followSslRedirects(false).connectTimeout(20, TimeUnit.SECONDS)
     .readTimeout(90, TimeUnit.SECONDS).callTimeout(15, TimeUnit.MINUTES).build()) {
     suspend fun reply(connection: Connection, key: String, messages: List<Message>, instructions: String,
-                      imageData: (Attachment) -> String, onDelta: (String) -> Unit): ModelReply {
+                      imageData: (Attachment) -> String, onDelta: (String) -> Unit): ModelReply =
+        replyOwned(connection,key,messages,instructions,imageData,null,{},onDelta)
+
+    internal suspend fun replyOwned(connection: Connection, key: String, messages: List<Message>, instructions: String,
+                      imageData: (Attachment) -> String, validateOwner: (suspend () -> Unit)?,
+                      onModelRequest: () -> Unit, onDelta: (String) -> Unit): ModelReply {
         require(connection.modelCapabilities[connection.model]?.jsonObject?.get("vision")?.jsonPrimitive?.booleanOrNull != false || messages.none { message -> message.attachments.any { it.mime.startsWith("image/") } }) { "此模型已设为不支持图片输入，请选择视觉模型或修改能力设置。" }
         ConnectionPolicy.validate(connection, key, debug)
         if (connection.protocol == "fixture") {
@@ -73,14 +78,13 @@ class ModelClient(private val debug: Boolean, val http: OkHttpClient = OkHttpCli
         val request = Request.Builder().url(url).post(payload.toString().toRequestBody("application/json".toMediaType()))
             .header("Accept", if (connection.stream) "text/event-stream, application/json" else "application/json")
             .apply { if (connection.protocol == "anthropic") { header("x-api-key", key); header("anthropic-version", "2023-06-01") } else header("Authorization", "Bearer $key") }.build()
+        val dispatch = ModelDispatch(http,validateOwner,onModelRequest)
         val reservation = UsageBudget.begin(connection)
         var usage: JsonObject? = null
         var completed = false
         try {
-        val result: ModelReply = suspendCancellableCoroutine { continuation ->
-            val call = http.newCall(request)
-            continuation.invokeOnCancellation { call.cancel() }
-            call.enqueue(object : Callback {
+        val result: ModelReply = dispatch.await(request) { continuation ->
+            object : Callback {
                 override fun onFailure(call: Call, e: IOException) { if (continuation.isActive) continuation.resumeWithException(IOException("模型连接中断，请检查网络后重试；原记录已保留。", e)) }
                 override fun onResponse(call: Call, response: Response) {
                     try {
@@ -115,10 +119,10 @@ class ModelClient(private val debug: Boolean, val http: OkHttpClient = OkHttpCli
                         if (continuation.isActive) continuation.resume(result)
                     } catch (error: Throwable) { if (continuation.isActive) continuation.resumeWithException(error) }
                 }
-            })
+            }
         }
         usage = result.usage; completed = true; return result
-        } finally { UsageBudget.settle(reservation, usage, if (completed) "completed" else if (!currentCoroutineContext().isActive) "cancelled" else "failed") }
+        } finally { dispatch.settle(reservation, usage, if (completed) "completed" else if (!currentCoroutineContext().isActive) "cancelled" else "failed") }
     }
     suspend fun sync(endpoint: String, token: String, snapshot: Snapshot): JsonObject = withContext(Dispatchers.IO) {
         require(token.length >= 32) { "同步密钥至少需要 32 个字符。" }

@@ -490,6 +490,7 @@ function _issueOperationToken({ kind, chatId, targets, identities = [], signal }
   const entry = _committedOps.get(token);
   entry.timer = t;
   entry.signal = signal;
+  entry.capabilityCurrent = currentRequestContext()?.capabilityCurrent;
   entry.onAbort = () => discardOperationToken(token);
   signal?.addEventListener('abort', entry.onAbort, { once: true });
   if (typeof t.unref === 'function') t.unref();
@@ -580,10 +581,11 @@ export async function commitOperation(token, opts = {}) {
       targetPairs.push({ lexical: target.lexical, resolvedReal: fresh.realPath });
     }
     // The approval token is consumed here, while revocation remains live
-    // through asynchronous preparation. Keep only the original signal.
+    // through asynchronous preparation. Use only the original authorization.
     const signal = entry.signal;
     const assertActive = () => {
-      if (signal?.aborted) throw denyError('Operation cancelled before commit.');
+      if (signal?.aborted || (entry.capabilityCurrent && !entry.capabilityCurrent()))
+        throw denyError('Operation cancelled before commit.');
     };
     assertActive();
     for (const identity of entry.identities) identity.assertCurrent();

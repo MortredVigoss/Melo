@@ -196,6 +196,13 @@ function usageBudget(input) {
       if (limit.used + wanted > limit.max + 1e-9) fail('BUDGET_EXCEEDED', `${limit.period} ${limit.metric} budget reached. Progress is retained; increase the connection budget or wait for the next period.`);
     }
     entries.push({ id: input.id, connection: input.connection, task: input.task || input.id, model: input.model || '', at: input.now, status:'pending', currency:policy.currency, price: price ? JSON.parse(JSON.stringify(price)) : null, reserved, reservedCost, quantities: {}, cost:null });
+  } else if (input.action === 'release') {
+    // Only the host can prove that admission ended before enqueue. Once a
+    // transport has owned the request, cancellation and failure still settle.
+    const index = entries.findIndex(e=>e.id===input.id && e.connection===input.connection);
+    if (input.dispatched !== false || index < 0 || entries[index].status !== 'pending')
+      fail('BUDGET_REQUEST', 'Cannot release a submitted or unverified reservation.');
+    entries.splice(index,1);
   } else if (input.action === 'reconcile') {
     const index = entries.findIndex(e=>e.id===input.id && e.connection===input.connection);
     if (index < 0 || input.confirmed !== true) fail('BUDGET_RECONCILE', 'Select a recorded request and confirm the correction.');

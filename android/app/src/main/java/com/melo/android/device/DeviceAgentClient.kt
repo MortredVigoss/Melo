@@ -17,7 +17,8 @@ import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 
 /** A separate tool channel; ordinary streaming chat retains its original decoder. */
-class DeviceAgentClient(private val debug: Boolean, private val http: OkHttpClient = ModelClient(debug).http) {
+class DeviceAgentClient(private val debug: Boolean, private val http: OkHttpClient = ModelClient(debug).http,
+    private val validateOwner: (suspend () -> Unit)? = null, private val onModelRequest: () -> Unit = {}) {
     suspend fun next(connection: Connection, key: String, history: List<JsonObject>, taskInstructions: String = "", chatTools: Boolean = false, toolSpecs: List<JsonObject>? = null, nativeWebSearch: Boolean = false, outputLimit: Int? = null, onProgress: (String) -> Unit = {}, onText: (String) -> Unit = {}, callIds: MutableSet<String>? = null, dynamicInstructions: String = ""): DeviceTurn {
         fun hasImage(value: JsonElement): Boolean = when(value) { is JsonObject -> value["type"]?.jsonPrimitive?.contentOrNull in setOf("image", "image_url", "input_image") || value.values.any(::hasImage); is JsonArray -> value.any(::hasImage); else -> false }
         require(connection.modelCapabilities[connection.model]?.jsonObject?.get("vision")?.jsonPrimitive?.booleanOrNull != false || history.none { hasImage(it) }) { "此模型已设为不支持图片输入，请选择视觉模型或修改能力设置。" }
@@ -25,15 +26,14 @@ class DeviceAgentClient(private val debug: Boolean, private val http: OkHttpClie
         require(connection.protocol in setOf("chat-completions", "responses", "anthropic")) { "手机助手需要支持 Tool Calling 的真实模型连接；自动验证使用隔离 HTTP Fixture。" }
         val full = limited(connection, payload(connection, history, taskInstructions, chatTools, toolSpecs, nativeWebSearch, dynamicInstructions), outputLimit)
         suspend fun send(payload: JsonObject): DeviceTurn = LoopTrace.model(payload, snapshot = { turn: DeviceTurn -> JsonArray(turn.wire) }) {
-        val usageReservation = com.melo.android.network.UsageBudget.begin(connection)
         var providerReceipt: JsonObject? = null
         val request = Request.Builder().url(EndpointPolicy.validate(connection.endpoint, debug))
             .post(payload.toString().toRequestBody("application/json".toMediaType())).header("Accept", if (connection.stream) "text/event-stream, application/json" else "application/json")
             .apply { if (connection.protocol == "anthropic") { header("x-api-key", key); header("anthropic-version", "2023-06-01") } else header("Authorization", "Bearer $key") }.build()
-        try { suspendCancellableCoroutine { continuation ->
-            val call = http.newCall(request)
-            continuation.invokeOnCancellation { call.cancel() }
-            call.enqueue(object : Callback {
+        val dispatch = ModelDispatch(http,validateOwner,onModelRequest)
+        val usageReservation = UsageBudget.begin(connection)
+        try { dispatch.await<DeviceTurn>(request) { continuation ->
+            object : Callback {
                 override fun onFailure(call: Call, e: IOException) { if (continuation.isActive) continuation.resumeWithException(ModelRequestFailure.network(e, "waiting-headers")) }
                 override fun onResponse(call: Call, response: Response) {
                     try {
@@ -74,9 +74,9 @@ class DeviceAgentClient(private val debug: Boolean, private val http: OkHttpClie
                         if (continuation.isActive) continuation.resume(result)
                     } catch (e: Exception) { if (continuation.isActive) continuation.resumeWithException(e) }
                 }
-            })
+            }
         } } finally {
-            com.melo.android.network.UsageBudget.settle(usageReservation, providerReceipt?.get("usage") as? JsonObject, if (!kotlinx.coroutines.currentCoroutineContext().isActive) "cancelled" else if (providerReceipt != null) "completed" else "failed")
+            dispatch.settle(usageReservation, providerReceipt?.get("usage") as? JsonObject, if (!kotlinx.coroutines.currentCoroutineContext().isActive) "cancelled" else if (providerReceipt != null) "completed" else "failed")
             providerReceipt?.let { receipt -> LoopTrace.emit("model.provider.receipt", buildJsonObject { put("usageOrigin", if (receipt["usage"] is JsonObject) "provider" else "unknown") }, receipt) }
         }
         }

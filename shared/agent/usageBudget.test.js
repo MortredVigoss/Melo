@@ -132,3 +132,21 @@ test('calendar windows are scoped to connection and local date even through DST 
   const before=reserve(undefined,{policy:daily,now:summer-1});
   assert.throws(()=>reserve(before,{id:'b',policy:daily,now:summer}),{code:'BUDGET_EXCEEDED'});
 });
+
+test('only an identified pending reservation that has never entered dispatch can be released',()=>{
+  const state=reserve();
+  const release={action:'release',state,policy,connection:'future-provider',id:'a',now,dispatched:false};
+  assert.throws(()=>usageBudget({...release,dispatched:true}),{code:'BUDGET_REQUEST'});
+  assert.throws(()=>usageBudget({...release,dispatched:undefined}),{code:'BUDGET_REQUEST'});
+  assert.throws(()=>usageBudget({...release,connection:'other'}),{code:'BUDGET_REQUEST'});
+  assert.throws(()=>usageBudget({...release,id:'unrelated'}),{code:'BUDGET_REQUEST'});
+  const next=usageBudget(release);
+  assert.deepEqual(next.entries,[]);
+  assert.equal(state.entries.length,1);
+  assert.equal(reserve(next,{id:'b'}).entries[0].id,'b');
+  for(const status of ['failed','completed','cancelled']){
+    const settled=usageBudget({action:'settle',state,policy,id:'a',now,status});
+    assert.throws(()=>usageBudget({...release,state:settled}),{code:'BUDGET_REQUEST'});
+    assert.equal(settled.entries[0].quantities.requests,1);
+  }
+});

@@ -458,7 +458,7 @@ class SharedChatAgent(private val context: Context, private val client: ModelCli
         try {
             budget = SharedRunBudget.open(runtime, parent = parentBudget)
             budget.reserveDelivery()
-            transport = DeviceAgentClient(debug, client.http)
+            transport = DeviceAgentClient(debug, client.http, validateOwner, onModelRequest)
             val loopLimits = runtime.value("loopLimits", buildJsonObject { put("limits", buildJsonObject { config["maxTaskIterations"]?.let { put("maxIterations", it) } }) }).jsonObject
             capturedConfig = runtime.value("config", buildJsonObject { put("config", config) }).jsonObject
             // Yang's Agent Board skill library: offered only when a Board address is configured on this device.
@@ -525,7 +525,7 @@ class SharedChatAgent(private val context: Context, private val client: ModelCli
             names = (plan.strings("availableTools") + if (historyEnabled && prepared.omitted) listOf("read_history") else emptyList()).distinct()
             history = ChatPhoneUse.history(prepared.messages, connection.protocol, imageData)
             currentChainStart = history.indexOfLast { it.text("role") == "user" }
-            search = SharedSearchAdapter(debug, client.http)
+            search = SharedSearchAdapter(debug, client.http, validateOwner)
             board = BoardSkillsAdapter(debug, client.http)
             requestedUrls = plan.strings("urls").toMutableSet()
             internalCatalog = runtime.value("internalRouting", buildJsonObject {
@@ -572,7 +572,6 @@ class SharedChatAgent(private val context: Context, private val client: ModelCli
         private suspend fun beforeModelDispatch() {
             currentCoroutineContext().ensureActive()
             validateOwner()
-            onModelRequest()
         }
 
         // The goal state keeps at most 24 000 characters of an answer, so the text comes from the reply itself.
@@ -894,7 +893,7 @@ class SharedChatAgent(private val context: Context, private val client: ModelCli
                     turn.request()
                     val answer = turn.budget.model(SharedRunBudget.estimateInput(history, instructionsForReply)) {
                         beforeModelDispatch()
-                        client.reply(connection, key, prepared.messages.takeLast(history.size), instructionsForReply, imageData) { onDelta(draftText(it)) }
+                        client.replyOwned(connection, key, prepared.messages.takeLast(history.size), instructionsForReply, imageData, validateOwner, onModelRequest) { onDelta(draftText(it)) }
                     }
                     turn.event("complete")
                     // Written in full before the time ran out: the user gets it.
