@@ -1136,7 +1136,8 @@
 .chat-thread > .conversation-figure[data-tier="max"][data-pose="work"] > .conversation-tier-still {
   mask-image:linear-gradient(black 91%,transparent),linear-gradient(to right,transparent var(--blade-hidden,5%),black calc(var(--blade-hidden,5%) + 22%)); mask-composite:intersect;
 }
-/* One star for medium, two for high, three for max. */
+/* The same figure can switch tiers without being remounted. */
+.conversation-figure[data-tier="low"] .star-orbit {display:none}
 .conversation-figure[data-tier="medium"] .star-orbit > :is(.star-fire,.star-storm),
 .conversation-figure[data-tier="high"] .star-orbit > .star-storm {display:none}
 /* Resting places on the orbit. With reduced motion the animation ends at once, and
@@ -1154,9 +1155,11 @@
 .conversation-figure[data-tier="medium"] {--portrait-glow:10%}
 .conversation-figure[data-tier="high"] {--portrait-glow:24%}
 .conversation-figure[data-tier="max"] {--portrait-glow:34%}
-.conversation-figure[data-portrait-ready] > [data-portrait-stage] {opacity:1}
-.chat-thread .conversation-figure[data-portrait-ready] > [data-portrait-stage] {opacity:.8}
-.conversation-figure[data-portrait-ready] > :not([data-portrait-stage]) {display:none}
+@media (prefers-reduced-motion:no-preference) {
+.conversation-figure[data-portrait-ready]:not([data-still="true"]) > [data-portrait-stage] {opacity:1}
+.chat-thread .conversation-figure[data-portrait-ready]:not([data-still="true"]) > [data-portrait-stage] {opacity:.8}
+.conversation-figure[data-portrait-ready]:not([data-still="true"]) > :not([data-portrait-stage]) {display:none}
+}
 /* The fallback is a still poster, including during initial decode and context loss. */
 .conversation-figure:not([data-portrait-ready]) :is(.star-orbit > i, .figure-layer),
 .conversation-figure:not([data-portrait-ready]) .star-orbit > i::before {animation-play-state:paused}

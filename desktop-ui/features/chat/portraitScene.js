@@ -154,12 +154,15 @@ function mount(figure, canvas) {
     if (canAnimate()) frame = win.requestAnimationFrame(tick);
   }
   function refresh() {
+    // A live OS or app preference change must retire a previously drawn
+    // canvas just like starting in still mode does.
+    if (reduced()) return fallback();
     // The layout decides whether wide content reaches the figure. See `data-wide-visible` in the styles.
     covered = !!thread?.hasAttribute('data-wide-visible') && win.getComputedStyle(figure).visibility === 'hidden';
     if (!canAnimate()) stop();
     if (!visible()) return;
     if (!loaded) {
-      if (!staticOnly && !reduced()) loader.load(figure.dataset);
+      if (!staticOnly) loader.load(figure.dataset);
       return;
     }
     paint();

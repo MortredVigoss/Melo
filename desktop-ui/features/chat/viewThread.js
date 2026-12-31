@@ -365,11 +365,11 @@ function renderRegularChatPage({overview=false}={}) {
   const pose = requestedPose;
   const posterPose = pose || 'idle';
   const portrait = ui`<div class="conversation-figure melo-figure" data-pose="${pose}" data-reading-until="${readingUntil}" data-tier="${tier}" data-still="${still}" aria-hidden="true">
-    ${tier === 'low' ? '' : ui`<span class="star-orbit behind">${stars}</span>`}
+    <span class="star-orbit behind">${stars}</span>
     <i class="figure-layer figure-left"></i><i class="figure-layer figure-right"></i>
     <i class="figure-layer figure-body"></i><i class="figure-layer figure-rim"></i>
     <img class="conversation-tier-still" alt="" ${tier === 'medium' && !pose ? '' : ui`src="/opening/pose-${tier}-${posterPose}.webp"`}>
-    ${tier === 'low' ? '' : ui`<span class="star-orbit">${stars}</span>`}
+    <span class="star-orbit">${stars}</span>
     <canvas data-portrait-stage data-neural-key="portrait-stage"></canvas>
   </div>`;
   if (!chat) {

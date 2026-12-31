@@ -25,7 +25,7 @@ test('without motion each thinking level shows its own number of stars, none of 
   const page = await openPage({ viewport: { width: 1280, height: 800 } });
   await page.emulateMedia({ reducedMotion: 'reduce' });
   await page.locator(FIGURE).waitFor();
-  for (const [tier, count] of [['medium', 1], ['high', 2], ['max', 3]]) {
+  for (const [tier, count] of [['low', 0], ['medium', 1], ['high', 2], ['max', 3], ['low', 0]]) {
     const shown = await page.locator(FIGURE).evaluate((figure, level) => {
       figure.dataset.tier = level;
       const frame = figure.getBoundingClientRect(), centre = frame.left + frame.width / 2;
