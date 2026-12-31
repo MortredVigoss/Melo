@@ -65,7 +65,7 @@ export const fileEditTool = {
   id: 'file_edit',
   resourceAccess: publishesFile,
   name: 'File Edit',
-  description: 'Edit UTF-8 after approval. Use exact old_string, or a full-read version with an inclusive line range or append. Then reopens and verifies all bytes. This completes readback. Read again only for more content or an explicitly separate call.',
+  description: 'Edit UTF-8 after approval. Use exact old_string, or a full-read version with an inclusive line range or append. Reopens and verifies all bytes. An explicitly separate read may follow in this batch.',
   category: 'filesystem',
   requiresPermission: true,
   permissionGate: 'file-safety', // One operation-specific prompt; executor still enforces explicit deny rules.

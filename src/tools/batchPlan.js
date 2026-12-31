@@ -7,6 +7,19 @@ import { getTool } from './registryCore.js';
 export const publishesFile = Object.freeze({kind:'publication',field:'path'});
 export const readsFile = Object.freeze({kind:'read',field:'path'});
 
+// Use only the definitions offered to this model round. A change in
+// capability or tool visibility must remove its instructions as well.
+export function batchInstructions(tools) {
+  const names = kind => tools.filter(tool => tool.resourceAccess?.kind === kind)
+    .map(tool => tool.functionName || tool.id).join(' or ');
+  const publishers=names('publication'), readers=names('read');
+  const guidance = ['Use known targets directly. Discover only missing targets. Request independent reads together.'];
+  if (publishers && readers) guidance.push(
+    `Melo supports ordered batches. When a fresh readback is required, emit one ordered batch: ${publishers} THEN ${readers} for the same path, both calls in ONE response. The host sequences them, checks each permission, and skips the read if publication or version validation fails. Otherwise reuse the verified receipt.`);
+  guidance.push('Wait for a result before constructing calls whose arguments need it.');
+  return guidance.join(' ');
+}
+
 export function planBatch(proposals, root) {
   const publications=new Map(), ready=[];
   for (const proposal of proposals) {

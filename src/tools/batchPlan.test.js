@@ -93,3 +93,21 @@ test('a rejected proposal, unverified outcome or replay cannot justify a depende
     }
   } finally {unregisterTool(id);}
 });
+
+test('the same resource declarations govern instructions and ordered execution in native and text protocols',async()=>{
+  const {buildToolsSystemPrompt}=await import('./systemPrompt.js');
+  const {planBatch}=await import('./batchPlan.js');
+  const start={...fileWriteTool,id:'fixture_commit',name:'commit'};
+  const check={...fileReadTool,id:'fixture_check',name:'check'};
+  for(const protocol of ['responses','chat-completions','anthropic','xml']){
+    const rules=buildToolsSystemPrompt([start,check],{protocol});
+    assert.match(rules,/fixture_commit[^\n]*fixture_check/);
+    assert.match(rules,/ordered batch/);
+    assert.doesNotMatch(buildToolsSystemPrompt([start],{protocol}),/fixture_check/);
+    assert.doesNotMatch(buildToolsSystemPrompt([check],{protocol}),/fixture_commit/);
+  }
+  const call=(tool,path)=>({tool,id:randomUUID(),args:{path}});
+  const [a,b,c,d]=planBatch([call(check,'one'),call(start,'one'),call(check,'two'),call(check,'./one')],tmpdir());
+  assert.ok(!a.after&&!b.after&&!c.after);
+  assert.equal(d.after.index,1);
+});
