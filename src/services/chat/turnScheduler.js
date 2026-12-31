@@ -1,5 +1,6 @@
 // A turn owns its chat until execution and persistence settle. Other chats
 // have independent lanes; cancellation never releases an executing lane early.
+import { startStage } from '../../runtime/performanceTrace.js';
 import { resolve } from 'node:path';
 import { realpathSync } from 'node:fs';
 
@@ -41,10 +42,12 @@ export function holdChat(chat) {
 // `onWork` receives the turn itself once it starts: a stopped turn answers its
 // caller at once, while it still ends the step in hand and saves how it ended.
 export function scheduleChatTurn({ home, chatId, signal, onWork, hold = null }, execute) {
+  const doneWaiting=startStage('turn.queue.wait');
   const key = laneKey({ home, chatId });
   const giveBack = hold?.take(key);
   const prior = giveBack ? Promise.resolve() : lanes.get(key) || Promise.resolve();
   const work = prior.catch(() => {}).then(() => {
+    doneWaiting();
     signal?.throwIfAborted();
     const turn = execute();
     onWork?.(turn);

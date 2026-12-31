@@ -1,6 +1,7 @@
 // The events of one running reply, turned into what the page shows. The window
 // that sent the message and a window that joins a run later (attachRun) read
 // the same stream; the service first repeats what already happened.
+import { observeTurnPaint } from './turnTiming.js';
 import { receiveReplyDelivery, createReplyDelivery } from '../../replyDelivery.js';
 import { streamingDisplayText } from './streamingText.js';
 import { syncConversationPortrait } from './conversationPortrait.js';
@@ -19,9 +20,11 @@ export function viewingChat(chatId) {
  * is chatState.activeTurn. `speak`: false for a window that joined the run, which
  * does not read a reply aloud from the middle.
  */
-export function createTurnReceiver({ turn, chatId, callObserver = null, speak = true, portraitKey, onImageTask = () => {}, renderStreamingFast, patchLiveRunSteps }) {
+export function createTurnReceiver({ turn, chatId, submittedAt, callObserver = null, speak = true, portraitKey, onImageTask = () => {}, renderStreamingFast, patchLiveRunSteps }) {
   const turnRequestId = turn.requestId;
   const replyDelivery = createReplyDelivery();
+  const paint=observeTurnPaint(submittedAt,()=>viewingChat(chatId) &&
+    globalThis.document?.visibilityState!=='hidden' && (!chatState.activeTurn || chatState.activeTurn===turn));
   let incomingDraft = '';
   function showReadingPose() {
     if (chatState.portraitPoses[chatId] || !chatId) return;
@@ -78,6 +81,7 @@ export function createTurnReceiver({ turn, chatId, callObserver = null, speak = 
       // shell doesn't exist yet) or when the bubble node can't be
       // found. This is what kills the 闪屏 the user reported.
       if (visibleChat && (phaseChanged || !renderStreamingFast())) render();
+      if (visibleChat) paint(visible);
     } else if (message.event === 'tool_permission') {
       // Tool permission request: show dialog. Two payload shapes:
       //   tool-runner  → { requestId, toolId, args }
@@ -145,6 +149,7 @@ export function createTurnReceiver({ turn, chatId, callObserver = null, speak = 
         if (chatState.streamingAssistantText.trim()) showReadingPose();
         if (visibleChat && (phaseChanged || !renderStreamingFast())) render();
       }
+      if (message.payload?.final && visibleChat) paint(chatState.streamingAssistantText);
     } else if (message.event === 'tool_calls_start') {
       incomingDraft = '';
       // Discard intermediate TTS text ("我正在搜索...")

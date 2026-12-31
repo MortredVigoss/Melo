@@ -113,3 +113,30 @@ test('a timed-out pre-dispatch checkpoint stays visible even when its event is e
   assert.deepEqual(trace.manifest.problems, ['write_timeout']);
   assert.equal(trace.manifest.droppedEvents, 0);
 });
+
+test('a model signal, a text delta and a wire attempt have independent clocks',async t=>{
+  const home=await scratch(t);
+  let root;
+  await withLoopTrace({home,runId:'timings'},async()=>{
+    root=currentLoopTrace().root;
+    for(const text of [false,true]) {
+      await traceModelCall({purpose:'loop',onDelta(){},onReasoningDelta(){}},async callbacks=>{
+        traceEvent('model.transport.started',{attemptId:'example'});
+        callbacks.onReasoningDelta({delta:'hidden'});
+        await new Promise(resolve=>setTimeout(resolve,6));
+        if(text)callbacks.onDelta({text:'visible'});
+        return {text:''};
+      });
+    }
+  });
+  await waitForLoopTraceWrites(home);
+  const {events}=await readLocalTrace(root.directory);
+  const [silent,visible]=events.filter(e=>e.type==='model.response').map(e=>e.data);
+  assert.equal(silent.firstTextMs,null);
+  assert.ok(Number.isFinite(silent.firstEventMs));
+  assert.ok(visible.firstTextMs>visible.firstEventMs);
+  assert.ok(visible.firstTransportMs>=0&&visible.firstTransportMs<=visible.firstEventMs);
+  assert.equal(visible.attempts,1);
+  assert.equal(visible.purpose,'loop');
+  assert.ok(!JSON.stringify(events).includes('hidden'));
+});

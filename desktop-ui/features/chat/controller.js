@@ -767,6 +767,7 @@ function editorMatches(owner, epoch, form) {
 }
 
 async function handleSendMessage(prepared = null, source = 'task', form = null) {
+  const submittedAt=globalThis.performance?.now?.();
   const composerOwner = currentOwner(), epoch = chatState.editorEpoch;
   // Never select another draft as a side effect of submitting the visible one.
   const usesEditor = !prepared || source === 'team';
@@ -950,7 +951,7 @@ async function handleSendMessage(prepared = null, source = 'task', form = null) 
     // Start streaming TTS session
     if (_isTtsActive() && !callObserver && !voiceCallActive(chatState.voiceCall)) await _streamTtsStart();
 
-    const onEvent = createTurnReceiver({ turn, chatId, callObserver, portraitKey: portraitConnection.key,
+    const onEvent = createTurnReceiver({ turn, chatId, submittedAt, callObserver, portraitKey: portraitConnection.key,
       onImageTask: value => { if (value.action !== 'unknown' || !resolvedImage) resolvedImage = value; }, renderStreamingFast, patchLiveRunSteps });
     const result = await streamApi('/api/chat/send/stream', {
       deferDrain: true,

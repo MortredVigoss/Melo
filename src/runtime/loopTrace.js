@@ -154,6 +154,10 @@ export function createLoopTrace({ home, traceId = randomUUID(), runId = traceId,
 }
 export function traceEvent(type, data = {}, payload, fields = {}) {
   const current = scope.getStore(); if (!current) return null;
+  if (type==='model.transport.started' && current.modelTiming) {
+    current.modelTiming.firstTransportMs ??= performance.now()-current.modelTiming.started;
+    current.modelTiming.attempts++;
+  }
   return current.root.record({ type, data, ...(payload === undefined ? {} : { payload }), ...fields }, current.context);
 }
 async function traceFlush() { return scope.getStore()?.root.flush({ beforeDispatch: true }); }
@@ -184,8 +188,8 @@ export async function traceModelCall(options, work, { offlineReplay = false } = 
   const parent = scope.getStore(); if (!parent || parent.modelSpan) return work(options);
   const spanId = parent.context.runId + ':model:' + randomUUID();
   const context = { ...parent.context, spanId, parentSpanId: parent.context.spanId };
-  return scope.run({ ...parent, context, modelSpan: spanId }, async () => {
-    const started = performance.now(); let first = null;
+  const timing={started:performance.now(),firstTransportMs:null,attempts:0};
+  return scope.run({ ...parent, context, modelSpan: spanId, modelTiming:timing }, async () => {
     const snapshot = { instructions: options.systemPrompt, messages: options.messages, tools: options.tools ?? options.functionTools ?? options.toolDefinitions ?? null, nativeWebSearchEnabled: options.nativeWebSearchEnabled ?? null, purpose: options.purpose || 'loop' };
     traceEvent('context.snapshot', { source: 'model-adapter', skillsCapturedInInstructions: true }, snapshot);
     traceEvent('capabilities.snapshot', { source: 'model-adapter', purpose: options.purpose || 'loop', toolSchemaCaptured: Array.isArray(snapshot.tools) }, { tools: snapshot.tools });
@@ -195,13 +199,30 @@ export async function traceModelCall(options, work, { offlineReplay = false } = 
     // dispatch retains its deadline and reports a missing ordering guarantee.
     if (offlineReplay) await parent.root.pending;
     else await traceFlush();
-    const originalDelta = options.onDelta;
-    const onDelta = typeof originalDelta === 'function' ? (...args) => { if (first == null && (args[0]?.delta || args[0]?.text)) first = performance.now() - started; return originalDelta(...args); } : undefined;
+    // Do not enable streaming on a buffered request just to observe it.
+    // In particular, transport/reasoning and printable text are different events.
+    const observed={...options};
+    let firstEventMs=null,firstTextMs=null;
+    for(const field of ['onDelta','onExecutionEvent','onReasoningDelta','onModelMetadata']) {
+      const callback=options[field];
+      if(typeof callback!=='function') continue;
+      observed[field]=(...args)=>{
+        const now=performance.now()-timing.started;
+        firstEventMs ??= now;
+        if(field==='onDelta' && (args[0]?.delta||args[0]?.text)) firstTextMs ??= now;
+        return callback(...args);
+      };
+    }
+    const measures=()=>({durationMs:performance.now()-timing.started,firstEventMs,firstTextMs,
+      firstTransportMs:timing.firstTransportMs,attempts:timing.attempts,purpose:options.purpose||'loop'});
     try {
-      const result = await work({ ...options, onDelta });
-      traceEvent('model.response', { durationMs: performance.now() - started, firstEventMs: first, firstTextMs: first, usageOrigin: 'unknown' }, result);
+      const result=await work(observed);
+      traceEvent('model.response',{...measures(),usageOrigin:'unknown'},result);
       return result;
-    } catch (error) { traceEvent('model.error', { durationMs: performance.now() - started, firstEventMs: first, firstTextMs: first, code: error?.code || error?.name || 'ERROR' }); throw error; }
+    } catch(error) {
+      traceEvent('model.error',{...measures(),code:error?.code||error?.name||'ERROR'});
+      throw error;
+    }
   });
 }
 // A string cut inside a surrogate pair is not valid Unicode: a tool result truncated at the
