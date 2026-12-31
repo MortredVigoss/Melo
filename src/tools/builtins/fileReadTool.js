@@ -128,7 +128,7 @@ export const fileReadTool = {
   id: 'file_read',
   resourceAccess: readsFile,
   name: 'File Read',
-  description: 'Read known paths directly. Returns numbered text, optionally a 1-based inclusive range. A full read gives the edit version. Ignore line numbers when editing. Sensitive reads require approval each time.',
+  description: 'For known paths use directly, together for independent reads. If a separate readback is required, place it after the write or edit in the same response. The host checks success and version before reading. Returns numbered text, optionally a 1-based inclusive range. A full read gives the edit version. Ignore line numbers when editing. Sensitive reads require approval each time.',
   category: 'filesystem',
   // Round 13 Phase 2B follow-up #1 (Codex 🟡): FileSafetyGate owns
   // path-level approval (workspace silent / external prompt /

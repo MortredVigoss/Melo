@@ -35,7 +35,7 @@ export const fileWriteTool = {
   id: 'file_write',
   resourceAccess: publishesFile,
   name: 'File Write',
-  description: 'Create or replace UTF-8 after approval. Parent must exist. Reopens and verifies all bytes. An explicitly separate read may follow in this batch. Use file_edit for append.',
+  description: 'Create or replace UTF-8 after approval. Parent must exist. Then reopens and verifies all bytes. This completes readback. Read again only for more content or an explicitly separate call. Use file_edit for append.',
   category: 'filesystem',
   requiresPermission: true,
   permissionGate: 'file-safety', // One operation-specific prompt; executor still enforces explicit deny rules.
