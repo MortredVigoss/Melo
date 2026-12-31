@@ -198,7 +198,7 @@ async function walkDirfd(parentFd, parentRelDir, baseDir, regex, results, signal
 export const globTool = {
   id: 'glob',
   name: 'Glob',
-  description: 'Find relative paths matching *, **, ? or {a,b}. Directory access is gated. Sensitive subtrees are skipped.',
+  description: 'Discover unknown paths only. Match relative paths with *, **, ? or {a,b}. Directory access is gated. Sensitive subtrees are skipped.',
   category: 'filesystem',
   // Round 13 Phase 2B follow-up #1 (Codex 🟡): FileSafetyGate owns
   // path-level approval; toolId-level requiresPermission would

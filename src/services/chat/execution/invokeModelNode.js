@@ -741,7 +741,7 @@ export function createInvokeModelNode(turn) {
 
       // Execute all calls (serial/parallel as per tool.isConcurrencySafe)
       const execResults = await runWithRequestContext(dispatchContext, () => executeToolCalls(
-        executableCalls.filter(c => c.tool !== null),
+        executableCalls,
         {
           sseEmitter,
           requestContext: dispatchContext,

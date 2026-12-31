@@ -1,3 +1,4 @@
+import { publishesFile } from '../batchPlan.js';
 import {missingWorkspaceResult} from '../workspace.js';
 import {fileTransaction, refused, validText} from '../../safety/fileTransaction.js';
 
@@ -32,6 +33,7 @@ export function buildDiffPreview(oldText, newText) {
 
 export const fileWriteTool = {
   id: 'file_write',
+  resourceAccess: publishesFile,
   name: 'File Write',
   description: 'Create or replace UTF-8 after approval. Parent must exist. Then reopens and verifies all bytes. This completes readback. Read again only for more content or an explicitly separate call. Use file_edit for append.',
   category: 'filesystem',

@@ -349,7 +349,7 @@ async function runSkillLoop({
     totalToolCalls += executableCalls.filter(c => c.tool).length;
 
     const execResults = await executeToolCalls(
-      executableCalls.filter(c => c.tool !== null),
+      executableCalls,
       {
         sseEmitter,
         workspacePath,

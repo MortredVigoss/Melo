@@ -1,3 +1,4 @@
+import { planBatch, publicationFor } from './batchPlan.js';
 import { measureStage } from '../runtime/performanceTrace.js';
 import { openLiveCommand } from './liveCommand.js';
 import { reserveTurnEffect } from '../runtime/turnEffects.js';
@@ -323,6 +324,7 @@ async function runObservedTool(tool, args, options = {}) {
   const toolContext = Object.freeze({ ...requestContext, holdToolClock });
   const context = {
     requestContext: toolContext,
+    priorPublication: options.priorPublication,
     runId: requestContext?.runId,
     requestId: requestContext?.requestId,
     meloHome,
@@ -511,13 +513,15 @@ async function runObservedTool(tool, args, options = {}) {
  *
  * Returns an array of { toolCallId, toolId, result } in original order.
  *
- * @param {Array<{ id: string, tool: Object, args: Object }>} calls
- *   Each entry: { id: toolCallId, tool: Tool object, args: parsed args }
+ * @param {Array<{ id: string, tool: Object|null, args: Object, callRef?: Object }>} proposals
+ *   A null tool denotes a rejection already paired by the caller. It can
+ *   block dependent reads, but never executes or creates a second receipt.
  * @param {Object} options  - same as executeTool options
  * @returns {Promise<Array<{ id: string, toolId: string, result: import('./tool.js').ToolResult }>>}
  */
-export async function executeToolCalls(calls, options = {}) {
-  if (!calls.length) return [];
+export async function executeToolCalls(proposals, options = {}) {
+  if (!proposals.length) return [];
+  const calls = planBatch(proposals, options.workspacePath);
   if (calls.length > 32 || new Set(calls.map(call => call.id)).size !== calls.length) {
     return calls.map(call => ({ id: call.id, toolId: call.tool?.id,
       result: { ok: false, error: 'INVALID_TOOL_BATCH', output: 'Too many calls or duplicate call IDs; no tools in this batch were executed.' } }));
@@ -531,11 +535,18 @@ export async function executeToolCalls(calls, options = {}) {
   let groupSequence = 0;
 
   async function executeIndex(idx, group) {
-    const { id, tool, args } = calls[idx];
+    const { id, tool, args, after } = calls[idx];
     const startedAt = Date.now();
     let result;
     try {
-      result = await executeTool(tool, args, { ...options, providerCallId: id, toolCallId: `${options.executionPrefix || ''}${id}` });
+      const priorPublication = publicationFor(after, results);
+      if (after && !priorPublication) {
+        result = finalizeToolResult({ ok:false, error:'PREREQUISITE_NOT_MET',
+          output:'Dependent read not started. The previous publication is not verified.',
+          meta:{executionStarted:false} });
+      } else {
+        result = await executeTool(tool, args, { ...options, priorPublication, providerCallId:id, toolCallId:`${options.executionPrefix || ''}${id}` });
+      }
     } catch (error) {
       // A scope/ledger failure is also a result for this call. Await the rest
       // of the batch before any serial write or next model request begins.

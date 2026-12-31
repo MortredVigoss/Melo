@@ -1,3 +1,4 @@
+import { publishesFile } from '../batchPlan.js';
 import {missingWorkspaceResult} from '../workspace.js';
 import {fileTransaction, describeText, refused, validText} from '../../safety/fileTransaction.js';
 
@@ -62,6 +63,7 @@ function prepareEdit(original,args) {
 
 export const fileEditTool = {
   id: 'file_edit',
+  resourceAccess: publishesFile,
   name: 'File Edit',
   description: 'Edit UTF-8 after approval. Use exact old_string, or a full-read version with an inclusive line range or append. Then reopens and verifies all bytes. This completes readback. Read again only for more content or an explicitly separate call.',
   category: 'filesystem',

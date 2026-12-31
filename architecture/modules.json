@@ -24,8 +24,8 @@
       "tooling"
     ],
     "graph": {
-      "modules": 826,
-      "edges": 2971,
+      "modules": 827,
+      "edges": 2976,
       "roots": [
         "src",
         "desktop-ui",
@@ -2673,7 +2673,7 @@
       "modules": {
         "desktop-ui": 29,
         "shared": 1,
-        "src": 130
+        "src": 131
       },
       "entryModules": [
         {
@@ -3225,6 +3225,7 @@
           "src/services/search/trailLogger.test.js",
           "src/services/viz/citation.test.js",
           "src/services/viz/vizSpec.test.js",
+          "src/tools/batchPlan.test.js",
           "src/tools/builtins/bashTool.coding.test.js",
           "src/tools/builtins/browserTools.test.js",
           "src/tools/builtins/checkCommand.test.js",

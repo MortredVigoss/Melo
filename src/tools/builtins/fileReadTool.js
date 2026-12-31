@@ -1,3 +1,4 @@
+import { readsFile } from '../batchPlan.js';
 import { describeText, fileStamp, fileVersion, textBytes } from '../../safety/fileTransaction.js';
 import {missingWorkspaceResult} from '../workspace.js';
 /**
@@ -125,8 +126,9 @@ function readLineRangeFd(fd, size, startLine, endLine) {
 
 export const fileReadTool = {
   id: 'file_read',
+  resourceAccess: readsFile,
   name: 'File Read',
-  description: 'Read numbered text, optionally a 1-based inclusive range. A full read gives the edit version. Ignore line numbers when editing. Sensitive reads require approval each time.',
+  description: 'For known paths use directly, together for independent reads. If a separate readback is required, place it after the write or edit in the same response. The host checks success and version before reading. Returns numbered text, optionally a 1-based inclusive range. A full read gives the edit version. Ignore line numbers when editing. Sensitive reads require approval each time.',
   category: 'filesystem',
   // Round 13 Phase 2B follow-up #1 (Codex 🟡): FileSafetyGate owns
   // path-level approval (workspace silent / external prompt /
@@ -251,8 +253,12 @@ export const fileReadTool = {
       }
 
       const observed=fstatSync(openLeaf.leafFd,{bigint:true});
+      const publication=context.priorPublication;
+      const changed=()=>({ok:false,error:'STALE_CONTENT',output:'Published version changed. Stop and check the current state.'});
+      if(publication && (realPath!==publication.path || fileStamp(observed)!==publication.stamp)) return changed();
       const { buf, size, tooLarge } = readFromStartFd(openLeaf.leafFd);
       if (tooLarge) {
+        if (publication) return {ok:false,error:'VERIFICATION_LIMIT',output:'Cannot verify the full published version in this read.'};
         const kb = (size / 1024).toFixed(0);
         if (start_line == null && end_line == null) {
           return {
@@ -301,7 +307,9 @@ export const fileReadTool = {
       const selected=lines.slice(first,end);
       const numbered=selected.map((line,i)=>(first+i+1)+'\t'+line).join('\n');
       const complete=first===0 && end===lines.length && textBytes(buf);
-      const version=complete?fileVersion(realPath,current,buf):null;
+      const digest=complete||publication ? fileVersion(realPath,current,buf) : null;
+      if (publication && digest!==publication.version) return changed();
+      const version=complete?digest:null;
       const header=version?'[version='+version+' lineEnding='+lineEnding+' finalNewline='+endsWithNewline+']':'';
       return {
         ok:true,
