@@ -72,7 +72,15 @@ export function createCoreTurn({ runId = currentLoopTrace()?.context.runId || ra
   };
   const advance = event => {
     if (event.type !== 'request') extend();
-    const next = tracedAdvance(state, event, clock()); ({ state, control } = next); observe(next.events); };
+    const now = clock();
+    // Once the deadline is reached the reducer owns terminal handling,
+    // including draining receipts. A live pending request must stay pending.
+    if (event.type === 'request' && event.command?.action === 'wait' && now < state.deadline)
+      throw Object.assign(new Error('A model request is already pending.'), { code: event.command.reason });
+    const next = tracedAdvance(state, event, now);
+    ({ state, control } = next);
+    observe(next.events);
+  };
   const observations = [];
   let task = typeof goal === 'string' ? startGoal(goal, runId, messages, interpretation) : null;
   let candidateReply = '', candidateRevision = 0;
@@ -115,6 +123,12 @@ export function createCoreTurn({ runId = currentLoopTrace()?.context.runId || ra
         repair: task?.phase === 'working' && task.reviewReused === true });
       traceEvent('loop.command', { stage, action: result.action, reason: result.reason, round: control.rounds, sequence: result.sequence });
       return result;
+    },
+    // Read-only compatibility for callers that explicitly consume the
+    // reducer's one tool-free final report at a round boundary.
+    get reporting() {
+      return control.awaiting ? state.requestMode === 'report' :
+        !state.reportIssued && this.next('round').action === 'deliver';
     },
     inheritRisk(member, reply) {
       if (task) task = goalOperation({ action: 'inheritRisk', state: task, member, reply });
@@ -229,9 +243,8 @@ export function createCoreTurn({ runId = currentLoopTrace()?.context.runId || ra
       if (type === 'request') {
         extend();
         const command = this.next('round');
-        const { action, reason } = command;
-        if (action !== 'request' && action !== 'review') throw Object.assign(new Error('Unexpected model request'), { code: reason });
-        fields = { ...fields, command, kind: action === 'review' ? 'check' : 'tools' };
+        const kind = command.action === 'review' ? 'check' : command.action === 'deliver' ? 'delivery' : 'tools';
+        fields = { ...fields, command, kind };
       }
       if (type === 'calls') fields = { ...fields, calls: fields.calls.map(call => ({ ...call, effect: effectOf(call), fingerprint: fingerprintOf(call) })) };
       if (type === 'feedback' && (fields.successfulEffects?.length || fields.uncertainEffects?.length)) writes += 1;
