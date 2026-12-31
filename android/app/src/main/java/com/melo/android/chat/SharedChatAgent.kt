@@ -205,7 +205,7 @@ internal class PhoneDispatchEvidence(explicitUrls: List<String>, private val she
 
     fun refusal(args: JsonObject, shellCurrentlyEnabled: () -> Boolean): DeviceToolResult? {
         if (args.text("action") == "shell" && (!shellOffered || !shellCurrentlyEnabled())) {
-            return DeviceToolResult.error("本轮未授权 Android Shell。", "shell_not_enabled")
+            return DeviceToolResult.error("本轮未授权 Android Shell。", "shell_not_enabled").copy(preflight = !shellOffered)
         }
         if (args.text("action") == "intent" && args.text("kind") == "browser") {
             val url = args.text("url")
@@ -1106,7 +1106,7 @@ class SharedChatAgent(private val context: Context, private val client: ModelCli
                         if (call.name in organizerNames && call.name !in setOf("todo_list", "calendar_list_events") && result.ok && executed) organizerWrites[organizerKey] = call.id to result
                         currentCoroutineContext().ensureActive()
                         val settled = runtime.value("turnLifecycle", buildJsonObject {
-                            put("action", "toolResult"); put("started", executed); put("ok", result.ok)
+                            put("action", "toolResult"); put("started", executed && !result.preflight); put("ok", result.ok)
                             put("operationId", replayOf ?: call.id); put("replayed", replayOf != null)
                             put("code", result.data.text("code"))
                             put("refused", result.data.text("code") in setOf("user_declined", "PERMISSION_DENIED", "CAPABILITY_DENIED"))
@@ -1115,6 +1115,7 @@ class SharedChatAgent(private val context: Context, private val client: ModelCli
                         val held = settled.getValue("hold").jsonPrimitive.boolean
                         val newObservations = runtime.value("completionObservation", buildJsonObject { put("observation", buildJsonObject {
                             put("deduplicated", deduplicated)
+                            put("preflight", result.preflight)
                             put("id", call.id); put("name", call.name); put("arguments", effectiveArgs); put("ok", result.ok); put("executed", performed); put("code", result.data.text("code")); put("receipt", settled.getValue("receipt")); put("data", completionData(call.name, effectiveArgs, result, executed)); put("output", (if (call.name == "phone_action") DeviceModelText.render(result.data) else result.data.toString()).take(4000))
                         }) }).jsonArray
                         retainEvidence(newObservations, job != null)

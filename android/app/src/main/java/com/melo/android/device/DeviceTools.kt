@@ -5,7 +5,9 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.*
 
 data class DeviceObservation(val data: JsonObject, val jpeg: String? = null)
-data class DeviceToolResult(val data: JsonObject, val jpeg: String? = null) {
+// Set by native selection code only. Never infer this from model arguments,
+// a service response, or an error message. A permission refusal is distinct.
+data class DeviceToolResult(val data: JsonObject, val jpeg: String? = null, val preflight: Boolean = false) {
     val ok get() = data["ok"]?.jsonPrimitive?.booleanOrNull == true
     companion object {
         fun error(message: String, code: String = "execution_error") = DeviceToolResult(buildJsonObject { put("ok", false); put("code", code); put("error", message.take(500)) })

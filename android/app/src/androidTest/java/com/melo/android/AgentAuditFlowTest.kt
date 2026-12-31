@@ -294,7 +294,7 @@ class AgentAuditFlowTest {
                 assertTrue(roles.of("lead")[1], roles.of("lead")[1].contains("shell_not_enabled"))
                 assertEquals(1, backend.requestCount)
                 assertEquals("the refused step is told with the answer", "$answer\n\nExecution record: the changes or actions tried this time were not carried out.", run.partial)
-                assertEquals("completed", completion(run).text("outcome"))
+                assertEquals("completion reason=" + completion(run).text("reason"), "completed", completion(run).text("outcome"))
                 assertFalse(completion(run)["evidenceIds"].toString().contains("forbidden-shell"))
                 names(roles.of("lead").first())
             } }

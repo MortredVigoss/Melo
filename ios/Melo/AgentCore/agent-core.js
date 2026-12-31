@@ -1329,7 +1329,8 @@ function operationResults(actions) {
     const {row,outcome} = attempts[index];
     const keys = resources(row).map(path => JSON.stringify([row.name,path]));
     if ((outcome === 'refused' || outcome === 'failed') && keys.some(key=>repaired.has(key))) continue;
-    if (row.effect === 'write' && outcome !== 'succeeded') writesIncomplete = true;
+    const proposedOnly = row.preflight === true && outcome === 'refused' && !row.executed && !row.ok;
+    if (row.effect === 'write' && outcome !== 'succeeded' && !proposedOnly) writesIncomplete = true;
     effects[outcome]++;
     if (outcome !== 'succeeded') continue;
     if (!row.receipt?.replayed) for (const key of keys) repaired.add(key);
@@ -1448,6 +1449,7 @@ function executionRecord(observations, delivery = null, claimed = '') {
   return {
     reads: rows.filter(row => row.type === 'source' && succeeded(row) && READ_PAGE.includes(row.reading) && String(row.text || '').trim()),
     changes, effects, partly, uncertain, unsuccessful,
+    preflightRefusal: !changes.length && effects.refused > 0 && actions.some(row => row.preflight === true),
     succeeded: rows.filter(row => row.type !== 'tool' || CHANGES_NOTHING.includes(row.effect) ? succeeded(row) : successful.has(row)),
     tried: tools.length,
     // It searched, or opened a page, or a tool it used failed: what it leaves open after that, it did try.
@@ -4356,7 +4358,9 @@ function unfinished(state, record) {
 function withRecord({ unperformed, ...state }, observations, record = goalRecord(state, observations)) {
   if (record.uncertain) return { ...state, unperformed:'uncertain' };
   if (record.partly && (record.changes.length || state.doneClaim)) return { ...state, unperformed:'partial' };
-  if (!record.unperformed && !record.unsuccessful || deviceProof(goalText(state), observations)) return state;
+  if (deviceProof(goalText(state), observations)) return state;
+  // Keep the refusal visible even if a separate read satisfied the goal.
+  if (!record.unperformed && !record.unsuccessful && !record.preflightRefusal) return state;
   return { ...state, unperformed: record.unperformed ? 'untried' : 'unsuccessful' };
 }
 
@@ -5941,7 +5945,7 @@ function receiptWithRecord({ goal = '', kind = 'answer', reply = '', observation
 // (which may contain an echoed query). These bounded rows are ephemeral; only
 // the final receipt and evidence IDs may be persisted.
 const SOURCE_TEXT_CHARS = PAGE_WINDOW_CHARS + 200;
-function completionObservation({ id, name, ok, executed, output = '', data = {}, sources = [], arguments: args = {}, declaration = {}, receipt: operationInfo, code, deduplicated = false } = {}) {
+function completionObservation({ id, name, ok, executed, output = '', data = {}, sources = [], arguments: args = {}, declaration = {}, receipt: operationInfo, code, preflight = false, deduplicated = false } = {}) {
   const effect = toolEffect(name, args, declaration);
   const effects = ['phone_action', 'phone_workflow', 'run_workflow'].includes(name) && Array.isArray(data.applied_effects) ? JSON.stringify(data.applied_effects).slice(0, 2400) : '';
   const native = ['phone_action', 'phone_workflow', 'run_workflow', 'phone_use'].includes(name);
@@ -5959,6 +5963,10 @@ function completionObservation({ id, name, ok, executed, output = '', data = {},
     if (notAdmitted(code,ok,executed)) rows[0].notAdmitted = true;
     const operation = operationReceipt(rows[0],operationInfo);
     if (operation) rows[0].receipt = operation;
+    // Host-only resolution failure. Neither a tool payload nor an error
+    // string can claim that a real write was never attempted.
+    if (preflight === true && ok === false && executed === false && operation?.outcome === 'refused' &&
+        !operation.replayed) rows[0].preflight = true;
     if (!ok || !executed) {
       const requested = effectBinding(name,args);
       if (requested?.target) rows[0].requested = requested;

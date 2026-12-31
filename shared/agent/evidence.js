@@ -103,6 +103,7 @@ export function executionRecord(observations, delivery = null, claimed = '') {
   return {
     reads: rows.filter(row => row.type === 'source' && succeeded(row) && READ_PAGE.includes(row.reading) && String(row.text || '').trim()),
     changes, effects, partly, uncertain, unsuccessful,
+    preflightRefusal: !changes.length && effects.refused > 0 && actions.some(row => row.preflight === true),
     succeeded: rows.filter(row => row.type !== 'tool' || CHANGES_NOTHING.includes(row.effect) ? succeeded(row) : successful.has(row)),
     tried: tools.length,
     // It searched, or opened a page, or a tool it used failed: what it leaves open after that, it did try.

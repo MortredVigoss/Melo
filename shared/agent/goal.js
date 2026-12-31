@@ -155,7 +155,9 @@ function unfinished(state, record) {
 export function withRecord({ unperformed, ...state }, observations, record = goalRecord(state, observations)) {
   if (record.uncertain) return { ...state, unperformed:'uncertain' };
   if (record.partly && (record.changes.length || state.doneClaim)) return { ...state, unperformed:'partial' };
-  if (!record.unperformed && !record.unsuccessful || deviceProof(goalText(state), observations)) return state;
+  if (deviceProof(goalText(state), observations)) return state;
+  // Keep the refusal visible even if a separate read satisfied the goal.
+  if (!record.unperformed && !record.unsuccessful && !record.preflightRefusal) return state;
   return { ...state, unperformed: record.unperformed ? 'untried' : 'unsuccessful' };
 }
 

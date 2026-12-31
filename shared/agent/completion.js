@@ -64,7 +64,7 @@ function receiptWithRecord({ goal = '', kind = 'answer', reply = '', observation
 // (which may contain an echoed query). These bounded rows are ephemeral; only
 // the final receipt and evidence IDs may be persisted.
 export const SOURCE_TEXT_CHARS = PAGE_WINDOW_CHARS + 200;
-export function completionObservation({ id, name, ok, executed, output = '', data = {}, sources = [], arguments: args = {}, declaration = {}, receipt: operationInfo, code, deduplicated = false } = {}) {
+export function completionObservation({ id, name, ok, executed, output = '', data = {}, sources = [], arguments: args = {}, declaration = {}, receipt: operationInfo, code, preflight = false, deduplicated = false } = {}) {
   const effect = toolEffect(name, args, declaration);
   const effects = ['phone_action', 'phone_workflow', 'run_workflow'].includes(name) && Array.isArray(data.applied_effects) ? JSON.stringify(data.applied_effects).slice(0, 2400) : '';
   const native = ['phone_action', 'phone_workflow', 'run_workflow', 'phone_use'].includes(name);
@@ -82,6 +82,10 @@ export function completionObservation({ id, name, ok, executed, output = '', dat
     if (notAdmitted(code,ok,executed)) rows[0].notAdmitted = true;
     const operation = operationReceipt(rows[0],operationInfo);
     if (operation) rows[0].receipt = operation;
+    // Host-only resolution failure. Neither a tool payload nor an error
+    // string can claim that a real write was never attempted.
+    if (preflight === true && ok === false && executed === false && operation?.outcome === 'refused' &&
+        !operation.replayed) rows[0].preflight = true;
     if (!ok || !executed) {
       const requested = effectBinding(name,args);
       if (requested?.target) rows[0].requested = requested;

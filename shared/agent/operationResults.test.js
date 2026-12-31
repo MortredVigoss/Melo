@@ -139,3 +139,18 @@ test('a partial write cannot override cancellation or remove a safety review not
   assert.match(answer,/审核未完成/);
   assert.match(answer,/避免重复/);
 });
+
+test('a trusted preflight miss is not a started change, and cannot hide a denied or uncertain write',()=>{
+  const proposal=(fields={})=>completionObservation({id:'candidate',name:'phone_action',arguments:{action:'open_app'},
+    preflight:true,ok:false,executed:false,receipt:{outcome:'refused'},...fields})[0];
+  const read=completionObservation({id:'read',name:'file_read',ok:true,executed:true})[0];
+  const outcome=observations=>completionResult({goal:'Inspect',reply:'Inspected',observations}).outcome;
+  assert.equal(outcome([proposal(),read]),'completed');
+  assert.equal(outcome([proposal()]),'partial');
+  assert.equal(outcome([proposal({preflight:false}),read]),'partial');
+  assert.equal(outcome([proposal({preflight:false,data:{preflight:true}}),read]),'partial');
+  assert.equal(outcome([proposal({receipt:{outcome:'uncertain'}}),read]),'partial');
+  assert.equal(outcome([proposal({executed:true,receipt:{outcome:'failed'}}),read]),'partial');
+  assert.equal(outcome([proposal(),read,refused]),'partial');
+  assert.equal(result([proposal(),read]).outcome,'partial');
+});

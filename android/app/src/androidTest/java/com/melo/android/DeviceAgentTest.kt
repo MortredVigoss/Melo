@@ -350,7 +350,7 @@ class DeviceAgentTest {
             val goal = "Open Settings on my phone. Recover discovery ${newId()}"
             withContext(Dispatchers.Main) { app.deviceAgent.start(goal, 0, false, executor, forceProbe = true) }
             val run = waitForAgent(goal)
-            assertEquals("achieved", run.status)
+            assertEquals("actions=$actions verified=${run.verification != null} reason=${run.error?.take(96)}", "achieved", run.status)
             assertEquals(listOf("observe", "open_app", "list_apps", "open_app", "observe"), actions)
             assertEquals(1, run.steps.count { !it.ok })
             assertTrue(run.steps.first { it.action == "list_apps" }.detail.contains("匹配 1"))

@@ -195,10 +195,10 @@ internal class DeviceActionSession(
         }
         if (action == "checkpoint" && result.ok) verifiedSubgoal = DeviceOutcome("achieved", args.text("goal"), verification = result.data.text("verification"))
         step(action, result, started)
-        return DeviceToolResult(JsonObject(result.data + buildJsonObject {
+        return result.copy(data = JsonObject(result.data + buildJsonObject {
             put("run_id", run.id); put("goal", run.goal); put("applied_effects", JsonArray(effects)); if (terminal) put("status", run.status)
             if (action == "finish" && result.ok && args.text("outcome") == "achieved") { put("status", "achieved"); put("completion_scope", "device_subgoal"); put("pending_root_acceptance", true) }
-        }), result.jpeg)
+        }))
     }
     suspend fun replay(script: DeviceScript, parameters: Map<String, String>): DeviceToolResult {
         if (closed) return DeviceToolResult.error("设备 Lease 已释放。", "DEVICE_TASK_CLOSED")

@@ -91,7 +91,8 @@ export function operationResults(actions) {
     const {row,outcome} = attempts[index];
     const keys = resources(row).map(path => JSON.stringify([row.name,path]));
     if ((outcome === 'refused' || outcome === 'failed') && keys.some(key=>repaired.has(key))) continue;
-    if (row.effect === 'write' && outcome !== 'succeeded') writesIncomplete = true;
+    const proposedOnly = row.preflight === true && outcome === 'refused' && !row.executed && !row.ok;
+    if (row.effect === 'write' && outcome !== 'succeeded' && !proposedOnly) writesIncomplete = true;
     effects[outcome]++;
     if (outcome !== 'succeeded') continue;
     if (!row.receipt?.replayed) for (const key of keys) repaired.add(key);

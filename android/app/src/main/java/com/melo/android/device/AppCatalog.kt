@@ -53,7 +53,7 @@ class AppCatalog(entries: List<LaunchableApp>) {
             "ok" to JsonPrimitive(false),
             "code" to JsonPrimitive(if (ambiguous) "app_ambiguous" else "app_not_found"),
             "error" to JsonPrimitive(if (ambiguous) "多个 App 名称相同，请核对候选并使用 package_name，不要代选。" else "没有精确匹配的可启动 App；请核对候选，改用短名称或包名搜索，必要时使用 Launcher 搜索。不能据此断言未安装。")
-        )))
+        )), preflight = true)
     }
 
     private fun match(app: LaunchableApp, query: String): Pair<Int, String>? {
