@@ -995,7 +995,8 @@ body :is(.conversation-context-menu,.language-menu) {
 #app .llm-connection-body > :is(.inline-actions,.llm-connection-status,details) {margin:12px 0 0}
 /* The tools page keeps its other sections in the same column, without a second frame. */
 #app .page-customize > .customize-layout:has(> .page-advanced) {border:0;background:none;box-shadow:none}
-#app .neural-dashboard .customize-layout > .customize-pane.page-advanced {padding:0}
+/* Flush panes have no gutter for the optical negative button margins. */
+#app .neural-dashboard .customize-layout > .customize-pane.page-advanced {padding:0;--action-inset:0px}
 
 #app .settings-connection-fields:has(> .setting-row) {display:block}
 #app .setting-row {

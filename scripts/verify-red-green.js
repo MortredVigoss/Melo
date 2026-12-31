@@ -1,3 +1,4 @@
+import { COMMAND_TEMPLATES } from '../src/services/command/commandTemplates.js';
 import { verificationMode, releaseOnly } from './release-policy.js';
 import { desktopInstallPaths } from './desktop-install-paths.js';
 import { spawn } from 'node:child_process';
@@ -430,7 +431,9 @@ function assertSmokeSummary(rawOutput) {
     },
     {
       key: 'graphCommandApprovalStatus',
-      test: value => value === 'pending' && summary.graphCommandApprovalTitle === 'Run Git status',
+      test: value => value === 'pending' && summary.graphCommandTemplate === 'git-status' &&
+        Boolean(summary.graphCommandApprovalTitle) && COMMAND_TEMPLATES.some(template =>
+          template.id === summary.graphCommandTemplate && template.label === summary.graphCommandApprovalTitle),
       message: 'Chat graph did not queue the expected local-command approval gate',
     },
     {

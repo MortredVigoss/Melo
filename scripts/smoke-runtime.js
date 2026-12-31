@@ -107,8 +107,11 @@ try {
   await page.locator('.runtime-diagnostics').getByText('Runtime and storage', { exact: true }).click();
   assert.ok((await page.locator('.runtime-diagnostics').innerText()).includes(diagnostic.paths.home));
   await page.screenshot({ path: resolve(process.env.MELO_HOME, 'runtime-panel-smoke.png') });
-  await page.setViewportSize({ width: 900, height: 900 });
-  assert.ok(await page.locator('.page-advanced').evaluate(element => element.scrollWidth <= element.clientWidth + 2), 'Advanced pane must fit the narrow layout');
+  for (const width of [1100, 900, 760, 600]) {
+    await page.setViewportSize({ width, height: 900 });
+    assert.ok(await page.locator('.page-advanced').evaluate(element => element.scrollWidth <= element.clientWidth + 2),
+      'Advanced pane must fit the narrow layout at ' + width);
+  }
   assert.deepEqual(errors, [], 'No uncaught frontend exceptions');
   const finalDiagnostic = await request('/api/diagnostics');
   assert.notEqual(finalDiagnostic.capabilities.find(entry => entry.id === 'model').status, 'green', 'Mock responses must never report green');

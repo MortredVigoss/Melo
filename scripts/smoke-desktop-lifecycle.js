@@ -30,15 +30,25 @@ async function launchShell({ project, home, port }, { expect = READY } = {}) {
     stdio: 'ignore',
   });
   const exited = new Promise(resolve => shell.once('exit', (code, signal) => resolve({ code, signal })));
-  const debug = await waitFor(async () => {
-    const text = await readFile(debugPath, 'utf8').catch(() => '');
-    if (expect.test(text)) return text;
-    if (FAILED.test(text) || READY.test(text)) throw new Error(`Melo reported an unexpected launch state:\n${text}`);
-    return null;
-  }, { timeoutMs: 40000, what: `launch state ${expect}` });
-  if (expect !== READY) return { shell, exited, debug };
-  const health = await (await fetch(`http://127.0.0.1:${port}/api/health`)).json();
-  return { shell, exited, debug, serverPid: health.runtime.pid };
+  try {
+    const debug = await waitFor(async () => {
+      const text = await readFile(debugPath, 'utf8').catch(() => '');
+      if (expect.test(text)) return text;
+      if (FAILED.test(text) || READY.test(text)) throw new Error(`Melo reported an unexpected launch state:\n${text}`);
+      return null;
+    }, { timeoutMs: 40000, what: `launch state ${expect}` });
+    if (expect !== READY) return { shell, exited, debug };
+    const health = await (await fetch(`http://127.0.0.1:${port}/api/health`)).json();
+    return { shell, exited, debug, serverPid: health.runtime.pid };
+  } catch (error) {
+    // A failed startup never reaches signalShell. Reap only this test child.
+    if (shell.exitCode === null && shell.signalCode === null) {
+      shell.kill('SIGTERM');
+      const timeout = setTimeout(() => shell.kill('SIGKILL'), 5000);
+      try { await exited; } finally { clearTimeout(timeout); }
+    }
+    throw error;
+  }
 }
 
 async function signalShell({ shell, exited, serverPid }, { project, port }, signal) {

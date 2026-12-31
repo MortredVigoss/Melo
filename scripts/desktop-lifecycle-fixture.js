@@ -8,16 +8,24 @@ import { createServer, connect } from 'node:net';
 import { join } from 'node:path';
 
 const lockModule = new URL('../src/runtime/serverLock.js', import.meta.url);
+const authModule = new URL('../src/web/localApiAuth.js', import.meta.url);
 const ownerModule = new URL('../src/runtime/desktopOwner.js', import.meta.url);
 
 const SERVER_SOURCE = `import { createServer } from 'node:http';
+import { join } from 'node:path';
+import { ensureLocalApiToken, isLocalApiRequestAuthorized } from './runtime/localApiAuth.js';
 import { acquireServerHomeLock } from './runtime/serverLock.js';
 import { stopWhenDesktopOwnerExits } from './runtime/desktopOwner.js';
 const option = name => process.argv[process.argv.indexOf(name) + 1];
 const home = process.env.MELO_HOME;
 const lock = await acquireServerHomeLock(home);
 if (!lock.acquired) { console.log('busy ' + lock.holderPid); process.exit(0); }
+const token = await ensureLocalApiToken(join(home, 'desktop/local-api-token'));
 const server = createServer((request, response) => {
+  if (request.url === '/api/launch/reset' && !isLocalApiRequestAuthorized(request, token, server.address().port)) {
+    response.writeHead(401).end();
+    return;
+  }
   const api = request.url.startsWith('/api/');
   response.setHeader('content-type', api ? 'application/json' : 'text/html');
   response.end(request.url === '/api/health' ? JSON.stringify({ ok: true, runtime: { home, pid: process.pid } })
@@ -34,6 +42,7 @@ export async function writeFixtureProject(project) {
   // The real runtime modules, at the paths the real server imports them from.
   await mkdir(join(project, 'src/runtime'), { recursive: true });
   await copyFile(lockModule, join(project, 'src/runtime/serverLock.js'));
+  await copyFile(authModule, join(project, 'src/runtime/localApiAuth.js'));
   await copyFile(ownerModule, join(project, 'src/runtime/desktopOwner.js'));
   await mkdir(join(project, 'desktop-ui'), { recursive: true });
   await writeFile(join(project, 'src/server.js'), SERVER_SOURCE);

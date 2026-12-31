@@ -601,7 +601,13 @@ async function main() {
     },
   });
 
+  // The preview is the edit base. Never approve an overwrite against a
+  // fresh version obtained after the user-visible selection.
+  const target = selected.workspace.selectedFile;
+  assert.equal(target.path, smokeFilePath);
+  assert.ok(target.fileVersion && !target.truncated && !target.isBinary);
   const applied = await approvedWorkspaceAction('artifact-apply', {
+      fileVersion: target.fileVersion,
       artifactId: artifact.artifacts?.[0]?.id,
       filePath: smokeFilePath,
       projectId,
@@ -638,7 +644,7 @@ async function main() {
     },
   });
   const richSent = richSentStream.done;
-  const graphCommandStream = await requestStream('/api/chat/send/stream', {
+  const proseStream = await requestStream('/api/chat/send/stream', {
     method: 'POST',
     body: {
       chatId,
@@ -646,15 +652,22 @@ async function main() {
       mode: 'chat',
     },
   });
+  // A prose mention is not a command. The mock model requested no tool.
+  assert.ok(proseStream.done?.bootstrap, 'Missing response to the prose control');
+  assert.equal(proseStream.done.bootstrap.approvals.some(item =>
+    item.kind === 'command' && item.chatId === chatId && item.status === 'pending'), false);
+  const graphCommandStream = await requestStream('/api/chat/send/stream', {
+    method: 'POST', body: { chatId, content: '/git-status', mode: 'chat' },
+  });
   const graphCommandPayload = graphCommandStream.done;
-  const graphCommandApproval =
-    (graphCommandPayload?.bootstrap?.approvals || []).find(
-      item =>
-        item.kind === 'command' &&
-        item.status === 'pending' &&
-        item.chatId === chatId &&
-        item.title === 'Run Git status',
-    ) || null;
+  const pendingCommands = graphCommandPayload.bootstrap.approvals.filter(
+    item => item.kind === 'command' && item.status === 'pending' && item.chatId === chatId);
+  assert.equal(pendingCommands.length, 1, 'The explicit command requires one pending approval');
+  const [graphCommandApproval] = pendingCommands;
+  assert.equal(graphCommandApproval.projectId, projectId);
+  assert.equal(graphCommandApproval.payload.projectId, projectId);
+  assert.equal(graphCommandApproval.payload.templateId, 'git-status');
+  assert.equal(graphCommandApproval.payload.query, '');
   let graphExternalApproval = null;
   if (externalConnector) {
     const graphExternalStream = await requestStream('/api/chat/send/stream', {
@@ -837,7 +850,8 @@ async function main() {
     codeStreamDeltaCount: sentStream.deltaCount,
     richStreamDeltaCount: richSentStream.deltaCount,
     graphCommandApprovalStatus: graphCommandApproval?.status || null,
-    graphCommandApprovalTitle: graphCommandApproval?.title || null,
+    graphCommandApprovalTitle: graphCommandApproval.title,
+    graphCommandTemplate: graphCommandApproval.payload.templateId,
     graphExternalApprovalStatus: graphExternalApproval?.status || null,
     graphExternalApprovalTitle: graphExternalApproval?.title || null,
     richAttachmentKinds: (
