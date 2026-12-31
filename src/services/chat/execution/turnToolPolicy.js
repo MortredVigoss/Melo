@@ -7,7 +7,7 @@ import { currentRequestContext } from '../../../runtime/requestScope.js';
 import { summarizeAgentPrompt, TOOLS_PROHIBITED_PROMPT, ASKING_STAYS_PROMPT } from '../systemPrompt.js';
 import { requestAllowsTool } from '../../../../shared/agent/retrieval/requestPolicy.js';
 import { denialKey } from '../../../../shared/agent/retrieval/toolNeeds.js';
-import { TASK_PROGRESS_DEFINITION, TASK_PROGRESS_NAME } from '../../../../shared/agent/taskEvaluation.js';
+import { TASK_PROGRESS_DEFINITION, TASK_PROGRESS_NAME, TASK_PROGRESS_START } from '../../../../shared/agent/taskEvaluation.js';
 import { ASK_USER_DEFINITION, ASK_USER_NAME, mayAsk } from '../../../../shared/agent/askUser.js';
 import { internalRouteCatalog, amendInternalCatalog, ADAPTIVE_ROUTING_INSTRUCTIONS, MAX_ASSIGNMENTS, ROUTE_NAME } from '../../../../shared/agent/internalRouting.js';
 import { internalRoleSuggestions } from './internalRoles.js';
@@ -74,12 +74,14 @@ export function createTurnToolPolicy({ livePolicy = value => value, graphState, 
   const searches = () => revoked.has('native_web_search') ? { connection: false, ownPutAway: false } : requestSearches({ hosted: known });
   const atStart = searches();
   const memberHosted = atStart.connection && (atStart.ownPutAway || !searchPlan.availableTools?.includes('web_search'));
-  let catalog = teamTask || teamPlan || routingClosed(policy) ? null : internalRouteCatalog(
+  const eligible = teamTask || teamPlan || routingClosed(policy) ? null : internalRouteCatalog(
     [...tools.map(t => t.id), ...(memberHosted ? ['native_web_search'] : [])], internalRoleSuggestions(tools));
-  if (catalog) {
-    tools.push({ id: ROUTE_NAME, name: ROUTE_NAME, description: catalog.definition.description, parametersSchema: catalog.definition.parameters });
-    tools.push({ id: TASK_PROGRESS_NAME, name: TASK_PROGRESS_NAME, description: TASK_PROGRESS_DEFINITION.description, parametersSchema: TASK_PROGRESS_DEFINITION.parameters });
-  }
+  // A role's own task ledger does not require creating a member.
+  const canDelegate = activeAgentProfile?.capabilities?.delegate !== false &&
+    context.capabilityScope?.capabilities?.delegate !== false && ambient.capabilityScope?.capabilities?.delegate !== false;
+  let catalog = canDelegate ? eligible : null;
+  if (catalog) tools.push({ id: ROUTE_NAME, name: ROUTE_NAME, description: catalog.definition.description, parametersSchema: catalog.definition.parameters });
+  if (eligible) tools.push({ id: TASK_PROGRESS_NAME, name: TASK_PROGRESS_NAME, description: TASK_PROGRESS_START, parametersSchema: TASK_PROGRESS_DEFINITION.parameters });
 
   // Asking the user is the lead's own step; a member hands its open point over instead.
   if (!graphState.allowLiveSpeech && mayAsk(messages, { inputTokens })) {
@@ -101,6 +103,13 @@ export function createTurnToolPolicy({ livePolicy = value => value, graphState, 
   const initialToolIds = Object.freeze([...initial].filter(id => !revoked.has(id) && requestAllowsTool(declared.get(id) || id, policy)));
   let cached;
   let loaded = false;
+  function beginEvaluation() {
+    const index = tools.findIndex(tool => tool.id === TASK_PROGRESS_NAME);
+    if (index < 0 || tools[index].description === TASK_PROGRESS_DEFINITION.description) return;
+    tools = tools.slice();
+    tools[index] = {...tools[index],description:TASK_PROGRESS_DEFINITION.description};
+    cached = null;
+  }
   function closeRouting() {
     if (!catalog) return;
     catalog = null;
@@ -180,7 +189,7 @@ export function createTurnToolPolicy({ livePolicy = value => value, graphState, 
 
   return Object.freeze({
     declaredTools, initialToolIds, protocol,
-    round, fit, amend, closeRouting, isPending: name => !!deferral?.isPending(name),
+    round, fit, amend, closeRouting, beginEvaluation, isPending: name => !!deferral?.isPending(name),
     load: deferral ? tc => {
       const outcome = deferral.load(tc.arguments?.names);
       if (outcome.loaded.length) loaded = true;

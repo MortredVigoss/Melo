@@ -71,3 +71,16 @@ test('thread context preserves normal assistant explanations about cookies', () 
   assert.match(rendered, /Session cookies 是浏览器/);
   assert.match(rendered, /Browser cookies 是统称/);
 });
+
+test('a carried message is excluded from references by identity only',()=>{
+  const messages=[msg('user','Repeated words','first'), msg('assistant','Noted','second'),msg('user','Repeated words','third')];
+  const snapshot=buildThreadContext({chat:{title:'other title',messages}});
+  const projected=renderThreadMemorySnapshot(snapshot,{carriedUserId:'third'});
+  assert.equal(projected.split('Repeated words').length-1,1);
+  assert.match(projected,/Noted/);
+  assert.equal(renderThreadMemorySnapshot(snapshot,{carriedUserId:'other'}),renderThreadMemorySnapshot(snapshot));
+  assert.match(renderThreadMemorySnapshot(snapshot),/Current user request: Repeated words/);
+  const edited=buildThreadContext({chat:{messages:[msg('user','Only copy','new')]}});
+  assert.doesNotMatch(renderThreadMemorySnapshot(edited,{carriedUserId:'new'}),/Only copy/);
+  assert.match(renderThreadMemorySnapshot(edited,{carriedUserId:null}),/Only copy/);
+});

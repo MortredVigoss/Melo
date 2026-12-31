@@ -46,6 +46,7 @@ function summarizeRecentWindow(messages = [], messageTextResolver, limit = 6) {
       }
 
       return {
+        messageId: message.id || null,
         role: message.role === 'assistant' ? 'Melo' : 'User',
         text,
       };
@@ -128,6 +129,7 @@ export function buildThreadContext({
     derivedFromMessageId: messages[messages.length - 1]?.id || null,
     sessionTitle: chat?.title || 'Untitled chat',
     currentTurn: {
+      userId: latestUser?.id || null,
       user: currentUserText,
       assistant: normalizeConversationSnippet(messageTextResolver(latestAssistant), 220),
     },
@@ -163,7 +165,14 @@ export function buildThreadContext({
   };
 }
 
-export function renderThreadMemorySnapshot(context = {}) {
+export function renderThreadMemorySnapshot(context = {}, { carriedUserId } = {}) {
+  // The editor keeps a full snapshot. An outbound request already carries
+  // its current user message as an authoritative protocol item.
+  if (carriedUserId && context?.currentTurn?.userId === carriedUserId &&
+    context.derivedFromMessageId === carriedUserId) {
+    context = { ...context, currentTurn: { ...context.currentTurn, user: '' },
+      recentWindow: context.recentWindow?.filter(row => row.messageId !== carriedUserId) };
+  }
   if (!context || !context.derivedFromMessageId) {
     return '';
   }
@@ -234,9 +243,9 @@ export function renderConversationContinuityContext(context = {}) {
     .join('\n');
 }
 
-export function renderThreadContext(context = {}) {
+export function renderThreadContext(context = {}, presentation) {
   return [
-    renderThreadMemorySnapshot(context),
+    renderThreadMemorySnapshot(context, presentation),
     renderConversationContinuityContext(context),
   ]
     .filter(Boolean)

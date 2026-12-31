@@ -173,11 +173,11 @@ export function buildSelectedFileContextBlock(selectedFile, latestUserMessage = 
   ].join('\n');
 }
 
-export async function buildDynamicContext(state, chat, workspace, connectors, latestUserMessage = '', { includePreview = true } = {}) {
+export async function buildDynamicContext(state, chat, workspace, connectors, latestUserMessage = '', { includePreview = true, carriedUserId } = {}) {
   const capabilities=effectiveAgentProfile(state,chat.agentId || 'main',chat.projectId)?.capabilities;
   const blocks = [];
   const threadContext = ensureChatThreadContext(chat, latestUserMessage);
-  const renderedThreadContext = renderStructuredThreadContext(threadContext);
+  const renderedThreadContext = renderStructuredThreadContext(threadContext, { carriedUserId });
 
   if (renderedThreadContext) {
     blocks.push(renderedThreadContext);

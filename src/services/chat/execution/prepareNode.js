@@ -152,8 +152,11 @@ export function createPrepareNode(turn) {
         hostedSearch: searchCapability.status, browserSearch: true } });
 
     // ── 2. Workspace context ───────────────────────────────────────────
+    const newest = chat.messages.at(-1);
+    const carriedUserId = newest?.role === 'user' && newest.id && modelMessageSourceIds(modelMessages).includes(newest.id)
+      ? newest.id : null;
     const dynamicContext = isRemoteChannel ? ''
-      : await buildDynamicContext(state, chat, workspace, agentConnectors.filter(c=>c.id!=="artifacts"), latestUserMessage, {includePreview:false});
+      : await buildDynamicContext(state, chat, workspace, agentConnectors.filter(c=>c.id!=="artifacts"), latestUserMessage, {includePreview:false,carriedUserId});
     const allowLiveSpeech = isStandaloneGreeting({ text: latestUserMessage, messages: chat.messages, compactSummary: chat.compactSummary });
     sseEmitter?.('speech_policy', { allowLiveSpeech });
 

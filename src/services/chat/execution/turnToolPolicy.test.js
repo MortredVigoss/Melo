@@ -313,3 +313,24 @@ test('analysis limits image operations at declaration and execution, preserving 
   for (const action of actions) assert.equal(requestAllowsTool('image',policy,{action}),['info','ocr'].includes(action));
   assert.equal(requestAllowsTool('image_generation',policy),false);
 });
+
+test('a role without delegation cannot route, while question and task evaluation keep their full contracts',()=>{
+  const input=fixture();
+  input.graphState.activeAgentProfile={capabilities:{delegate:false}};
+  const turn=createTurnToolPolicy({...input, config:{toolCalling:'native'},delegatedModelConfig:{authMode:'codex',model:'gpt-6.1-sol'}});
+  const first=turn.round();
+  const definition=row=>row.roundSession.definitions.find(d=>d.name==='task_progress');
+  assert.equal(first.catalog,null);
+  assert.ok(!offered(turn).includes('route_task'));
+  assert.ok(offered(turn).includes('ask_user'));
+  assert.ok(definition(first).description.includes('contract'));
+  assert.ok(!first.sections.some(s=>s.id==='adaptive-routing'));
+  turn.beginEvaluation();
+  const expanded=turn.round();
+  assert.deepEqual(definition(expanded).parameters,definition(first).parameters);
+  assert.ok(definition(expanded).description.length>definition(first).description.length);
+  assert.match(definition(expanded).description,/evidence/);
+  assert.equal(expanded.catalog,null);
+  turn.beginEvaluation();
+  assert.equal(turn.round(),expanded);
+});

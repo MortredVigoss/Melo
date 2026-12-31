@@ -551,6 +551,7 @@ export function createInvokeModelNode(turn) {
       const progressCalls = toolCalls.filter(call => call.name === TASK_PROGRESS_NAME);
       if (response.action === 'progress') {
         const result = coreTurn.progress(progressCalls[0].arguments, graphState.activeAgentProfile?.evaluationMode);
+        turnTools.beginEvaluation();
         coreTurn.update('feedback', { internalRouting: true });
         loopMessages = roundSession.append(loopMessages, turn, [{ call: progressCalls[0], result: { ok: result.ok, output: JSON.stringify(result) } }]);
         // Plan C: the bounded ledger view travels with the stage so the task

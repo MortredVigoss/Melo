@@ -6,7 +6,7 @@
   "desktop-ui/format.js": "9ff2c7985dc955401c6db8a838dccbdd4dcd1bd4aaca70648539e1ee822a8798",
   "shared/agent/loopContract.js": "746929f7d1f022c34e6413748682e6f92e4b53d4807d102fdfe96040e05ad097",
   "shared/agent/runtimeMessages.js": "6d901ebc8729adf29e6934b19b35866ec2fd1aec0e55ac64dc46f980884380c1",
-  "shared/agent/taskEvaluation.js": "c9d1c22c8103041c2fcfce44024ad89d04631dfb96fdc4d6d215b878d5e7de7e",
+  "shared/agent/taskEvaluation.js": "15e240c1cb47c7655982dad3169edde1044d4870f0f4c99ac534893bbe036bf4",
   "shared/agent/goalReview.js": "928e8e964e98d35319c679afa17e645714d0a63b0522b62cb477660d890260a9",
   "shared/agent/locale.js": "320d4fc89f878057a2aaa48ec8359fc4b69653888475a8961ba695191563f52a",
   "shared/agent/quotedText.js": "876862b33433c27e18bff377c79e742e5997d6348c98c6ffe86ef3fdd6fdf5e9",
