@@ -47,3 +47,35 @@ test('a pending amendment can withdraw an earlier result on a text-only follow-u
   assert.equal(calls,0);
   assert.equal(attempt.id,undefined);
 });
+
+// The same ID can be local in one host configuration and remote in another.
+// The tool result and model-provided arguments cannot grant locality.
+test('the receipt uses the admitted declaration, not an ID guess or tool output',async()=>{
+  const {createCoreTurn}=await import('./sharedAgentCore.js');
+  const id='mcp:fixture:transform';
+  for (const [config,expected] of [
+    [{localOnly:true},true], [{},false], [{localOnly:false},false],
+    [{localOnly:true,capability:'network'},false],
+    [{localOnly:true,capability:args=>args.remote?'network':'readFiles'},false],
+  ]) {
+    const owner=createTurnAccess(), policy=owner.bind(), turnMaterials=createTurnMaterials(policy);
+    const declaration={id,...config};
+    const call={id:'operation',name:id,arguments:{localOnly:true,remote:true}};
+    let dispatched=0;
+    await runWithRequestContext({requestToolPolicy:policy,turnMaterials},async()=>{
+      const turn=createCoreTurn({goal:'Transform',allowedTools:[id],tools:[declaration],clock:()=>0});
+      turn.update('request');
+      turn.update('calls',{calls:[call]});
+      assert.equal(turn.permits(call.id),true);
+      turn.results([{call,result:{ok:true,output:'result',meta:{localOnly:true}}}]);
+      declaration.localOnly=!expected;
+      const send=()=>sendModelRequest(()=>++dispatched,'fixture',{}, {input:'material'}, {}, 'fixture',
+        async()=>owner.restrict({fetchForbidden:true}));
+      if(expected)await send();
+      else await assert.rejects(send,{code:'MATERIAL_SCOPE_CHANGED'});
+      assert.equal(dispatched,Number(expected));
+      owner.restrict({toolsForbidden:true});
+      assert.throws(()=>turnMaterials.check({}),{code:'MATERIAL_SCOPE_CHANGED'});
+    });
+  }
+});

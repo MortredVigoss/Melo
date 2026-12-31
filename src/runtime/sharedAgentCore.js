@@ -226,8 +226,10 @@ export function createCoreTurn({ runId = currentLoopTrace()?.context.runId || ra
         const effect = effectOf(call);
         // Rejected proposals carry no source material. Their denial must still
         // reach the model so it can acknowledge a changed request.
-        if (executed || receipt.replayed || receipt.outcome === 'partial')
-          currentRequestContext()?.turnMaterials?.observe(call.name);
+        if (executed || receipt.replayed || receipt.outcome === 'partial') {
+          const source = declaration(call.name);
+          currentRequestContext()?.turnMaterials?.observe(source.id ? source : call.name, call.arguments);
+        }
         if (executed && !['read', 'compute'].includes(effect)) writes += 1;
         // A note to the host is neither evidence nor work: an answer after it is judged like one without tools.
         if (!result?.meta?.bookkeeping) observations.push(...completionObservation({ id: call.id, name: call.name, ok: result?.ok, executed, receipt,

@@ -27,7 +27,20 @@ export function createTurnMaterials(owner = {}) {
   }
   return Object.freeze({
     allows, retain, check,
-    observe(tool) { if (tool) receipts.add(tool); },
+    observe(tool, args) {
+      if (!tool) return;
+      if (typeof tool === 'string') { receipts.add(tool); return; }
+      // Capture only policy facts from the host declaration. Do not retain
+      // arguments, results, run functions or a mutable registry entry.
+      let capability = tool.capability;
+      if (typeof capability === 'function') {
+        try { capability = tool.capability(args); } catch { throw denied(); }
+      }
+      if (Array.isArray(capability)) capability = [...capability];
+      else if (Array.isArray(capability?.anyOf)) capability = {anyOf:[...capability.anyOf]};
+      receipts.add({id:tool.id, localOnly:tool.localOnly === true,
+        searchDiscovery:tool.searchDiscovery === true, capability});
+    },
     get protected() { return held.size + receipts.size > 0; },
   });
 }
