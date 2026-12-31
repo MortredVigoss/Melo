@@ -385,7 +385,7 @@ async function executeChatTurn({
         commandTemplates: COMMAND_TEMPLATES.map(commandTemplateDescriptor),
         commandRuns: [],
       }
-    : await buildWorkspaceSnapshot(state, activeProject,{chat,home:context.home});
+    : await buildWorkspaceSnapshot(state, activeProject,{chat,home:context.home,purpose:'turn'});
   const languageChoices = {agentLanguage: activeAgentProfile.replyLanguage, channelLanguage: channelContext?.language || activeAgentProfile.channels?.[channelContext?.channelId]?.language, interfaceLanguage: context.interfaceLanguage || state.settings.localPreferences?.interfaceLanguage};
   config.replyLanguage = replyLocale(chat, trimmed, languageChoices);
   const connectors = buildConnectors(state.settings.enabledConnectorIds, config, workspace, state, activeProject);

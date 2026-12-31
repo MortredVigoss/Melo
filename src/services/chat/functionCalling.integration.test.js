@@ -515,6 +515,17 @@ test('partial team member returns findings and the lead continues missing work t
   assert.match(result.normalizedReply.content,/A and C/);
 });
 
+test('a command grant without file access does not disclose repository guidance', async t => {
+  const h = await harness(t, () => done([message]), {
+    project:true, profiles:{ main:{ id:'main', name:'Operator',
+      capabilities:{ ...emptyCapabilities(), runCommands:true }, tools:['bash'], skills:[] } },
+  });
+  await h.run();
+  assert.ok(h.requests.length);
+  for (const request of h.requests) assert.doesNotMatch(JSON.stringify(request.body), /amber test suite/);
+  assert.equal(h.events.some(({event})=>event.messageId==='stage.repositoryGuidance'),false);
+});
+
 test('a coding chat reads its rules, streams a real command and continues the same turn after a single stop', async t => {
   const previous = getTool('bash');
   if (!previous) { registerTool(bashTool); t.after(() => unregisterTool('bash')); }
@@ -523,7 +534,7 @@ test('a coding chat reads its rules, streams a real command and continues the sa
     : [message]), {
     project: true,
     text: 'Run npm test in this code project and report its result.',
-    profiles: { main: { id: 'main', name: 'Developer', capabilities: { ...emptyCapabilities(), runCommands: true }, tools: ['bash'], skills: [] } },
+    profiles: { main: { id: 'main', name: 'Developer', capabilities: { ...emptyCapabilities(), readFiles: true, runCommands: true }, tools: ['bash'], skills: [] } },
     onEvent(type, event) {
       if (type === 'tool_permission' && event.requestId) queueMicrotask(() => resolveFileSafety(event.requestId, 'once'));
       if (type === 'tool_output' && event.text?.includes('LOG_READY')) {

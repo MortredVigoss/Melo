@@ -104,6 +104,10 @@ export function createPrepareNode(turn) {
     const agentScopedSkills = filterSkillsForAgent(skills, activeAgentProfile);
     const requestToolPolicy = context.requestToolPolicy || {};
     const toolsProhibited = requestToolPolicy.toolsForbidden === true;
+    const materials = context.turnMaterials;
+    const ambientAllowed = source => activeAgentProfile.capabilities?.[source] !== false &&
+      context.capabilityScope?.capabilities?.[source] !== false && materials.allows(source,requestToolPolicy);
+    const projectAllowed = !isRemoteChannel && activeAgentProfile.contextSources?.projects !== false && ambientAllowed('readFiles');
     const skillsByMeaning = localFamilyDecides(config.interpretation, env.MELO_INTERPRETATION, 'skills');
     // "Try again" names no skill. The task it resumes does; when nothing says whether a message resumes one, the message before it counts too.
     const asked = context.interpretation?.text === latestUserMessage ? context.interpretation : null;
@@ -117,7 +121,7 @@ export function createPrepareNode(turn) {
     const toolRoutingPrompt = buildToolRoutingPrompt({ activeAgentProfile, agentConnectors });
 
     // Sync context assembly. Remote channels skip project and connector detail; the owner's skills are theirs too.
-    const projectContext = isRemoteChannel ? '' : buildProjectContextSection(project, activeAgentProfile);
+    const projectContext = projectAllowed ? materials.retain('readFiles',buildProjectContextSection(project, activeAgentProfile)) : '';
     const connectorPrompts = isRemoteChannel ? '' : summarizeConnectorPrompts(agentConnectors);
     const skillsPrompts = summarizeSkillsPrompts(turnSkills.inPrompt);
     // Attachment externalization (design §2.3): file-backed attachments are
@@ -149,7 +153,7 @@ export function createPrepareNode(turn) {
 
     // ── 2. Workspace context ───────────────────────────────────────────
     const dynamicContext = isRemoteChannel ? ''
-      : await buildDynamicContext(state, chat, workspace, agentConnectors.filter(c=>c.id!=="artifacts"), latestUserMessage);
+      : await buildDynamicContext(state, chat, workspace, agentConnectors.filter(c=>c.id!=="artifacts"), latestUserMessage, {includePreview:false});
     const allowLiveSpeech = isStandaloneGreeting({ text: latestUserMessage, messages: chat.messages, compactSummary: chat.compactSummary });
     sseEmitter?.('speech_policy', { allowLiveSpeech });
 
@@ -373,7 +377,7 @@ export function createPrepareNode(turn) {
 
     // Standalone greetings need no retrieval or embedding. A short confirmation
     // in an ongoing task ("好" / "ok") still keeps its full context.
-    const memoryDenied = requestToolPolicy[denialKey('knowledgeMemory')] === true;
+    const memoryDenied = !ambientAllowed('knowledgeMemory');
     const skipMemory = activeAgentProfile.contextSources?.memory === false || allowLiveSpeech || memoryDenied;
     // Project memory book + personal profile (design 2B): stable blocks for
     // local chats only — never for a remote channel audience, never when the
@@ -416,7 +420,7 @@ export function createPrepareNode(turn) {
       useKnowledge ? retrieveKnowledgeContext({state,chat,home:context.home,query:latestUserMessage,signal,provider:shared?.knowledge,
         onRetrieved:rows=>sseEmitter?.('execution_event',{kind:'pipeline',id:'knowledge:retrieval',module:'compute',messageId: 'stage.knowledge',status:'completed',output:rows.map(r=>`${r.title} [${r.start}-${r.end}]`).join('\n')})}) : '',
       readExecutionContext(context.home, chat, { excludedRunId: context.runId, enabled: !memoryDenied && !isRemoteChannel && activeAgentProfile.contextSources?.memory !== false }),
-      !isRemoteChannel && project && workspace?.rootPath
+      projectAllowed && project && workspace?.rootPath && materials.allows('readFiles')
         ? readRepositoryGuidance(workspace.rootPath).catch(error => { console.warn(`[coding.guidance] ${error.message}`); return null; })
         : null,
     ]);
@@ -439,7 +443,7 @@ export function createPrepareNode(turn) {
     // independent of that retired toggle and retain their existing UI.
     const vizInstructions = '';
     const hasProjectFiles =
-      !isRemoteChannel &&
+      projectAllowed &&
       Array.isArray(workspace?.filePaths) &&
       workspace.filePaths.length > 0;
     const citationInstructions = buildCitationInstructions({
@@ -474,12 +478,17 @@ export function createPrepareNode(turn) {
     }).round();
     const toolDefinitions = initial.roundSession.definitions;
     const toolsPrompt = initial.sections.find(section => section.id === 'tools')?.text || '';
+    const guidance = repositoryGuidanceSection(codingProject);
+    materials.retain('readFiles', guidance);
+    for (const value of [projectBook.text, personalProfile.text, sessionMemoryBlock, memoryContext, selectedMaterials, executionHistory]) {
+      materials.retain('knowledgeMemory', value);
+    }
     const buildPromptSections = () => buildReActPromptSections({
       config,
       profile: activeAgentProfile,
       modePrompt: modeDef.prompt,
       codingPractice: codingProject && !toolsProhibited ? codingPracticeInstructions(codingProject.gitRoot) : '',
-      repositoryGuidance: repositoryGuidanceSection(codingProject),
+      repositoryGuidance: guidance,
       projectContext,
       projectMemoryBook: projectBook.text,
       personalProfile: personalProfile.text,

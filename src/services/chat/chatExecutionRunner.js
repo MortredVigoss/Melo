@@ -1,4 +1,5 @@
 import { supplementPolicy } from './supplements.js';
+import { createTurnMaterials } from '../../runtime/turnMaterials.js';
 import { createTurnEffects } from '../../runtime/turnEffects.js';
 import { runDeadline } from '../../runtime/runDeadline.js';
 import { endTaskPermissions } from '../../safety/fileSafetyGate.js';
@@ -86,6 +87,7 @@ export async function runChatAgentExecutionGraph({
     const policy = initialTurnPolicy(context.interpretation);
     context = Object.freeze({ ...context, requestToolPolicy: Object.freeze(supplementPolicy(chat.id, policy, context)) });
   }
+  if (!context.turnMaterials) context = Object.freeze({ ...context, turnMaterials: createTurnMaterials(context.requestToolPolicy) });
   if (!context.turnEffects) context = Object.freeze({ ...context, turnEffects: createTurnEffects() });
   if (currentRequestContext() !== context) return runWithRequestContext(context, () => runChatAgentExecutionGraph({ ...arguments[0], context }));
   home ||= context.home;
@@ -102,7 +104,10 @@ export async function runChatAgentExecutionGraph({
   const modelResponses = [...uniqueModelReceipts(context.interpretation?.receipts || [])];
   const replyProvider = _dependencies.createReply || createOpenAICompatibleReply;
   const observedProviderReply = observeModelReplies(replyProvider, sseEmitter);
-  const observedReply = options => traceModelCall(options, observedProviderReply);
+  const observedReply = options => {
+    context.turnMaterials.check(currentRequestContext()?.requestToolPolicy);
+    return traceModelCall(options, observedProviderReply);
+  };
   // Run budget (design audit C1): one deadline / input-token / tool-call pool
   // for the whole turn, shared by this loop, synchronous compaction (it uses
   // the same wrapper), the tool executor and member/skill sub-loops. The

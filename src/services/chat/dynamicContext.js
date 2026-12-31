@@ -173,7 +173,7 @@ export function buildSelectedFileContextBlock(selectedFile, latestUserMessage = 
   ].join('\n');
 }
 
-export async function buildDynamicContext(state, chat, workspace, connectors, latestUserMessage = '') {
+export async function buildDynamicContext(state, chat, workspace, connectors, latestUserMessage = '', { includePreview = true } = {}) {
   const capabilities=effectiveAgentProfile(state,chat.agentId || 'main',chat.projectId)?.capabilities;
   const blocks = [];
   const threadContext = ensureChatThreadContext(chat, latestUserMessage);
@@ -183,7 +183,7 @@ export async function buildDynamicContext(state, chat, workspace, connectors, la
     blocks.push(renderedThreadContext);
   }
 
-  if ((!capabilities || capabilities.readFiles)) {
+  if (includePreview && (!capabilities || capabilities.readFiles)) {
     if (workspace.selectedFile) {
       blocks.push(buildSelectedFileContextBlock(workspace.selectedFile, latestUserMessage));
     }
@@ -198,7 +198,7 @@ export async function buildDynamicContext(state, chat, workspace, connectors, la
     }
   }
 
-  if ((!capabilities || capabilities.runCommands)) {
+  if (includePreview && (!capabilities || capabilities.runCommands)) {
     const projectRuns = state.commandRuns
       .filter(run => run.chatId === chat.id || (Boolean(chat.projectId) && run.projectId === chat.projectId))
       .slice(0, 3);

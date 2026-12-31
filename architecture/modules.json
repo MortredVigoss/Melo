@@ -24,8 +24,8 @@
       "tooling"
     ],
     "graph": {
-      "modules": 824,
-      "edges": 2962,
+      "modules": 825,
+      "edges": 2965,
       "roots": [
         "src",
         "desktop-ui",
@@ -1009,7 +1009,8 @@
           "module": "shared/agent/retrieval/toolNeeds.js",
           "importedBy": [
             "agents",
-            "media"
+            "media",
+            "platform"
           ]
         },
         {
@@ -1351,7 +1352,7 @@
         "knowledge": 5,
         "media": 29,
         "memory": 29,
-        "platform": 101,
+        "platform": 102,
         "projects": 10,
         "settings": 14,
         "sync": 2,
@@ -1367,7 +1368,7 @@
         "knowledge": 1,
         "media": 20,
         "memory": 13,
-        "platform": 53,
+        "platform": 55,
         "projects": 1,
         "settings": 15,
         "sync": 6,
@@ -1638,6 +1639,7 @@
           "src/services/chat/turnArchive.test.js",
           "src/services/chat/turnEffectsRepeat.test.js",
           "src/services/chat/turnLifecycle.test.js",
+          "src/services/chat/turnMaterials.test.js",
           "src/services/chat/turnScheduler.test.js",
           "src/services/chat/voiceTurn.graph.test.js",
           "src/services/chat/writtenAnswer.graph.test.js",
@@ -4719,7 +4721,7 @@
         "src/**"
       ],
       "modules": {
-        "src": 87
+        "src": 88
       },
       "entryModules": [
         {
@@ -4952,6 +4954,12 @@
           ]
         },
         {
+          "module": "src/runtime/turnMaterials.js",
+          "importedBy": [
+            "chat"
+          ]
+        },
+        {
           "module": "src/runtime/usage.js",
           "importedBy": [
             "agents",
@@ -5161,7 +5169,7 @@
         "agents": 33,
         "approvals": 20,
         "channels": 6,
-        "chat": 53,
+        "chat": 55,
         "desktop-shell": 2,
         "development": 2,
         "knowledge": 2,
@@ -5177,7 +5185,7 @@
         "agents": 62,
         "approvals": 52,
         "channels": 22,
-        "chat": 101,
+        "chat": 102,
         "desktop-shell": 21,
         "development": 11,
         "knowledge": 2,
@@ -5261,6 +5269,7 @@
           "src/runtime/storageInventory.test.js",
           "src/runtime/testIsolation.test.js",
           "src/runtime/turnEffects.test.js",
+          "src/runtime/turnMaterials.test.js",
           "src/runtime/usage.test.js",
           "src/runtime/usageLedger.test.js",
           "src/server.imports.smoke.test.js",

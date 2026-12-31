@@ -64,25 +64,32 @@ export function scopeProviderPayload(payload, policy) {
 // matches the live grant. Each iteration must remove at least one tool.
 // There is no await between the final check and the transport invocation.
 export async function sendModelRequest(fetchImpl, endpoint, init, payload, attempt = {}, transport, checkOwner) {
-  const policy = currentRequestContext()?.requestToolPolicy;
+  const {requestToolPolicy:policy,turnMaterials:materials} = currentRequestContext() || {};
   let request = scopeProviderPayload(payload,policy);
   for (;;) {
+    // A prepared body can contain an earlier receipt even with no tools
+    // in this round. Never record or send it under a superseded scope.
+    if (materials?.protected) {
+      for (let pending; (pending = pendingTurnReading(policy, init.signal));) await pending;
+      materials.check(policy);
+    }
     const body = await traceProviderPayload(request);
     // A reading itself has no tools and must never have to wait for itself.
-    if (request.tools?.length) {
+    if (request.tools?.length || materials?.protected) {
       for (let pending; (pending = pendingTurnReading(policy, init.signal));) await pending;
     }
     if (checkOwner) {
       await checkOwner();
       // An amendment can arrive during credential refresh. Project again
       // after it settles, and refresh the owner on the next iteration.
-      if (request.tools?.length) {
+      if (request.tools?.length || materials?.protected) {
         const pending=pendingTurnReading(policy,init.signal);
         if (pending) { await pending; continue; }
       }
     }
     init.signal?.throwIfAborted();
     requireCapability();
+    materials?.check(policy);
     const current = scopeProviderPayload(request, turnNeedsMessage(policy) ? { ...policy, networkUnconfirmed: true } : policy);
     if (current === request) {
       // Only the final, authorized body owns an attempt. Reprojection and

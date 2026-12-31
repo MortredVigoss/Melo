@@ -22,7 +22,8 @@ import {
   commandTemplateDescriptor,
 } from '../command/commandTemplates.js';
 
-export async function buildWorkspaceSnapshot(state, project, {chat,home}={}) {
+export async function buildWorkspaceSnapshot(state, project, {chat,home,purpose='editor'}={}) {
+  if (!['editor','turn'].includes(purpose)) throw new TypeError('Invalid workspace snapshot purpose');
   if (!project && !chat) {
     return {
       rootPath: null,
@@ -53,10 +54,17 @@ export async function buildWorkspaceSnapshot(state, project, {chat,home}={}) {
       selectedFilePath: null,
       selectedFile: null,
       commandTemplates: COMMAND_TEMPLATES.map(commandTemplateDescriptor),
-      commandRuns: state.commandRuns.filter(run => chat ? run.chatId === chat.id : run.projectId === project?.id).slice(0, 6),
+      commandRuns: purpose === 'turn' ? [] : state.commandRuns.filter(run => chat ? run.chatId === chat.id : run.projectId === project?.id).slice(0, 6),
     };
   }
 
+  // The editor may select its first file for display. A chat turn only
+  // needs the bound root. Tool reads get their own per-object authorization.
+  if (purpose === 'turn') return {
+    rootPath, exists:true, chatId:chat?.id || null, projectId:chat?.projectId || project?.id || null,
+    entries:[], filePaths:[], fileCount:0, selectedFilePath:null, selectedFile:null,
+    commandTemplates:COMMAND_TEMPLATES.map(commandTemplateDescriptor), commandRuns:[],
+  };
   const { entries, filePaths } = await cachedWorkspaceTree(rootPath, () => listWorkspaceEntries(rootPath));
   const selectedFilePath = filePaths.includes(state.settings.selectedFilePath)
     ? state.settings.selectedFilePath
