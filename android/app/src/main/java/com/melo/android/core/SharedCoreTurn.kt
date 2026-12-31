@@ -15,7 +15,9 @@ class SharedCoreTurn private constructor(private val runtime: SharedCoreRuntime,
     val completed get() = state["status"]?.jsonPrimitive?.content == "completed"
     val active get() = state["status"]?.jsonPrimitive?.content == "running"
     val roundsLeft get() = control.getValue("left").jsonPrimitive.int
-    suspend fun command(stage: String, facts: JsonObjectBuilder.() -> Unit = {}): String {
+    suspend fun command(stage: String, facts: JsonObjectBuilder.() -> Unit = {}): String =
+        decision(stage, facts).getValue("action").jsonPrimitive.content
+    private suspend fun decision(stage: String, facts: JsonObjectBuilder.() -> Unit): JsonObject {
         currentCoroutineContext().ensureActive()
         check(control["turnId"] == state["turnId"] && control["runId"] == state["runId"])
         val snapshot = control
@@ -25,7 +27,7 @@ class SharedCoreTurn private constructor(private val runtime: SharedCoreRuntime,
         }).jsonObject
         currentCoroutineContext().ensureActive()
         check(snapshot === control)
-        return next.getValue("action").jsonPrimitive.content
+        return next
     }
     suspend fun memberBoundary(): String {
         val exhausted = budget.exhausted()
@@ -60,10 +62,11 @@ class SharedCoreTurn private constructor(private val runtime: SharedCoreRuntime,
     }
     suspend fun request(review: Boolean = false) {
         budget.check()
-        val step = command("round") { put("checking", review) }
+        val command = decision("round") { put("checking", review) }
+        val step = command.text("action")
         if (step == "deliver") throw SharedTurnStopped("ROUND_LIMIT")
         if (step != "request" && step != "review") throw SharedTurnStopped(reason.ifBlank { "PENDING_EFFECT" })
-        event("request", buildJsonObject { put("kind", if (step == "review") "check" else "tools") })
+        event("request", buildJsonObject { put("command", command); put("kind", if (step == "review") "check" else "tools") })
         if (!active) throw SharedTurnStopped(reason)
     }
     fun permits(id: String) = active && control.getValue("permits").jsonArray.any { it.jsonPrimitive.content == id }

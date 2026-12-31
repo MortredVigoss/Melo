@@ -4,10 +4,12 @@ import { COMMON_TOOLS, validateCommonTool } from './tools.js';
 import { AGENT_LOOP_CONTRACT, fillTemplate } from './loopContract.js';
 import { createRepeatGuard, toolCallFingerprint } from './repeatGuard.js';
 import { replacementTarget, toolEffect } from './toolEffects.js';
+import { mixedQuestion } from './askUser.js';
 import { toolSettlement } from './turnLifecycle.js';
 
 // Portable turn state. All time and identity come from the owning Host.
 export const CORE_VERSION = 1;
+export const SCHEDULE_VERSION = 1;
 
 function fail(code, message) {
   const error = new Error(message);
@@ -24,7 +26,7 @@ export function startTurn({ runId, turnId, allowedTools = [], now, limits = {}, 
   const bounded = (key, fallback, max) => Number.isInteger(limits[key]) && limits[key] > 0 && limits[key] <= max ? limits[key] : fallback;
   const guardCount = (key, fallback, max) => Number.isSafeInteger(limits[key]) && limits[key] > 0 ? Math.min(limits[key], max) : fallback;
   return {
-    version: CORE_VERSION, runId, turnId, status: 'running', startedAt: now, lastNow: now, successfulEffects: [], repairing: false,
+    version: CORE_VERSION, sequence: 0, runId, turnId, status: 'running', startedAt: now, lastNow: now, successfulEffects: [], repairing: false,
     deadline: now + bounded('timeoutMs', AGENT_LOOP_CONTRACT.budget.deadlineMs, Number.MAX_SAFE_INTEGER - now),
     limits: { ...(limits.finalReport === true ? { finalReport: true } : {}), rounds: Number.isFinite(limits.rounds) ? Math.max(0, Math.min(AGENT_LOOP_CONTRACT.guardLimits.maxRounds, Math.floor(limits.rounds))) : AGENT_LOOP_CONTRACT.loop.maxIterations, callsPerRound: bounded('callsPerRound', AGENT_LOOP_CONTRACT.loop.maxCallsPerResponse, AGENT_LOOP_CONTRACT.loop.maxCallsPerResponse), errors: guardCount('errors', AGENT_LOOP_CONTRACT.guardLimits.consecutiveErrors, AGENT_LOOP_CONTRACT.guardLimits.maxConsecutiveErrors), stagnant: guardCount('stagnant', AGENT_LOOP_CONTRACT.guardLimits.stagnantRounds, AGENT_LOOP_CONTRACT.guardLimits.maxStagnantRounds) },
     allowedTools: [...new Set(allowedTools.filter(identity))], successfulTools: [], pendingTools: {}, rounds: 0, awaitingModel: false,
@@ -50,7 +52,10 @@ export function advanceTurn(previous, event, now) {
   if (!Number.isFinite(now) || now < previous.lastNow) fail('INVALID_CLOCK', 'The Host clock must be monotonic.');
   if (event?.runId !== previous.runId || event?.turnId !== previous.turnId) fail('TURN_MISMATCH', 'The event belongs to another turn.');
   if (previous.status !== 'running') fail('TURN_CLOSED', 'The turn has ended; late events cannot issue effects.');
-  const state = { ...previous, lastNow: now, callIds: [...previous.callIds], pending: [...previous.pending], progressKeys: [...previous.progressKeys], phoneTasks: [...(previous.phoneTasks || [])], successfulTools: [...(previous.successfulTools || [])], pendingTools: { ...previous.pendingTools }, pendingFingerprints: { ...previous.pendingFingerprints }, pendingEffects: { ...previous.pendingEffects } };
+  const sequence = previous.sequence ?? 0;
+  if (!Number.isSafeInteger(sequence) || sequence < 0 || sequence >= Number.MAX_SAFE_INTEGER)
+    fail('INVALID_TURN', 'Invalid event sequence.');
+  const state = { ...previous, sequence: sequence + 1, lastNow: now, callIds: [...previous.callIds], pending: [...previous.pending], progressKeys: [...previous.progressKeys], phoneTasks: [...(previous.phoneTasks || [])], successfulTools: [...(previous.successfulTools || [])], pendingTools: { ...previous.pendingTools }, pendingFingerprints: { ...previous.pendingFingerprints }, pendingEffects: { ...previous.pendingEffects } };
   const stop = reason => ({ ...state, status: 'blocked', reason, awaitingModel: false, pending: [], permitted: [] });
   if (event.type === 'cancel') return { ...state, status: 'cancelled', reason: 'CANCELLED', pending: [], permitted: [], awaitingModel: false };
   if (state.draining && (event.type !== 'result' || !state.pending.includes(event.callId))) fail('DEADLINE_EXCEEDED', 'Only pending receipts may drain after expiry.');
@@ -66,6 +71,16 @@ export function advanceTurn(previous, event, now) {
     case 'request':
       if (state.pending.length || state.awaitingModel) fail('PENDING_EFFECT', 'Pair every effect with a result before the next model request.');
       if (event.kind && !['tools', 'check', 'delivery'].includes(event.kind)) fail('INVALID_REQUEST_KIND', 'Unknown model request kind.');
+      // Legacy reducers can still replay untagged events. Live model dispatches
+      // are bound to one decision and cannot cross a turn or an intervening event.
+      if ('command' in event) {
+        const cmd = event.command;
+        const expected = event.kind === 'check' || event.mode === 'review' ? 'review' :
+          event.kind === 'delivery' || previous.rounds >= previous.limits.rounds ? 'deliver' : 'request';
+        if (cmd?.version !== SCHEDULE_VERSION || cmd.runId !== previous.runId || cmd.turnId !== previous.turnId ||
+          cmd.sequence !== sequence || cmd.stage !== 'round' || cmd.action !== expected)
+          fail('STALE_COMMAND', 'Model command no longer matches the turn.');
+      }
       // How often an answer is reviewed follows from the goal (goal.js), not from a number here.
       if (event.kind === 'check' || event.mode === 'review') {
         state.requestMode = 'review';
@@ -119,9 +134,9 @@ export function advanceTurn(previous, event, now) {
       // whole reply even when the question itself is invalid, unavailable
       // to a member, or beyond the round's admission window.
       const question = AGENT_LOOP_CONTRACT.choices.tool;
-      const mixedQuestion = calls.length > 1 && calls.some(call => call.name === question.name);
+      const blockBatch = mixedQuestion(calls.map(call => call.name));
       state.permitted = calls.filter((call, index) => {
-        if (mixedQuestion) {
+        if (blockBatch) {
           state.rejections[call.id] = 'QUESTION_MIXED';
           state.rejectionResults[call.id] = { ok: false, error: 'QUESTION_MIXED', output: question.aloneOutput,
             meta: { bookkeeping: true, executionStarted: false } };

@@ -191,6 +191,7 @@ final class PhoneCoreTurn {
     }
     private var state: [String: Any]
     private var control: [String: Any]
+    private var modelCommand: [String: Any]?
     private static func clock() -> Double { ProcessInfo.processInfo.systemUptime * 1000 }
     var effects: [String: Any] { ["internalRouting":true,"successfulEffects":state["successfulEffects"] ?? [],"uncertainEffects":state["uncertainEffects"] ?? []] }
     var rounds: Int { state["rounds"] as? Int ?? 0 }
@@ -213,7 +214,14 @@ final class PhoneCoreTurn {
     }
     @discardableResult func event(_ type: String, _ fields: [String: Any] = [:]) throws -> Bool {
         var event = fields
-        if type == "request", event["kind"] == nil { event["kind"] = event["mode"] as? String == "review" ? "check" : "tools" }
+        if type == "request" {
+            let review = event["mode"] as? String == "review" || event["kind"] as? String == "check"
+            if modelCommand == nil { _ = try command("round", ["checking": review]) }
+            guard let admission = modelCommand else { throw SharedAgentCoreError.invalidReply }
+            event["command"] = admission
+            event["kind"] = review ? "check" : "tools"
+        }
+        modelCommand = nil
         event["type"] = type; event["runId"] = state["runId"]; event["turnId"] = state["turnId"]
         guard let value = SharedLoopPolicy.value("tracedAdvance", ["state": state, "event": event, "now": Self.clock()]) as? [String: Any] else {
             state["status"] = "blocked"; state["reason"] = "INVALID_LOOP_EVENT"
@@ -232,6 +240,7 @@ final class PhoneCoreTurn {
         input["stage"] = stage
         guard let result = SharedLoopPolicy.value("dispatchPlan", ["control": control, "facts": input]) as? [String: Any],
               let action = result["action"] as? String else { throw SharedAgentCoreError.invalidReply }
+        modelCommand = stage == "round" ? result : nil
         return action
     }
     func resumeData(inFlight: Bool = false) throws -> Data {
@@ -247,6 +256,7 @@ final class PhoneCoreTurn {
         else { throw SharedAgentCoreError.invalidReply }
         state = next
         control = plan
+        modelCommand = nil
     }
     func permits(_ id: String) -> Bool { active && (control["permits"] as? [String] ?? []).contains(id) }
     func rejection(_ id: String) -> (code: String, output: String) {

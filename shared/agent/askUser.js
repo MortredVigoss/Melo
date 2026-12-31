@@ -14,6 +14,7 @@ import { settleOpenClaim } from './openClaim.js';
 const POLICY = AGENT_LOOP_CONTRACT.choices, LIMITS = POLICY.limits, { fields } = POLICY.tool;
 export const ASK_USER_NAME = POLICY.tool.name;
 export const ASK_USER_ALONE = POLICY.tool.aloneOutput;
+export const mixedQuestion = names => names.length > 1 && names.includes(ASK_USER_NAME);
 export const ASK_USER_DEFINITION = Object.freeze({ name: ASK_USER_NAME, description: POLICY.tool.description, parameters: { type: 'object', additionalProperties: false,
   properties: {
     question: { type: 'string', maxLength: LIMITS.questionChars, description: fields.question },

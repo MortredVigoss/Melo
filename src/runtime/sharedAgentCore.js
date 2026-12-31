@@ -64,11 +64,14 @@ export function createCoreTurn({ runId = currentLoopTrace()?.context.runId || ra
   let { state, control } = initial;
   const observe = events => { for (const event of events) traceEvent(event.type, event.data, event.payload, { round: event.round, ...(event.spanId ? { spanId: runId + ':' + event.spanId, parentSpanId: runId } : {}) }); };
   observe(initial.events);
-  const advance = event => {
+  const extend = () => {
     if (state.status === 'running' && !state.draining && Number.isFinite(budget?.deadlineAt) && budget.deadlineAt > state.deadline && budget.deadlineAt > clock()) {
       const extension = tracedAdvance(state, { type: 'extend-deadline', runId, turnId, deadline: Math.ceil(budget.deadlineAt) }, clock());
       ({ state, control } = extension); observe(extension.events);
     }
+  };
+  const advance = event => {
+    if (event.type !== 'request') extend();
     const next = tracedAdvance(state, event, clock()); ({ state, control } = next); observe(next.events); };
   const observations = [];
   let task = typeof goal === 'string' ? startGoal(goal, runId, messages, interpretation) : null;
@@ -110,7 +113,7 @@ export function createCoreTurn({ runId = currentLoopTrace()?.context.runId || ra
     next(stage, facts = {}) {
       const result = dispatchPlan(control, { ...facts, stage, checking: task?.phase === 'checking',
         repair: task?.phase === 'working' && task.reviewReused === true });
-      traceEvent('loop.command', { stage, action: result.action, reason: result.reason, round: control.rounds });
+      traceEvent('loop.command', { stage, action: result.action, reason: result.reason, round: control.rounds, sequence: result.sequence });
       return result;
     },
     inheritRisk(member, reply) {
@@ -224,9 +227,11 @@ export function createCoreTurn({ runId = currentLoopTrace()?.context.runId || ra
     permits(callId) { return control.permits.includes(callId); },
     update(type, fields = {}) {
       if (type === 'request') {
-        const { action, reason } = this.next('round');
+        extend();
+        const command = this.next('round');
+        const { action, reason } = command;
         if (action !== 'request' && action !== 'review') throw Object.assign(new Error('Unexpected model request'), { code: reason });
-        fields = { ...fields, kind: action === 'review' ? 'check' : 'tools' };
+        fields = { ...fields, command, kind: action === 'review' ? 'check' : 'tools' };
       }
       if (type === 'calls') fields = { ...fields, calls: fields.calls.map(call => ({ ...call, effect: effectOf(call), fingerprint: fingerprintOf(call) })) };
       if (type === 'feedback' && (fields.successfulEffects?.length || fields.uncertainEffects?.length)) writes += 1;

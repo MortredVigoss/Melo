@@ -1,11 +1,9 @@
 // Host-independent control plane. Inputs are observations from the host,
 // never arbitrary model JSON. No I/O, wall clock, credentials or storage.
-import { ASK_USER_NAME } from './askUser.js';
+import { ASK_USER_NAME, mixedQuestion } from './askUser.js';
 import { ROUTE_NAME } from './internalRouting.js';
 import { TASK_PROGRESS_NAME } from './taskEvaluation.js';
-import { CORE_VERSION } from './turn.js';
-
-export const SCHEDULE_VERSION = 1;
+import { CORE_VERSION, SCHEDULE_VERSION } from './turn.js';
 const validId = value => typeof value === 'string' && value.trim() && value.length <= 256;
 const natural = n => Number.isSafeInteger(n) && n >= 0;
 function requireFact(ok) {
@@ -21,7 +19,7 @@ export function dispatchView(state) {
     Array.isArray(state.permitted));
   const active = state.status === 'running';
   const allowed = new Set(active && !state.draining ? state.permitted : []);
-  return {version:SCHEDULE_VERSION,runId:state.runId,turnId:state.turnId,active,
+  return {version:SCHEDULE_VERSION,sequence:state.sequence ?? 0,runId:state.runId,turnId:state.turnId,active,
     left:Math.max(0,state.limits.rounds-state.rounds),rounds:state.rounds,
     awaiting:state.awaitingModel === true, pending:state.pending.length,
     draining:Boolean(state.draining),reason:state.reason || '',
@@ -36,9 +34,13 @@ const booleans = ['cancelled','exhausted','changed','checking','member','standal
 // host does not send the conversation, tool arguments or tokens here.
 export function dispatchPlan(view,facts) {
   requireFact(view?.version === SCHEDULE_VERSION && validId(view.runId) && validId(view.turnId) &&
-    natural(view.left) && natural(view.pending) && natural(view.rounds) &&
+    natural(view.sequence) && natural(view.left) && natural(view.pending) && natural(view.rounds) &&
     ['active','draining','awaiting'].every(k=>typeof view[k]==='boolean') &&
     facts && typeof facts==='object' && booleans.every(k=>!(k in facts)||typeof facts[k]==='boolean'));
+  const {version,sequence,runId,turnId}=view;
+  return {version,sequence,runId,turnId,stage:facts.stage,...select(view,facts)};
+}
+function select(view,facts) {
   if (facts.cancelled) return command('stop','CANCELLED');
   if (!view.active) return command(facts.member && !facts.standalone ? 'handoff':'stop',view.reason);
   if (view.pending || view.draining) return command('collect','PENDING_EFFECT');
@@ -60,7 +62,7 @@ export function dispatchPlan(view,facts) {
       const calls=facts.names;
       requireFact(Array.isArray(calls) && calls.every(name=>typeof name==='string'));
       if (!calls.length) return command(facts.member && !facts.standalone?'handoff':'candidate');
-      if (calls.length>1 && calls.includes(ASK_USER_NAME)) return command('refuseBatch','QUESTION_MIXED');
+      if (mixedQuestion(calls)) return command('refuseBatch','QUESTION_MIXED');
       if (!facts.member && !facts.rejected) {
         if (calls.length===1 && facts.progress && calls[0]===TASK_PROGRESS_NAME) return command('progress');
         if (calls.length===1 && facts.ask && calls[0]===ASK_USER_NAME) return command('ask');
@@ -108,7 +110,7 @@ export function dispatchCheckpoint(state, journal) {
   if (journal === undefined) requireFact(view.active && !view.pending && !view.draining);
   else requireFact(journal && typeof journal.inFlight === 'boolean');
   return {scheduleVersion:SCHEDULE_VERSION, coreVersion:state.version, ...portable(state),
-    boundary:{runId:view.runId,turnId:view.turnId,round:view.rounds,pending:view.pending,
+    boundary:{runId:view.runId,turnId:view.turnId,sequence:view.sequence,round:view.rounds,pending:view.pending,
       settled:state.callIds.length-view.pending, inFlight:!!journal?.inFlight,
       closed:!view.active || view.draining}};
 }
@@ -121,11 +123,12 @@ export function restoreDispatch(state,saved) {
   if ('boundary' in saved || 'scheduleVersion' in saved) {
     const b=saved.boundary;
     requireFact(b && b.inFlight===false && b.closed===false && validId(b.runId) && validId(b.turnId) &&
-      natural(b.pending) && natural(b.settled) && b.round===saved.rounds &&
+      natural(b.sequence) && natural(b.pending) && natural(b.settled) && b.round===saved.rounds &&
       b.settled + b.pending === saved.callIds?.length);
   }
   const prior=portable(saved);
-  const restored={...state,...prior};
+  const restored={...state,...prior,sequence:Math.max(view.sequence,saved.boundary?.sequence ?? 0)+1};
+  requireFact(natural(restored.sequence));
   for(const key of ['successfulEffects','uncertainEffects','callIds','phoneTasks','successfulTools'])
     restored[key]=[...new Set([...(state[key]||[]),...(prior[key]||[])])];
   return {state:restored,control:dispatchView(restored)};

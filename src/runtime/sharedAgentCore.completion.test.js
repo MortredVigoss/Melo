@@ -50,3 +50,17 @@ test('the record holds the path a write or a move really used, not the one it wa
   const move = carriedOut('file_move', { src: 'a.txt', dst: 'b.txt' }, { ok: true, meta: { src: '/workspace/dir/a.txt', dst: '/workspace/b.txt' } });
   assert.deepEqual(move.row.binding, { operation: 'move', targets: ['/workspace/b.txt', 'b.txt'], sources: ['/workspace/dir/a.txt', 'dir/a.txt'] });
 });
+
+test('a host cannot issue another model request while waiting or retain settled permits',()=>{
+  const turn=createCoreTurn({goal:'check',allowedTools:['file_read'],clock:()=>1});
+  assert.equal(turn.next('round').action,'request');
+  turn.update('request');
+  assert.throws(()=>turn.update('request'),{code:'PENDING_MODEL'});
+  const call={id:'read',name:'file_read',arguments:{path:'record'}};
+  turn.update('calls',{calls:[call]});
+  assert.equal(turn.permits(call.id),true);
+  assert.throws(()=>turn.update('request'),{code:'PENDING_EFFECT'});
+  turn.results([{call,result:{ok:true,output:'record'}}]);
+  assert.equal(turn.permits(call.id),false);
+  assert.equal(turn.next('round').action,'request');
+});

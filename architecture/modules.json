@@ -24,8 +24,8 @@
       "tooling"
     ],
     "graph": {
-      "modules": 822,
-      "edges": 2952,
+      "modules": 824,
+      "edges": 2962,
       "roots": [
         "src",
         "desktop-ui",
@@ -790,8 +790,8 @@
         "ios/Tests/SharedAgentCoreTests.swift"
       ],
       "modules": {
-        "desktop-ui": 45,
-        "shared": 69,
+        "desktop-ui": 46,
+        "shared": 70,
         "src": 78
       },
       "entryModules": [
@@ -1351,7 +1351,7 @@
         "knowledge": 5,
         "media": 29,
         "memory": 29,
-        "platform": 100,
+        "platform": 101,
         "projects": 10,
         "settings": 14,
         "sync": 2,
@@ -1423,6 +1423,7 @@
         "desktop-ui/features/chat/turnDelivery.js",
         "desktop-ui/features/chat/turnPresentation.js",
         "desktop-ui/features/chat/turnReceiver.js",
+        "desktop-ui/features/chat/turnTiming.js",
         "desktop-ui/features/chat/viewComposer.js",
         "desktop-ui/features/chat/viewMessage.js",
         "desktop-ui/features/chat/viewThread.js",
@@ -1510,6 +1511,7 @@
           "desktop-ui/features/chat/threadWindow.test.js",
           "desktop-ui/features/chat/transferCopy.test.js",
           "desktop-ui/features/chat/turnPresentation.test.js",
+          "desktop-ui/features/chat/turnTiming.test.js",
           "desktop-ui/features/runs/controller.test.js",
           "desktop-ui/linkActions.test.js",
           "desktop-ui/liveRun.browser.test.js",
@@ -1526,6 +1528,7 @@
           "shared/agent/context.test.js",
           "shared/agent/coreFixes.test.js",
           "shared/agent/deliveryBudget.test.js",
+          "shared/agent/dispatchPlan.test.js",
           "shared/agent/evidence.test.js",
           "shared/agent/execution.test.js",
           "shared/agent/goal.test.js",
@@ -5174,7 +5177,7 @@
         "agents": 62,
         "approvals": 52,
         "channels": 22,
-        "chat": 100,
+        "chat": 101,
         "desktop-shell": 21,
         "development": 11,
         "knowledge": 2,

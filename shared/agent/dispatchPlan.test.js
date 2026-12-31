@@ -167,3 +167,18 @@ test('journal write-ahead blocks uncertain recovery, safe prefixes restore only 
     assert.equal(resume({...saved,...patch}).ok,false);
   }
 });
+
+test('a model command cannot be reused after another event, on another turn, or for a different phase',()=>{
+  const state=start();
+  const request=value('dispatchPlan',{state,facts:{stage:'round'}});
+  const accepted=send(state,'request',{command:request,kind:'tools'});
+  assert.equal(accepted.awaitingModel,true);
+  const later=send(accepted,'feedback');
+  for(const [cursor,kind] of [[later,'tools'],[{...state,turnId:'other'},'tools'],[{...state,runId:'other'},'tools'],[state,'check']]) {
+    assert.throws(()=>send(cursor,'request',{command:request,kind}),{code:'STALE_COMMAND'});
+  }
+  const review=value('dispatchPlan',{state:later,facts:{stage:'round',checking:true}});
+  assert.equal(send(later,'request',{command:review,kind:'check'}).requestMode,'review');
+  const saved=value('dispatchCheckpoint',{state:later});
+  assert.equal(saved.boundary.sequence,later.sequence);
+});
