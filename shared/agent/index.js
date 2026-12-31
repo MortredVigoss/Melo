@@ -10,6 +10,7 @@ import { familyReading } from './interpretation/reading.js';
 import { modelCapabilityOperation } from './modelCapabilities.js';
 import { PROVIDER_DEFAULTS } from './providerDefaults.js';
 import { runTaskReplay } from './taskReplay.js';
+import { dispatchView, dispatchPlan, dispatchCheckpoint, restoreDispatch } from './dispatchPlan.js';
 import { CORE_VERSION, startTurn, advanceTurn, turnStopReply } from './turn.js';
 import { planRequest } from './search.js';
 import { toolCatalog, validateCommonTool, normalizeRuntimeConfig, normalizeSearchResponse, normalizeFetchedPage, searchRequest, boardSkillsRequest, normalizeBoardSkillsResponse } from './tools.js';
@@ -59,6 +60,10 @@ export function evaluate(input) {
       case 'organizerNames': value = ORGANIZER_TOOLS.map(tool => tool.name); break;
       case 'organizer': value = organizerCommand(input.command); break;
       case 'trace': value = traceOperation(input); break;
+      case 'dispatchPlan': value = dispatchPlan(input.control ?? dispatchView(input.state),input.facts); break;
+      case 'dispatchView': value = dispatchView(input.state); break;
+      case 'dispatchCheckpoint': value = dispatchCheckpoint(input.state); break;
+      case 'restoreDispatch': value = restoreDispatch(input.state,input.saved); break;
       case 'tracedStart': value = tracedStart(input.turn); break;
       case 'tracedAdvance': value = tracedAdvance(input.state, input.event, input.now); break;
       case 'hello': value = { version: CORE_VERSION, runtime: 'melo-local-core', portable: true }; break;

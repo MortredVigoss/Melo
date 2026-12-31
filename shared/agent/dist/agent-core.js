@@ -6237,6 +6237,287 @@ function runTaskReplay(dataset) {
 return { runTaskReplay };
 })();
 
+modules["shared/agent/askUser.js"] = (() => {
+const { AGENT_LOOP_CONTRACT, contractRegExp, fillTemplate } = modules["shared/agent/loopContract.js"];
+const { messageForModel, choicesAsText, normalizeChoices, questionOf } = modules["shared/agent/choices.js"];
+const { settleOpenClaim } = modules["shared/agent/openClaim.js"];
+
+// How the Agent asks the user something, shared by all Hosts (2026-12-26).
+//
+// `ask_user` is answered by the host, only when it is called alone. It ends the turn (goal.js `askedGoal`):
+// nothing waits in memory for the answer, which may come tomorrow or after a restart. What the turn had done
+// is saved on the device that did it (`workRecord`) and given back to the turn that answers (`resumedWork`),
+// whether the user tapped or wrote. The host drops the record once an answer has been delivered.
+//
+// The record holds no limits. What the user had ruled out is read again from their own words together with the
+// answer (interpretation/request.js): a limit that only put off acting until they had chosen has ended, any other holds.
+const POLICY = AGENT_LOOP_CONTRACT.choices, LIMITS = POLICY.limits, { fields } = POLICY.tool;
+const ASK_USER_NAME = POLICY.tool.name;
+const ASK_USER_ALONE = POLICY.tool.aloneOutput;
+const ASK_USER_DEFINITION = Object.freeze({ name: ASK_USER_NAME, description: POLICY.tool.description, parameters: { type: 'object', additionalProperties: false,
+  properties: {
+    question: { type: 'string', maxLength: LIMITS.questionChars, description: fields.question },
+    options: { type: 'array', minItems: LIMITS.minOptions, maxItems: LIMITS.maxOptions, description: fields.options, items: { type: 'object', additionalProperties: false,
+      properties: {
+        label: { type: 'string', maxLength: LIMITS.labelChars, description: fields.label },
+        detail: { type: 'string', maxLength: LIMITS.detailChars, description: fields.detail },
+        recommended: { type: 'boolean', description: fields.recommended },
+      }, required: ['label'] } },
+    plans: { type: 'boolean', description: fields.plans },
+  }, required: ['question', 'options'] } });
+
+/**
+ * Whether the model's input has room for a question tool and suggestions. They are a convenience: with a small
+ * window, as local models have, they must not push out history or make a request fail that fitted without them.
+ */
+const roomForChoices = inputTokens => !(Number(inputTokens) < LIMITS.minInputTokens);
+
+/**
+ * Whether the Agent may ask in this turn. Two turns in a row that ended with a question, the second one without
+ * any work in between, are enough: the third gets on with it.
+ */
+function mayAsk(messages = [], { inputTokens } = {}) {
+  if (!roomForChoices(inputTokens)) return false;
+  const replies = (Array.isArray(messages) ? messages : []).filter(row => row?.role === 'assistant' && row.kind !== 'tool-trace').slice(-LIMITS.questionsInARow).map(questionOf);
+  return replies.length < LIMITS.questionsInARow || replies.some(row => !row) || replies.at(-1).worked === true;
+}
+
+/**
+ * The Agent's call, checked. `worked`: whether this turn used a tool before it asked. Writing out what the answers
+ * stand for is work as well, whether or not the Agent says that they are plans; `written` is that text.
+ */
+function askedQuestion(args, { worked = false, written = '' } = {}) {
+  const refuse = problem => ({ ok: false, output: fillTemplate(POLICY.tool.invalidTemplate, { problem }) });
+  if (typeof args?.question !== 'string' || !args.question.trim()) return refuse('the question is empty.');
+  const text = String(written || '').replace(/\s+/gu, ' ').trim();
+  if (args.plans === true && !text) return refuse('the plans are not written out in the text of this response.');
+  // None is dropped silently: the answers have to be those of the text.
+  if (args.options?.length > LIMITS.maxOptions) return refuse(`it has more than ${LIMITS.maxOptions} answers.`);
+  const choices = normalizeChoices({ kind: 'question', question: args.question, options: args.options });
+  if (choices && (worked || args.plans === true || choices.options.every(row => text.includes(row.label)))) choices.worked = true;
+  return choices ? { ok: true, choices } : refuse(`it needs ${LIMITS.minOptions} to ${LIMITS.maxOptions} different answers.`);
+}
+
+/** The message a question is delivered with: what the Agent wrote before it, then the question. */
+function questionReply(written, choices) {
+  const before = String(written || '').trim();
+  return settleOpenClaim(before).text.replace(/\s+/gu, ' ').trim().endsWith(choices.question) ? before : [before, choices.question].filter(Boolean).join('\n\n');
+}
+
+/**
+ * Messages the user may want to send next, from the marker line of an answer. Only a finished ordinary answer
+ * offers any: nothing is suggested below an urgent or high-risk matter, an objection, an open point or a failure.
+ */
+function suggestedNext(reply, { state = null, outcome = '' } = {}) {
+  const { next, claim, urgent, risk } = settleOpenClaim(reply);
+  if (!next || claim || urgent || risk || outcome !== 'completed') return null;
+  if (state && (state.urgent || state.highRisk || state.openClaim || state.unperformed || state.limitDelivery || state.independentReview?.doubts?.length)) return null;
+  return normalizeChoices({ kind: 'next', options: next.map(label => ({ label })) });
+}
+
+const SECRETS = AGENT_LOOP_CONTRACT.redaction.patterns.map(entry => [contractRegExp(entry, 'g'), entry.replacement]);
+const safe = (value, max) => SECRETS.reduce((text, [pattern, replacement]) => text.replace(pattern, replacement), typeof value === 'string' ? value : value === undefined ? '' : JSON.stringify(value)).slice(0, max).replace(/[\uD800-\uDBFF]$/u, '');
+const READ = new Set(['extracted', 'partial', 'provider']);
+
+/** The steps within `max` characters. The oldest results give way first; that something was changed is kept to the last. */
+function fit(steps, max) {
+  const rows = steps.map(row => ({ ...row })), size = () => JSON.stringify(rows).length;
+  for (const row of rows) {
+    if (size() <= max) return rows;
+    if (row.result?.length > LIMITS.shortResultChars) Object.assign(row, { result: row.result.slice(0, LIMITS.shortResultChars), shortened: true });
+  }
+  while (rows.length > 1 && size() > max) rows.splice(Math.max(0, rows.findIndex(row => !row.changes)), 1);
+  return rows;
+}
+
+/**
+ * What a turn that ends with a question had done, for the turn that answers it. `observations` are the rows of
+ * completion.js, `calls` the arguments the host kept of its calls and `effects` the fingerprints of the reducer.
+ * Secrets are taken out here; the record stays on the device that made it.
+ */
+function workRecord({ goalState, observations = [], calls = [], effects = {}, messageId = '', scope = '', at = '' } = {}) {
+  const given = new Map((Array.isArray(calls) ? calls : []).filter(call => call?.id).map(call => [String(call.id), call.arguments]));
+  const steps = (Array.isArray(observations) ? observations : []).flatMap(row => {
+    // The lines of a result list are in the output of the search itself.
+    if (row?.type === 'source') return READ.has(row.reading) && row.text ? [{ page: safe(row.url, 1000), reading: row.reading, result: safe(row.text, LIMITS.resultChars) }] : [];
+    if (row?.type === 'handoff') return [{ member: safe(row.name, 100), result: safe(row.text, LIMITS.resultChars) }];
+    if (row?.type !== 'tool' || row.executed !== true) return [];
+    const args = given.get(String(row.id)) ?? row.binding;
+    return [{ tool: safe(row.name, 100), ...(args === undefined ? {} : { arguments: safe(args, LIMITS.argumentChars) }), ok: row.ok === true,
+      ...(['read', 'compute', 'none', undefined].includes(row.effect) ? {} : { changes: true }), ...(row.output ? { result: safe(row.output, LIMITS.resultChars) } : {}) }];
+  });
+  const prints = rows => [...new Set((Array.isArray(rows) ? rows : []).filter(value => typeof value === 'string' && value.length <= 256))].slice(-256);
+  // Do not store a draft, the whole goal or member messages in a handoff.
+  const doubts = goalState?.independentReview?.doubts?.slice(0, 8).map(row => ({
+    statement: safe(row.statement, 300), problem: safe(row.problem, 600), basis: safe(row.basis, 300),
+  }));
+  const risk = goalState?.highRisk || goalState?.urgent || doubts?.length ? { highRisk: true,
+    ...(goalState?.urgent && { urgent: true }), ...(doubts?.length && { independentReview: { doubts } }) } : null;
+  return { version: 1, ...(risk && { risk }), messageId: String(messageId), ...(typeof scope === 'string' && scope ? { scope } : {}), at: String(at), steps: fit(steps, LIMITS.recordChars),
+    effects: { successful: prints(effects?.successful), uncertain: prints(effects?.uncertain) } };
+}
+
+/**
+ * The saved work for the turn that answers; null when there is none. `instructions` is null when nothing had been
+ * done. `earlier` distinguishes context from the new turn's execution receipts.
+ * This never lifts the replay fence for actions that already took place.
+ */
+function resumedWork(record, { questionId, scope, maxChars = LIMITS.recordChars } = {}) {
+  if (record?.version !== 1 || typeof questionId !== 'string' || !questionId || record.messageId !== questionId) return null;
+  // A new recipient, changed grants, or an older record can still prevent
+  // duplicate actions. Only the original scope may see the saved contents.
+  const same = typeof scope === 'string' && scope.length > 0 && record.scope === scope;
+  const steps = fit(same && Array.isArray(record.steps) ? record.steps : [], Math.min(LIMITS.recordChars, Math.max(LIMITS.shortResultChars, maxChars)));
+  const observations = steps.map((row, index) => ({ id: `earlier:${index}`, earlier: true, ok: row.ok !== false, executed: !row.member,
+    ...(row.page ? { type: 'source', url: row.page, reading: row.reading, text: row.result } : row.member ? { type: 'handoff', name: row.member, text: row.result }
+      : { type: 'tool', name: row.tool, effect: row.changes ? 'write' : 'read', output: row.result || '', ...(row.arguments ? { binding: row.arguments } : {}) }) }));
+  return { ...(record.risk?.highRisk && { risk: same ? record.risk : { highRisk: true } }),
+    instructions: steps.length ? POLICY.resumeInstruction + '\n' + JSON.stringify(steps) : null, observations,
+    effects: { successfulEffects: record.effects?.successful || [], uncertainEffects: record.effects?.uncertain || [], continued: true } };
+}
+
+/** For Hosts behind the JSON bridge. */
+function askUserOperation({ action, ...input } = {}) {
+  switch (action) {
+    case 'definition': return mayAsk(input.messages, { inputTokens: input.inputTokens }) ? ASK_USER_DEFINITION : null;
+    case 'room': return roomForChoices(input.inputTokens);
+    case 'ask': return askedQuestion(input.arguments, { worked: input.worked === true, written: input.reply });
+    case 'alone': return ASK_USER_ALONE;
+    case 'reply': return questionReply(input.reply, input.choices);
+    case 'suggest': return suggestedNext(input.reply, { state: input.state, outcome: input.outcome });
+    case 'normalize': return normalizeChoices(input.choices);
+    case 'forModel': return messageForModel(input.content, input.choices);
+    case 'text': return choicesAsText(input.content, input.choices, { spoken: input.spoken === true });
+    case 'record': return workRecord(input.work);
+    case 'resume': return resumedWork(input.record, { questionId: input.questionId, scope: input.scope, maxChars: input.maxChars });
+    default: throw Object.assign(new Error('Unknown ask_user action.'), { code: 'UNKNOWN_OPERATION' });
+  }
+}
+
+return { ASK_USER_NAME, ASK_USER_ALONE, ASK_USER_DEFINITION, roomForChoices, mayAsk, askedQuestion, questionReply, suggestedNext, workRecord, resumedWork, askUserOperation };
+})();
+
+modules["shared/agent/dispatchPlan.js"] = (() => {
+// Host-independent control plane. Inputs are observations from the host,
+// never arbitrary model JSON. No I/O, wall clock, credentials or storage.
+const { ASK_USER_NAME } = modules["shared/agent/askUser.js"];
+const { ROUTE_NAME } = modules["shared/agent/internalRouting.js"];
+const { TASK_PROGRESS_NAME } = modules["shared/agent/taskEvaluation.js"];
+const { CORE_VERSION } = modules["shared/agent/turn.js"];
+
+const SCHEDULE_VERSION = 1;
+const validId = value => typeof value === 'string' && value.trim() && value.length <= 256;
+const natural = n => Number.isSafeInteger(n) && n >= 0;
+function requireFact(ok) {
+  if (!ok) throw Object.assign(new Error('Invalid or stale turn control data.'), {code:'INVALID_SCHEDULE'});
+}
+
+// Return the small decision surface alongside the existing reducer result.
+// It is recomputed on each transition. Draining a late receipt must never
+// create another permit. Capabilities are still rechecked at actual I/O.
+function dispatchView(state) {
+  requireFact(state?.version === CORE_VERSION && validId(state.runId) && validId(state.turnId) &&
+    natural(state.rounds) && natural(state.limits?.rounds) && Array.isArray(state.pending) &&
+    Array.isArray(state.permitted));
+  const active = state.status === 'running';
+  const allowed = new Set(active && !state.draining ? state.permitted : []);
+  return {version:SCHEDULE_VERSION,runId:state.runId,turnId:state.turnId,active,
+    left:Math.max(0,state.limits.rounds-state.rounds),rounds:state.rounds,
+    awaiting:state.awaitingModel === true, pending:state.pending.length,
+    draining:Boolean(state.draining),reason:state.reason || '',
+    permits:state.pending.filter(id=>allowed.has(id))};
+}
+
+const command = (action,reason='') => ({action,reason});
+const booleans = ['cancelled','exhausted','changed','checking','member','standalone',
+  'ask','route','parallelRoutes','progress','rejected','repair','continueReview','memberBlocked'];
+
+// One pure decision per phase, with no side effects during replay. The
+// host does not send the conversation, tool arguments or tokens here.
+function dispatchPlan(view,facts) {
+  requireFact(view?.version === SCHEDULE_VERSION && validId(view.runId) && validId(view.turnId) &&
+    natural(view.left) && natural(view.pending) && natural(view.rounds) &&
+    ['active','draining','awaiting'].every(k=>typeof view[k]==='boolean') &&
+    facts && typeof facts==='object' && booleans.every(k=>!(k in facts)||typeof facts[k]==='boolean'));
+  if (facts.cancelled) return command('stop','CANCELLED');
+  if (!view.active) return command(facts.member && !facts.standalone ? 'handoff':'stop',view.reason);
+  if (view.pending || view.draining) return command('collect','PENDING_EFFECT');
+  switch(facts.stage) {
+    case 'round': {
+      if (view.awaiting) return command('wait','PENDING_MODEL');
+      if (facts.memberLimit!=null) requireFact(natural(facts.memberLimit));
+      const memberLimit = facts.memberLimit!=null && view.rounds>=facts.memberLimit;
+      if (facts.member && !facts.standalone && (facts.memberBlocked || memberLimit || !view.left || facts.exhausted))
+        return command('handoff',facts.exhausted?'BUDGET_EXHAUSTED':'ROUND_LIMIT');
+      if (facts.exhausted) return command('deliver','BUDGET_EXHAUSTED');
+      if (facts.checking) return command('review');
+      return view.left ? command('request') : command('deliver','ROUND_LIMIT');
+    }
+    case 'reply': {
+      if (!view.awaiting) return command('stop','UNEXPECTED_REPLY');
+      if (facts.changed) return command('supersede');
+      if (facts.checking) return command('verdict');
+      const calls=facts.names;
+      requireFact(Array.isArray(calls) && calls.every(name=>typeof name==='string'));
+      if (!calls.length) return command(facts.member && !facts.standalone?'handoff':'candidate');
+      if (calls.length>1 && calls.includes(ASK_USER_NAME)) return command('refuseBatch','QUESTION_MIXED');
+      if (!facts.member && !facts.rejected) {
+        if (calls.length===1 && facts.progress && calls[0]===TASK_PROGRESS_NAME) return command('progress');
+        if (calls.length===1 && facts.ask && calls[0]===ASK_USER_NAME) return command('ask');
+        if (facts.route && (calls.length===1 || facts.parallelRoutes) && calls.every(name=>name===ROUTE_NAME))
+          return command('delegate');
+      }
+      return command('tools');
+    }
+    case 'candidate':
+      if (facts.changed) return command('supersede');
+      if (facts.checking) return command('review');
+      return command(facts.repair?'repair':'complete');
+    case 'verdict':
+      if (facts.changed) return command('supersede');
+      return command(facts.continueReview?'repair':'complete');
+    default: requireFact(false);
+  }
+}
+
+// A versioned cursor can only carry accounting, effect evidence and
+// deduplication. New permissions, run identity, model state and deadlines
+// always come from a fresh admission, even when reading old untagged data.
+const counters=['rounds','errors','stagnant'];
+const flags=['reportIssued','repairing'];
+const lists=['failures','progressKeys','successfulTools','successfulEffects','uncertainEffects','callIds','phoneTasks'];
+function portable(state) {
+  const result={};
+  for(const key of counters) if(key in state) { requireFact(natural(state[key])); result[key]=state[key]; }
+  for(const key of flags) if(key in state) { requireFact(typeof state[key]==='boolean');result[key]=state[key]; }
+  for(const key of lists) if(key in state) {
+    const rows=state[key];
+    requireFact(Array.isArray(rows) && rows.every(row=>key==='failures' ?
+      row && typeof row==='object' && !Array.isArray(row) : typeof row==='string'));
+    result[key]=rows.slice();
+  }
+  return result;
+}
+function dispatchCheckpoint(state) {
+  const view=dispatchView(state);
+  requireFact(view.active && !view.pending && !view.draining);
+  return {scheduleVersion:SCHEDULE_VERSION,...portable(state)};
+}
+function restoreDispatch(state,saved) {
+  const view=dispatchView(state);
+  requireFact(view.active && !view.awaiting && !view.pending && !view.rounds && !state.callIds?.length &&
+    saved && typeof saved==='object' && !Array.isArray(saved) &&
+    (!Object.hasOwn(saved,'scheduleVersion') || saved.scheduleVersion===SCHEDULE_VERSION));
+  const prior=portable(saved);
+  const restored={...state,...prior};
+  for(const key of ['successfulEffects','uncertainEffects','callIds','phoneTasks','successfulTools'])
+    restored[key]=[...new Set([...(state[key]||[]),...(prior[key]||[])])];
+  return {state:restored,control:dispatchView(restored)};
+}
+
+return { SCHEDULE_VERSION, dispatchView, dispatchPlan, dispatchCheckpoint, restoreDispatch };
+})();
+
 modules["shared/agent/hostedSearch.js"] = (() => {
 // Credential values never enter Core. Hosts supply opaque credential/account digests.
 function connectionIdentity(input = {}) {
@@ -6721,166 +7002,6 @@ function modelRetry({ failure, earlier = [], remainingMs = null } = {}) {
 return { modelRetry };
 })();
 
-modules["shared/agent/askUser.js"] = (() => {
-const { AGENT_LOOP_CONTRACT, contractRegExp, fillTemplate } = modules["shared/agent/loopContract.js"];
-const { messageForModel, choicesAsText, normalizeChoices, questionOf } = modules["shared/agent/choices.js"];
-const { settleOpenClaim } = modules["shared/agent/openClaim.js"];
-
-// How the Agent asks the user something, shared by all Hosts (2026-12-26).
-//
-// `ask_user` is answered by the host, only when it is called alone. It ends the turn (goal.js `askedGoal`):
-// nothing waits in memory for the answer, which may come tomorrow or after a restart. What the turn had done
-// is saved on the device that did it (`workRecord`) and given back to the turn that answers (`resumedWork`),
-// whether the user tapped or wrote. The host drops the record once an answer has been delivered.
-//
-// The record holds no limits. What the user had ruled out is read again from their own words together with the
-// answer (interpretation/request.js): a limit that only put off acting until they had chosen has ended, any other holds.
-const POLICY = AGENT_LOOP_CONTRACT.choices, LIMITS = POLICY.limits, { fields } = POLICY.tool;
-const ASK_USER_NAME = POLICY.tool.name;
-const ASK_USER_ALONE = POLICY.tool.aloneOutput;
-const ASK_USER_DEFINITION = Object.freeze({ name: ASK_USER_NAME, description: POLICY.tool.description, parameters: { type: 'object', additionalProperties: false,
-  properties: {
-    question: { type: 'string', maxLength: LIMITS.questionChars, description: fields.question },
-    options: { type: 'array', minItems: LIMITS.minOptions, maxItems: LIMITS.maxOptions, description: fields.options, items: { type: 'object', additionalProperties: false,
-      properties: {
-        label: { type: 'string', maxLength: LIMITS.labelChars, description: fields.label },
-        detail: { type: 'string', maxLength: LIMITS.detailChars, description: fields.detail },
-        recommended: { type: 'boolean', description: fields.recommended },
-      }, required: ['label'] } },
-    plans: { type: 'boolean', description: fields.plans },
-  }, required: ['question', 'options'] } });
-
-/**
- * Whether the model's input has room for a question tool and suggestions. They are a convenience: with a small
- * window, as local models have, they must not push out history or make a request fail that fitted without them.
- */
-const roomForChoices = inputTokens => !(Number(inputTokens) < LIMITS.minInputTokens);
-
-/**
- * Whether the Agent may ask in this turn. Two turns in a row that ended with a question, the second one without
- * any work in between, are enough: the third gets on with it.
- */
-function mayAsk(messages = [], { inputTokens } = {}) {
-  if (!roomForChoices(inputTokens)) return false;
-  const replies = (Array.isArray(messages) ? messages : []).filter(row => row?.role === 'assistant' && row.kind !== 'tool-trace').slice(-LIMITS.questionsInARow).map(questionOf);
-  return replies.length < LIMITS.questionsInARow || replies.some(row => !row) || replies.at(-1).worked === true;
-}
-
-/**
- * The Agent's call, checked. `worked`: whether this turn used a tool before it asked. Writing out what the answers
- * stand for is work as well, whether or not the Agent says that they are plans; `written` is that text.
- */
-function askedQuestion(args, { worked = false, written = '' } = {}) {
-  const refuse = problem => ({ ok: false, output: fillTemplate(POLICY.tool.invalidTemplate, { problem }) });
-  if (typeof args?.question !== 'string' || !args.question.trim()) return refuse('the question is empty.');
-  const text = String(written || '').replace(/\s+/gu, ' ').trim();
-  if (args.plans === true && !text) return refuse('the plans are not written out in the text of this response.');
-  // None is dropped silently: the answers have to be those of the text.
-  if (args.options?.length > LIMITS.maxOptions) return refuse(`it has more than ${LIMITS.maxOptions} answers.`);
-  const choices = normalizeChoices({ kind: 'question', question: args.question, options: args.options });
-  if (choices && (worked || args.plans === true || choices.options.every(row => text.includes(row.label)))) choices.worked = true;
-  return choices ? { ok: true, choices } : refuse(`it needs ${LIMITS.minOptions} to ${LIMITS.maxOptions} different answers.`);
-}
-
-/** The message a question is delivered with: what the Agent wrote before it, then the question. */
-function questionReply(written, choices) {
-  const before = String(written || '').trim();
-  return settleOpenClaim(before).text.replace(/\s+/gu, ' ').trim().endsWith(choices.question) ? before : [before, choices.question].filter(Boolean).join('\n\n');
-}
-
-/**
- * Messages the user may want to send next, from the marker line of an answer. Only a finished ordinary answer
- * offers any: nothing is suggested below an urgent or high-risk matter, an objection, an open point or a failure.
- */
-function suggestedNext(reply, { state = null, outcome = '' } = {}) {
-  const { next, claim, urgent, risk } = settleOpenClaim(reply);
-  if (!next || claim || urgent || risk || outcome !== 'completed') return null;
-  if (state && (state.urgent || state.highRisk || state.openClaim || state.unperformed || state.limitDelivery || state.independentReview?.doubts?.length)) return null;
-  return normalizeChoices({ kind: 'next', options: next.map(label => ({ label })) });
-}
-
-const SECRETS = AGENT_LOOP_CONTRACT.redaction.patterns.map(entry => [contractRegExp(entry, 'g'), entry.replacement]);
-const safe = (value, max) => SECRETS.reduce((text, [pattern, replacement]) => text.replace(pattern, replacement), typeof value === 'string' ? value : value === undefined ? '' : JSON.stringify(value)).slice(0, max).replace(/[\uD800-\uDBFF]$/u, '');
-const READ = new Set(['extracted', 'partial', 'provider']);
-
-/** The steps within `max` characters. The oldest results give way first; that something was changed is kept to the last. */
-function fit(steps, max) {
-  const rows = steps.map(row => ({ ...row })), size = () => JSON.stringify(rows).length;
-  for (const row of rows) {
-    if (size() <= max) return rows;
-    if (row.result?.length > LIMITS.shortResultChars) Object.assign(row, { result: row.result.slice(0, LIMITS.shortResultChars), shortened: true });
-  }
-  while (rows.length > 1 && size() > max) rows.splice(Math.max(0, rows.findIndex(row => !row.changes)), 1);
-  return rows;
-}
-
-/**
- * What a turn that ends with a question had done, for the turn that answers it. `observations` are the rows of
- * completion.js, `calls` the arguments the host kept of its calls and `effects` the fingerprints of the reducer.
- * Secrets are taken out here; the record stays on the device that made it.
- */
-function workRecord({ goalState, observations = [], calls = [], effects = {}, messageId = '', scope = '', at = '' } = {}) {
-  const given = new Map((Array.isArray(calls) ? calls : []).filter(call => call?.id).map(call => [String(call.id), call.arguments]));
-  const steps = (Array.isArray(observations) ? observations : []).flatMap(row => {
-    // The lines of a result list are in the output of the search itself.
-    if (row?.type === 'source') return READ.has(row.reading) && row.text ? [{ page: safe(row.url, 1000), reading: row.reading, result: safe(row.text, LIMITS.resultChars) }] : [];
-    if (row?.type === 'handoff') return [{ member: safe(row.name, 100), result: safe(row.text, LIMITS.resultChars) }];
-    if (row?.type !== 'tool' || row.executed !== true) return [];
-    const args = given.get(String(row.id)) ?? row.binding;
-    return [{ tool: safe(row.name, 100), ...(args === undefined ? {} : { arguments: safe(args, LIMITS.argumentChars) }), ok: row.ok === true,
-      ...(['read', 'compute', 'none', undefined].includes(row.effect) ? {} : { changes: true }), ...(row.output ? { result: safe(row.output, LIMITS.resultChars) } : {}) }];
-  });
-  const prints = rows => [...new Set((Array.isArray(rows) ? rows : []).filter(value => typeof value === 'string' && value.length <= 256))].slice(-256);
-  // Do not store a draft, the whole goal or member messages in a handoff.
-  const doubts = goalState?.independentReview?.doubts?.slice(0, 8).map(row => ({
-    statement: safe(row.statement, 300), problem: safe(row.problem, 600), basis: safe(row.basis, 300),
-  }));
-  const risk = goalState?.highRisk || goalState?.urgent || doubts?.length ? { highRisk: true,
-    ...(goalState?.urgent && { urgent: true }), ...(doubts?.length && { independentReview: { doubts } }) } : null;
-  return { version: 1, ...(risk && { risk }), messageId: String(messageId), ...(typeof scope === 'string' && scope ? { scope } : {}), at: String(at), steps: fit(steps, LIMITS.recordChars),
-    effects: { successful: prints(effects?.successful), uncertain: prints(effects?.uncertain) } };
-}
-
-/**
- * The saved work for the turn that answers; null when there is none. `instructions` is null when nothing had been
- * done. `earlier` distinguishes context from the new turn's execution receipts.
- * This never lifts the replay fence for actions that already took place.
- */
-function resumedWork(record, { questionId, scope, maxChars = LIMITS.recordChars } = {}) {
-  if (record?.version !== 1 || typeof questionId !== 'string' || !questionId || record.messageId !== questionId) return null;
-  // A new recipient, changed grants, or an older record can still prevent
-  // duplicate actions. Only the original scope may see the saved contents.
-  const same = typeof scope === 'string' && scope.length > 0 && record.scope === scope;
-  const steps = fit(same && Array.isArray(record.steps) ? record.steps : [], Math.min(LIMITS.recordChars, Math.max(LIMITS.shortResultChars, maxChars)));
-  const observations = steps.map((row, index) => ({ id: `earlier:${index}`, earlier: true, ok: row.ok !== false, executed: !row.member,
-    ...(row.page ? { type: 'source', url: row.page, reading: row.reading, text: row.result } : row.member ? { type: 'handoff', name: row.member, text: row.result }
-      : { type: 'tool', name: row.tool, effect: row.changes ? 'write' : 'read', output: row.result || '', ...(row.arguments ? { binding: row.arguments } : {}) }) }));
-  return { ...(record.risk?.highRisk && { risk: same ? record.risk : { highRisk: true } }),
-    instructions: steps.length ? POLICY.resumeInstruction + '\n' + JSON.stringify(steps) : null, observations,
-    effects: { successfulEffects: record.effects?.successful || [], uncertainEffects: record.effects?.uncertain || [], continued: true } };
-}
-
-/** For Hosts behind the JSON bridge. */
-function askUserOperation({ action, ...input } = {}) {
-  switch (action) {
-    case 'definition': return mayAsk(input.messages, { inputTokens: input.inputTokens }) ? ASK_USER_DEFINITION : null;
-    case 'room': return roomForChoices(input.inputTokens);
-    case 'ask': return askedQuestion(input.arguments, { worked: input.worked === true, written: input.reply });
-    case 'alone': return ASK_USER_ALONE;
-    case 'reply': return questionReply(input.reply, input.choices);
-    case 'suggest': return suggestedNext(input.reply, { state: input.state, outcome: input.outcome });
-    case 'normalize': return normalizeChoices(input.choices);
-    case 'forModel': return messageForModel(input.content, input.choices);
-    case 'text': return choicesAsText(input.content, input.choices, { spoken: input.spoken === true });
-    case 'record': return workRecord(input.work);
-    case 'resume': return resumedWork(input.record, { questionId: input.questionId, scope: input.scope, maxChars: input.maxChars });
-    default: throw Object.assign(new Error('Unknown ask_user action.'), { code: 'UNKNOWN_OPERATION' });
-  }
-}
-
-return { ASK_USER_NAME, ASK_USER_ALONE, ASK_USER_DEFINITION, roomForChoices, mayAsk, askedQuestion, questionReply, suggestedNext, workRecord, resumedWork, askUserOperation };
-})();
-
 modules["shared/agent/media/appLinks.js"] = (() => {
 const { bilibiliVideoUrl, douyinVideoUrl, youtubeWatchUrl } = modules["shared/agent/media/publicPlatforms.js"];
 // Portable policy only. Native hosts own Intent dispatch and visible verification.
@@ -6928,6 +7049,7 @@ return { mediaAppLink };
 
 modules["shared/agent/trace.js"] = (() => {
 const { AGENT_LOOP_CONTRACT, contractRegExp } = modules["shared/agent/loopContract.js"];
+const { dispatchView } = modules["shared/agent/dispatchPlan.js"];
 const { startTurn, advanceTurn } = modules["shared/agent/turn.js"];
 
 const TRACE_LIMITS = Object.freeze({ maxEvents: 10000, maxRunBytes: 64 * 1024 * 1024, maxEventBytes: 64 * 1024, maxArtifactBytes: 4 * 1024 * 1024, maxQueue: 128, flushMs: 100, retentionDays: 30, maxRuns: 200, maxBytes: 500 * 1024 * 1024 });
@@ -7046,7 +7168,7 @@ function traceOperation(input) {
 const summary = state => ({ status: state.status, reason: state.reason, round: state.rounds, errors: state.errors, pending: state.pending, permitted: state.permitted, awaitingModel: state.awaitingModel, stagnant: state.stagnant, deviceProgress: state.deviceProgress || null, limits: state.limits });
 function tracedStart(turn) {
   const state = startTurn(turn);
-  return { state, events: [{ type: 'loop.transition', data: { from: null, to: summary(state) } }, { type: 'capabilities.snapshot', payload: { allowedTools: state.allowedTools }, data: { source: 'loop-admission', toolSchemaCaptured: false } }] };
+  return { state, control:dispatchView(state), events: [{ type: 'loop.transition', data: { from: null, to: summary(state) } }, { type: 'capabilities.snapshot', payload: { allowedTools: state.allowedTools }, data: { source: 'loop-admission', toolSchemaCaptured: false } }] };
 }
 function tracedAdvance(previous, event, now) {
   const state = advanceTurn(previous, event, now);
@@ -7057,7 +7179,7 @@ function tracedAdvance(previous, event, now) {
     events.push({ ...fields, type: state.permitted.includes(call.id) ? 'tool.admitted' : 'tool.rejected', data: { ...fields.data, reason: state.rejections?.[call.id] || null, effectState: 'not_started' } });
   }
   if (event.type === 'result') events.push({ type: 'loop.receipt', round: state.rounds, data: { callId: event.callId, ok: event.ok, code: event.code || null, captureLevel: 'reducer-summary' } });
-  return { state, events };
+  return { state, control:dispatchView(state), events };
 }
 
 return { TRACE_LIMITS, traceSnapshot, expiredTraces, traceOperation, tracedStart, tracedAdvance };
@@ -7633,6 +7755,7 @@ const { familyReading } = modules["shared/agent/interpretation/reading.js"];
 const { modelCapabilityOperation } = modules["shared/agent/modelCapabilities.js"];
 const { PROVIDER_DEFAULTS } = modules["shared/agent/providerDefaults.js"];
 const { runTaskReplay } = modules["shared/agent/taskReplay.js"];
+const { dispatchView, dispatchPlan, dispatchCheckpoint, restoreDispatch } = modules["shared/agent/dispatchPlan.js"];
 const { CORE_VERSION, startTurn, advanceTurn, turnStopReply } = modules["shared/agent/turn.js"];
 const { planRequest } = modules["shared/agent/search.js"];
 const { toolCatalog, validateCommonTool, normalizeRuntimeConfig, normalizeSearchResponse, normalizeFetchedPage, searchRequest, boardSkillsRequest, normalizeBoardSkillsResponse } = modules["shared/agent/tools.js"];
@@ -7682,6 +7805,10 @@ function evaluate(input) {
       case 'organizerNames': value = ORGANIZER_TOOLS.map(tool => tool.name); break;
       case 'organizer': value = organizerCommand(input.command); break;
       case 'trace': value = traceOperation(input); break;
+      case 'dispatchPlan': value = dispatchPlan(input.control ?? dispatchView(input.state),input.facts); break;
+      case 'dispatchView': value = dispatchView(input.state); break;
+      case 'dispatchCheckpoint': value = dispatchCheckpoint(input.state); break;
+      case 'restoreDispatch': value = restoreDispatch(input.state,input.saved); break;
       case 'tracedStart': value = tracedStart(input.turn); break;
       case 'tracedAdvance': value = tracedAdvance(input.state, input.event, input.now); break;
       case 'hello': value = { version: CORE_VERSION, runtime: 'melo-local-core', portable: true }; break;

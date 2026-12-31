@@ -1,4 +1,5 @@
 import { AGENT_LOOP_CONTRACT, contractRegExp } from './loopContract.js';
+import { dispatchView } from './dispatchPlan.js';
 import { startTurn, advanceTurn } from './turn.js';
 
 export const TRACE_LIMITS = Object.freeze({ maxEvents: 10000, maxRunBytes: 64 * 1024 * 1024, maxEventBytes: 64 * 1024, maxArtifactBytes: 4 * 1024 * 1024, maxQueue: 128, flushMs: 100, retentionDays: 30, maxRuns: 200, maxBytes: 500 * 1024 * 1024 });
@@ -117,7 +118,7 @@ export function traceOperation(input) {
 const summary = state => ({ status: state.status, reason: state.reason, round: state.rounds, errors: state.errors, pending: state.pending, permitted: state.permitted, awaitingModel: state.awaitingModel, stagnant: state.stagnant, deviceProgress: state.deviceProgress || null, limits: state.limits });
 export function tracedStart(turn) {
   const state = startTurn(turn);
-  return { state, events: [{ type: 'loop.transition', data: { from: null, to: summary(state) } }, { type: 'capabilities.snapshot', payload: { allowedTools: state.allowedTools }, data: { source: 'loop-admission', toolSchemaCaptured: false } }] };
+  return { state, control:dispatchView(state), events: [{ type: 'loop.transition', data: { from: null, to: summary(state) } }, { type: 'capabilities.snapshot', payload: { allowedTools: state.allowedTools }, data: { source: 'loop-admission', toolSchemaCaptured: false } }] };
 }
 export function tracedAdvance(previous, event, now) {
   const state = advanceTurn(previous, event, now);
@@ -128,5 +129,5 @@ export function tracedAdvance(previous, event, now) {
     events.push({ ...fields, type: state.permitted.includes(call.id) ? 'tool.admitted' : 'tool.rejected', data: { ...fields.data, reason: state.rejections?.[call.id] || null, effectState: 'not_started' } });
   }
   if (event.type === 'result') events.push({ type: 'loop.receipt', round: state.rounds, data: { callId: event.callId, ok: event.ok, code: event.code || null, captureLevel: 'reducer-summary' } });
-  return { state, events };
+  return { state, control:dispatchView(state), events };
 }
