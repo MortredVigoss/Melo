@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { applyMemoryStoreSchema } from './storeSchema.js';
-import { mkdirSync } from 'node:fs';
+import { existsSync, mkdirSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { getMeloHome } from '../config.js';
@@ -125,6 +125,21 @@ function runInTransactionOn(database, work) {
     }
     throw error;
   }
+}
+
+// Only skip a query for a confirmed empty store. A different or busy
+// connection is unknown, and must not silently disable normal recall.
+export function hasMemoryCandidates(home) {
+  if (!home) return null;
+  const path = join(home,'desktop','store.sqlite');
+  if (db && path !== _openedStorePath) return null;
+  if (!db && !existsSync(path)) return false;
+  let reader;
+  try {
+    const connection = db || (reader = new DatabaseSync(path, {readOnly:true}));
+    return Boolean(connection.prepare('SELECT 1 FROM memories LIMIT 1').get());
+  } catch { return null; }
+  finally { reader?.close(); }
 }
 
 function getDb() {

@@ -22,7 +22,8 @@ import { resolveHostedSearchCapability } from '../../search/hostedSearchCapabili
 // the closure it replaces.
 import { readExecutionContext } from '../executionScenes.js';
 import { toolsForCapabilityScope, scopeAllowsTool } from '../../../domain/agent/capabilityScope.js';
-import { retrieveKnowledgeContext } from '../knowledgeContext.js';
+import { hasMemoryCandidates } from '../../../memory/store.js';
+import { selectedKnowledge, retrieveKnowledgeContext } from '../knowledgeContext.js';
 import { measureStage, measureStageSync } from '../../../runtime/performanceTrace.js';
 import { resolveSessionFacts } from '../../../memory/factRecords.js';
 import { isLocalChat } from '../../../memory/factPolicy.js';
@@ -414,13 +415,15 @@ export function createPrepareNode(turn) {
     // audit C-12: bound the query embedding (worker default is 60s); recall
     // degrades to keyword matching rather than stalling the whole turn.
     const useKnowledge = !isRemoteChannel && !memoryDenied && activeAgentProfile.contextSources?.knowledge !== false;
-    const shared = !skipMemory && useKnowledge && embedQuery === getEmbedding ? createRecallQuery(latestUserMessage) : null;
+    const hasKnowledge = useKnowledge && selectedKnowledge(state,chat).length > 0;
+    const needsVector = !skipMemory && (embedQuery !== getEmbedding || hasKnowledge || hasMemoryCandidates(context.home) !== false);
+    const shared = needsVector && hasKnowledge && embedQuery === getEmbedding ? createRecallQuery(latestUserMessage) : null;
     const [queryEmbedding, selectedMaterials, executionHistory, codingProject] = await Promise.all([
-      skipMemory ? null : measureStage('memory.embedding', () => Promise.race([
+      !needsVector ? null : measureStage('memory.embedding', () => Promise.race([
         shared?.vector ?? embedQuery(latestUserMessage,config),
         new Promise(resolve => { const t = setTimeout(() => resolve(null), 2500); t.unref?.(); }),
       ])).catch(()=>null),
-      useKnowledge ? retrieveKnowledgeContext({state,chat,home:context.home,query:latestUserMessage,signal,provider:shared?.knowledge,
+      hasKnowledge ? retrieveKnowledgeContext({state,chat,home:context.home,query:latestUserMessage,signal,provider:shared?.knowledge,
         onRetrieved:rows=>sseEmitter?.('execution_event',{kind:'pipeline',id:'knowledge:retrieval',module:'compute',messageId: 'stage.knowledge',status:'completed',output:rows.map(r=>`${r.title} [${r.start}-${r.end}]`).join('\n')})}) : '',
       readExecutionContext(context.home, chat, { excludedRunId: context.runId, enabled: !memoryDenied && !isRemoteChannel && activeAgentProfile.contextSources?.memory !== false }),
       projectAllowed && project && workspace?.rootPath && materials.allows('readFiles')

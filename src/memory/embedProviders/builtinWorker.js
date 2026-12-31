@@ -5,7 +5,7 @@ globalThis.fetch=async()=>{throw new Error('Network is disabled in Melo local em
 let extractor;
 let queue=Promise.resolve();
 let discarding=false;
-parentPort.on('message',({id,text,shutdown,discard})=>{
+parentPort.on('message',({id,text,warmOnly,shutdown,discard})=>{
   if (shutdown) {
     discarding ||= discard===true;
     queue=queue.then(async()=>{
@@ -24,8 +24,10 @@ parentPort.on('message',({id,text,shutdown,discard})=>{
           local_files_only:true,dtype:'q8',device:'cpu',
           session_options:{intraOpNumThreads:2,interOpNumThreads:1},
         });
+        if (warmOnly) return null;
         return extractor(`query: ${text}`,{pooling:'mean',normalize:true,truncation:true,max_length:512});
       });
+      if (warmOnly) { parentPort.postMessage({id,vector:true}); return; }
       const native=output.data;
       if(native.length!==384 || ![...native].every(Number.isFinite)) throw new Error('Invalid built-in embedding');
       // Zero extension preserves every cosine distance exactly. The model ID

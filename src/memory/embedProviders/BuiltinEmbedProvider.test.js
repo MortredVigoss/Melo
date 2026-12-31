@@ -74,3 +74,17 @@ test('the native runtime does not report its use, whichever thread starts it',as
     assert.deepEqual(left.filter(path=>/microsoft|onnxruntime|deviceid/iu.test(path)),[],name);
   }));
 });
+
+test('an idle load shares the real worker with a live request, releasing only unused warmups',async t=>{
+  t.after(stopBuiltinEmbeddings);
+  const p=new BuiltinEmbedProvider();
+  const w=p.warm();
+  const v=p.embed('parallel first user input');
+  assert.equal(await w,true);
+  assert.equal((await v)?.length,p.dims);
+  assert.equal(p.releaseUnused(),false);
+  await stopBuiltinEmbeddings();
+  assert.equal(await p.warm(),true);
+  assert.equal(p.releaseUnused(),true);
+  assert.equal(await new BuiltinEmbedProvider({modelDir:'/not-a-model'}).warm(),false);
+});

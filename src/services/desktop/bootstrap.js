@@ -1,3 +1,6 @@
+import { scheduleRecallPreparation } from '../../memory/recallPreparation.js';
+import { hasMemoryCandidates } from '../../memory/store.js';
+import { selectedKnowledge } from '../chat/knowledgeContext.js';
 import { sandboxSupport } from '../../safety/commandSandbox.js';
 import { connectionUsageWarnings } from '../../runtime/usageLedger.js';
 import { toolCallingOverride } from '../../../shared/agent/runtimeBehavior.js';
@@ -294,7 +297,14 @@ export async function getDesktopBootstrap(query = '', { skipModelNormalize = fal
     .sort((left, right) => new Date(right.createdAt).getTime() - new Date(left.createdAt).getTime())
     .map(summarizeArtifact);
 
-  return {
+  // Capture the active agent, not the profile open in the editor. Queue
+  // initialization only after bootstrap work and never await it on first paint.
+  const profile = effectiveAgentProfile(state, selectedChat?.agentId || state.settings.selectedAgentId,
+    selectedChat ? selectedChat.projectId : activeProject?.id);
+  const memory = profile?.contextSources?.memory !== false;
+  const knowledge = profile?.contextSources?.knowledge !== false && !!selectedChat &&
+    selectedKnowledge(state,selectedChat).length>0;
+  const reply = {
     stateRevision: Number(state._revision) || 0,
     profile: buildProfile(state.settings),
     // Presentation must use the same project overrides as execution, not the
@@ -470,5 +480,10 @@ export async function getDesktopBootstrap(query = '', { skipModelNormalize = fal
     workspace,
     search: await buildSearchResults(query, state, workspace, connectors, skills),
   };
+  scheduleRecallPreparation({home:ctx.home,env:ctx.env,
+    enabled: !!profile && profile.capabilities?.knowledgeMemory !== false && (memory || knowledge),
+    available: () => knowledge || (memory && hasMemoryCandidates(ctx.home) === true),
+  });
+  return reply;
   } finally { finishTiming(); }
 }

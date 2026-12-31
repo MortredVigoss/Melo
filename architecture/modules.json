@@ -24,8 +24,8 @@
       "tooling"
     ],
     "graph": {
-      "modules": 825,
-      "edges": 2965,
+      "modules": 826,
+      "edges": 2971,
       "roots": [
         "src",
         "desktop-ui",
@@ -1351,7 +1351,7 @@
         "desktop-shell": 37,
         "knowledge": 5,
         "media": 29,
-        "memory": 29,
+        "memory": 30,
         "platform": 102,
         "projects": 10,
         "settings": 14,
@@ -1707,7 +1707,7 @@
       ],
       "modules": {
         "desktop-ui": 9,
-        "src": 49
+        "src": 50
       },
       "entryModules": [
         {
@@ -1844,6 +1844,12 @@
           ]
         },
         {
+          "module": "src/memory/recallPreparation.js",
+          "importedBy": [
+            "desktop-shell"
+          ]
+        },
+        {
           "module": "src/memory/repair.js",
           "importedBy": [
             "platform"
@@ -1878,6 +1884,7 @@
           "importedBy": [
             "agents",
             "chat",
+            "desktop-shell",
             "platform",
             "sync",
             "tools"
@@ -1933,8 +1940,8 @@
       "usedBy": {
         "agents": 12,
         "channels": 4,
-        "chat": 29,
-        "desktop-shell": 2,
+        "chat": 30,
+        "desktop-shell": 4,
         "knowledge": 2,
         "media": 1,
         "platform": 22,
@@ -2020,6 +2027,7 @@
           "src/memory/offline/compact.test.js",
           "src/memory/offline/extractor.test.js",
           "src/memory/recallAudit.test.js",
+          "src/memory/recallPreparation.test.js",
           "src/memory/repair.test.js",
           "src/memory/runtime.test.js",
           "src/memory/scene.test.js",
@@ -2107,7 +2115,8 @@
         {
           "module": "src/services/chat/knowledgeContext.js",
           "importedBy": [
-            "chat"
+            "chat",
+            "desktop-shell"
           ]
         },
         {
@@ -2127,7 +2136,7 @@
       },
       "usedBy": {
         "chat": 5,
-        "desktop-shell": 1,
+        "desktop-shell": 2,
         "media": 1,
         "memory": 3,
         "platform": 2,
@@ -4342,9 +4351,9 @@
         "channels": 2,
         "chat": 18,
         "development": 1,
-        "knowledge": 1,
+        "knowledge": 2,
         "media": 5,
-        "memory": 2,
+        "memory": 4,
         "platform": 21,
         "projects": 5,
         "settings": 18,

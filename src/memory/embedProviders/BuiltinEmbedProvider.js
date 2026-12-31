@@ -17,7 +17,19 @@ export class BuiltinEmbedProvider {
   get closed(){return closed;}
   async isAvailable(){return ['melo-manifest.json','tokenizer.json','onnx/model_quantized.onnx'].every(f=>existsSync(join(this.modelDir,f)));}
   async embed(text){
-    const input=String(text || '').trim().slice(0,8192);if(!input || !await this.isAvailable() || closed) return null;
+    const input=String(text || '').trim().slice(0,8192);
+    return input ? this.#send(input,false) : null;
+  }
+  async warm() { return (await this.#send(null,true)) === true; }
+  releaseUnused() {
+    const state=workers.get(this.modelDir);
+    if (!state || state.claimed || state.warmOwner !== this) return false;
+    retireWorker(this.modelDir,state);
+    state.worker.postMessage({shutdown:true,discard:true});
+    return true;
+  }
+  async #send(input,warmOnly) {
+    if (!await this.isAvailable() || closed) return null;
     let state=workers.get(this.modelDir);
     if(!state){
       const worker=new Worker(new URL('./builtinWorker.js',import.meta.url),{workerData:{modelDir:this.modelDir},execArgv:[]});
@@ -26,22 +38,28 @@ export class BuiltinEmbedProvider {
       worker.on('error',fail);worker.on('exit',fail);
       worker.on('message',message=>{const item=state.pending.get(message.id);if(!item)return;clearTimeout(item.timer);state.pending.delete(message.id);item.resolve(message.error?null:message.vector);if(!state.pending.size && !state.stopping)worker.unref();});
     }
+    if (warmOnly) state.warmOwner=this;
+    if (warmOnly && state.warm) return state.warm;
+    if (!warmOnly) state.claimed=true;
     if(state.pending.size>=100) return null;
     const id=++state.next;state.worker.ref();
-    return new Promise(resolve=>{
+    const pending=new Promise(resolve=>{
       const timer=setTimeout(()=>{state.pending.delete(id);resolve(null);if(!state.pending.size && !state.stopping)state.worker.unref();},60000);
-      state.pending.set(id,{resolve,timer});state.worker.postMessage({id,text:input});
+      state.pending.set(id,{resolve,timer});state.worker.postMessage(warmOnly ? {id,warmOnly:true} : {id,text:input});
     });
+    if (warmOnly) state.warm=pending;
+    return pending;
   }
 }
 // Never terminate the worker, and never exit while it computes: ending a thread
 // inside native inference raises an exception that aborts the whole process.
+function retireWorker(path,state) {
+  workers.delete(path);
+  state.stopping=true;state.worker.ref();
+  ending.set(state.worker,new Promise(resolve=>state.worker.once('exit',()=>{ending.delete(state.worker);resolve();})));
+}
 function endWorkers({discard}) {
-  for (const [path,state] of [...workers]) {
-    workers.delete(path);
-    state.stopping=true;state.worker.ref();
-    ending.set(state.worker,new Promise(resolve=>state.worker.once('exit',()=>{ending.delete(state.worker);resolve();})));
-  }
+  for (const [path,state] of [...workers]) retireWorker(path,state);
   // Includes the workers that an earlier call is still ending.
   for (const worker of ending.keys()) worker.postMessage({shutdown:true,discard});
   return Promise.all(ending.values());
