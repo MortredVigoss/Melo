@@ -232,3 +232,18 @@ test('after compaction, space for history already admitted can carry the summary
     assert.equal(fit.diagnostics.droppedMessages, 0);
   }
 });
+
+test('the quoted cost matches the retained wire messages after trimming and amendments',async()=>{
+  const {attachTurnContextToMessages}=await import('./contextBudget.js');
+  const {estimateMessagesTokens}=await import('../../../shared/agent/tokenEstimate.js');
+  for(const placement of ['system','message'])for(const totalTokens of [2200,5600,16000]){
+    const sections=[{id:'policy',text:'check',required:true},{id:'ref',placement:'turn',text:'文档'.repeat(1700)}];
+    const messages=[{role:'user',content:'a'.repeat(8000)},{role:'assistant',content:'b'.repeat(2000)},
+      {role:'user',content:[{type:'text',text:'read'}]},{role:'user',isSupplement:true,content:'revision'}];
+    const fit=fitRequestContext({sections,messages,totalTokens,outputReserve:500,turnContextPlacement:placement,preserveHistory:true});
+    const cost=Math.ceil(estimateTextTokens(fit.systemPrompt)*4/3)+32+estimateMessagesTokens(attachTurnContextToMessages(fit.messages,fit.turnContext));
+    assert.equal(fit.diagnostics.inputTokens,cost);
+    assert.ok(cost<=totalTokens-500);
+    assert.equal(fit.messages.at(-1).content,'revision');
+  }
+});

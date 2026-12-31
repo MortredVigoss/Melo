@@ -7066,7 +7066,7 @@ return { TRACE_LIMITS, traceSnapshot, expiredTraces, traceOperation, tracedStart
 modules["shared/agent/contextBudget.js"] = (() => {
 const { AGENT_LOOP_CONTRACT } = modules["shared/agent/loopContract.js"];
 const contextDefaults = AGENT_LOOP_CONTRACT.contextBudget;
-const { estimateTextTokens, estimateMessageTokens, estimateMessagesTokens, truncateToTokens } = modules["shared/agent/tokenEstimate.js"];
+const { estimateTextTokens, estimateMessageTokens, truncateToTokens } = modules["shared/agent/tokenEstimate.js"];
 
 // ─── Budget resolution ──────────────────────────────────────────────────────
 // One source of truth for "how much history can a single turn carry". Before
@@ -7266,14 +7266,18 @@ function fitRequestContext({ sections = [], messages = [], totalTokens = 60000, 
   const latest = latestUserIndex(messages);
   // Measure the wire layout the provider will receive. Turn context attached
   // to a user message includes a header and marker even for very short text.
-  const promptCost = () => {
+  // Quote the exact wire layout once per selection. History only changes
+  // the running message sum, never the required prompt or its wrapper.
+  const quote = () => {
     const ordered = unique.filter(section => selected.has(section.id)).map(section => selected.get(section.id));
     const moved = turnContextPlacement === 'message';
     const system = renderPromptSections(moved ? ordered.filter(section => section.placement !== 'turn') : ordered);
     const turn = moved ? renderPromptSections(ordered.filter(section => section.placement === 'turn')) : '';
     const extra = turn && latest >= 0 ? estimateMessageTokens(attachTurnContext(messages[latest], turn)) - messageCosts[latest] : 0;
-    return Math.ceil(estimateTextTokens(system) * 4 / 3) + 32 + toolTokens + Math.ceil(extra * 4 / 3);
+    const fixed = Math.ceil(estimateTextTokens(system) * 4 / 3) + 32 + toolTokens;
+    return {sections:ordered,systemPrompt:system,turnContext:turn,fixed,extra,cost:fixed+Math.ceil(extra*4/3)};
   };
+  const initial = quote();
   // Prefer the most recent complete exchange to optional recall. Otherwise a
   // larger authorized tool catalog can evict a turn that compaction kept.
   let previous = latest - 1;
@@ -7282,7 +7286,7 @@ function fitRequestContext({ sections = [], messages = [], totalTokens = 60000, 
     const recent = [];
     for (let i = previous; i < latest; i++) if (!indices.has(i)) recent.push(i);
     const cost = recent.reduce((sum, i) => sum + messageCosts[i], 0);
-    if (promptCost() + Math.ceil((selectedRawCost + cost) * 4 / 3) + HISTORY_WINDOW_MARGIN <= inputLimit) {
+    if (initial.cost + Math.ceil((selectedRawCost + cost) * 4 / 3) + HISTORY_WINDOW_MARGIN <= inputLimit) {
       recent.forEach(i => indices.add(i));
       selectedRawCost += cost;
     }
@@ -7291,12 +7295,12 @@ function fitRequestContext({ sections = [], messages = [], totalTokens = 60000, 
     // Compaction already chose the tail to keep. If that tail fits with
     // required instructions, reserve it before allocating optional recall.
     const allRawCost = messageCosts.reduce((sum, cost) => sum + cost, 0);
-    if (promptCost() + Math.ceil(allRawCost * 4 / 3) <= inputLimit) {
+    if (initial.cost + Math.ceil(allRawCost * 4 / 3) <= inputLimit) {
       messages.forEach((_, i) => indices.add(i));
       selectedRawCost = allRawCost;
     }
   }
-  const remaining = inputLimit - promptCost() - Math.ceil(selectedRawCost * 4 / 3);
+  const remaining = inputLimit - initial.cost - Math.ceil(selectedRawCost * 4 / 3);
   if (remaining < 0) throw overflow();
 
   // Ordinarily half the room stays available to recent turns. If compaction
@@ -7341,13 +7345,13 @@ function fitRequestContext({ sections = [], messages = [], totalTokens = 60000, 
     const allowance = Math.min(Math.max(recallBudget - reserved, guaranteed), Math.floor((section.maxTokens || 5000) * 4 / 3));
     recallBudget -= place(section, allowance);
   });
-  let finalPromptCost = promptCost();
+  let layout = optional.length ? quote() : initial;
   // An optional turn section can introduce the wrapper for the first time.
   for (const section of [...optional].reverse()) {
-    if (finalPromptCost + Math.ceil(selectedRawCost * 4 / 3) <= inputLimit) break;
+    if (layout.cost + Math.ceil(selectedRawCost * 4 / 3) <= inputLimit) break;
     if (selected.delete(section.id)) {
       diagnostics.droppedSections.push(section.id);
-      finalPromptCost = promptCost();
+      layout = quote();
     }
   }
 
@@ -7360,7 +7364,7 @@ function fitRequestContext({ sections = [], messages = [], totalTokens = 60000, 
     const additions = [];
     for (let index = start; index <= end; index += 1) if (!indices.has(index)) additions.push(index);
     const addedRawCost = additions.reduce((sum, index) => sum + messageCosts[index], 0);
-    if (finalPromptCost + Math.ceil((selectedRawCost + addedRawCost) * 4 / 3) <= inputLimit) {
+    if (layout.cost + Math.ceil((selectedRawCost + addedRawCost) * 4 / 3) <= inputLimit) {
       additions.forEach(index => indices.add(index));
       selectedRawCost += addedRawCost;
     } else {
@@ -7368,20 +7372,11 @@ function fitRequestContext({ sections = [], messages = [], totalTokens = 60000, 
     }
     end = start - 1;
   }
-  const keptSections = unique.filter(section => selected.has(section.id)).map(section => selected.get(section.id));
-  // Split by placement: stable sections stay in the system prompt; per-turn
-  // sections travel inside the current user message when the caller asks for
-  // it, keeping the system prompt and earlier history byte-identical across
-  // turns so providers can serve them from the prompt cache.
-  const moveTurnContext = turnContextPlacement === 'message';
-  const systemSections = moveTurnContext ? keptSections.filter(section => section.placement !== 'turn') : keptSections;
-  const turnSections = moveTurnContext ? keptSections.filter(section => section.placement === 'turn') : [];
-  const systemPrompt = renderPromptSections(systemSections);
-  const turnContext = renderPromptSections(turnSections);
+  const {sections:keptSections,systemPrompt,turnContext,fixed,extra}=layout;
   const keptMessages = selectedMessages();
-  // Token accounting covers both placements: the turn block is counted where
-  // it will actually travel.
-  diagnostics.inputTokens = Math.ceil(estimateTextTokens(systemPrompt) * 4 / 3) + 32 + toolTokens + estimateMessagesTokens(attachTurnContextToMessages(keptMessages, turnContext));
+  // Only the latest user message receives the wrapper. Round once over
+  // the same joint message sum as the serialized provider input.
+  diagnostics.inputTokens = fixed + Math.ceil((selectedRawCost + extra) * (4 / 3));
   diagnostics.droppedMessages = messages.length - keptMessages.length;
   diagnostics.turnContextTokens = turnContext ? Math.ceil(estimateTextTokens(turnContext) * 4 / 3) : 0;
   diagnostics.sections = keptSections.map(section => ({ id: section.id, estimatedTokens: estimateTextTokens(section.text), placement: section.placement || 'system' }));
