@@ -6493,21 +6493,37 @@ function portable(state) {
   for(const key of lists) if(key in state) {
     const rows=state[key];
     requireFact(Array.isArray(rows) && rows.every(row=>key==='failures' ?
-      row && typeof row==='object' && !Array.isArray(row) : typeof row==='string'));
+      Array.isArray(row) && row.length===2 && typeof row[0]==='string' &&
+      natural(row[1]?.count) && row[1].count>0 && typeof row[1].name==='string' &&
+      typeof row[1].errorClass==='string' : typeof row==='string'));
     result[key]=rows.slice();
   }
   return result;
 }
-function dispatchCheckpoint(state) {
+function dispatchCheckpoint(state, journal) {
   const view=dispatchView(state);
-  requireFact(view.active && !view.pending && !view.draining);
-  return {scheduleVersion:SCHEDULE_VERSION,...portable(state)};
+  // Only a host with a write-ahead journal may save mid-batch. It marks
+  // each external change before I/O and settles it before clearing that mark.
+  // Unsent proposals are discarded on restart. No permit is serialized.
+  if (journal === undefined) requireFact(view.active && !view.pending && !view.draining);
+  else requireFact(journal && typeof journal.inFlight === 'boolean');
+  return {scheduleVersion:SCHEDULE_VERSION, coreVersion:state.version, ...portable(state),
+    boundary:{runId:view.runId,turnId:view.turnId,round:view.rounds,pending:view.pending,
+      settled:state.callIds.length-view.pending, inFlight:!!journal?.inFlight,
+      closed:!view.active || view.draining}};
 }
 function restoreDispatch(state,saved) {
   const view=dispatchView(state);
   requireFact(view.active && !view.awaiting && !view.pending && !view.rounds && !state.callIds?.length &&
     saved && typeof saved==='object' && !Array.isArray(saved) &&
     (!Object.hasOwn(saved,'scheduleVersion') || saved.scheduleVersion===SCHEDULE_VERSION));
+  if ('coreVersion' in saved) requireFact(saved.coreVersion === CORE_VERSION);
+  if ('boundary' in saved || 'scheduleVersion' in saved) {
+    const b=saved.boundary;
+    requireFact(b && b.inFlight===false && b.closed===false && validId(b.runId) && validId(b.turnId) &&
+      natural(b.pending) && natural(b.settled) && b.round===saved.rounds &&
+      b.settled + b.pending === saved.callIds?.length);
+  }
   const prior=portable(saved);
   const restored={...state,...prior};
   for(const key of ['successfulEffects','uncertainEffects','callIds','phoneTasks','successfulTools'])
@@ -7807,7 +7823,7 @@ function evaluate(input) {
       case 'trace': value = traceOperation(input); break;
       case 'dispatchPlan': value = dispatchPlan(input.control ?? dispatchView(input.state),input.facts); break;
       case 'dispatchView': value = dispatchView(input.state); break;
-      case 'dispatchCheckpoint': value = dispatchCheckpoint(input.state); break;
+      case 'dispatchCheckpoint': value = dispatchCheckpoint(input.state,input.journal); break;
       case 'restoreDispatch': value = restoreDispatch(input.state,input.saved); break;
       case 'tracedStart': value = tracedStart(input.turn); break;
       case 'tracedAdvance': value = tracedAdvance(input.state, input.event, input.now); break;

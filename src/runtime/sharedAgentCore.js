@@ -2,6 +2,7 @@ import { isAbsolute, relative, sep } from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
 import { toolCallFingerprint } from '../agents/repeatGuard.js';
 import { turnStopReply } from '../../shared/agent/turn.js';
+import { dispatchPlan } from '../../shared/agent/dispatchPlan.js';
 import { tracedStart, tracedAdvance } from '../../shared/agent/trace.js';
 import { traceEvent, currentLoopTrace } from './loopTrace.js';
 import { completionObservation, completionResult } from '../../shared/agent/completion.js';
@@ -60,15 +61,15 @@ function fileResults(name, meta, workspacePath) {
 /** Node Host for the same reducer packaged for Android / iOS. */
 export function createCoreTurn({ runId = currentLoopTrace()?.context.runId || randomUUID(), turnId = randomUUID(), allowedTools, limits, budget, workspacePath, goal, messages = [], interpretation = null, tools = [], hostToolSchemas = true, clock = reducerClock(budget || currentRequestContext()?.budget) }) {
   const initial = tracedStart({ runId, turnId, allowedTools, limits: { ...limits, finalReport: typeof goal === 'string' }, hostToolSchemas, now: clock() });
-  let state = initial.state;
+  let { state, control } = initial;
   const observe = events => { for (const event of events) traceEvent(event.type, event.data, event.payload, { round: event.round, ...(event.spanId ? { spanId: runId + ':' + event.spanId, parentSpanId: runId } : {}) }); };
   observe(initial.events);
   const advance = event => {
     if (state.status === 'running' && !state.draining && Number.isFinite(budget?.deadlineAt) && budget.deadlineAt > state.deadline && budget.deadlineAt > clock()) {
       const extension = tracedAdvance(state, { type: 'extend-deadline', runId, turnId, deadline: Math.ceil(budget.deadlineAt) }, clock());
-      state = extension.state; observe(extension.events);
+      ({ state, control } = extension); observe(extension.events);
     }
-    const next = tracedAdvance(state, event, clock()); state = next.state; observe(next.events); };
+    const next = tracedAdvance(state, event, clock()); ({ state, control } = next); observe(next.events); };
   const observations = [];
   let task = typeof goal === 'string' ? startGoal(goal, runId, messages, interpretation) : null;
   let candidateReply = '', candidateRevision = 0;
@@ -106,7 +107,12 @@ export function createCoreTurn({ runId = currentLoopTrace()?.context.runId || ra
     acceptDelivery(value) { task = value; },
     goalReply(reply, locale) { return task ? goalOperation({ action: 'reply', state: task, reply, locale }) : reply; },
     receipt(goal, reply, terminalReason = this.reason) { return completionResult({ goal: task ? goalText(task) : goal, reply, terminalReason, observations, task: goalSnapshot(task) }); },
-    get reporting() { return task?.phase !== 'checking' && (state.awaitingModel ? state.requestMode === 'report' : state.rounds >= state.limits.rounds && !state.reportIssued); },
+    next(stage, facts = {}) {
+      const result = dispatchPlan(control, { ...facts, stage, checking: task?.phase === 'checking',
+        repair: task?.phase === 'working' && task.reviewReused === true });
+      traceEvent('loop.command', { stage, action: result.action, reason: result.reason, round: control.rounds });
+      return result;
+    },
     inheritRisk(member, reply) {
       if (task) task = goalOperation({ action: 'inheritRisk', state: task, member, reply });
     },
@@ -129,9 +135,9 @@ export function createCoreTurn({ runId = currentLoopTrace()?.context.runId || ra
       advance({ ...work.effects, type: 'inherit-effects', runId, turnId });
     },
     /** The host itself asks the Agent to go on (goal.js `unfinished`); no other model is asked about it. */
-    get repairPending() { return task?.phase === 'working' && task?.reviewReused === true; },
+    get repairPending() { return this.next('candidate').action === 'repair'; },
     get repairFeedback() { return task?.feedback || ''; },
-    get checking() { return task?.phase === 'checking'; },
+    get checking() { return this.next('candidate').action === 'review'; },
     /** The answer was corrected: only the points the reviewer had raised are looked at, and nothing has to be looked up. */
     get recheck() { return task?.phase === 'checking' && !task.independentReview?.inherited && !!task.independentReview?.doubts; },
     get repairing() { return state.repairing; },
@@ -150,7 +156,7 @@ export function createCoreTurn({ runId = currentLoopTrace()?.context.runId || ra
       task = goalCandidate(task, { reply, observations, reviewer, member, context,
         tools: [...allowedTools, ...offeredTools, ...(nativeSearch ? ['native_web_search'] : [])].filter(id => !excluded.has(id)) });
       if (task.reviewReused) traceEvent('goal.check', { reused: true }, goalSnapshot(task));
-      return task.phase === 'checking';
+      return this.checking;
     },
     reviewRequest(tokens) { return goalReviewRequest(task, observations, tokens); },
     review(text) { task = reviewGoal(task, text); traceEvent('goal.check', {}, goalSnapshot(task)); return task; },
@@ -215,9 +221,13 @@ export function createCoreTurn({ runId = currentLoopTrace()?.context.runId || ra
       return state.status;
     },
     rejection(callId) { return state.rejections?.[callId] || 'TOOL_NOT_PERMITTED'; },
-    permits(callId) { return state.status === 'running' && state.pending.includes(callId) && state.permitted.includes(callId); },
+    permits(callId) { return control.permits.includes(callId); },
     update(type, fields = {}) {
-      if (type === 'request') fields = { kind: task?.phase === 'checking' ? 'check' : 'tools', ...fields };
+      if (type === 'request') {
+        const { action, reason } = this.next('round');
+        if (action !== 'request' && action !== 'review') throw Object.assign(new Error('Unexpected model request'), { code: reason });
+        fields = { ...fields, kind: action === 'review' ? 'check' : 'tools' };
+      }
       if (type === 'calls') fields = { ...fields, calls: fields.calls.map(call => ({ ...call, effect: effectOf(call), fingerprint: fingerprintOf(call) })) };
       if (type === 'feedback' && (fields.successfulEffects?.length || fields.uncertainEffects?.length)) writes += 1;
       advance({ ...fields, type, runId, turnId });

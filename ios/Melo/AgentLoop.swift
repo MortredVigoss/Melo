@@ -703,10 +703,10 @@ final class AgentLoop: @unchecked Sendable {
             member.rounds = jobRounds
             member.firstObservation = observationsAtStart
             cursor.candidate = candidateRound?.text
-            member.core = job != nil ? try core.resumeData() : nil
+            member.core = job != nil ? try core.resumeData(inFlight: cursor.inFlightEffect != nil) : nil
             member.budget = job != nil ? try budget.resumeData() : nil
             cursor.member = member
-            cursor.core = try leadCore.resumeData()
+            cursor.core = try leadCore.resumeData(inFlight: job == nil && cursor.inFlightEffect != nil)
             cursor.goal = try goal.resumeData()
             cursor.observations = try JSONSerialization.data(withJSONObject: completionObservations)
             cursor.budget = try rootBudget.resumeData()
@@ -782,22 +782,32 @@ final class AgentLoop: @unchecked Sendable {
             if iteration > 0 || hooks.resumeCursor != nil {
                 try await joinSupplements(await takeSupplements())
             }
-            if job != nil && core === leadCore { try await finishJob("Lead input reserve reached; member did not start.", limited:true) }
-            if job != nil && (budget.exhausted() != nil || core.rounds >= (job?["roundLimit"] as? Int ?? 0) || !core.active) { try await finishJob("Member allowance reached. Use recorded evidence and request only a specific missing gap.", limited:true, deliver:true) }
-            if let exhausted = rootBudget.exhausted() {
+            if let active = job {
+                let blocked = core === leadCore
+                let step = try core.command("round", ["member": true, "memberBlocked": blocked,
+                    "memberLimit": active["roundLimit"] as? Int ?? 0, "exhausted": budget.exhausted() != nil])
+                if step == "handoff" {
+                    try await finishJob(blocked ? "Lead input reserve reached; member did not start." : "Member allowance reached. Use recorded evidence and request only a specific missing gap.", limited:true, deliver: !blocked)
+                }
+            }
+            let exhausted = rootBudget.exhausted()
+            let step = try core.command("round", ["checking": goal.checking, "exhausted": exhausted != nil])
+            if step == "deliver", let exhausted {
                 let text = await exhaustedStop(exhausted)
                 return try await deliverLimit("BUDGET_EXHAUSTED", fallback: text, pending: candidateRound, transport: transport, sources: sources, searched: searched, records: records, iteration: iteration)
             }
-            if job == nil && core.rounds >= maxIterations && !goal.checking {
+            if step == "deliver" {
                 return try await deliverLimit("ROUND_LIMIT", fallback: core.reply(latestUserMessage), pending: candidateRound, transport: transport, sources: sources, searched: searched, records: records, iteration: iteration)
             }
+            guard step == "request" || step == "review" else { return try stoppedOutcome() }
+            let checkingGoal = step == "review"
             try await saveBoundary()
-            if try !core.event("request", goal.checking ? ["mode": "review"] : [:]) {
+            if try !core.event("request", checkingGoal ? ["mode": "review"] : [:]) {
                 if Self.writesUp(core.reason) { return try await deliverLimit(core.reason, fallback: core.reply(latestUserMessage), pending: candidateRound, transport: transport, sources: sources, searched: searched, records: records, iteration: iteration) }
                 return try stoppedOutcome()
             }
             var round = AgentRound()
-            let checkingGoal = goal.checking, dispatchStart = timestamp()
+            let dispatchStart = timestamp()
             if checkingGoal { await stage(AgentStageEvent(id:"goal-check:\(iteration)", name:"核对任务交付", status:"running", output:"")) }
             var condensed = false, earlier: [ModelServiceFailure] = []
             while true {
@@ -869,7 +879,11 @@ final class AgentLoop: @unchecked Sendable {
             if !round.budgetAccounted { budget.record(inputTokens: inputTokens, outputTokens: round.outputTokens ?? PhoneTokenEstimate.text(round.text + round.calls.map(\.arguments).joined()), providerCalls: 1) }
             if !checkingGoal { try recordHosted(&round) }
             let lateSupplements = await takeSupplements()
-            if !lateSupplements.isEmpty {
+            let calls = (transport.offersTools && tools != nil || catalog != nil || hooks.asking.definition != nil) ? round.calls : []
+            let response = try core.command("reply", ["changed": !lateSupplements.isEmpty, "checking": checkingGoal,
+                "names": calls.map(\.name), "ask": hooks.asking.definition != nil, "progress": catalog != nil,
+                "route": catalog != nil, "member": job != nil])
+            if response == "supersede" {
                 // Instructions can arrive while the provider request is in flight. No proposed local
                 // call, member assignment, candidate or checker verdict may commit under that stale goal.
                 try core.event("feedback")
@@ -892,12 +906,13 @@ final class AgentLoop: @unchecked Sendable {
             if PhoneMemberLimits.current != nil, budget.exhausted() != nil && !checkingGoal && !round.calls.isEmpty {
                 return try await deliverLimit("TOKEN_LIMIT", fallback: core.reply(latestUserMessage), pending: candidateRound, transport: transport, sources: sources, searched: searched, records: records, iteration: iteration)
             }
-            if checkingGoal, let candidate = candidateRound {
+            if response == "verdict" {
+                guard let candidate = candidateRound else { throw SharedAgentCoreError.invalidReply }
                 let decision = try goal.update("review", ["response": round.calls.isEmpty ? round.text : "", "observations": completionObservations])
                 // Read-only view of this check for the task space; never sent to the model.
                 let review = (try? goal.update("reviewSnapshot")).flatMap { try? SyncValue.from($0) }
                 await stage(AgentStageEvent(id: "goal-check:\(iteration)", name: "核对任务交付", status: "completed", output: decision["explanation"] as? String ?? decision["reason"] as? String ?? "", goalReview: review))
-                if decision["decision"] as? String == "continue" {
+                if try core.command("verdict", ["continueReview": decision["decision"] as? String == "continue"]) == "repair" {
                     try core.event("feedback", ["repair": true])
                     if cursor.candidateQuestion != nil {
                         cursor.candidateQuestion = nil
@@ -910,9 +925,8 @@ final class AgentLoop: @unchecked Sendable {
                 try core.event("complete")
                 return try writtenOutcome(candidate)
             }
-            let calls = (transport.offersTools && tools != nil || catalog != nil || hooks.asking.definition != nil) ? round.calls : []
             if job == nil, !checkingGoal { await hooks.onDraft?(calls.isEmpty ? Self.draftText(round.text) : "", true) }
-            if job == nil, catalog != nil, calls.count == 1, let call = calls.first, call.name == "task_progress" {
+            if response == "progress", let call = calls.first {
                 let args = (try? JSONSerialization.jsonObject(with: Data(call.arguments.utf8))) as? [String:Any] ?? [:]
                 try goal.update("progress", ["progress":args, "observations":completionObservations, "evaluationMode":hooks.evaluationMode,
                     "resourceUse":["elapsedMs":budget.now() - budget.startedAt,"toolCalls":budget.used.toolCalls,"inputTokens":budget.used.inputTokens]])
@@ -928,7 +942,7 @@ final class AgentLoop: @unchecked Sendable {
                 iteration += 1; continue
             }
             // A question to the user ends the turn (shared askUser.js). Nothing waits here for the answer.
-            if job == nil, hooks.asking.definition != nil, calls.count == 1, let call = calls.first, call.name == PhoneAsking.toolName {
+            if response == "ask", let call = calls.first {
                 let args = (try? JSONSerialization.jsonObject(with: Data(call.arguments.utf8))) as? [String: Any] ?? [:]
                 let worked = completionObservations.contains { $0["executed"] as? Bool == true && $0["earlier"] as? Bool != true }
                 let asked = PhoneAsking.value("ask", ["arguments": args, "worked": worked, "reply": round.text]) as? [String: Any] ?? [:]
@@ -938,7 +952,7 @@ final class AgentLoop: @unchecked Sendable {
                     round.text = reply
                     candidateRound = round
                     cursor.candidateQuestion = choices
-                    if goal.checking {
+                    if try core.command("candidate", ["checking": goal.checking]) == "review" {
                         try core.event("feedback")
                         iteration += 1
                         continue
@@ -953,7 +967,7 @@ final class AgentLoop: @unchecked Sendable {
             // Why a route_task that cannot start is refused; the lead is told in place of "unknown tool".
             var routeRefusal: String? = nil
             var routed: [String: Any]? = nil
-            if job == nil, let catalog, calls.count == 1, let call = calls.first, call.name == "route_task" {
+            if response == "delegate", let catalog, let call = calls.first {
                 if assignments.count >= (routeLimits?["assignments"] ?? 0) {
                     routeRefusal = "The assignment limit of this reply is reached. Continue as the lead with the gathered results."
                 } else if let args = try? JSONSerialization.jsonObject(with: Data(call.arguments.utf8)) as? [String:Any],
@@ -976,7 +990,7 @@ final class AgentLoop: @unchecked Sendable {
                 iteration += 1; continue
             }
             var memberCandidate = false
-            if let active = job, calls.isEmpty {
+            if response == "handoff", let active = job {
                 try core.event("feedback")
                 try await finishJob(round.text)
                 let report = member.reports.last.flatMap { try? JSONSerialization.jsonObject(with: Data($0.utf8)) as? [String:Any] }
@@ -988,17 +1002,18 @@ final class AgentLoop: @unchecked Sendable {
                 await hooks.onDraft?(Self.draftText(ready), true)
             }
             if job != nil { jobRounds += 1 }
-            if calls.isEmpty {
+            if response == "candidate" || memberCandidate {
                 candidateRound = round
                 // The Agent that did the work says that it is finished (shared goal.js). Only a high-risk matter
                 // goes to a reviewer; only something the Agent itself left open sends it on, once.
                 let currentTools = Array(offered) + (nativeSearchAvailable ? ["native_web_search"] : [])
                 try goal.update("candidate", ["observations": completionObservations, "candidate": ["context": ["messages": goalHistory.suffix(8).map { ["role": $0.role, "content": $0.content] }], "reply": round.text, "tools": currentTools + (catalog != nil && job == nil ? ["task_progress"] : [])]])
-                if goal.checking {
+                let disposition = try core.command("candidate", ["checking": goal.checking, "repair": goal.repairPending])
+                if disposition == "review" {
                     if !memberCandidate { try core.event("feedback") }
                     iteration += 1; continue
                 }
-                if goal.repairPending {
+                if disposition == "repair" {
                     let review = (try? goal.update("reviewSnapshot")).flatMap { try? SyncValue.from($0) }
                     await stage(AgentStageEvent(id: "goal-check:\(iteration)", name: "核对任务交付", status: "completed", output: goal.reasonText, goalReview: review))
                     if !memberCandidate { try core.event("feedback", ["repair": true]) }
@@ -1026,7 +1041,7 @@ final class AgentLoop: @unchecked Sendable {
             if !core.active { return try stoppedOutcome() }
             // Keep rejected proposals in the turn's round budget and pair every
             // refusal with its original wire id, before capability prompts or tools.
-            let mixedQuestion = calls.count > 1 && calls.contains { $0.name == PhoneAsking.toolName }
+            let mixedQuestion = response == "refuseBatch"
             var results: [AgentToolResult] = []
             // A batch made only of independent page reads loads them side by side,
             // at most parallelPageReads at a time (2026-11-10 latency audit: a 20 s
@@ -1179,16 +1194,16 @@ final class AgentLoop: @unchecked Sendable {
                 if !held {
                     cursor.inFlightEffect = nil
                 }
+                if core.active {
+                    try core.event("result", ["callId": call.callID, "ok": outcome.ok, "executionStarted": ran, "outcomeUnknown": held, "code": outcome.code as Any? ?? NSNull(), "output": JSText.prefix(outcome.output, 500),
+                        "progressKey": PhoneCoreTurn.fingerprint(call.name + args.canonicalJSON + outcome.status + outcome.output)])
+                }
                 try await saveBoundary()
                 await hooks.onToolCall?(record)
                 if cursor.inFlightEffect != nil, hooks.saveCursor != nil {
                     throw MeloError.message("请先核对上一步操作的结果。")
                 }
                 if cancelled { _ = try? core.event("cancel"); throw CancellationError() }
-                if core.active {
-                    try core.event("result", ["callId": call.callID, "ok": outcome.ok, "executionStarted": ran, "outcomeUnknown": held, "code": outcome.code as Any? ?? NSNull(), "output": JSText.prefix(outcome.output, 500),
-                        "progressKey": PhoneCoreTurn.fingerprint(call.name + args.canonicalJSON + outcome.status + outcome.output)])
-                }
                 results.append(AgentToolResult(call: wire, modelOutput: PhoneToolEnvelope.modelFacing(outcome, maxOutputChars: max(contract.maxModelFacingOutputChars, WebPageText.maxOutputCharacters)), imageJPEG: image?.0, imageURL: image?.1 ?? ""))
             }
             await hooks.onStatus?("正在思考…")

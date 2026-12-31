@@ -62,7 +62,7 @@ export function evaluate(input) {
       case 'trace': value = traceOperation(input); break;
       case 'dispatchPlan': value = dispatchPlan(input.control ?? dispatchView(input.state),input.facts); break;
       case 'dispatchView': value = dispatchView(input.state); break;
-      case 'dispatchCheckpoint': value = dispatchCheckpoint(input.state); break;
+      case 'dispatchCheckpoint': value = dispatchCheckpoint(input.state,input.journal); break;
       case 'restoreDispatch': value = restoreDispatch(input.state,input.saved); break;
       case 'tracedStart': value = tracedStart(input.turn); break;
       case 'tracedAdvance': value = tracedAdvance(input.state, input.event, input.now); break;

@@ -10,11 +10,32 @@ import kotlinx.serialization.json.*
 class SharedTurnStopped(val reason: String) : IllegalStateException("Shared Agent stopped: $reason")
 
 /** Transport / lifecycle only; turn decisions live in the installed JS Core. */
-class SharedCoreTurn private constructor(private val runtime: SharedCoreRuntime, private var state: JsonObject, val budget: SharedRunBudget) : AutoCloseable {
+class SharedCoreTurn private constructor(private val runtime: SharedCoreRuntime, private var state: JsonObject, private var control: JsonObject, val budget: SharedRunBudget) : AutoCloseable {
     val effects get() = buildJsonObject { put("internalRouting",true); put("successfulEffects",state["successfulEffects"] ?: JsonArray(emptyList())); put("uncertainEffects",state["uncertainEffects"] ?: JsonArray(emptyList())) }
     val completed get() = state["status"]?.jsonPrimitive?.content == "completed"
     val active get() = state["status"]?.jsonPrimitive?.content == "running"
-    val roundsLeft get() = (state["limits"]?.jsonObject?.get("rounds")?.jsonPrimitive?.intOrNull ?: 0) - (state["rounds"]?.jsonPrimitive?.intOrNull ?: 0)
+    val roundsLeft get() = control.getValue("left").jsonPrimitive.int
+    suspend fun command(stage: String, facts: JsonObjectBuilder.() -> Unit = {}): String {
+        currentCoroutineContext().ensureActive()
+        check(control["turnId"] == state["turnId"] && control["runId"] == state["runId"])
+        val snapshot = control
+        val next = runtime.value("dispatchPlan", buildJsonObject {
+            put("control", snapshot)
+            put("facts", buildJsonObject { facts(); put("stage", stage) })
+        }).jsonObject
+        currentCoroutineContext().ensureActive()
+        check(snapshot === control)
+        return next.getValue("action").jsonPrimitive.content
+    }
+    suspend fun memberBoundary(): String {
+        val exhausted = budget.exhausted()
+        return command("round") { put("member", true); put("exhausted", exhausted) }
+    }
+    suspend fun replyPlan(names: List<String>, member: Boolean, ask: Boolean, catalog: Boolean) =
+        command("reply") {
+            put("names", JsonArray(names.map { JsonPrimitive(it) }))
+            put("member", member); put("ask", ask); put("progress", catalog); put("route", catalog)
+        }
     val rounds get() = state["rounds"]?.jsonPrimitive?.intOrNull ?: 0
     val failures get() = state["errors"]?.jsonPrimitive?.intOrNull ?: 0
     // `reason` is JSON null until the turn stops. Read as a plain primitive that was the word "null",
@@ -30,14 +51,22 @@ class SharedCoreTurn private constructor(private val runtime: SharedCoreRuntime,
         check(reply["ok"]?.jsonPrimitive?.boolean == true) { "共享 Agent 已停止：${reply["error"]?.jsonObject?.get("code")?.jsonPrimitive?.content.orEmpty()}。已执行操作保留。" }
         val traced = reply.getValue("value").jsonObject
         state = traced.getValue("state").jsonObject
+        control = traced.getValue("control").jsonObject
         for (item in traced.getValue("events").jsonArray) {
             val event = item.jsonObject
             LoopTrace.emit(event.text("type"), event["data"]?.jsonObject ?: buildJsonObject {}, event["payload"], event["round"]?.jsonPrimitive?.intOrNull)
         }
         return state
     }
-    suspend fun request(review: Boolean = false) { budget.check(); event("request", buildJsonObject { put("kind", if (review) "check" else "tools") }); if (!active) throw SharedTurnStopped(reason) }
-    fun permits(id: String) = active && state.getValue("pending").jsonArray.any { it.jsonPrimitive.content == id } && state.getValue("permitted").jsonArray.any { it.jsonPrimitive.content == id }
+    suspend fun request(review: Boolean = false) {
+        budget.check()
+        val step = command("round") { put("checking", review) }
+        if (step == "deliver") throw SharedTurnStopped("ROUND_LIMIT")
+        if (step != "request" && step != "review") throw SharedTurnStopped(reason.ifBlank { "PENDING_EFFECT" })
+        event("request", buildJsonObject { put("kind", if (step == "review") "check" else "tools") })
+        if (!active) throw SharedTurnStopped(reason)
+    }
+    fun permits(id: String) = active && control.getValue("permits").jsonArray.any { it.jsonPrimitive.content == id }
     fun rejection(id: String) = state["rejections"]?.jsonObject?.text(id).orEmpty()
     /** The Core's own account of a refusal, when it wrote one (a call that keeps failing the same way). */
     fun rejectionNote(id: String) = ((state["rejectionResults"] as? JsonObject)?.get(id) as? JsonObject)?.text("output").orEmpty()
@@ -76,7 +105,7 @@ class SharedCoreTurn private constructor(private val runtime: SharedCoreRuntime,
                 check(reply["ok"]?.jsonPrimitive?.boolean == true) { "共享 Agent 无法初始化。" }
                 val traced = reply.getValue("value").jsonObject
                 for (item in traced.getValue("events").jsonArray) { val event = item.jsonObject; LoopTrace.emit(event.text("type"), event["data"]?.jsonObject ?: buildJsonObject {}, event["payload"]) }
-                return SharedCoreTurn(runtime, traced.getValue("state").jsonObject, budget ?: SharedRunBudget.open(runtime, options = buildJsonObject { put("deadlineMs", timeoutMs) }))
+                return SharedCoreTurn(runtime, traced.getValue("state").jsonObject, traced.getValue("control").jsonObject, budget ?: SharedRunBudget.open(runtime, options = buildJsonObject { put("deadlineMs", timeoutMs) }))
             } catch (error: Throwable) { runtime.close(); throw error }
         }
     }

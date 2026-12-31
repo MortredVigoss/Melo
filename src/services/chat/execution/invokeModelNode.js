@@ -337,7 +337,6 @@ export function createInvokeModelNode(turn) {
         if (userSignal?.aborted) throw signal.reason;
         terminalReason = 'DEADLINE_EXCEEDED'; break;
       }
-      if (coreTurn.reporting) { terminalReason = 'ROUND_LIMIT'; break; }
       // Each answer round can stream, including after tools. Intermediate
       // goal checks below stay buffered and do not receive onDelta.
       const isFirstIteration = iteration === 0;
@@ -353,7 +352,9 @@ export function createInvokeModelNode(turn) {
       const checkView = () => { const goalReview = goalOperation({ action: 'reviewSnapshot', state: coreTurn.goalState }); return goalReview ? { goalReview } : {}; };
       // A high-risk answer goes to a reviewer that did not write it. It can send the answer back once and add
       // its doubts to it. When it cannot run, the answer is delivered with a note that says so.
-      if (coreTurn.checking) {
+      const step = coreTurn.next('round');
+      if (step.action === 'deliver' || step.action === 'stop') { terminalReason = step.reason; break; }
+      if (step.action === 'review') {
         if (coreTurn.update('request') !== 'running') { finalReply = coreTurn.candidateReply; break; }
         checkStage('running');
         const verdict = await runWithRequestContext(dispatchContext, () => runIndependentReview({ request: coreTurn.reviewRequest(Math.min(EVIDENCE_TOKENS, Math.floor(contextBudget.inputLimit / 2))), tools: coreTurn.recheck ? [] : REVIEW_TOOLS.filter(id => coreTurn.offers(id)), judge: text => coreTurn.judgeReview(text), round: ++reviews,
@@ -363,7 +364,7 @@ export function createInvokeModelNode(turn) {
           terminalReason = 'DEADLINE_EXCEEDED'; break;
         }
         const late = takeSupplements(chat.id, coreTurn.goalState);
-        if (late.length) {
+        if (coreTurn.next('reply', { changed: !!late.length }).action === 'supersede') {
           await joinSupplements(late);
           coreTurn.update('feedback');
           checkStage('failed', 'The user amended the request; this answer is superseded.');
@@ -373,7 +374,7 @@ export function createInvokeModelNode(turn) {
         if (coreTurn.urgent) await showUrgentNotice(coreTurn.candidateReply);
         if (verdict === null) checkStage('failed', runtimeMessage('output.reviewUnavailable', config.replyLanguage));
         else checkStage('completed', decision.explanation, checkView());
-        if (decision.decision === 'continue') { question = null; askToGoOn(); continue; }
+        if (coreTurn.next('verdict', { continueReview: decision.decision === 'continue' }).action === 'repair') { question = null; askToGoOn(); continue; }
         coreTurn.update('complete');
         finalReply = coreTurn.candidateReply;
         // The verdict belongs to the answer text. Resolve provider citations now, after a review may have
@@ -429,7 +430,7 @@ export function createInvokeModelNode(turn) {
           budget: { code: exhausted.code, reason: exhausted.reason, limit: exhausted.limit, used: exhausted.used, usage: exhausted.usage } });
       };
       const exhausted = budgetExhausted(budget);
-      if (exhausted) {
+      if (coreTurn.next('round', { exhausted: !!exhausted }).reason === 'BUDGET_EXHAUSTED') {
         emitBudgetExhausted(exhausted);
         finalReply = coreTurn.pendingCandidate || budgetExhaustedReply(exhausted, config.replyLanguage);
         break;
@@ -527,13 +528,16 @@ export function createInvokeModelNode(turn) {
       let toolCalls = turn.toolCalls;
       let memberFeedback, member = null;
       const lateSupplements = takeSupplements(chat.id, coreTurn.goalState);
-      if (lateSupplements.length) {
+      const response = coreTurn.next('reply', { changed: !!lateSupplements.length, names: toolCalls.map(call => call.name),
+        progress: !!ledgerOffered, ask: !!askOffered, route: !!catalog && assignments.length < MAX_ASSIGNMENTS,
+        parallelRoutes: true, rejected: toolCalls.some(call => !!call.rejectedResult) });
+      if (response.action === 'supersede') {
         if (toolCalls.length) loopMessages = roundSession.append(loopMessages, turn, toolCalls.map(call => ({call, result:{ok:false, error:'REQUEST_CHANGED', output:'The user amended the task while this request was running. This proposed call was not executed. Replan using the amended goal.', meta:{executionStarted:false}}})));
         await joinSupplements(lateSupplements);
         coreTurn.update('feedback');
         continue;
       }
-      if (toolCalls.length > 1 && toolCalls.some(call => call.name === ASK_USER_NAME)) {
+      if (response.action === 'refuseBatch') {
         // No internal routing, definition loading, approval card or user
         // facing progress should start for an undecided batch. Pair each
         // refusal with its call so all wire formats and budgets stay valid.
@@ -545,7 +549,7 @@ export function createInvokeModelNode(turn) {
         continue;
       }
       const progressCalls = toolCalls.filter(call => call.name === TASK_PROGRESS_NAME);
-      if (ledgerOffered && progressCalls.length === 1 && toolCalls.length === 1 && !progressCalls[0].rejectedResult) {
+      if (response.action === 'progress') {
         const result = coreTurn.progress(progressCalls[0].arguments, graphState.activeAgentProfile?.evaluationMode);
         coreTurn.update('feedback', { internalRouting: true });
         loopMessages = roundSession.append(loopMessages, turn, [{ call: progressCalls[0], result: { ok: result.ok, output: JSON.stringify(result) } }]);
@@ -561,7 +565,7 @@ export function createInvokeModelNode(turn) {
 
       // A question to the user ends the turn (shared/agent/askUser.js). Nothing waits here for the answer.
       const askCalls = toolCalls.filter(call => call.name === ASK_USER_NAME && !call.rejectedResult);
-      if (askOffered && askCalls.length === 1 && toolCalls.length === 1) {
+      if (response.action === 'ask') {
         // XML keeps the raw message for protocol replay. Only its prose
         // belongs in the delivered question, or in the review of that text.
         const asked = coreTurn.ask(askCalls[0].arguments, turn.thinking ?? turn.text);
@@ -579,8 +583,8 @@ export function createInvokeModelNode(turn) {
       // route_task assignments. Each runs as its own sub-agent loop (own rounds,
       // own budget share, read-only jobs in parallel, execute jobs one at a time)
       // and every handoff returns as that call's tool result in this round.
-      const routeCalls = toolCalls.filter(call => call.name === ROUTE_NAME && !call.rejectedResult);
-      if (routeCalls.length && routeCalls.length === toolCalls.length && catalog && assignments.length < MAX_ASSIGNMENTS) {
+      if (response.action === 'delegate') {
+        const routeCalls = toolCalls;
         const started = [];
         for (const call of routeCalls) {
           if (call.arguments?.resume && started.some(job => job.callId === call.arguments.resume)) {
@@ -650,7 +654,7 @@ export function createInvokeModelNode(turn) {
         ? 'Call route_task on its own: one response may hold only route_task assignments, without other tools.'
         : 'Internal assignments are closed for this turn. Continue as the lead with the available evidence.', meta: { code: 'ROUTE_DENIED', executionStarted: false } };
       // No calls is a candidate answer, not proof that the user's goal is done.
-      if (!toolCalls.length) {
+      if (response.action === 'candidate' || response.action === 'delegate') {
         // The conversation the reviewer may refer to: what was said before this turn's tool traffic, and what the
         // user added during it. The last eight messages of the loop were tool calls and results once a turn
         // had run a few rounds, so a follow-up ("那第二个呢？") was judged without what it referred to.

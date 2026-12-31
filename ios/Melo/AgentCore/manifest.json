@@ -1,8 +1,8 @@
 {
   "version": 1,
-  "sha256": "d6a1ffab8c834bf4cc6fb80e38cf3e1dcb499495dc1a5a832ba3d86eb4a2e18c",
+  "sha256": "54ceb5160035b4cafbf1648ad6ad84610011c03efa8c273a771b95dedc4b0919",
   "sources": {
-    "shared/agent/index.js": "50a0259567e4a8d1b5d196751f8a82bba2c9c09ac751c4fb0cdb645c9cbf98a7",
+    "shared/agent/index.js": "d5f705045699f1027122023e59654d5aa9e33b0e5bc44901373059b09061052a",
     "shared/agent/usageBudget.js": "7c8fbb559f4cc631097fd07c0663c246bd8fbacc6cd841ee1b7c094c49625ea5",
     "shared/agent/taskEvaluation.js": "c9d1c22c8103041c2fcfce44024ad89d04631dfb96fdc4d6d215b878d5e7de7e",
     "shared/agent/loopContract.js": "746929f7d1f022c34e6413748682e6f92e4b53d4807d102fdfe96040e05ad097",
@@ -54,7 +54,7 @@
     "shared/agent/execution.js": "16bde1ee9a1546d2b617e163ddfbd5322e8697b03e87f59ea4d7bd5a7c92ea5a",
     "src/shared/sessionEvents.js": "47ceca8f284e5c950252d1f6cb7774199d4db1343a9c47e7b01421333e268a5c",
     "shared/agent/taskScore.js": "6f58d1b77c3caf92a810c62c36bb9a588aa0b0901510012ed8d63dca72e18c1e",
-    "shared/agent/dispatchPlan.js": "4e31b671b471a534c3c86530191d6b87cd4916130b4189d7cf40b660b533d56b",
+    "shared/agent/dispatchPlan.js": "1313639bee7d8562d51f8744e2ecf0e47a2d922331a9573cdd392e043a7f4568",
     "shared/agent/askUser.js": "ec3df10ad179800e320abb254078ea2959a1e29bb5237891eb42c16d94fca195",
     "shared/agent/hostedSearch.js": "ad86e155ab925379138e759f06d16c3ad1573a0c340a69441aa9161f8ccb966c",
     "src/shared/replyDocument.js": "6d61ecd2e678d8b124f7b34ec0134eb06a294cb6789bf7c0887230cc0791819a",

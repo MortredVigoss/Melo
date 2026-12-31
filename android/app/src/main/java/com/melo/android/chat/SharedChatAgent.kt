@@ -618,7 +618,6 @@ class SharedChatAgent(private val context: Context, private val client: ModelCli
         private suspend fun next(turn: SharedCoreTurn, specs: List<JsonObject>, nativeSearch: Boolean = false): DeviceTurn {
                     // The model is offered one tool per kind of phone step in place of the canonical phone_action.
                     val sent = PhoneTools.expand(specs, "phone_action", includeShell = shellEnabled)
-                    if (turn.roundsLeft <= 0) throw SharedTurnStopped("ROUND_LIMIT")
                     validateOwner()
                     val workflows = if (internalJob == null && names.any { it in setOf("run_workflow", "phone_workflow") }) workflowCatalog() else emptyList()
                     val workflowTail = if (workflows.isNotEmpty()) {
@@ -743,7 +742,11 @@ class SharedChatAgent(private val context: Context, private val client: ModelCli
             }).jsonObject
             // The Agent that did the work says that it is finished (shared goal.js). Only what it left open
             // itself, or an action that no tool tried, sends it on, once; no other model reads its answer.
-            if (goalState!!.text("phase") == "working") {
+            val disposition = turn.command("candidate") {
+                put("checking", goalState!!.text("phase") == "checking")
+                put("repair", goalState!!.text("phase") == "working")
+            }
+            if (disposition == "repair") {
                 LoopTrace.emit("goal.check", buildJsonObject { put("asked", true) }, goalState!!)
                 val checkView = try { runtime.value("goal", buildJsonObject { put("action", "reviewSnapshot"); put("state", goalState!!) }) as? JsonObject } catch (error: Exception) { currentCoroutineContext().ensureActive(); null }
                 journal.event("goal-check:${++modelSequence}", "核对任务交付", output = goalState!!.text("explanation").ifBlank { goalState!!.text("reason") }, status = "completed", goalReview = checkView)
@@ -752,11 +755,12 @@ class SharedChatAgent(private val context: Context, private val client: ModelCli
                 history += buildJsonObject { put("role", "user"); put("content", goalState!!.text("feedback")) }
                 return false
             }
-            if (goalState!!.text("phase") != "checking") {
+            if (disposition == "complete") {
                 if (goalState!!.text("decision") == "complete") journal.event("goal-proof", "复用完成证据", output = if (goalState!!.text("nativeProof") != "screen.shows") "已复用本轮原生播放状态证据，未新增模型请求。" else "手机已显示所述结果，宿主已对照屏幕核实；没有另发核对请求。", status = "completed")
                 // A member hands its answer over between two requests of the lead.
                 turn.event("complete", buildJsonObject { put("member", memberCandidate) }); return true
             }
+            check(disposition == "review")
             val request = runtime.value("goal", buildJsonObject { put("action", "request"); put("state", goalState!!); put("observations", JsonArray(observations)) }).jsonObject
             val reviewHistory = request.getValue("messages").jsonArray.map { it.jsonObject }
             val system = request.text("systemPrompt")
@@ -781,7 +785,7 @@ class SharedChatAgent(private val context: Context, private val client: ModelCli
             // Read-only view of this check for the task space (review 2026-11-07); never sent to the model.
             val checkView = try { runtime.value("goal", buildJsonObject { put("action", "reviewSnapshot"); put("state", goalState!!) }) as? JsonObject } catch (error: Exception) { currentCoroutineContext().ensureActive(); null }
             journal.event(reviewId, "核对任务交付", model = connection.model, durationMs = SystemClock.elapsedRealtime() - reviewStarted, output = goalState!!.text("explanation").ifBlank { goalState!!.text("reason") }, status = if (goalState!!.text("decision") in setOf("complete", "deliver")) "completed" else "failed", goalReview = checkView)
-            if (goalState!!.text("decision") == "continue") {
+            if (turn.command("verdict") { put("continueReview", goalState!!.text("decision") == "continue") } == "repair") {
                 onDelta(""); onPhase("核对后继续补充…")
                 turn.event("feedback", buildJsonObject { put("repair", true) })
                 if (question != null) lastCandidate = null
@@ -794,10 +798,8 @@ class SharedChatAgent(private val context: Context, private val client: ModelCli
         }
 
         private suspend fun assign(reply: DeviceTurn): Boolean {
-            routeRefusal = null
-            val call = reply.calls.singleOrNull() ?: return false
+            val call = reply.calls.single()
             val catalog = internalCatalog ?: return false
-            if (internalJob != null || call.name != "route_task") return false
             if (assignments.size >= assignmentLimit) { routeRefusal = "The assignment limit of this reply is reached. Continue as the lead with the gathered results."; return false }
             val next = runtime.value("internalRouting", buildJsonObject {
                 put("action","start"); put("catalog",catalog); put("args",call.arguments); put("callId",call.id); put("assignments",JsonArray(assignments))
@@ -909,7 +911,7 @@ class SharedChatAgent(private val context: Context, private val client: ModelCli
                     turn = memberTurn ?: lead
                     try {
                     currentCoroutineContext().ensureActive()
-                    if (internalJob != null && (turn.roundsLeft <= 0 || !turn.active || turn.budget.exhausted())) handoff("Member round budget reached.", true, true, shown = "成员用完了这次的轮数或额度，已把查到的内容交回主 Agent。")
+                    if (internalJob != null && turn.memberBoundary() == "handoff") handoff("Member round budget reached.", true, true, shown = "成员用完了这次的轮数或额度，已把查到的内容交回主 Agent。")
                     turn = memberTurn ?: lead
                     val job = internalJob
                     val tools = job?.strings("tools")
@@ -929,7 +931,10 @@ class SharedChatAgent(private val context: Context, private val client: ModelCli
                         retainEvidence(hostedRows, job != null)
                         if (hostedRows.isNotEmpty()) { turn.event("hosted-call"); turn.budget.record(toolCalls = 1) }
                     }
-                    if (job == null && internalCatalog != null && reply.calls.singleOrNull()?.name == "task_progress") {
+                    routeRefusal = null
+                    val response = turn.replyPlan(reply.calls.map { it.name }, job != null, questionTool != null, internalCatalog != null)
+                    if (response == "stop") throw SharedTurnStopped(turn.reason)
+                    if (response == "progress") {
                         val call = reply.calls.single()
                         val resourceUse = budget.usageSnapshot()
                         goalState = runtime.value("goal", buildJsonObject { put("action","progress"); put("state",goalState!!); put("progress",call.arguments); put("evaluationMode",config.text("evaluationMode")); put("observations",JsonArray(observations)); put("resourceUse",resourceUse) }).jsonObject
@@ -945,7 +950,7 @@ class SharedChatAgent(private val context: Context, private val client: ModelCli
                         continue
                     }
                     // A question to the user ends the turn (shared askUser.js). Nothing waits here for the answer.
-                    if (job == null && questionTool != null && reply.calls.singleOrNull()?.name == ASK_USER) {
+                    if (response == "ask") {
                         val call = reply.calls.single()
                         val worked = observations.any { (it as? JsonObject)?.let { row -> row["executed"] == JsonPrimitive(true) && row["earlier"] != JsonPrimitive(true) } == true }
                         val asked = runtime.askUser("ask", buildJsonObject { put("arguments", call.arguments); put("worked", worked); put("reply", reply.text) }).jsonObject
@@ -958,8 +963,8 @@ class SharedChatAgent(private val context: Context, private val client: ModelCli
                         DeviceAgentClient.appendResult(history, connection.protocol, call, DeviceToolResult.error(asked.text("output"), "INVALID_ARGS"))
                         turn.event("feedback"); continue
                     }
-                    if (assign(reply)) { lead.event("feedback",buildJsonObject { put("internalRouting",true) }); continue }
-                    if (job != null && reply.calls.isEmpty()) {
+                    if (response == "delegate" && assign(reply)) { lead.event("feedback",buildJsonObject { put("internalRouting",true) }); continue }
+                    if (response == "handoff") {
                         turn.event("feedback")
                         val candidate = handoff(reply.text) ?: continue
                         onDelta(draftText(candidate))
@@ -967,7 +972,7 @@ class SharedChatAgent(private val context: Context, private val client: ModelCli
                         if (!checkCandidate(lead, delivered, memberCandidate = true)) continue
                         return finish(candidate, reply.model)
                     }
-                    if (reply.calls.isEmpty()) {
+                    if (response == "candidate") {
                         // One bounded recovery after a native discovery miss. Do not
                         // reprompt after an ambiguous match, refusal or cancellation.
                         if (standaloneDevice && discoveryPending && !discoveryHintSent && turn.roundsLeft > 0) {
@@ -993,7 +998,7 @@ class SharedChatAgent(private val context: Context, private val client: ModelCli
                     }
                     turn.calls(scopedCalls.map { it.id to it.name }, scopedCalls.associate { it.id to it.arguments }, requireAll = false)
                     // Count the rejected batch, but do not even replay a former organizer result.
-                    val questionBlocksBatch = mixedQuestion(scopedCalls)
+                    val questionBlocksBatch = response == "refuseBatch"
                     history += reply.wire
                     val phoneBatch = ChatDeviceBatch(lastPhoneScreen)
                     var deviceStop: DeviceOutcome? = null
@@ -1161,8 +1166,6 @@ class SharedChatAgent(private val context: Context, private val client: ModelCli
         }
     }
 }
-
-internal fun mixedQuestion(calls: List<DeviceCall>) = calls.size > 1 && calls.any { it.name == ASK_USER }
 
 private fun JsonObject.strings(key: String) = (get(key) as? JsonArray).orEmpty().map { it.jsonPrimitive.content }
 

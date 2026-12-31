@@ -141,3 +141,29 @@ test('shadow the original reply selection with mixed batches, member and tool av
   }
   assert.equal(checked,1344);
 });
+
+test('journal write-ahead blocks uncertain recovery, safe prefixes restore only settled evidence and failure counts',()=>{
+  const calls=['a','b','c'].map(id=>({id,name:'write',effect:'write',fingerprint:'hash-'+id}));
+  const batch=send(send(start(4),'request'),'calls',{calls});
+  assert.equal(evaluate({version:1,op:'dispatchCheckpoint',state:batch}).ok,false);
+  const save=(state,inFlight)=>value('dispatchCheckpoint',{state,journal:{inFlight}});
+  const resume=saved=>evaluate({version:1,op:'restoreDispatch',state:start(4),saved});
+  assert.equal(resume(save(batch,true)).ok,false);
+  const first=send(batch,'result',{callId:'a',ok:true});
+  const partial=send(first,'result',{callId:'b',ok:false,code:'REFUSED',executionStarted:false});
+  const saved=save(partial,false);
+  assert.equal(saved.boundary.settled,2);
+  assert.equal(saved.boundary.pending,1);
+  assert.equal(saved.failures.length,1);
+  const restored=resume(saved);
+  assert.equal(restored.ok,true);
+  assert.deepEqual(restored.value.control.permits,[]);
+  assert.deepEqual(restored.value.state.failures,partial.failures);
+  const retry=send(send(restored.value.state,'request'),'calls',{calls:calls.map(c=>({...c,id:'reissue-'+c.id}))});
+  assert.equal(retry.rejections['reissue-a'],'ALREADY_EXECUTED');
+  assert.ok(retry.permitted.includes('reissue-c'));
+  for (const patch of [{coreVersion:'future'}, {failures:[['id',{count:-1}]]},
+    {boundary:{...saved.boundary,settled:5}},{boundary:{...saved.boundary,closed:true}}]) {
+    assert.equal(resume({...saved,...patch}).ok,false);
+  }
+});

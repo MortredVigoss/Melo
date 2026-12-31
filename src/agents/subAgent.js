@@ -277,8 +277,8 @@ async function runSubAgentLoop({
       break;
     }
 
-    if (coreTurn.reporting) { terminalReason = 'ROUND_LIMIT'; break; }
-    if (budgetExhausted(runBudget)) { terminalReason = 'BUDGET_EXHAUSTED'; break; }
+    const step = coreTurn.next('round', { member: true, standalone: true, exhausted: !!budgetExhausted(runBudget) });
+    if (step.action !== 'request') { terminalReason = step.reason; break; }
     if (coreTurn.update('request') !== 'running') break;
     iterations = coreTurn.routingProgress.rounds;
     const searches = searchesNow();
@@ -333,7 +333,7 @@ async function runSubAgentLoop({
     const turn = functionSession.parse(rawReply);
     const { toolCalls } = turn;
 
-    if (!toolCalls.length) {
+    if (coreTurn.next('reply', { member: true, standalone: true, names: toolCalls.map(call => call.name) }).action === 'candidate') {
       // The member that did the work says that it is finished. It goes on once when it left something open
       // itself (goal.js); the lead judges what it hands over.
       coreTurn.candidate(turn.text, { nativeSearch: searches.connection });

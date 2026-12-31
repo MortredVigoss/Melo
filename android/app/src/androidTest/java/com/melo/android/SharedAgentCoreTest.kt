@@ -25,6 +25,22 @@ class SharedAgentCoreTest {
             org.junit.Assert.assertEquals("", turn.rejection("missing")); org.junit.Assert.assertEquals("", turn.rejectionNote("missing"))
         }
     }
+    @Test fun unansweredQuestionBlocksAllSiblingsInAnyOrder() = runBlocking {
+        com.melo.android.core.SharedCoreTurn.open(app, "batch", "turn", listOf("phone_action", "ask_user"), rounds = 2).use { turn ->
+            turn.request()
+            suspend fun plan(vararg names: String) = turn.replyPlan(names.toList(), member = false, ask = true, catalog = true)
+            assertEquals("refuseBatch", plan("phone_action", "ask_user"))
+            assertEquals("refuseBatch", plan("ask_user", "phone_action"))
+            assertEquals("refuseBatch", plan("ask_user", "ask_user"))
+            assertEquals("ask", plan("ask_user"))
+            assertEquals("tools", plan("phone_action", "phone_action"))
+            assertEquals("delegate", plan("route_task"))
+            assertEquals("handoff", turn.replyPlan(emptyList(), member = true, ask = false, catalog = false))
+            turn.event("cancel")
+            assertEquals("stop", plan("phone_action"))
+            assertFalse(turn.permits("late"))
+        }
+    }
     private val app get() = ApplicationProvider.getApplicationContext<MeloApplication>()
     @get:Rule val service = ServiceTestRule()
 

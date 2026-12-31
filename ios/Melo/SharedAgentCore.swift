@@ -190,6 +190,7 @@ final class PhoneCoreTurn {
         return SharedLoopPolicy.value("toolEffect", ["name": name, "arguments": args]) as? String ?? "unknown"
     }
     private var state: [String: Any]
+    private var control: [String: Any]
     private static func clock() -> Double { ProcessInfo.processInfo.systemUptime * 1000 }
     var effects: [String: Any] { ["internalRouting":true,"successfulEffects":state["successfulEffects"] ?? [],"uncertainEffects":state["uncertainEffects"] ?? []] }
     var rounds: Int { state["rounds"] as? Int ?? 0 }
@@ -203,8 +204,11 @@ final class PhoneCoreTurn {
         let turn: [String: Any] = ["runId": LoopTrace.current?.runID ?? UUID().uuidString, "turnId": UUID().uuidString, "now": Self.clock(),
             "allowedTools": tools, "hostToolSchemas": true, "limits": limits]
         guard let value = SharedLoopPolicy.value("tracedStart", ["turn": turn]) as? [String: Any] else { throw SharedAgentCoreError.unavailable }
-        guard let next = value["state"] as? [String: Any] else { throw SharedAgentCoreError.invalidReply }
+        guard let next = value["state"] as? [String: Any], let plan = value["control"] as? [String: Any],
+              plan["turnId"] as? String == next["turnId"] as? String,
+              plan["runId"] as? String == next["runId"] as? String else { throw SharedAgentCoreError.invalidReply }
         state = next
+        control = plan
         LoopTrace.events(value["events"] as? [[String: Any]] ?? [])
     }
     @discardableResult func event(_ type: String, _ fields: [String: Any] = [:]) throws -> Bool {
@@ -215,23 +219,36 @@ final class PhoneCoreTurn {
             state["status"] = "blocked"; state["reason"] = "INVALID_LOOP_EVENT"
             throw SharedAgentCoreError.invalidReply
         }
-        guard let next = value["state"] as? [String: Any] else { throw SharedAgentCoreError.invalidReply }
+        guard let next = value["state"] as? [String: Any], let plan = value["control"] as? [String: Any],
+              plan["turnId"] as? String == next["turnId"] as? String,
+              plan["runId"] as? String == next["runId"] as? String else { throw SharedAgentCoreError.invalidReply }
         state = next
+        control = plan
         LoopTrace.events(value["events"] as? [[String: Any]] ?? [])
         return active
     }
-    // Restore only accounting and deduplication. Tool admission, identity,
-    // the clock and permissions come from this freshly authorized attempt.
-    private static let resumedFields = ["rounds", "failures", "errors", "stagnant", "progressKeys", "successfulTools", "successfulEffects", "uncertainEffects", "callIds", "phoneTasks", "reportIssued", "repairing"]
-    func resumeData() throws -> Data {
-        try JSONSerialization.data(withJSONObject: state.filter { Self.resumedFields.contains($0.key) })
+    func command(_ stage: String, _ facts: [String: Any] = [:]) throws -> String {
+        var input = facts
+        input["stage"] = stage
+        guard let result = SharedLoopPolicy.value("dispatchPlan", ["control": control, "facts": input]) as? [String: Any],
+              let action = result["action"] as? String else { throw SharedAgentCoreError.invalidReply }
+        return action
+    }
+    func resumeData(inFlight: Bool = false) throws -> Data {
+        guard let saved = SharedLoopPolicy.value("dispatchCheckpoint", ["state": state, "journal": ["inFlight": inFlight]]) as? [String: Any]
+        else { throw SharedAgentCoreError.invalidReply }
+        return try JSONSerialization.data(withJSONObject: saved)
     }
     func resume(_ data: Data?) throws {
         guard let data else { return }
-        guard let saved = try JSONSerialization.jsonObject(with: data) as? [String: Any] else { throw SharedAgentCoreError.invalidReply }
-        for key in Self.resumedFields where saved[key] != nil { state[key] = saved[key] }
+        guard let saved = try JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let result = SharedLoopPolicy.value("restoreDispatch", ["state": state, "saved": saved]) as? [String: Any],
+              let next = result["state"] as? [String: Any], let plan = result["control"] as? [String: Any]
+        else { throw SharedAgentCoreError.invalidReply }
+        state = next
+        control = plan
     }
-    func permits(_ id: String) -> Bool { active && (state["permitted"] as? [String] ?? []).contains(id) && (state["pending"] as? [String] ?? []).contains(id) }
+    func permits(_ id: String) -> Bool { active && (control["permits"] as? [String] ?? []).contains(id) }
     func rejection(_ id: String) -> (code: String, output: String) {
         let code = (state["rejections"] as? [String: String])?[id] ?? "TOOL_NOT_PERMITTED"
         let result = (state["rejectionResults"] as? [String: [String: Any]])?[id]
