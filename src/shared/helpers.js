@@ -131,6 +131,9 @@ export function normalizeMessageAttachments(attachments) {
         // bytes live; the keys only appear when set so inline attachments keep
         // their historical shape.
         ...(attachment?.storage === 'file' ? { storage: 'file' } : {}),
+        // An echoed digest must match the host-side attachment receipt.
+        ...(attachment?.storage === 'file' && typeof attachment.contentSha256 === 'string' &&
+          /^[a-f0-9]{64}$/u.test(attachment.contentSha256) ? {contentSha256:attachment.contentSha256} : {}),
         ...(Number.isFinite(Number(attachment?.byteSize)) && Number(attachment.byteSize) > 0
           ? { byteSize: Number(attachment.byteSize) }
           : {}),

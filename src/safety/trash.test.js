@@ -344,3 +344,109 @@ test('_unsafeSafeDeleteToTrashRaw folder name has shape YYYY-MM-DD_<12-char-hash
     assert.match(result.folderName, /^\d{4}-\d{2}-\d{2}_[0-9a-f]{12}$/);
   });
 });
+test('reusing an operation id never overwrites a previous recoverable delete',async()=>{
+  await withTempMeloHome(async ws=>{
+    const trash=await freshTrash(),gate=await freshGate();
+    const first=join(ws,'one'),second=join(ws,'two');
+    await writeFile(first,'one');await writeFile(second,'two');
+    const {operationId}=await deleteToTrash(gate,trash,first);
+    await assert.rejects(deleteToTrash(gate,trash,second,{operationId}),{code:'EEXIST'});
+    assert.equal(await readFile(second,'utf8'),'two');
+    await trash.restoreFromTrash(operationId);
+    assert.equal(await readFile(first,'utf8'),'one');
+  });
+});
+
+test('a changed member aborts a batch before any original moves',async()=>{
+  await withTempMeloHome(async ws=>{
+    const trash=await freshTrash(),gate=await freshGate();
+    const paths=['alpha','beta','gamma'].map(name=>join(ws,name));
+    await Promise.all(paths.map(path=>writeFile(path,'first')));
+    trash._setPostBackupHookForTests(()=>writeFile(paths[1],'later'));
+    const result=await deleteToTrash(gate,trash,paths);
+    assert.deepEqual(result.removed,[]);
+    assert.equal(result.failed.length,3);
+    assert.deepEqual(await Promise.all(paths.map(path=>readFile(path,'utf8'))),['first','later','first']);
+  });
+});
+test('restoring a deleted regular file preserves execution bits and user metadata before purge',async()=>{
+  const {chmod}=await import('node:fs/promises');
+  const {execFileSync}=await import('node:child_process');
+  await withTempMeloHome(async ws=>{
+    const trash=await freshTrash(),gate=await freshGate(),file=join(ws,'script');
+    await writeFile(file,'#!/bin/sh\nexit 0\n');
+    await chmod(file,0o751);
+    if(process.platform==='darwin')execFileSync('/usr/bin/xattr',['-w','user.melo.test','synthetic',file]);
+    const deleted=await deleteToTrash(gate,trash,file);
+    const restored=await trash.restoreFromTrash(deleted.operationId);
+    assert.ok(restored.fullyRestored);
+    assert.equal((await stat(file)).mode&0o777,0o751);
+    if(process.platform==='darwin')assert.equal(execFileSync('/usr/bin/xattr',['-p','user.melo.test',file],{encoding:'utf8'}).trim(),'synthetic');
+    assert.equal((await trash.listTrash()).length,0);
+  });
+});
+
+test('a failed metadata restore leaves the retained original and target intact',async t=>{
+  const {_raw}=await import('./dirfdOps.js');
+  await withTempMeloHome(async ws=>{
+    const trash=await freshTrash(),gate=await freshGate(),file=join(ws,'script');
+    await writeFile(file,'body',{mode:0o700});
+    const deleted=await deleteToTrash(gate,trash,file);
+    const spy=t.mock.method(_raw,'copyMetadata',()=>{throw new Error('copy metadata failed');});
+    await assert.rejects(trash.restoreFromTrash(deleted.operationId),{code:'RESTORE_METADATA_UNAVAILABLE'});
+    spy.mock.restore();
+    await assert.rejects(stat(file),{code:'ENOENT'});
+    const [record]=await trash.listTrash();
+    assert.equal((await stat(join(record.opDir,'files',record.files[0].trashedAs))).mode&0o777,0o700);
+    await trash.restoreFromTrash(deleted.operationId);
+    assert.equal(await readFile(file,'utf8'),'body');
+  });
+});
+
+test('a batch containing non-restorable permission bits fails before the first move',async t=>{
+  const {chmod}=await import('node:fs/promises');
+  const {_raw}=await import('./dirfdOps.js');
+  await withTempMeloHome(async ws=>{
+    const trash=await freshTrash(),gate=await freshGate();
+    const files=[join(ws,'plain'),join(ws,'special')];
+    for(const file of files) await writeFile(file,'data');
+    await chmod(files[1],0o1751);
+    assert.equal((await stat(files[1])).mode&0o7000,0o1000);
+    const spy=t.mock.method(_raw,'publishAt');
+    const res=await deleteToTrash(gate,trash,files).catch(error=>({error}));
+    assert.equal(spy.mock.callCount(),0);
+    assert.equal(res.error?.code,'DELETE_UNSUPPORTED_METADATA');
+    assert.deepEqual(await trash.listTrash(),[]);
+    for(const file of files) assert.equal(await readFile(file,'utf8'),'data');
+    assert.equal((await stat(files[1])).mode&0o7777,0o1751);
+  });
+});
+
+test('restart after a partial batch never restores or overwrites unconfirmed members',async t=>{
+  const {_raw}=await import('./dirfdOps.js');
+  await withTempMeloHome(async ws=>{
+    const paths=['left','middle','right'].map(name=>join(ws,name));
+    for (const path of paths) await writeFile(path,'original');
+    const move=_raw.publishAt;
+    const spy=t.mock.method(_raw,'publishAt',(...args)=>{
+      if (args[2]==='middle') throw Object.assign(new Error('interrupted'),{code:'EIO'});
+      return move(...args);
+    });
+    const result=await deleteToTrash(await freshGate(),await freshTrash(),paths);
+    spy.mock.restore();
+    assert.deepEqual(result.removed,[paths[0]]);
+    assert.equal(result.failed.length,2);
+    await writeFile(paths[1],'edited independently');
+    const reopened=await freshTrash();
+    const [entry]=await reopened.listTrash();
+    assert.deepEqual(entry.files.map(f=>f.originalPath),[paths[0]]);
+    assert.deepEqual(entry.unmoved,paths.slice(1));
+    await reopened.restoreFromTrash(result.operationId,{overwrite:true});
+    assert.deepEqual(await Promise.all(paths.map(p=>readFile(p,'utf8'))),['original','edited independently','original']);
+    await assert.rejects(reopened.restoreFromTrash(result.operationId,{overwrite:true}));
+    const [retired]=await reopened.listTrash();
+    assert.equal(retired.restorable,false);
+    const raw=JSON.parse(await readFile(result.manifestPath,'utf8'));
+    assert.equal(await readFile(join(result.opDir,'files',raw.files[1].trashedAs),'utf8'),'original');
+  });
+});

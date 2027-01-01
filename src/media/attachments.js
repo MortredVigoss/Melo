@@ -13,7 +13,8 @@
 // data URLs for the few messages the message builder can actually send
 // (the latest user turn plus the carry-forward reach), without touching the
 // persisted chat.
-import { mkdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
+import { constants } from 'node:fs';
+import { link, lstat, mkdir, open, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
 
@@ -91,30 +92,69 @@ function shouldExternalize(attachment) {
   return url.startsWith('data:') && url.length > INLINE_DATA_URL_LIMIT && Boolean(parseDataUrl(url));
 }
 
-// Writes the decoded bytes next to a temp file and renames it into place, so
-// a crash mid-write never leaves a half file under a valid name.
-async function writeAttachmentFile(home, name, bytes) {
-  const dir = attachmentsDir(home);
-  await mkdir(dir, { recursive: true, mode: 0o700 });
-  const target = join(dir, name), partial = join(dir, `.${name}.part`);
-  try {
-    await writeFile(partial, bytes, { mode: 0o600 });
-    await rename(partial, target);
-  } catch (error) {
-    await rm(partial, { force: true }).catch(() => {});
-    throw error;
-  }
-  return target;
-}
-
-async function fileSize(path) {
-  try { return (await stat(path)).size; } catch { return null; }
-}
-
+// The URL remains usable by the display route. Automatic reuse additionally
+// requires a receipt outside the served directory, created from the original
+// upload. A digest echoed by an API client is not by itself a receipt.
+const receiptDir = home => join(home, 'desktop', 'attachment-identities');
 const sha256 = bytes => createHash('sha256').update(bytes).digest('hex');
+const identity = (name, id, size, digest) => sha256(JSON.stringify([name,id,size,digest]));
+const verifiedSnapshots = new WeakSet();
+const unavailable = () => Object.assign(new Error('无法确认原附件的内容，请重新附加文件后发送。'), {
+  code:'ATTACHMENT_SNAPSHOT_UNVERIFIED', statusCode:409,
+});
+const imageLimit = 64 * 1024 * 1024;
+const mediaLimit = 200 * 1024 * 1024;
 
-async function sameContent(path, bytes) {
-  try { return sha256(await readFile(path)) === sha256(bytes); } catch { return false; }
+// Do not use an unbounded readFile after a size check. Inspect and consume
+// the same regular file descriptor, including when comparing a reused ID.
+async function readBounded(path, limit, expected) {
+  const file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+  try {
+    const info = await file.stat();
+    if (!info.isFile() || !info.size || info.size > limit || (expected != null && expected !== info.size))
+      throw unavailable();
+    const bytes = Buffer.alloc(info.size);
+    let offset = 0;
+    while (offset < bytes.length) {
+      const { bytesRead } = await file.read(bytes,offset,bytes.length-offset,offset);
+      if (!bytesRead) throw unavailable();
+      offset += bytesRead;
+    }
+    if ((await file.stat()).size !== offset) throw unavailable();
+    return bytes;
+  } finally { await file.close(); }
+}
+
+async function fileExists(path) {
+  try { await lstat(path); return true; }
+  catch (error) { if (error.code === 'ENOENT') return false; throw error; }
+}
+
+// Never grant an old unverified URL a new identity, even when a re-upload
+// has exactly the same bytes. Both names are create-only. A failed publish
+// falls back to inline data, and a stale receipt can never be repurposed.
+async function storeSnapshot(home, proposed, bytes, id) {
+  const dir = attachmentsDir(home);
+  const receipts = receiptDir(home);
+  await mkdir(dir,{recursive:true,mode:0o700});
+  await mkdir(receipts,{recursive:true,mode:0o700});
+  const digest = sha256(bytes);
+  let name = proposed;
+  if (await fileExists(join(dir,name)) || await fileExists(join(receipts,name))) {
+    const receipt = await readBounded(join(receipts,name),64,64).catch(()=>null);
+    if (receipt?.toString() === identity(name,id,bytes.length,digest)) {
+      const original = await readBounded(join(dir,name),bytes.length,bytes.length).catch(()=>null);
+      if (original?.equals(bytes)) return {name,digest};
+    }
+    name = randomUUID() + proposed.slice(proposed.lastIndexOf('.'));
+  }
+  const partial = join(dir,'.'+randomUUID()+'.part');
+  try {
+    await writeFile(partial,bytes,{flag:'wx',mode:0o600});
+    await writeFile(join(receipts,name),identity(name,id,bytes.length,digest),{flag:'wx',mode:0o600});
+    await link(partial,join(dir,name));
+  } finally { await rm(partial,{force:true}).catch(()=>{}); }
+  return {name,digest};
 }
 
 // Video keyframes (`extractedMedia[].metadata.keyframes[]`) are data URLs
@@ -140,8 +180,8 @@ async function externalizeKeyframes(extractedMedia, home) {
       if (!bytes.length) { stored.push(url); continue; }
       const name = `${randomUUID()}.${extensionForMime(parsed.mimeType)}`;
       try {
-        await writeAttachmentFile(home, name, bytes);
-        stored.push(attachmentUrl(name));
+        const snapshot = await storeSnapshot(home,name,bytes,null);
+        stored.push(attachmentUrl(snapshot.name));
         changed = true;
       } catch {
         stored.push(url); // keep inline; the next turn tries again
@@ -175,22 +215,19 @@ async function externalizeAttachment(attachment, home) {
     ? declared
     : parsed.mimeType;
   const extension = extensionForMime(mimeType);
-  let name = `${UUID.test(String(attachment.id || '')) ? String(attachment.id).toLowerCase() : randomUUID()}.${extension}`;
+  const id = attachment.id || randomUUID();
+  const proposed = `${UUID.test(String(id)) ? String(id).toLowerCase() : randomUUID()}.${extension}`;
+  let snapshot;
   try {
-    const existing = await fileSize(join(attachmentsDir(home), name));
-    // The same upload re-attached to a later turn (image follow-up / retry)
-    // maps onto the same file; a different payload under a reused id gets
-    // its own name rather than overwriting. "Same" is decided by content
-    // hash, not by length alone (audit L16); names stay <uuid>.<ext>.
-    const reusable = existing !== null && existing === bytes.length && await sameContent(join(attachmentsDir(home), name), bytes);
-    if (existing !== null && !reusable) name = `${randomUUID()}.${extension}`;
-    if (!reusable) await writeAttachmentFile(home, name, bytes);
+    snapshot = await storeSnapshot(home,proposed,bytes,id);
   } catch {
     return attachment;
   }
   return {
     ...attachment,
-    url: attachmentUrl(name),
+    id,
+    url: attachmentUrl(snapshot.name),
+    contentSha256: snapshot.digest,
     storage: 'file',
     mimeType,
     byteSize: bytes.length,
@@ -246,31 +283,49 @@ export async function externalizeMessageAttachments(message, { home } = {}) {
   return { ...message, attachments: next, extractedMedia };
 }
 
-// Reads file-backed attachments back into data URLs. Files are read once per
-// path per call (`cache`), so an image carried forward across turns is not
-// decoded twice. A missing file leaves the attachment untouched — the message
-// builder then drops it rather than sending a broken URL.
+// Cache an immutable, verified snapshot. Recheck every reference against
+// its original binding, even if another message already read that path.
+async function restoreSnapshot(attachment, home, cache, keyframe) {
+  const path = attachmentPath(attachment?.url,home);
+  if (!path) return attachment;
+  const name = attachment.url.slice(URL_PREFIX.length);
+  const id = keyframe ? null : attachment.id;
+  const mime = mimeTypeForName(name);
+  const image = keyframe || attachment.kind==='image' || mime.startsWith('image/') ||
+    /^image\//i.test(attachment.mimeType || '');
+  let snapshot = cache.get(path);
+  if (!verifiedSnapshots.has(snapshot)) {
+    // Preserve the old display-only placeholder for a missing legacy file.
+    if (!attachment.contentSha256 && !keyframe && !await fileExists(path)) return attachment;
+    try {
+      const receipt = await readBounded(join(receiptDir(home),name),64,64);
+      const expected = receipt.toString();
+      if (!keyframe && (!id || !Number.isSafeInteger(attachment.byteSize) ||
+          expected !== identity(name,id,attachment.byteSize,attachment.contentSha256))) throw unavailable();
+      const bytes = await readBounded(path,image ? imageLimit : mediaLimit,attachment.byteSize);
+      const digest = sha256(bytes);
+      if (expected !== identity(name,id,bytes.length,digest)) throw unavailable();
+      snapshot = Object.freeze({expected,digest,size:bytes.length,payload:bytes.toString('base64')});
+      verifiedSnapshots.add(snapshot);
+      cache.set(path,snapshot);
+    } catch { throw unavailable(); }
+  }
+  if (snapshot.expected !== identity(name,id,snapshot.size,snapshot.digest) ||
+      (!keyframe && (!id || snapshot.digest !== attachment.contentSha256 || attachment.byteSize !== snapshot.size)) ||
+      (image && snapshot.size > imageLimit)) throw unavailable();
+  const type = typeof attachment.mimeType === 'string' && /^[a-z]+\/[a-z0-9.+-]+$/i.test(attachment.mimeType)
+    ? attachment.mimeType.toLowerCase() : mime;
+  return { ...attachment, url:`data:${type};base64,${snapshot.payload}` };
+}
+
 export async function hydrateAttachments(attachments, { home, cache = new Map() } = {}) {
   if (!Array.isArray(attachments) || !attachments.length || !home) return Array.isArray(attachments) ? attachments : [];
   const result = [];
   let changed = false;
   for (const attachment of attachments) {
-    const path = attachmentPath(attachment?.url, home);
-    if (!path) { result.push(attachment); continue; }
-    let dataUrl = cache.get(path);
-    if (dataUrl === undefined) {
-      try {
-        const mimeType = typeof attachment.mimeType === 'string' && /^[a-z]+\/[a-z0-9.+-]+$/i.test(attachment.mimeType)
-          ? attachment.mimeType.toLowerCase() : mimeTypeForName(path);
-        dataUrl = `data:${mimeType};base64,${(await readFile(path)).toString('base64')}`;
-      } catch {
-        dataUrl = null;
-      }
-      cache.set(path, dataUrl);
-    }
-    if (!dataUrl) { result.push(attachment); continue; }
-    changed = true;
-    result.push({ ...attachment, url: dataUrl });
+    const next = await restoreSnapshot(attachment,home,cache,false);
+    if (next !== attachment) changed = true;
+    result.push(next);
   }
   return changed ? result : attachments;
 }
@@ -283,18 +338,27 @@ export async function hydrateMessagesForModel(messages, { home, tail = MODEL_HYD
   if (!Array.isArray(messages) || !messages.length || !home) return Array.isArray(messages) ? messages : [];
   const cache = new Map();
   const start = Math.max(0, messages.length - tail);
+  const current = messages.findLastIndex(message => message?.role === 'user');
   let changed = false;
   const result = messages.slice();
   for (let index = start; index < messages.length; index += 1) {
     const message = messages[index];
     const attachments = message?.attachments;
     let next = message;
-    if (Array.isArray(attachments) && attachments.some(attachment => isFileAttachmentUrl(attachment?.url))) {
-      const hydrated = await hydrateAttachments(attachments, { home, cache });
-      if (hydrated !== attachments) next = { ...next, attachments: hydrated };
+    try {
+      if (Array.isArray(attachments) && attachments.some(attachment => isFileAttachmentUrl(attachment?.url))) {
+        const hydrated = await hydrateAttachments(attachments, { home, cache });
+        if (index === current && hydrated.some(item => isFileAttachmentUrl(item?.url))) throw unavailable();
+        if (hydrated !== attachments) next = { ...next, attachments: hydrated };
+      }
+      const extractedMedia = await hydrateKeyframes(message?.extractedMedia, { home, cache });
+      if (extractedMedia !== message?.extractedMedia) next = { ...next, extractedMedia };
+    } catch (error) {
+      // Selected inputs have already been projected onto the current turn.
+      // Unused legacy media can stay local without breaking unrelated chat.
+      if (error.code !== 'ATTACHMENT_SNAPSHOT_UNVERIFIED' || index === current || current < 0) throw error;
+      continue;
     }
-    const extractedMedia = await hydrateKeyframes(message?.extractedMedia, { home, cache });
-    if (extractedMedia !== message?.extractedMedia) next = { ...next, extractedMedia };
     if (next === message) continue;
     changed = true;
     result[index] = next;
@@ -311,8 +375,8 @@ async function hydrateKeyframes(extractedMedia, { home, cache }) {
   for (const entry of extractedMedia) {
     const keyframes = entry?.metadata?.keyframes;
     if (!Array.isArray(keyframes) || !keyframes.some(isFileAttachmentUrl)) { next.push(entry); continue; }
-    const hydrated = await hydrateAttachments(keyframes.map(url => ({ url })), { home, cache });
-    const urls = hydrated.map(item => item.url);
+    const urls = [];
+    for (const url of keyframes) urls.push((await restoreSnapshot({url},home,cache,true)).url);
     if (urls.every((url, index) => url === keyframes[index])) { next.push(entry); continue; }
     changed = true;
     next.push({ ...entry, metadata: { ...entry.metadata, keyframes: urls } });

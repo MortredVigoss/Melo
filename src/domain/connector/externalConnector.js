@@ -95,6 +95,8 @@ export function normalizeExternalConnector(connector) {
   return {
     id: connector?.id || randomUUID(),
     type: 'external-mcp',
+    ...(typeof connector?.authorizationRevision==='string' && connector.authorizationRevision &&
+      {authorizationRevision:connector.authorizationRevision}),
     name: connector?.name || 'External connector',
     category: 'External',
     description:
@@ -127,3 +129,25 @@ export function normalizeExternalConnector(connector) {
 
 // ─── HTTP helpers ───────────────────────────────────────────────────────────
 
+
+// The revision is local to a grant. Restoring identical account settings or
+// re-enabling a connector must never resurrect an earlier user approval.
+export function sameConnectorAuthority(a,b) {
+  return !!a && !!b && a.id===b.id && a.authorizationRevision===b.authorizationRevision &&
+    a.endpoint===b.endpoint && a.invokePath===b.invokePath && a.authToken===b.authToken &&
+    a.manifestPath===b.manifestPath && JSON.stringify(a.manifest?.tools)===JSON.stringify(b.manifest?.tools);
+}
+
+export function applyConnectorChange(current,next) {
+  const updated = {...current,...next,authorizationRevision:current.authorizationRevision};
+  if (!sameConnectorAuthority(current,updated)) updated.authorizationRevision=randomUUID();
+  Object.assign(current,updated);
+}
+
+export function retireDisabledConnectors(state,nextIds) {
+  const before = new Set(state.settings.enabledConnectorIds || []);
+  const after = new Set(Array.isArray(nextIds) ? nextIds : []);
+  for (const connector of state.externalConnectors || []) {
+    if (before.has(connector.id) && !after.has(connector.id)) connector.authorizationRevision=randomUUID();
+  }
+}

@@ -340,3 +340,31 @@ test('permanent receipt storage outage preserves the post-write warning and runn
   await assert.rejects(f.execute,{code:'APPROVAL_NOT_PENDING'});
   assert.equal(await readFile(target,'utf8'),'first');
 });
+
+for (const change of ['toggle','settings','account','endpoint','tool']) test('restoring connector values cannot revive prior authority: '+change, async t=>{
+  const f=await fixture(t,()=>Response.json({ok:true,output:'ok'}));
+  const {toggleConnector,updateDesktopSettings}=await import('../settings/desktopSettings.js');
+  const {updateExternalConnector}=await import('../connector/externalConnectorMutations.js');
+  const edit=patch=>updateExternalConnector('target',patch);
+  const before=(await f.read()).externalConnectors[0];
+  await runWithRequestContext(createRequestContext({home:f.home}),async()=>{
+    if (change==='toggle') {
+      await toggleConnector('target');
+      await toggleConnector('target');
+    } else if (change==='settings') {
+      await updateDesktopSettings({enabledConnectorIds:[]});
+      await updateDesktopSettings({enabledConnectorIds:['target']});
+    } else {
+      const update={account:{authToken:'new-test-account'}, endpoint:{endpoint:'https://new.invalid'}, tool:{manifest:{tools:[]}}}[change];
+      await edit(update);
+      const view=await edit({...before,authorizationRevision:before.authorizationRevision});
+      assert.equal(JSON.stringify(view).includes('authorizationRevision'),false);
+    }
+  });
+  await assert.rejects(f.execute,{code:'CONNECTOR_CHANGED'});
+  assert.equal(f.requests.length,0);
+  const fresh=await f.make();
+  await fresh.execute();
+  assert.equal(f.requests.length,1);
+  assert.doesNotMatch(f.requests[0].options.body,/authorizationRevision|connectorBinding/);
+});

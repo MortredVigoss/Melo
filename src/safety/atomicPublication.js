@@ -32,21 +32,31 @@ function inspectEntry(parent,name) {
   try { return stat(current); } finally { fs.closeSync(current); }
 }
 
-function stageBytes(fd,bytes,previous,original) {
+export function copyFileMetadata(original,fd,previous=stat(original),preserveMode=true) {
+  if (!previous.isFile() || previous.nlink !== 1n || (preserveMode && (previous.mode & 0o7000n))) {
+    throw Object.assign(new Error('Unsupported file metadata.'),{code:'DELETE_UNSUPPORTED_METADATA'});
+  }
+  const created = stat(fd);
+  if (created.uid !== previous.uid || created.gid !== previous.gid) {
+    fs.fchownSync(fd,Number(previous.uid),Number(previous.gid));
+  }
+  fs.fchmodSync(fd,Number(previous.mode & 0o777n));
+  _raw.copyMetadata(original,fd);
+  const saved = stat(fd);
+  if (saved.uid !== previous.uid || saved.gid !== previous.gid ||
+      (saved.mode & 0o7777n) !== (previous.mode & 0o777n) || stat(original).ctimeNs !== previous.ctimeNs) throw stale();
+}
+
+function stageBytes(fd,bytes,previous,original,restoreMetadata) {
   let offset = 0;
   while (offset < bytes.length) {
     const count = fs.writeSync(fd,bytes,offset,bytes.length-offset,offset);
     if (count <= 0) throw Object.assign(new Error('File write made no progress.'),{code:'EIO'});
     offset += count;
   }
-  if (previous) {
-    const created = stat(fd);
-    if (created.uid !== previous.uid || created.gid !== previous.gid) {
-      fs.fchownSync(fd,Number(previous.uid),Number(previous.gid));
-    }
-    fs.fchmodSync(fd,Number(previous.mode & 0o777n));
-    _raw.copyMetadata(original,fd);
-  }
+  // Overwriting a different file keeps the current target's access policy.
+  if (previous) copyFileMetadata(original,fd,previous,false);
+  else restoreMetadata?.(fd);
   fs.fsyncSync(fd);
   const info = stat(fd);
   if (info.size !== BigInt(bytes.length) || info.nlink !== 1n) throw stale();
@@ -101,7 +111,7 @@ export function assertPublicationCurrent(identity,lexicalPath,current,assertActi
   } finally { fs.closeSync(parent); }
 }
 
-function publish({parentPath,leaf,bytes,symlinkTarget,expected,checkParent,assertActive,verifyOriginal,beforePublish}) {
+function publish({parentPath,leaf,bytes,symlinkTarget,restoreMetadata,expected,checkParent,assertActive,verifyOriginal,beforePublish}) {
   const link = symlinkTarget !== undefined;
   if (link && (bytes!==undefined || typeof symlinkTarget!=='string' || !symlinkTarget || symlinkTarget.includes('\0'))) throw stale();
   if (!leaf || leaf.includes('/') || leaf.includes('\0') || ['.','..'].includes(leaf) ||
@@ -138,7 +148,7 @@ function publish({parentPath,leaf,bytes,symlinkTarget,expected,checkParent,asser
       }
     } else {
       staged = _raw.openat(parent,stage,C.O_RDWR | C.O_CREAT | C.O_EXCL | C.O_NOFOLLOW,0o600);
-      prepared = stageBytes(staged,bytes,previous,original);
+      prepared = stageBytes(staged,bytes,previous,original,restoreMetadata);
     }
     assertParent(parent,parentPath);
     checkParent(parent);
@@ -221,7 +231,7 @@ export function publishApprovedFile(identity,bytes,assertActive,verifyOriginal,b
     checkParent:identity.assertEntry,assertActive,verifyOriginal,beforePublish});
 }
 
-export function publishApprovedEntry(identity,{bytes,symlinkTarget},assertActive,verifyOriginal,beforePublish) {
-  return publishFile({parentPath:identity.parent,leaf:identity.leaf,bytes,symlinkTarget,
+export function publishApprovedEntry(identity,{bytes,symlinkTarget,restoreMetadata},assertActive,verifyOriginal,beforePublish) {
+  return publishFile({parentPath:identity.parent,leaf:identity.leaf,bytes,symlinkTarget,restoreMetadata,
     expected:identity.original,checkParent:identity.assertEntry,assertActive,verifyOriginal,beforePublish});
 }

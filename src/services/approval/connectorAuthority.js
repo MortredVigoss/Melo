@@ -66,6 +66,7 @@ function targetBinding(state, approval) {
     connector.id,connector.endpoint,connector.invokePath,
     connector.authToken,tool.id,tool.name,tool.description,approval.payload.input,
     context,
+    ...(connector.authorizationRevision ? [connector.authorizationRevision] : []),
   ])).digest('hex');
   return {connector,binding,context};
 }

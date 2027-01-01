@@ -296,3 +296,57 @@ test('pruneBackupsHint flags entries past 7 days; never deletes them', async () 
     assert.equal((await listBackups()).length, 1);
   });
 });
+
+test('a failed manifest exchange after recording a diff preserves the previous restorable generation',async t=>{
+  await withTempMeloHome(async ws=>{
+    const {_raw}=await import('./dirfdOps.js');
+    const backup=await freshBackup();
+    const file=join(ws,'record');
+    await writeFile(file,'original');
+    const saved=await backup.snapshotBeforeWrite(file);
+    const before=await readFile(saved.manifestPath);
+    await writeFile(file,'edited');
+    const publish=_raw.publishAt;
+    const spy=t.mock.method(_raw,'publishAt',(...args)=>{
+      if(args[5]==='manifest.json')throw Object.assign(new Error('disk full'),{code:'ENOSPC'});
+      return publish(...args);
+    });
+    try { await assert.rejects(backup.recordAfterDiff(saved.operationId,'delta'),{code:'ENOSPC'}); }
+    finally { spy.mock.restore(); }
+    assert.deepEqual(await readFile(saved.manifestPath),before);
+    const reopened=await freshBackup();
+    assert.equal((await reopened.listBackups())[0].afterDiffRecorded,false);
+    await reopened.restoreFromBackup(saved.operationId);
+    assert.equal(await readFile(file,'utf8'),'original');
+  });
+});
+
+test('a short staging write followed by ENOSPC leaves the prior manifest and bytes recoverable',async t=>{
+  const {default:fs}=await import('node:fs');
+  await withTempMeloHome(async ws=>{
+    const backup=await freshBackup();
+    const file=join(ws,'document');
+    await writeFile(file,'first');
+    const saved=await backup.snapshotBeforeWrite(file);
+    const original=await readFile(saved.manifestPath);
+    await writeFile(file,'second');
+    const write=fs.writeSync;
+    let attempts=0;
+    const spy=t.mock.method(fs,'writeSync',(fd,buffer,offset,length,position)=>{
+      if (Buffer.isBuffer(buffer) && buffer.includes(saved.operationId)) {
+        attempts++;
+        if (attempts===1) return write(fd,buffer,offset,Math.min(length,11),position);
+        throw Object.assign(new Error('storage full'),{code:'ENOSPC'});
+      }
+      return write(fd,buffer,offset,length,position);
+    });
+    try {await assert.rejects(backup.recordAfterDiff(saved.operationId,'change'),{code:'ENOSPC'});}
+    finally {spy.mock.restore();}
+    assert.equal(attempts,2);
+    assert.deepEqual(await readFile(saved.manifestPath),original);
+    await assert.rejects(backup.snapshotBeforeWrite(file,{operationId:saved.operationId}),{code:'EEXIST'});
+    const reopened=await freshBackup();
+    await reopened.restoreFromBackup(saved.operationId);
+    assert.equal(await readFile(file,'utf8'),'first');
+  });
+});

@@ -27,8 +27,9 @@ import { FileIdentityOwner } from './dirfdOps.js';
  */
 
 import { randomUUID, createHash } from 'node:crypto';
-import { mkdir, rm, writeFile, realpath, lstat, symlink, readdir } from 'node:fs/promises';
-import { checkRestoreRecord, publishRestore, readRestoreRecord, readRestoreSource } from './restoreIntegrity.js';
+import { copyFileMetadata, publishApprovedFile } from './atomicPublication.js';
+import { open, mkdir, rm, writeFile, realpath, lstat, symlink, readdir } from 'node:fs/promises';
+import { restoreStamp, checkRestoreRecord, publishRestore, readRestoreRecord, readRestoreSource } from './restoreIntegrity.js';
 import { readSync, closeSync as closeFdSync, fstatSync, fsyncSync, writeFileSync } from 'node:fs';
 import { dirname, join, sep } from 'node:path';
 
@@ -42,6 +43,7 @@ import { safeResolvePath } from './pathResolver.js';
 import { atomicOpenLeaf, unlinkatChecked, openParentDirFd, splitParentLeaf, _raw, C as DC } from './dirfdOps.js';
 
 const TRASH_DIR_NAME = '.melo-trash';
+const activeBatches = new Set();
 export const TRASH_RETENTION_MS = 7 * 24 * 60 * 60 * 1000;
 
 // Codex ⚪ round 4 (2026-05-03): test-only DI seam — see backup.js
@@ -286,7 +288,9 @@ async function _unsafeRawDelete(paths, ctx = {}) {
   const filesDir = join(opDir, 'files');
 
   ctx.assertActive();
-  await mkdir(filesDir, { recursive: true });
+  await mkdir(root, {recursive:true, mode:0o700});
+  await mkdir(opDir, {mode:0o700});
+  await mkdir(filesDir, {mode:0o700});
 
   // Round 13 follow-up #2 (2026-05-03): backup phase is now dirfd-bound.
   //   - symlink: read target via _raw.readlinkat(parentdirfd, leaf) —
@@ -411,7 +415,14 @@ async function _unsafeRawDelete(paths, ctx = {}) {
           throw new Error('File changed during backup; deletion stopped.');
         }
         const finalBuf = buf.subarray(0, total);
-        await writeFile(dest, finalBuf);
+        const saved = await open(dest,'wx+',0o600);
+        let metadataStamp;
+        try {
+          await saved.writeFile(finalBuf);
+          copyFileMetadata(openLeaf.leafFd,saved.fd,end);
+          await saved.sync();
+          metadataStamp = restoreStamp(fstatSync(saved.fd,{bigint:true}));
+        } finally { await saved.close(); }
         const sha = createHash('sha256').update(finalBuf).digest('hex');
         fileEntries.push({
           originalPath: absPath,
@@ -421,7 +432,7 @@ async function _unsafeRawDelete(paths, ctx = {}) {
           symlinkTarget: null,
           resolvedPathAtDelete: absPath,
           size: fileStat.size,
-          sha256: sha,
+          sha256: sha, metadataStamp,
         });
       } finally {
         openLeaf.closeLeaf();
@@ -438,6 +449,7 @@ async function _unsafeRawDelete(paths, ctx = {}) {
     chatId: ctx.chatId || null,
     originalPaths: inputs.map(String),
     files: fileEntries,
+    moved: [],
     reason: ctx.reason || null,
     workspacePath: ctx.workspacePath || null,
     restorable: true,
@@ -446,59 +458,96 @@ async function _unsafeRawDelete(paths, ctx = {}) {
   await writeFile(
     join(opDir, 'manifest.json'),
     JSON.stringify(manifest, null, 2),
-    'utf8',
+    {flag:'wx',mode:0o600,flush:true},
   );
+  activeBatches.add(operationId);
+  try {
+    const initial = readRestoreRecord(root,folderName);
+    for (const dir of [join(initial.opDir,'files'),initial.opDir,dirname(initial.opDir)]) {
+      const fd=openParentDirFd(dir);
+      try { fsyncSync(fd); } finally { closeFdSync(fd); }
+    }
 
-  if (_postBackupHookForTests) {
-    try { await _postBackupHookForTests({ inputs, fileEntries, parentInoByPath }); } catch {}
-  }
+    if (_postBackupHookForTests) {
+      try { await _postBackupHookForTests({ inputs, fileEntries, parentInoByPath }); } catch {}
+    }
 
-  // If revoked during backup, no originals were removed. Roll back only
-  // this operation's freshly allocated staging area. After unlinking starts
-  // keep the backup and report each remaining failed entry individually.
-  try { ctx.assertActive(); }
-  catch (error) {
-    if (ctx.operationId == null) await rm(opDir, { recursive:true, force:true }).catch(() => {});
-    throw error;
-  }
+    // If revoked during backup, no originals were removed. Roll back only
+    // this operation's freshly allocated staging area. After unlinking starts
+    // keep the backup and report each remaining failed entry individually.
+    try { ctx.assertActive(); }
+    catch (error) {
+      if (ctx.operationId == null) await rm(opDir, { recursive:true, force:true }).catch(() => {});
+      throw error;
+    }
 
-  // Verify the saved copy before removing each entry. Link text cannot be
-  // edited in place. A regular file additionally needs a version check.
-  const removed = [];
-  const failed = [];
-  for (const entry of fileEntries) {
-    try {
-      const [parent, leaf] = splitParentLeaf(entry.originalPath);
-      const parentSnapshot = parentInoByPath.get(entry.originalPath);
-
-      ctx.assertActive();
-      const persisted=readRestoreRecord(root,folderName);
+    // Only a durable acknowledgement makes an entry eligible for restoration.
+    // Check the entire batch before the first change, then recheck each move.
+    let persisted = initial;
+    const removed = [], failed = [];
+    const verify = entry => {
       checkRestoreRecord(persisted);
       if (persisted.operationId!==operationId || JSON.stringify(persisted.files)!==JSON.stringify(fileEntries)) {
         throw new Error('Trash manifest changed; deletion stopped.');
       }
+      const identity=parentInoByPath.get(entry.originalPath);
+      identity.assertCurrent();
       readRestoreSource(join(persisted.opDir,'files'),entry,entry.trashedAs,Infinity,{link:entry.wasSymlink});
-      ctx.assertActive();
-      if (entry.wasSymlink) await unlinkatChecked(parent,leaf,parentSnapshot);
-      else removeSavedVersion(parent,leaf,parentSnapshot,entry,ctx.assertActive,persisted.opDir);
-      removed.push(entry.originalPath);
-    } catch (err) {
-      failed.push({
-        path: entry.originalPath,
-        ...(err?.recoveryPath && {recoveryPath:err.recoveryPath}),
-        error: err?.message || String(err),
-      });
+      return identity;
+    };
+    let stopped;
+    try {
+      for (const entry of fileEntries) {
+        const identity = verify(entry);
+        const current = await lstat(entry.originalPath,{bigint:true});
+        if (current.ctimeNs!==identity.original.ctimeNs || current.nlink!==1n) throw new Error('File changed since backup.');
+      }
+    } catch (error) { stopped = error; }
+    for (const entry of fileEntries) {
+      let moved = false;
+      try {
+        if (stopped) throw stopped;
+        const [parent,leaf]=splitParentLeaf(entry.originalPath);
+        const identity=verify(entry);
+        ctx.assertActive();
+        if (entry.wasSymlink) await unlinkatChecked(parent,leaf,identity);
+        else removeSavedVersion(parent,leaf,identity,entry,ctx.assertActive,persisted.opDir);
+        moved = true;
+        const fd = openParentDirFd(parent);
+        try { fsyncSync(fd); } finally { closeFdSync(fd); }
+        manifest.moved.push(entry.trashedAs);
+        saveProgress(persisted,manifest);
+        persisted=readRestoreRecord(root,folderName);
+        if (JSON.stringify(persisted.moved)!==JSON.stringify(manifest.moved)) throw new Error('Trash progress changed.');
+        removed.push(entry.originalPath);
+      } catch (err) {
+        failed.push({
+          path:entry.originalPath,
+          ...(moved && {published:true,recoveryPath:join(filesDir,entry.trashedAs)}),
+          ...(err?.recoveryPath && {recoveryPath:err.recoveryPath}),
+          error:err?.message || String(err),
+        });
+        stopped = new Error('Batch interrupted. No further files moved.');
+      }
     }
-  }
 
-  return {
-    operationId,
-    folderName,
-    opDir,
-    manifestPath: join(opDir, 'manifest.json'),
-    removed,
-    failed,
-  };
+    return {
+      operationId,
+      folderName,
+      opDir,
+      manifestPath: join(opDir, 'manifest.json'),
+      removed,
+      failed,
+    };
+  } finally { activeBatches.delete(operationId); }
+}
+
+function saveProgress(previous,manifest) {
+  const pin = new FileIdentityOwner();
+  try {
+    const current = pin.capture(join(previous.opDir,'manifest.json'));
+    publishApprovedFile(current,Buffer.from(JSON.stringify(manifest,null,2)),()=>checkRestoreRecord(previous));
+  } finally { pin.close(); }
 }
 
 // Read the pinned file from offset zero, independently of its current
@@ -593,7 +642,24 @@ export async function listTrash() {
     if (!entry.isDirectory()) continue;
     try {
       const record = readRestoreRecord(root,entry.name);
-      if (entry.name.endsWith('_'+shortHash(record.operationId))) out.push({...record,folderName:entry.name});
+      if (!entry.name.endsWith('_'+shortHash(record.operationId))) continue;
+      if (Object.hasOwn(record,'moved')) {
+        // Historical manifests have no progress field. New ones can represent
+        // only a confirmed prefix. Never reconstruct it from path absence.
+        const {moved,files}=record;
+        if (!Array.isArray(moved) || !Array.isArray(files) || moved.length>files.length ||
+            moved.some((name,i)=>typeof name!=='string' || name!==files[i].trashedAs)) continue;
+        if (moved.length<files.length) {
+          record.unmoved = files.slice(moved.length).map(row=>row.originalPath);
+          if (!moved.length) record.restorable = Boolean(record.recovery);
+          else {
+            record.files = files.slice(0,moved.length);
+            record.originalPaths = record.files.map(row=>row.originalPath);
+          }
+        }
+      }
+      if (activeBatches.has(record.operationId)) record.restorable = false;
+      out.push({...record,folderName:entry.name});
     } catch {
       // Missing/corrupt manifest → skip; UI can offer "purge orphans"
       // from a future admin button.
@@ -820,7 +886,15 @@ export async function restoreFromTrash(operationId, opts = {}) {
     }
 
     const fullyRestored = skipped.length === 0;
-    if (fullyRestored && opts.purgeAfterRestore !== false) {
+    if (fullyRestored && target.unmoved?.length) {
+      // A crash could have happened after a move but before acknowledgement.
+      // Keep those backups for inspection and retire the restored prefix.
+      const raw=readRestoreRecord(root,target.folderName);
+      checkRestoreRecord(raw,target.restoreVersion);
+      const {opDir:directory,restoreVersion,recovery,...manifest}=raw;
+      saveProgress(raw,{...manifest,restorable:false});
+    } else if (fullyRestored && opts.purgeAfterRestore !== false) {
+      checkRestoreRecord(target);
       await rm(opDir, { recursive: true, force: true });
     }
     // Codex C round 4 (2026-05-03): expose both lexical and resolved

@@ -1,3 +1,4 @@
+import { applyConnectorChange, sameConnectorAuthority } from '../../domain/connector/externalConnector.js';
 import { bindConnectorApproval, checkConnectorApproval } from '../approval/connectorAuthority.js';
 import { normalizeApprovals } from '../../domain/approval/approvalService.js';
 import { serverText } from '../../shared/serverText.js';
@@ -68,7 +69,7 @@ export async function createExternalConnector({
   if (!currentRequestContext()) return runWithRequestContext(createRequestContext(), () => createExternalConnector(...arguments));
   await updateStateAtomically(state => {
     const connector = normalizeExternalConnector({
-      id: randomUUID(),
+      id: randomUUID(), authorizationRevision:randomUUID(),
       name: name?.trim() || 'External connector',
       description: description?.trim() || '',
       endpoint,
@@ -133,7 +134,7 @@ export async function updateExternalConnector(connectorId, patch) {
       throw new Error('External connector not found.');
     }
 
-    Object.assign(
+    applyConnectorChange(
       connector,
       normalizeExternalConnector({
         ...connector,
@@ -187,10 +188,11 @@ export async function pingExternalConnector(connectorId) {
   await updateStateAtomically(latest => {
     const current = findExternalConnectorById(latest, connectorId);
     // A response from an old endpoint must not overwrite edited credentials/configuration.
-    if (!current || current.endpoint !== connector.endpoint || current.authToken !== connector.authToken) return;
-    for (const key of ['lastStatus', 'lastError', 'lastCheckedAt', 'manifest']) {
-      current[key] = refreshed[key];
-    }
+    if (!sameConnectorAuthority(current,connector)) return;
+    applyConnectorChange(current, {
+      lastStatus:refreshed.lastStatus, lastError:refreshed.lastError,
+      lastCheckedAt:refreshed.lastCheckedAt, manifest:refreshed.manifest,
+    });
     current.updatedAt = nowIso();
   });
   return getDesktopBootstrap();
@@ -372,8 +374,7 @@ async function persistConnectorToolOutcome(connector,toolRun,home) {
     }
     latest.externalToolRuns = normalizeExternalToolRuns([toolRun, ...latest.externalToolRuns]);
     const current = findExternalConnectorById(latest, connector.id);
-    if (!current || current.endpoint !== connector.endpoint || current.authToken !== connector.authToken ||
-        current.invokePath !== connector.invokePath) return;
+    if (!sameConnectorAuthority(current,connector)) return;
     current.lastStatus = toolRun.success ? 'connected' : 'error';
     current.lastError = toolRun.success ? '' : toolRun.output;
     current.lastCheckedAt = nowIso();

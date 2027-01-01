@@ -116,7 +116,7 @@ export function buildConnectors(enabledIds, config, workspace, state, project) {
 
   // Bootstrap (including a replay) is public. Invocation obtains credentials
   // from committed state at the actual point of dispatch.
-  const externals = state.externalConnectors.map(({authToken, ...connector}) => ({
+  const externals = state.externalConnectors.map(({authToken, authorizationRevision, ...connector}) => ({
     ...connector,
     enabled: enabledIds.includes(connector.id),
     config: {

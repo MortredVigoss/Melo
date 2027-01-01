@@ -1,3 +1,4 @@
+import { publishApprovedFile } from './atomicPublication.js';
 import { FileIdentityOwner } from './dirfdOps.js';
 /**
  * backup.js — auto-snapshot a file before a write/edit so it can be
@@ -30,7 +31,6 @@ import {
   mkdir,
   rm,
   writeFile,
-  readFile,
   realpath,
   stat,
   readdir,
@@ -187,7 +187,9 @@ export async function snapshotBeforeWrite(absPath, ctx = {}) {
     }
   }
 
-  await mkdir(beforeDir, { recursive: true });
+  await mkdir(backupRoot(meloHome), {recursive:true, mode:0o700});
+  await mkdir(opDir, {mode:0o700});
+  await mkdir(beforeDir, {mode:0o700});
 
   // Codex Phase 2A holistic refactor (2026-05-03): caller may pass
   // a pre-read buffer via ctx.preReadContent so we don't need to
@@ -214,7 +216,7 @@ export async function snapshotBeforeWrite(absPath, ctx = {}) {
     } else if (Buffer.isBuffer(ctx.preReadContent)) {
       wasMissing = false;
       beforePath = join(beforeDir, basename(absPath));
-      await writeFile(beforePath, ctx.preReadContent);
+      await writeFile(beforePath, ctx.preReadContent, {flag:'wx', mode:0o600, flush:true});
       sha = createHash('sha256').update(ctx.preReadContent).digest('hex');
       st = { size: ctx.preReadContent.length, isDirectory: () => false };
     } else {
@@ -247,7 +249,7 @@ export async function snapshotBeforeWrite(absPath, ctx = {}) {
     }
     try {
       const buf = await fh.readFile();
-      await writeFile(beforePath, buf);
+      await writeFile(beforePath, buf, {flag:'wx', mode:0o600, flush:true});
       sha = createHash('sha256').update(buf).digest('hex');
     } finally {
       await fh.close().catch(() => {});
@@ -278,7 +280,7 @@ export async function snapshotBeforeWrite(absPath, ctx = {}) {
   };
 
   const manifestPath = join(opDir, 'manifest.json');
-  await writeFile(manifestPath, JSON.stringify(manifest, null, 2), 'utf8');
+  await writeFile(manifestPath, JSON.stringify(manifest, null, 2), {flag:'wx', mode:0o600, flush:true});
 
   return { operationId, opDir, beforePath, manifestPath, wasMissing };
 }
@@ -299,19 +301,30 @@ export async function recordAfterDiff(operationId, diffText) {
   const root = backupRoot(meloHome);
   const opDir = join(root, operationId);
   await assertWithinRoot(opDir, root);
-  const manifestPath = join(opDir, 'manifest.json');
-
-  let manifest;
+  const owner=new FileIdentityOwner();
   try {
-    manifest = JSON.parse(await readFile(manifestPath, 'utf8'));
-  } catch {
-    throw new Error(`No backup manifest for operationId=${operationId}.`);
-  }
-
-  await writeFile(join(opDir, 'after.diff'), String(diffText ?? ''), 'utf8');
-  manifest.afterDiffRecorded = true;
-  await writeFile(manifestPath, JSON.stringify(manifest, null, 2), 'utf8');
-  return { ok: true, diffPath: join(opDir, 'after.diff') };
+    let manifest,pin,version,manifestPath;
+    try {
+      const dir=join(await realpath(meloHome),BACKUP_DIR_NAME,operationId);
+      manifestPath=join(dir,'manifest.json');
+      pin=owner.capture(manifestPath);
+      const initial=readRestoreFile(manifestPath);
+      manifest=JSON.parse(initial.bytes);
+      if (manifest.operationId!==operationId) throw new Error('Mismatched backup.');
+      version=initial.version;
+    } catch {
+      throw new Error(`No backup manifest for operationId=${operationId}.`);
+    }
+    const diffPath=join(opDir,'after.diff');
+    const diff=owner.capture(join(pin.parent,'after.diff'));
+    // Neither optional data nor its status is written through a live name.
+    // The original manifest stays readable through short writes and ENOSPC.
+    publishApprovedFile(diff,Buffer.from(String(diffText ?? '')));
+    manifest.afterDiffRecorded=true;
+    publishApprovedFile(pin,Buffer.from(JSON.stringify(manifest,null,2)),
+      ()=>requireRestoreVersion(readRestoreFile(manifestPath).version,version));
+    return {ok:true,diffPath};
+  } finally {owner.close();}
 }
 
 // ── listBackups ──────────────────────────────────────────────────────

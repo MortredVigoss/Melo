@@ -6,13 +6,14 @@ import { serverText } from '../shared/serverText.js';
 import { join, basename, dirname } from 'node:path';
 import { createHash } from 'node:crypto';
 import { C, openParentDirFd, _raw } from './dirfdOps.js';
-import { publishApprovedEntry, isPublicationStage } from './atomicPublication.js';
+import { copyFileMetadata, publishApprovedEntry, isPublicationStage } from './atomicPublication.js';
 
 const digest = bytes => createHash('sha256').update(bytes).digest('hex');
 const stat = fd => fs.fstatSync(fd,{bigint:true});
 const changed = () => Object.assign(new Error(serverText('restoreChanged',{},undefined,'zh')),
   {code:'RESTORE_CHANGED',statusCode:409});
-const stamp = s => [s.dev,s.ino,s.size,s.mtimeNs,s.ctimeNs].join('/');
+export const restoreStamp = s => [s.dev,s.ino,s.size,s.mtimeNs,s.ctimeNs].join('/');
+const stamp = restoreStamp;
 const marker = 'restore.pending.json';
 
 export function readRestoreFile(path, {missing=false,limit=Infinity,record}={}) {
@@ -29,6 +30,7 @@ export function readRestoreFile(path, {missing=false,limit=Infinity,record}={}) 
     const start = stat(fd);
     if (!start.isFile() || start.nlink!==1n || start.size>limit ||
         (record && (!Number.isSafeInteger(record.size) || BigInt(record.size)!==start.size))) throw changed();
+    if (record?.metadataStamp && stamp(start)!==record.metadataStamp) throw changed();
     const bytes = fs.readFileSync(fd);
     const hash = digest(bytes);
     if (BigInt(bytes.length)!==start.size || stamp(stat(fd))!==stamp(start) ||
@@ -100,7 +102,21 @@ function readLinkSource(path,entry) {
 export function readRestoreSource(directory,entry,name,limit=Infinity,{link=false}={}) {
   if (typeof name!=='string' || !name || basename(name)!==name || name==='.' || name==='..' || name.includes('\0')) throw changed();
   const path = join(directory,name);
-  const read = link ? () => readLinkSource(path,entry) : () => readRestoreFile(path,{record:entry,limit});
+  const read = link ? () => readLinkSource(path,entry) : () => {
+    const snapshot = readRestoreFile(path,{record:entry,limit});
+    if (entry.metadataStamp) snapshot.restoreMetadata = destination => {
+      const parent = openParentDirFd(directory);
+      let fd;
+      try {
+        fd = _raw.openat(parent,name,C.O_RDONLY | C.O_NONBLOCK | C.O_NOFOLLOW);
+        if (stamp(stat(fd))!==entry.metadataStamp) throw changed();
+        copyFileMetadata(fd,destination);
+      } catch (cause) {
+        throw Object.assign(new Error('Cannot restore original file metadata.', {cause}), {code:'RESTORE_METADATA_UNAVAILABLE'});
+      } finally { if (fd!=null) fs.closeSync(fd); fs.closeSync(parent); }
+    };
+    return snapshot;
+  };
   // Only a bounded desktop preview needs to keep a copy of the bytes.
   const initial = read();
   return {read,version:initial.version,...(Number.isFinite(limit) && {bytes:initial.bytes})};

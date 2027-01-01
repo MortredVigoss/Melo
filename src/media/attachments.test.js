@@ -248,3 +248,79 @@ test('L17: video keyframes are externalized with the message, migrated for old t
   assert.ok(isFileAttachmentUrl(chat.messages[0].extractedMedia[0].metadata.keyframes[0]));
   assert.equal(chat.attachmentsExternalized, true);
 });
+
+test('stored image bytes are pinned by a host receipt, including cache hits and re-selection', async t => {
+  const { writeFile, truncate } = await import('node:fs/promises');
+  const { createHash } = await import('node:crypto');
+  const { normalizeMessageAttachments } = await import('../shared/helpers.js');
+  const base = await home(t);
+  const options = { home:base };
+  const image = n => ({id:ID,kind:'image',url:'data:image/png;base64,'+Buffer.alloc(8192,n).toString('base64')});
+  const [stored] = await externalizeAttachments([image(1)],options);
+  const path = attachmentPath(stored.url,base);
+  const restored = normalizeMessageAttachments(JSON.parse(JSON.stringify([stored])));
+  const cache = new Map();
+  assert.equal((await hydrateAttachments(restored,{...options,cache}))[0].url,image(1).url);
+  const changed = {code:'ATTACHMENT_SNAPSHOT_UNVERIFIED'};
+  await assert.rejects(hydrateAttachments([{...stored,id:'other'}],{...options,cache}),changed);
+  const replacement = Buffer.alloc(8192,2);
+  await writeFile(path,replacement);
+  await assert.rejects(hydrateAttachments([stored],options),changed);
+  const forged = {...stored,contentSha256:createHash('sha256').update(replacement).digest('hex')};
+  await assert.rejects(hydrateAttachments([forged],options),changed);
+  const [fresh] = await externalizeAttachments([image(2)],options);
+  assert.notEqual(fresh.url,stored.url);
+  assert.equal((await hydrateAttachments([fresh],options))[0].url,image(2).url);
+  await assert.rejects(hydrateAttachments([stored],options),changed);
+  await truncate(path,128 * 1024 * 1024);
+  await assert.rejects(hydrateAttachments([stored],options),changed);
+});
+
+test('old local images remain displayable but cannot be credited to a new upload or an unsourced client digest', async t => {
+  const { mkdir, writeFile } = await import('node:fs/promises');
+  const { createHash } = await import('node:crypto');
+  const base = await home(t);
+  const options = {home:base};
+  await mkdir(attachmentsDir(base),{recursive:true});
+  const payload = Buffer.alloc(8192,7);
+  const old = {id:ID,kind:'image',storage:'file',byteSize:payload.length,url:`/api/media/attachments/${ID}.png`};
+  const path = attachmentPath(old.url,base);
+  await writeFile(path,payload);
+  const changed = {code:'ATTACHMENT_SNAPSHOT_UNVERIFIED'};
+  await assert.rejects(hydrateAttachments([old],options),changed);
+  await assert.rejects(hydrateAttachments([{...old,contentSha256:createHash('sha256').update(payload).digest('hex')}],options),changed);
+  const [next] = await externalizeAttachments([{id:ID,kind:'image',url:pngDataUrl(8192)}],options);
+  assert.notEqual(next.url,old.url);
+  assert.equal((await hydrateAttachments([next],options))[0].url,pngDataUrl(8192));
+  assert.equal((await stat(path)).size,payload.length);
+  await assert.rejects(hydrateAttachments([old],options),changed);
+});
+
+test('unused legacy media stays display-only and cannot block newer work, while a missing selected file stops delivery',async t=>{
+  const {mkdir,writeFile,unlink}=await import('node:fs/promises');
+  const base=await home(t), options={home:base};
+  await mkdir(attachmentsDir(base),{recursive:true});
+  const old={id:ID,kind:'video',storage:'file',url:`/api/media/attachments/${ID}.mp4`};
+  await writeFile(attachmentPath(old.url,base),Buffer.alloc(8100,9));
+  const [next]=await externalizeAttachments([{id:ID,kind:'image',url:pngDataUrl(9000)}],options);
+  const history=[{role:'user',attachments:[old]},{role:'user',attachments:[next]}];
+  const model=await hydrateMessagesForModel(history,options);
+  assert.equal(model[0].attachments[0].url,old.url);
+  assert.equal(model[1].attachments[0].url,pngDataUrl(9000));
+  await unlink(attachmentPath(next.url,base));
+  await assert.rejects(hydrateMessagesForModel(history,options),{code:'ATTACHMENT_SNAPSHOT_UNVERIFIED'});
+});
+
+test('concurrent uploads sharing a name never change each other and a selected keyframe cannot be swapped',async t=>{
+  const {writeFile}=await import('node:fs/promises');
+  const base=await home(t), options={home:base};
+  const originals=Array.from({length:4},(_,n)=>({kind:'image',id:ID,url:pngDataUrl(9000+n)}));
+  const stored=await Promise.all(originals.map(a=>externalizeAttachments([a],options).then(rows=>rows[0])));
+  const back=await hydrateAttachments(stored,options);
+  assert.deepEqual(back.map(a=>a.url),originals.map(a=>a.url));
+  const imageFrame={role:'user',attachments:[],extractedMedia:[{kind:'video',metadata:{keyframes:[pngDataUrl(9200)]}}]};
+  const record=await externalizeMessageAttachments(imageFrame,options);
+  const url=record.extractedMedia[0].metadata.keyframes[0];
+  await writeFile(attachmentPath(url,base),Buffer.alloc(9200,6));
+  await assert.rejects(hydrateMessagesForModel([record],options),{code:'ATTACHMENT_SNAPSHOT_UNVERIFIED'});
+});

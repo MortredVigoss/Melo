@@ -4,6 +4,7 @@ import { currentRequestContext, runWithRequestContext } from '../../runtime/requ
 import { updateStateAtomically } from '../../state/stateStore.js';
 import { ensureSelectedEntities } from '../../state/stateSelections.js';
 import { getDesktopBootstrap } from '../desktop/bootstrap.js';
+import { retireDisabledConnectors } from '../../domain/connector/externalConnector.js';
 import { normalizePromptHistory } from '../../domain/activity/activityLog.js';
 
 export async function prepareDesktopLaunchState() {
@@ -35,6 +36,7 @@ export async function updateDesktopSettings(patch) {
   await updateStateAtomically(async latestState => {
     const state = ensureSelectedEntities(latestState);
     const selectedChat=Object.hasOwn(patch || {},'selectedChatId') ? state.chats.find(chat=>chat.id===patch.selectedChatId) : null;
+    if (Object.hasOwn(patch || {},'enabledConnectorIds')) retireDisabledConnectors(state,patch.enabledConnectorIds);
     state.settings = {
       ...state.settings,
       ...patch,
@@ -65,6 +67,7 @@ export async function toggleConnector(connectorId) {
       enabled.add(connectorId);
     }
 
+    retireDisabledConnectors(state,[...enabled]);
     state.settings.enabledConnectorIds = [...enabled];
     state.settings.selectedConnectorId = connectorId;
     return state;
