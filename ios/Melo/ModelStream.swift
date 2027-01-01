@@ -90,6 +90,8 @@ struct ModelStreamDecoder {
         for envelope in [value, metadata] where envelope["error"] != nil && !(envelope["error"] is NSNull) {
             throw ModelServiceFailure(message: Self.interrupted.localizedDescription, codes: Network.errorCodes(envelope))
         }
+        if anthropic { try Network.checkAnthropicRecord(value,stream:true) }
+        else { _ = try Network.chatChoices(value,openStream:true) }
         if let tier = ReasoningAppearance.reported(metadata) { reportedAppearance = tier }
         revision += 1
         if anthropic { try anthropicEvent(value) } else { try chatEvent(value) }

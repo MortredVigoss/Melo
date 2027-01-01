@@ -97,6 +97,35 @@ final class PlainModelProtocol: URLProtocol, @unchecked Sendable {
     }
 
     @MainActor static func main() async throws {
+        for (key,value) in [("is_error",true as Any),("error","failed" as Any),("status","failed" as Any),("incomplete_details",["reason":"limit"] as Any)] {
+            let block:[String:Any] = ["type":"tool_use","id":"first","name":"fixture","input":[String:Any](),key:value]
+            assert((try? Network.anthropicToolCalls([block],stopReason:"tool_use")) == nil)
+            let parts:[[String:Any]] = [
+                ["type":"message_start","message":["role":"assistant"]],
+                ["type":"content_block_start","index":0,"content_block":["type":"tool_use","id":"first","name":"fixture","input":[String:Any]()]],
+                ["type":"content_block_delta","index":0,"delta":["type":"input_json_delta","partial_json":"{}"]],
+                ["type":"content_block_stop","index":0],
+                ["type":"message_delta","delta":["stop_reason":"tool_use"]],
+                ["type":"message_stop"]]
+            let wire=parts.map(frame).joined()
+            assert(!rejected(wire,anthropic:true))
+            for (i,field) in [(0,"message"),(1,"content_block"),(2,"delta"),(4,"delta"),(5,"")] {
+                var changed=parts
+                if field.isEmpty { changed[i][key]=value }
+                else { var obj=changed[i][field] as! [String:Any];obj[key]=value;changed[i][field]=obj }
+                assert(rejected(changed.map(frame).joined(),anthropic:true))
+            }
+        }
+        for field in ["error","status","incomplete_details"] {
+            let invalid: Any = field == "status" ? "failed" as Any : ["code":"invalid"] as Any
+            let tool: [String:Any] = ["id":"invalid","type":"function","index":0,
+                "function":["name":"check","arguments":"{}",field:invalid] as [String:Any]]
+            let choice: [String:Any] = ["finish_reason":"tool_calls","delta":["tool_calls":[tool]]]
+            assert(rejected(frame(["choices":[choice]])))
+            let message = ["tool_calls":[tool]]
+            let json: [String:Any] = ["choices":[["message":message,"finish_reason":"tool_calls"] as [String:Any]]]
+            assert((try? Network.chatChoices(json)) == nil)
+        }
         try portableReceiptMatrix()
         for outer in [false,true] {
             let item = ["type":"function_call","call_id":"x","name":"lookup","arguments":"{}"]

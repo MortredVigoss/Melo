@@ -24,8 +24,8 @@
       "tooling"
     ],
     "graph": {
-      "modules": 827,
-      "edges": 2976,
+      "modules": 828,
+      "edges": 2985,
       "roots": [
         "src",
         "desktop-ui",
@@ -1348,7 +1348,7 @@
         "agents": 37,
         "approvals": 10,
         "channels": 2,
-        "desktop-shell": 37,
+        "desktop-shell": 39,
         "knowledge": 5,
         "media": 29,
         "memory": 30,
@@ -2360,7 +2360,7 @@
         "media": 1,
         "platform": 30,
         "sync": 3,
-        "tools": 2
+        "tools": 3
       },
       "usedBy": {
         "agents": 4,
@@ -2722,7 +2722,8 @@
           "module": "src/domain/connector/externalConnector.js",
           "importedBy": [
             "approvals",
-            "platform"
+            "platform",
+            "settings"
           ]
         },
         {
@@ -3008,6 +3009,7 @@
           "module": "src/tools/toolProtocol.js",
           "importedBy": [
             "chat",
+            "media",
             "platform"
           ]
         },
@@ -3063,7 +3065,7 @@
         "agents": 8,
         "approvals": 39,
         "chat": 37,
-        "desktop-shell": 26,
+        "desktop-shell": 27,
         "development": 1,
         "knowledge": 3,
         "media": 3,
@@ -3077,11 +3079,11 @@
         "approvals": 7,
         "chat": 56,
         "desktop-shell": 14,
-        "media": 5,
+        "media": 6,
         "memory": 1,
         "platform": 28,
         "projects": 3,
-        "settings": 2,
+        "settings": 3,
         "sync": 1,
         "voice": 1
       },
@@ -3485,7 +3487,7 @@
         "memory": 1,
         "platform": 27,
         "settings": 9,
-        "tools": 5,
+        "tools": 6,
         "voice": 2
       },
       "usedBy": {
@@ -4205,7 +4207,7 @@
         "assets/**"
       ],
       "modules": {
-        "desktop-ui": 50,
+        "desktop-ui": 51,
         "src": 2
       },
       "entryModules": [
@@ -4298,6 +4300,13 @@
           ]
         },
         {
+          "module": "desktop-ui/readingDetails.js",
+          "importedBy": [
+            "chat",
+            "tools"
+          ]
+        },
+        {
           "module": "desktop-ui/runtimePanel.js",
           "importedBy": [
             "tools"
@@ -4365,7 +4374,7 @@
       "usedBy": {
         "agents": 13,
         "approvals": 18,
-        "chat": 37,
+        "chat": 39,
         "development": 1,
         "knowledge": 1,
         "media": 6,
@@ -4374,7 +4383,7 @@
         "projects": 7,
         "settings": 11,
         "sync": 1,
-        "tools": 26,
+        "tools": 27,
         "voice": 2
       },
       "httpRoutes": [
@@ -4458,6 +4467,7 @@
         "desktop-ui/opening/scene.css",
         "desktop-ui/openingHost.js",
         "desktop-ui/popoverPlacement.js",
+        "desktop-ui/readingDetails.js",
         "desktop-ui/readingShell.css",
         "desktop-ui/readingShell.js",
         "desktop-ui/runtimePanel.js",
@@ -4551,6 +4561,7 @@
           "desktop-ui/neuralScene.test.js",
           "desktop-ui/neuralWorkspace.test.js",
           "desktop-ui/popoverPlacement.test.js",
+          "desktop-ui/readingSidePanels.browser.test.js",
           "desktop-ui/runtimeRefactor.test.js",
           "desktop-ui/searchSession.test.js",
           "desktop-ui/searchSettings.test.js",
@@ -6299,6 +6310,7 @@
         "desktop-ui/neuralScene.js",
         "desktop-ui/neuralScene3D.js",
         "desktop-ui/opening/pose-medium-work.webp",
+        "desktop-ui/readingDetails.js",
         "desktop-ui/task-space-melo.webp",
         "desktop-ui/taskMap.css",
         "desktop-ui/taskMap.js",

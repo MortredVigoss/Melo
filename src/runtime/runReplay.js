@@ -14,6 +14,7 @@ export function createRunReplay() {
 
   function record(event, payload = {}) {
     if (event === 'delta' || event === 'reasoning') {
+      if (event === 'delta' && (payload.restart || payload.draftVersion !== slots.get(event)?.payload.draftVersion)) texts.delta = '';
       texts[event] = typeof payload.text === 'string' ? payload.text : texts[event] + (payload.delta || '');
       // Without the piece itself: a voice that reads the pieces aloud must not start over.
       put(event, event, { ...payload, delta: '', text: texts[event] });

@@ -1,4 +1,4 @@
-import { assertWireArguments } from '../tools/toolProtocol.js';
+import { assertChatReceipts, assertWireArguments } from '../tools/toolProtocol.js';
 import { payloadAppearance } from '../shared/reasoningAppearance.js';
 import { observeNativeItem } from '../tools/executionObservation.js';
 import { requestEnvironment } from '../runtime/requestScope.js';
@@ -7,6 +7,7 @@ import { createResponseItemCollector } from './responseItems.js';
 import { createReasoningSummaryCollector } from './reasoningSummary.js';
 import { emptyFailure, stalledFailure, streamFailure } from './requestFailure.js';
 
+const STREAM_END = Symbol('provider terminal');
 const DEFAULT_STREAM_IDLE_TIMEOUT_MS = 120000;
 
 const CODEX_EVENT_TYPES = Object.freeze({
@@ -168,9 +169,12 @@ async function readSseStream(
   }
 
   const reader = response.body.getReader();
+  let terminal = false;
   const consume = async block => {
     signal?.throwIfAborted();
-    await processEventBlock(block);
+    // Validate every complete event already received, including conflicting
+    // receipts in this packet. A terminal never requires another socket read.
+    if (await processEventBlock(block) === STREAM_END) terminal = true;
     signal?.throwIfAborted();
   };
   const decoder = new TextDecoder();
@@ -214,6 +218,7 @@ async function readSseStream(
       handlingEvent = true;
       try {
         buffer = await drainSseBuffer(buffer, consume);
+        if (terminal) break;
       } finally {
         handlingEvent = false;
         lastActivityAt = Date.now();
@@ -244,6 +249,7 @@ export async function readCodexSseResponse(
     signal,
     onExecutionEvent,
     onModelMetadata,
+    enableTextStreamingOptimizations = false,
     returnToolResponse = false,
     idleTimeoutMs = resolveStreamIdleTimeoutMs(),
   } = {},
@@ -251,7 +257,7 @@ export async function readCodexSseResponse(
   let deltaText = '';
   const summaries = createReasoningSummaryCollector();
   let completedResponse = null;
-  const responseItems = createResponseItemCollector({ requireCompletion: returnToolResponse });
+  const responseItems = createResponseItemCollector({ requireCompletion: returnToolResponse || enableTextStreamingOptimizations });
   const observedSearchIds = new Set();
   const observedItems = new Set();
   const observeItem = (item, status) => {
@@ -283,6 +289,10 @@ export async function readCodexSseResponse(
       responseStatus: event.response.status || ({ 'response.completed': 'completed', 'response.done': 'completed', 'response.incomplete': 'incomplete', 'response.failed': 'failed' })[event.type],
       finishReason: event.response.incomplete_details?.reason || event.response.error?.code,
     });
+    if (enableTextStreamingOptimizations && [CODEX_EVENT_TYPES.COMPLETED, CODEX_EVENT_TYPES.DONE, CODEX_EVENT_TYPES.INCOMPLETE].includes(event.type) &&
+        (!event.response || Array.isArray(event.response) || typeof event.response !== 'object')) {
+      throw streamFailure('Responses stream incomplete: malformed completion receipt.');
+    }
     responseItems.accept(event);
     if (event.type === 'response.output_item.added') {
       observeItem(event.item, 'running');
@@ -322,6 +332,7 @@ export async function readCodexSseResponse(
           await observeSearch(item);
         }
       }
+      if (enableTextStreamingOptimizations) return STREAM_END;
       return;
     }
 
@@ -340,6 +351,7 @@ export async function readCodexSseResponse(
     processEventBlock,
   });
 
+  if (enableTextStreamingOptimizations && !completedResponse) throw streamFailure('Responses stream ended before completion.');
   const outputItems = returnToolResponse ? responseItems.complete() : null;
   const finish = text => returnToolResponse ? { protocol: 'responses', text, responseItems: outputItems } : text;
 
@@ -376,7 +388,7 @@ export function validateChatCompletion(finishReason, hasCalls) {
 // tool_calls? } }`; `finish_reason:'tool_calls'` then counts as completion.
 export async function readChatCompletionsSseResponse(
   response,
-  { onDelta, signal, onModelMetadata, idleTimeoutMs = resolveStreamIdleTimeoutMs(), returnToolResponse = false } = {},
+  { onDelta, signal, onModelMetadata, idleTimeoutMs = resolveStreamIdleTimeoutMs(), returnToolResponse = false, enableTextStreamingOptimizations = false } = {},
 ) {
   let fullText = '';
   let metadata = {};
@@ -412,6 +424,7 @@ export async function readChatCompletionsSseResponse(
       completed = true;
       // A finish_reason may be followed by a separate usage event. Wait for
       // [DONE] (or the existing EOF path), not just the final choice.
+      if (enableTextStreamingOptimizations) return STREAM_END;
       return;
     }
     const event = parseChatCompletionsSseEvent(block, returnToolResponse);
@@ -422,6 +435,7 @@ export async function readChatCompletionsSseResponse(
     if (event?.error) {
       throw streamFailure(extractProviderErrorMessage(event, 'Streaming provider request failed.'), event);
     }
+    assertChatReceipts(event, true);
     const effort = payloadAppearance(event);
     if (effort) metadata.reasoningAppearance = effort;
     if (event.model) metadata = { ...metadata, reportedModel: event.model, responseId: event.id || '' };
@@ -430,7 +444,7 @@ export async function readChatCompletionsSseResponse(
     const finishReason = choice?.finish_reason;
     // Usage-only trailers can follow a terminal choice. Never append or
     // substitute tool arguments after the provider has closed that choice.
-    if (returnToolResponse && completed && (finishReason || Object.keys(choice?.delta || {}).length)) {
+    if ((returnToolResponse || enableTextStreamingOptimizations) && completed && (finishReason || Object.keys(choice?.delta || {}).length)) {
       throw new Error('Provider response incomplete (data after terminal choice).');
     }
     if (returnToolResponse) accumulateToolCalls(event);

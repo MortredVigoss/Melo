@@ -1,3 +1,4 @@
+import { dismissReadingPreviews } from './readingDetails.js';
 import { renderTaskOperations } from './taskOperations.js';
 import { formatRelative, formatUsageCost } from './format.js';
 import { chatTitle, commandTemplateText, searchBucketItem, workerName } from './serverCopy.js';
@@ -1819,8 +1820,6 @@ async function handleEditableContextAction(action) {
 function applyBootstrap(payload) {
   if (olderBootstrap(payload, uiState.bootstrap)) return;
   if (chatFeature.voiceCaptureActive() && ['activeView', 'selectedChatId', 'selectedProjectId'].some(key => payload?.settings?.[key] !== uiState.bootstrap?.settings?.[key])) chatFeature.stopVoiceCapture();
-  const prevProjectId = uiState.bootstrap?.settings?.selectedProjectId || null;
-  const nextProjectId = payload?.settings?.selectedProjectId || null;
   acceptBootstrap(payload);
   announceUsageBudgets(payload?.settings?.config?.usageBudgetWarnings, notify);
   chatFeature.checkVoiceCallContext();
@@ -1829,11 +1828,6 @@ function applyBootstrap(payload) {
   syncSelectedArtifact();
   if (payload?.settings?.activeView !== 'search' || !uiState.searchQuery.trim()) {
     stopSearchFileStream();
-  }
-  // Workspace-relative citation paths can shadow different files across
-  // projects — flush the drawer's preview cache on project switches.
-  if (prevProjectId !== nextProjectId) {
-    resetCitationPreviewCache();
   }
   render();
 }
@@ -4634,6 +4628,7 @@ function bgRender(opts = {}) {
   return render({ ...opts, background: true });
 }
 
+let readingContext;
 function render({ background = false, changedSections = null } = {}) {
   if (pageSuspended) return;
   if (uiState.loading && !uiState.bootstrap) {
@@ -4646,6 +4641,14 @@ function render({ background = false, changedSections = null } = {}) {
     return;
   }
 
+  const view = uiState.bootstrap.settings || {};
+  const owner = JSON.stringify([uiState.neuralOverview, view.activeView, view.activeMode, view.selectedProjectId,
+    view.selectedChatId, activeChat()?.id, activeChat()?.projectId, uiState.bootstrap.workspace?.rootPath]);
+  if (readingContext !== owner) {
+    dismissReadingPreviews();
+    resetCitationPreviewCache();
+    readingContext = owner;
+  }
   if (document.querySelector('.melo-launch')) window.MeloLaunch?.dismiss();
 
   // ── Typing guard ──────────────────────────────────────────────────────────

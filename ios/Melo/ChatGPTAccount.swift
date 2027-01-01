@@ -256,7 +256,9 @@ struct ImageSizeRejected: Error {}
         var events = 0, received = ReceivedEvents()
         func publish(force: Bool) async {
             let now = Date()
-            guard force || now.timeIntervalSince(lastSent) >= 0.15 else { return }
+            let firstText = updates.onText != nil && lastText.isEmpty && !parser.stream.text.isEmpty && parser.stream.functionCalls.isEmpty
+            let withdraw = !lastText.isEmpty && !parser.stream.functionCalls.isEmpty
+            guard force || firstText || withdraw || now.timeIntervalSince(lastSent) >= 0.15 else { return }
             lastSent = now
             let observation = parser.stream.observation
             let changed = observation.revision != revision

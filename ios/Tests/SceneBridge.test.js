@@ -24,6 +24,7 @@ test('phone adapter replays local evidence, persists the view and opens sources 
      .replace("'./taskMap.js'",file('../../desktop-ui/taskMap.js'))
     .replace("'./taskSpaceOrbit.js'",file('../../desktop-ui/taskSpaceOrbit.js'));
   const panelCode = (await readFile(new URL('../../desktop-ui/executionPanel.js',import.meta.url),'utf8'))
+    .replace("'./readingDetails.js'",file('../../desktop-ui/readingDetails.js'))
     .replace("'./buttonStyles.js'",file('../../desktop-ui/buttonStyles.js'))
     .replaceAll("'./i18n.js'",file('../../desktop-ui/i18n.js'))
     .replace("'./executionText.js'",file('../../desktop-ui/executionText.js'))

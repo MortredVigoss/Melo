@@ -359,3 +359,22 @@ test('revoking permission during the review event retains the edit without dispa
   assert.equal(result.completion.outcome,'partial');
   assert.equal(result.completion.reason,'IMAGE_PERMISSION_REVOKED');
 });
+
+test('one requested image requires one unambiguous, decodable terminal result', async () => {
+  const item = {b64_json:encoded};
+  const complete = {...item, type:'image_generation.completed'};
+  const request = response => generateApiImage({connection,prompt:'fixture',fetchImpl:async()=>response});
+  for (const data of [
+    {data:[item],error:{message:'rejected'}}, {data:[item],incomplete_details:{reason:'limit'}},
+    {data:[item,item]}, {data:[{...item,status:null}]}, {data:[{...item,status:'cancelled'}]},
+    {data:[{...item,error:{}}]}, {data:[{b64_json:Buffer.from('broken').toString('base64')}]},
+  ]) await assert.rejects(request(Response.json(data)),{code:'IMAGE_OUTCOME_UNKNOWN'});
+  for (const events of [
+    [complete,complete], [complete,{type:'image_generation.failed'}],
+    [{...complete,status:'incomplete'}], [{...complete, incomplete_details:{}}],
+  ]) await assert.rejects(request(new Response(events.map(event).join(''), {
+    headers:{'content-type':'text/event-stream'}
+  })),{code:'IMAGE_OUTCOME_UNKNOWN'});
+  const result = await request(Response.json({data:[{...item,status:'completed'}],error:null}));
+  assert.equal(result.mimeType,'image/png');
+});

@@ -6,6 +6,8 @@ const POEM = '不要使用工具，写一首关于月亮的诗', SHORTER = '改�
 const SEARCH = '查一下以前的诗', ONLY = '只要五言';
 const VERSE = ['床前', '明月', '光，', '疑是', '地上', '霜。'];
 
+const initialDraft = 'A longer draft that precedes the revision.';
+const nextPiece = Promise.withResolvers();
 const replyGate = Promise.withResolvers(), toolStarted = Promise.withResolvers(), toolGate = Promise.withResolvers();
 const mentions = (request, text) => JSON.stringify(request.body).includes(text);
 
@@ -19,8 +21,8 @@ function searchHistory(request, id, query) {
 async function reply(request, turns) {
   // The answers are held until the browser has sent its supplement: a slow
   // machine must not race against a fixed streaming duration.
-  if (turns === 1) return { stream: [VERSE[0], replyGate.promise, ...VERSE.slice(1)] };
-  if (!mentions(request, SEARCH)) return { stream: VERSE };
+  if (turns === 1) return { stream: [initialDraft, replyGate.promise] };
+  if (!mentions(request, SEARCH)) return { stream: [VERSE[0], nextPiece.promise, ...VERSE.slice(1)] };
   if (!request.toolResults.length) {
     toolStarted.resolve();
     await toolGate.promise;
@@ -77,10 +79,16 @@ test('a running reply shows its steps, keeps controls usable and takes a supplem
   assert.equal(await page.locator('[data-action=toggle-voice-input]').isDisabled(), false, 'voice input stays usable');
   assert.match(await composer.getAttribute('placeholder'), /补充/);
 
+  const bubble = page.locator('.message-list .message.assistant.is-streaming .message-bubble');
+  await bubble.filter({hasText:initialDraft}).waitFor({timeout:10000});
   await supplement(SHORTER);
   assert.equal(await composer.inputValue(), '', 'the composer is cleared after a supplement');
   const before = model.turns().length;
   replyGate.resolve();
+  try {
+    await bubble.filter({hasText:VERSE[0]}).waitFor({timeout:10000});
+    assert.equal((await bubble.textContent()).trim(),VERSE[0]);
+  } finally { nextPiece.resolve(); }
   // Even a plain draft must incorporate the amendment before it is delivered.
   const [question, answer] = await settled(2);
   assert.equal(question.content, `${POEM}\n\n补充：${SHORTER}`);

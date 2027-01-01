@@ -711,21 +711,50 @@ body :is(.conversation-context-menu,.language-menu) {
   gap:16px;overflow:auto;overscroll-behavior:contain;padding:0 8px 12px 16px;border-left:1px solid var(--space-edge-soft);
 }
 #app .code-sidebar > * {flex:none;min-width:0;overflow-wrap:anywhere}
-#app .code-sidebar .inspector-card {padding:10px 0;background:none;border:0;box-shadow:none}
-#app .code-sidebar > .inline-actions {position:sticky;top:0;background:var(--bg);padding:6px 0;border-bottom:1px solid var(--guide-line);z-index:2}
 #app .code-sidebar .inline-actions [data-action=close-code-inspector] {margin-left:auto}
 #app .code-layout .composer-shell {flex:none;max-height:46%;overflow:auto;scrollbar-width:thin}
-@container (min-width:944px) {
-  #app .code-layout[data-inspector=true] {grid-template-columns:minmax(0,1fr) minmax(265px,30%)}
+/* The inspector is a layout track, never a card over the conversation.
+   A transient detail view owns the same slot while it is open. */
+#app .reading-shell .page-code:has(.code-layout[data-inspector=true]) {padding:0}
+#app .code-layout[data-inspector=true] {
+  gap:0;
+  grid-template-columns:minmax(0,1fr) var(--inline-inspector-size,min(43%,var(--detail-width,34vw)));
 }
-@container (max-width:943.99px) {
-  #app .code-sidebar > .inline-actions {background:var(--palette-99b97cd85e)}
-  #app .code-layout .code-sidebar:not([hidden]) {
-    position:absolute;inset:0 0 0 auto;width:min(400px,100%);background:var(--space-floating);
-    box-shadow:var(--shadow);border-radius:15px;z-index:5;padding:12px;
+#app .code-layout[data-inspector=true] .code-main {
+  box-sizing:border-box;padding:clamp(12px,2vw,24px);
+}
+#app .code-layout[data-inspector=true] .code-thread-card {width:100%;max-width:860px;margin-inline:auto}
+#app .code-layout[data-inspector=true] .code-sidebar:not([hidden]) {
+  display:var(--inline-inspector-display,flex);min-width:0;box-sizing:border-box;
+  padding:0 clamp(12px,1.4vw,22px) 20px;gap:0;
+  background:var(--reading-rail);border-left:1px solid var(--reading-edge);scrollbar-width:thin;
+}
+#app .code-sidebar > .inline-actions {
+  position:sticky;top:0;z-index:2;padding:6px 0;border-bottom:1px solid var(--reading-edge);
+  min-height:48px;background:var(--reading-rail);gap:4px;
+}
+#app .code-sidebar .inspector-card {margin:0;padding:18px 0;border:0;border-bottom:1px solid var(--reading-edge);background:none;box-shadow:none}
+#app .reading-shell:has(.code-layout[data-inspector=true],.change-host:popover-open) :is(.code-thread-card,.thread-footer),
+body:has(> .citation-drawer.is-open) #app .reading-shell :is(.code-thread-card,.thread-footer) {
+  container:reading-thread / inline-size;
+}
+@container reading-thread (max-width:560px) {
+  #app .composer-shell :is(.composer-actions,.composer-bottom-left,.composer-bottom-right) {gap:2px}
+  #app .composer-shell :is(.reading-control,.model-picker-trigger,[data-action=toggle-agent-selector]) {padding-inline:5px;gap:4px}
+  #app .composer-shell .agent-chip-name {max-width:68px}
+  #app .composer-shell .composer-icon-button {width:36px;height:36px}
+}
+#app .code-sidebar .inspector-card:last-child {border-bottom:0}
+#app .code-sidebar .workspace-root {overflow-wrap:anywhere;white-space:normal}
+#app .code-sidebar :is(.subsection,.inline-actions,.file-row,.workspace-files,.code-preview,.code-editor){min-width:0;max-width:100%;box-sizing:border-box}
+@media(max-width:600px) {
+  #app .code-layout[data-inspector=true] {
+    grid-template-columns:minmax(0,1fr);
+    grid-template-rows:minmax(0,1fr) var(--inline-inspector-size,var(--detail-bottom,35%));
   }
+  #app .code-layout[data-inspector=true] .code-main {padding:8px 12px}
+  #app .code-layout[data-inspector=true] .code-sidebar:not([hidden]) {border-left:0;border-top:1px solid var(--reading-edge)}
 }
-
 
 #app .conversation-figure[data-tier=high] .star-orbit > i::before {filter:brightness(1.25)}
 #app .conversation-figure[data-tier=max] .star-orbit > i::before {filter:brightness(1.55)}

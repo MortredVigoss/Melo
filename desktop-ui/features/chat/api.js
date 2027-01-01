@@ -186,7 +186,7 @@ async function streamApi(path, options = {}) {
 
 /** Reads a run from its start: what happened so far, then what follows. Resolves and rejects like streamApi. */
 function joinRun({ chatId, requestId }, { signal, onEvent }) {
-  return streamApi(`/api/runs/stream?${new URLSearchParams({ chatId, requestId })}`, { deferDrain: true, turn: { chatId, requestId }, signal, onEvent });
+  return streamApi(`/api/runs/stream?${new URLSearchParams({ chatId, requestId })}`, { deferDrain: true, headers: {'x-melo-text-stream':'revisions-v1'}, turn: { chatId, requestId }, signal, onEvent });
 }
 
 export { parseEventStreamBlock, streamApi, joinRun };

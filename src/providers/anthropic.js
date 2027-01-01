@@ -84,7 +84,10 @@ export async function requestAnthropicReply({ baseUrl, apiKey, model, systemProm
   }
   if (!response.headers.get('content-type')?.includes('text/event-stream')) {
     const data = await response.json();
-    if (data.error != null) throw new Error('模型返回的错误与结束状态冲突，未执行。');
+    if (data.error != null || data.content?.some?.(block => block?.error != null)) {
+      onModelMetadata?.({responseStatus:'incomplete', usage:data.usage});
+      throw new Error('模型返回的错误与结束状态冲突，未执行。');
+    }
     const blocks = data.content;
     validate(blocks, data.stop_reason, { ...(payloadAppearance(data) ? { reasoningAppearance: payloadAppearance(data) } : {}),
       reportedModel: data.model, responseId: data.id, usage: data.usage, transport: 'anthropic-messages' });
@@ -111,8 +114,12 @@ export async function requestAnthropicReply({ baseUrl, apiKey, model, systemProm
     const raw = block.split('\n').filter(line => line.startsWith('data:')).map(line => line.slice(5).trim()).join('\n');
     if (!raw) return;
     const event = JSON.parse(raw);
-    if (event.type !== 'error' && (event.error != null || event.message?.error != null))
+    const eventName = block.split(/\r?\n/).find(line => line.startsWith('event:'))?.slice(6).trim();
+    if (event.type !== 'error' && (eventName === 'error' || event.error != null || event.message?.error != null ||
+        event.content_block?.error != null || event.message?.content?.some?.(part => part?.error != null))) {
+      onModelMetadata?.({responseStatus:'incomplete', usage:{...usage,...event.usage}});
       throw new Error('模型返回的错误与结束状态冲突，未执行。');
+    }
     if (reason && (event.type === 'message_start' || event.type?.startsWith('content_block_'))) {
       throw new Error('模型结束后又返回内容，未执行。');
     }

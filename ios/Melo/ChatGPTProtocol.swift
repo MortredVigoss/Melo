@@ -188,7 +188,12 @@ struct ChatGPTStream {
             guard let response = event["response"] as? [String: Any], response["status"] as? String == "completed" else { throw MeloError.message("模型未完成回复。") }
             // "整理回答与引用" belongs to a response that carries an answer. A response that only asks for
             // tools has nothing to format; it used to show this step as done after the first tool round.
+            try Network.checkProviderError(event)
+            try Network.checkProviderError(response)
             let output = try completedOutput(response)
+            for item in output where ["function_call","image_generation_call"].contains(item["type"] as? String ?? "") {
+                try Network.checkProviderError(item)
+            }
             let asksForTools = output.contains { $0["type"] as? String == "function_call" }
             if !asksForTools { observation.stage(observation.formatStageID, name: "整理回答与引用", status: "running", output: "处理服务返回的文字与引用标记") }
             // Completed output is authoritative; never save an interrupted partial answer.

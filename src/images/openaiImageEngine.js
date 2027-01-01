@@ -1,8 +1,18 @@
+import { conflictsWithCompletion } from '../tools/toolProtocol.js';
 import { pendingImageReading, requireImageAccess } from '../runtime/providerDispatch.js';
 import { beginUsage } from '../runtime/usageLedger.js';
 import { buildImagePromptText } from './imagePrompts.js';
 import sharp from 'sharp';
 import { normalizeLlmBaseUrl } from '../shared/llmProviders.js';
+
+function unconfirmed() {
+  return Object.assign(new Error('服务未返回完整图像，结果待核对。请先核对生成记录和费用。'),{code:'IMAGE_OUTCOME_UNKNOWN'});
+}
+
+function confirmedImage(record) {
+  if (conflictsWithCompletion(record) || typeof record.b64_json!=='string' || !record.b64_json.trim()) throw unconfirmed();
+  return record.b64_json;
+}
 
 export async function generateApiImage({
   connection,
@@ -79,7 +89,10 @@ export async function generateApiImage({
         .map((s) => s.slice(5).trim())
         .join('\n');
       if (!raw || raw === '[DONE]') return;
-      const e = JSON.parse(raw);
+      let e;
+      try { e = JSON.parse(raw); } catch { throw unconfirmed(); }
+      if (e?.usage) billedUsage = e.usage;
+      if (conflictsWithCompletion(e,true) || /\.(?:failed|cancelled|canceled|incomplete)$/.test(e.type)) throw unconfirmed();
       if (e.type === 'error' || e.error)
         throw new Error(
           `图像生成失败：${String(e.error?.message || e.message || '供应商错误').slice(0, 300)}`,
@@ -87,7 +100,8 @@ export async function generateApiImage({
       if (/^(image_generation|image_edit)\.partial_image$/.test(e.type) && e.b64_json)
         await onPreview?.(e.b64_json, e.partial_image_index);
       if (/^(image_generation|image_edit)\.completed$/.test(e.type)) {
-        encoded = e.b64_json;
+        if (encoded || e.data != null) throw unconfirmed();
+        encoded = confirmedImage(e);
         usage = e.usage;
         reportedModel = e.model || '';
       }
@@ -114,17 +128,21 @@ export async function generateApiImage({
       reader.releaseLock();
     }
   } else {
-    const data = await response.json();
-    encoded = data.data?.[0]?.b64_json;
+    const data = await response.json().catch(()=>{ throw unconfirmed(); });
+    billedUsage = data?.usage;
+    if (conflictsWithCompletion(data) || !Array.isArray(data.data) || data.data.length!==1) throw unconfirmed();
+    encoded = confirmedImage(data.data[0]);
     usage = data.usage;
     reportedModel = data.model || '';
   }
-  billedUsage = usage; if(encoded)billedImages=1;
-  if (!encoded) throw new Error('服务未返回完整图像；中间预览不会作为最终成果。');
+  billedUsage = usage ?? billedUsage;
+  if (!encoded) throw unconfirmed();
   signal?.throwIfAborted();
   const buffer = await sharp(Buffer.from(encoded, 'base64'), { limitInputPixels: 80_000_000 })
     .png()
-    .toBuffer();
+    .toBuffer().catch(()=>{throw unconfirmed();});
+  signal?.throwIfAborted();
+  billedImages = 1;
   return { buffer, mimeType: 'image/png', requestedModel: connection.model, reportedModel, usage };
   } finally { reservation?.settle(billedUsage, signal?.aborted ? 'cancelled' : billedImages ? 'completed' : 'failed', billedImages ? {images:billedImages} : {}); }
 }

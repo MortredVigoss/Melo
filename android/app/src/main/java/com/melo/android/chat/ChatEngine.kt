@@ -10,11 +10,35 @@ import kotlinx.serialization.json.*
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.*
 
-data class ChatTurn(val runId: String? = null, val partial: String = "", val phase: String = "", val visibleDraft: String = "") {
-    fun withDraft(text: String) = copy(partial = text, visibleDraft = if (text.length >= visibleDraft.length) text else visibleDraft)
+data class ChatTurn(val runId: String? = null, val partial: String = "", val phase: String = "", val visibleDraft: String = "", private val beforePreview: String? = null) {
+    // A blank marks a revision boundary, not an instruction to erase the bubble.
+    // The next snapshot supersedes its predecessor regardless of character count.
+    fun withDraft(text: String): ChatTurn {
+        val visible = text.ifBlank { beforePreview ?: visibleDraft }
+        return if (partial == text && visible == visibleDraft && beforePreview == null) this
+            else copy(partial = text, visibleDraft = visible, beforePreview = null)
+    }
+
+    // A provider can identify an early text block as a tool preamble later.
+    // Keep one candidate for that round, not a chain of partial snapshots.
+    internal fun withPreview(text: String): ChatTurn = when {
+        text.isEmpty() -> withDraft("")
+        text.isBlank() -> this
+        else -> copy(partial = text, visibleDraft = text, beforePreview = beforePreview ?: visibleDraft)
+    }
 }
 data class ChatRuntime(val initialized: Boolean = false, val turns: Map<String, ChatTurn> = emptyMap(), val error: String? = null, val syncStatus: String? = null) {
     val busyChatId get() = turns.keys.firstOrNull()
+
+    // An OkHttp callback may arrive after cancellation and a fresh send to the same chat.
+    internal fun updateTurn(chatId: String, runId: String?, transform: (ChatTurn) -> ChatTurn): ChatRuntime {
+        val current = turns[chatId]?.takeIf { it.runId == runId } ?: return this
+        val next = transform(current)
+        return if (current == next) this else copy(turns = turns + (chatId to next))
+    }
+
+    internal fun changedPartial(chatId: String, runId: String, lastSaved: String): String? =
+        turns[chatId]?.takeIf { it.runId == runId && it.partial != lastSaved }?.partial
 }
 
 class ChatEngine(private val context: Context, val repository: Repository) {
@@ -76,10 +100,18 @@ class ChatEngine(private val context: Context, val repository: Repository) {
                         messages = if (retry) row.messages else row.messages + message, updatedAt = now()) },
                         runs = current.runs + run, drafts = if (keepDraft) current.drafts else current.drafts - chatId)
                 }
-                updateTurn(chatId) { ChatTurn(run.id) }
+                updateTurn(chatId, null) { ChatTurn(run.id) }
                 context.startForegroundService(Intent(context, ReplyService::class.java))
                 checkpoint = launch {
-                    while (isActive) { delay(1000); val partial = mutable.value.turns[chatId]?.partial.orEmpty(); repository.change { current -> current.copy(runs = current.runs.map { if (it.id == run.id && it.status == "running") it.copy(partial = partial) else it }) } }
+                    var saved = run.partial
+                    while (isActive) {
+                        delay(1000)
+                        val partial = mutable.value.changedPartial(chatId, run.id, saved) ?: continue
+                        repository.change { current -> current.copy(runs = current.runs.map {
+                            if (it.id == run.id && it.status == "running") it.copy(partial = partial) else it
+                        }) }
+                        saved = partial
+                    }
                 }
                 val selected = if (retry) chat.messages.take(chat.messages.indexOfLast { it.id == message.id } + 1) else chat.messages + message
                 // Never look up another turn's Job by chat id after suspension.
@@ -89,7 +121,7 @@ class ChatEngine(private val context: Context, val repository: Repository) {
                     (context.applicationContext as com.melo.android.MeloApplication).deviceAgent, binding, owner = owner)
                 suspend fun deviceBinding() = binding.copy(budget = currentCoroutineContext()[com.melo.android.core.SharedRunBudget.Scope]?.budget)
                 val result = withContext(Dispatchers.IO + com.melo.android.network.UsageBudget.Task(run.id)) {
-                    if (connection.protocol == "fixture") client.reply(connection, key, selected, instructions, repository::imageData) { partial -> updateTurn(chatId) { it.withDraft(partial) } }
+                    if (connection.protocol == "fixture") client.reply(connection, key, selected, instructions, repository::imageData) { partial -> updateTurn(chatId, run.id) { it.withDraft(partial) } }
                     else withTimeout(com.melo.android.core.AgentLoopDefaults.deepDeadlineMs.toLong()) {
                         SharedChatAgent(context, client, BuildConfig.DEBUG).reply(connection, key, selected, instructions,
                             JsonObject(state.settings.agentRuntime + mapOf("evaluationMode" to JsonPrimitive(state.agents.find { it.id == chat.agentId }?.evaluationMode ?: "quick"), "replyLanguage" to JsonPrimitive(state.agents.find { it.id == chat.agentId }?.replyLanguage.orEmpty()), "maxTaskIterations" to JsonPrimitive(state.agents.find { it.id == chat.agentId }?.maxTaskIterations ?: com.melo.android.core.AgentLoopDefaults.maxIterations))), { search -> if (search.text("credentialRef") == "search") repository.credential(SharedSearchAdapter.credentialId(search.text("endpoint"), BuildConfig.DEBUG)) else "" }, phoneUse, run.id, chatId, repository::imageData,
@@ -128,8 +160,9 @@ class ChatEngine(private val context: Context, val repository: Repository) {
                             },
                             workflowCatalog = { workflows.catalog() },
                             invokeWorkflow = { args -> workflows.invoke(args) },
-                            onPhase = { phase -> updateTurn(chatId) { it.copy(phase = phase) } },
-                            onDelta = { partial -> updateTurn(chatId) { it.withDraft(partial) } },
+                            onPhase = { phase -> updateTurn(chatId, run.id) { it.copy(phase = phase) } },
+                            onDelta = { partial -> updateTurn(chatId, run.id) { it.withDraft(partial) } },
+                            onPreview = { text -> updateTurn(chatId, run.id) { it.withPreview(text) } },
                             previousScenes = previous,
                             historyEnabled = historyEnabled, contextLedger = chat.contextLedger,
                             onContextLedger = { ledger -> repository.change { current -> current.copy(chats = current.chats.map { if (it.id == chatId) it.copy(contextLedger = ledger) else it }) } },
@@ -188,10 +221,9 @@ class ChatEngine(private val context: Context, val repository: Repository) {
         if (PhoneResult.due(inDialog, phoneWork, app.visible, app.chatOnScreen == chatId, com.melo.android.pet.PetOverlayService.answers(chatId)))
             PhoneResult.show(context, chatId, outcome, text, overApp = phoneWork && !app.visible)
     }
-    private fun updateTurn(chatId: String, transform: (ChatTurn) -> ChatTurn) { mutable.update { state ->
-        val current = state.turns[chatId]
-        if (current == null) state else state.copy(turns = state.turns + (chatId to transform(current)))
-    } }
+    private fun updateTurn(chatId: String, runId: String?, transform: (ChatTurn) -> ChatTurn) {
+        mutable.update { it.updateTurn(chatId, runId, transform) }
+    }
     fun cancel(chatId: String? = null) { if (chatId == null) turns.values.toList().forEach { it.cancel() } else turns[chatId]?.cancel() }
     /** Android ended the time a background reply may take. The person did not stop it, so it is announced. */
     fun backgroundTimeUp() { outOfTime += turns.keys; cancel() }

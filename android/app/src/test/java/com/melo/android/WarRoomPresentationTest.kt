@@ -1,5 +1,7 @@
 package com.melo.android
 
+import com.melo.android.chat.ChatTurn
+import com.melo.android.chat.ChatRuntime
 import com.melo.android.data.RunRecord
 import com.melo.android.ui.WarRoomPresentation
 import kotlinx.serialization.json.JsonArray
@@ -26,9 +28,29 @@ class WarRoomPresentationTest {
     }
 
     @Test fun revisedDraftDoesNotBlankTheDisplayOrChangeTheRecoveryText() {
-        val turn = com.melo.android.chat.ChatTurn().withDraft("First answer").withDraft("").withDraft("New")
-        org.junit.Assert.assertEquals("First answer", turn.visibleDraft)
+        val first = ChatTurn().withDraft("First answer")
+        val waiting = first.withDraft("")
+        org.junit.Assert.assertEquals("First answer", waiting.visibleDraft)
+        org.junit.Assert.assertEquals("", waiting.partial)
+        org.junit.Assert.assertEquals("First answer", waiting.withDraft("  ").visibleDraft)
+        val turn = waiting.withDraft("New")
         org.junit.Assert.assertEquals("New", turn.partial)
+        org.junit.Assert.assertEquals("New", turn.visibleDraft)
+        org.junit.Assert.assertEquals("OK", turn.withDraft("OK").visibleDraft)
+    }
+
+    @Test fun draftSnapshotsBelongToOneRunAndOnlyChangesNeedCheckpoints() {
+        val start = ChatRuntime(turns = mapOf("c" to ChatTurn("new")))
+        org.junit.Assert.assertNull(start.changedPartial("c", "new", ""))
+        val streaming = start.updateTurn("c", "new") { it.withDraft("latest") }
+        org.junit.Assert.assertEquals("latest", streaming.changedPartial("c", "new", ""))
+        org.junit.Assert.assertSame(streaming, streaming.updateTurn("c", "new") { it.withDraft("latest") })
+        org.junit.Assert.assertSame(streaming, streaming.updateTurn("c", "old") { error("stale callback ran") })
+        org.junit.Assert.assertNull(streaming.changedPartial("c", "old", ""))
+        org.junit.Assert.assertNull(streaming.changedPartial("c", "new", "latest"))
+        val checking = streaming.updateTurn("c", "new") { it.withDraft("") }
+        org.junit.Assert.assertEquals("", checking.changedPartial("c", "new", "latest"))
+        org.junit.Assert.assertEquals("latest", checking.turns.getValue("c").visibleDraft)
     }
 
     @Test fun aReasonCodeAlreadyExplainedByTheSummaryIsNotRepeatedAsAnError() {
@@ -42,4 +64,17 @@ class WarRoomPresentationTest {
         org.junit.Assert.assertEquals("未核验", com.melo.android.ui.executionStatus("unverified")); org.junit.Assert.assertEquals("等待补充", com.melo.android.ui.executionStatus("needs_user"))
     }
 
+
+    @Test fun provisionalToolPreambleRestoresOnlyTheImmediatelyPrecedingCandidate() {
+        val empty = ChatTurn().withPreview("checking").withPreview("")
+        assertTrue(empty.visibleDraft.isEmpty() && empty.partial.isEmpty())
+        val previous = ChatTurn().withDraft("A longer candidate").withDraft("")
+        val revision = previous.withPreview("New").withPreview("New draft")
+        org.junit.Assert.assertEquals("New draft", revision.visibleDraft)
+        val restored = revision.withPreview("").withDraft("")
+        org.junit.Assert.assertEquals("A longer candidate", restored.visibleDraft)
+        assertTrue(restored.partial.isEmpty())
+        val accepted = restored.withPreview("OK").withDraft("OK").withDraft("")
+        org.junit.Assert.assertEquals("OK", accepted.withPreview("Tool").withPreview("").visibleDraft)
+    }
 }

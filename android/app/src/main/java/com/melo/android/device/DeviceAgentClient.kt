@@ -54,14 +54,17 @@ class DeviceAgentClient(private val debug: Boolean, private val http: OkHttpClie
                                     decoder = ToolStreamDecoder(connection.protocol, onProgress, onText)
                                     val source = body.source(); var frame = StringBuilder(); var bytes = 0L
                                     fun flush() { if (frame.isNotEmpty()) { decoder.accept(frame.toString().trimEnd('\n')); frame = StringBuilder() } }
-                                    while (!decoder.isTerminal && !source.exhausted()) {
+                                    while (!decoder.isTerminal) {
+                                        // Before a potentially blocking read, flush the latest buffered text.
+                                        if (source.buffer.indexOf(10.toByte()) < 0) decoder.publish()
+                                        if (source.exhausted()) break
                                         if (!continuation.isActive) throw kotlinx.coroutines.CancellationException()
                                         val line = try { source.readUtf8LineStrict(1024 * 1024L) }
                                         catch (_: EOFException) { require(source.buffer.size <= 1024 * 1024L); source.readUtf8Line() } ?: break
                                         bytes += line.toByteArray().size; require(bytes <= 16 * 1024 * 1024)
                                         when { line.isBlank() -> flush(); line.startsWith("data:") -> frame.append(line.substring(5).removePrefix(" ")).append('\n') }
                                     }
-                                    flush(); decoder.finish()
+                                    flush(); decoder.publish(); decoder.finish()
                                 } else MeloJson.parseToJsonElement(String(ModelClient.readBounded(body, 8 * 1024 * 1024))).jsonObject
                             } catch (error: IOException) { throw ModelRequestFailure.network(error, "reading-response").apply { receivedTokens = decoder?.receivedTokens ?: 0 } }
                             catch (error: kotlinx.coroutines.CancellationException) { throw error }
@@ -313,7 +316,7 @@ class DeviceAgentClient(private val debug: Boolean, private val http: OkHttpClie
                     calls = content.filter { it.jsonObject.text("type") == "tool_use" }.map { val c = it.jsonObject; DeviceCall(c.text("id"), c.text("name"), c["input"]?.jsonObject ?: error("缺少工具参数。")) }
                 }
                 else -> {
-                    val choice = value["choices"]?.jsonArray?.firstOrNull()?.jsonObject ?: error("模型没有返回回答。")
+                    val choice = value.chatChoices(stream = false, allowTools = true).firstOrNull() ?: error("模型没有返回回答。")
                     ModelRequestFailure.incomplete(choice.text("finish_reason"))?.let { throw it }
                     require(choice.text("finish_reason") in setOf("stop", "tool_calls")) { "模型请求没有正常结束。" }
                     val message = choice["message"]?.jsonObject ?: error("缺少模型消息。")

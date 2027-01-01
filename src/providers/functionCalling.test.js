@@ -147,3 +147,62 @@ test('sub-agent and skill execute native same-tool batches through real local HT
     }
   });
 });
+test('terminal output replaces streamed items, and malformed output is not omission',async()=>{
+  const done={type:'response.output_item.done',output_index:0,item:call('prior','old')};
+  const read=event=>readCodexSseResponse(response([{type:'response.output_text.delta',delta:'draft'},done,event]),{returnToolResponse:true});
+  for(const output of [null,{},[null],0,...[null,'',false,'failed','incomplete'].map(status=>[call('good','first'),{...call('bad','last'),status}])]){
+    await assert.rejects(read(complete(output)),/output|function|completed/i);
+  }
+  for(const output of [[],[message('superseded')],[call('new','replacement')]]){
+    const final=await read(complete(output));
+    assert.deepEqual(final.responseItems,output);
+  }
+  assert.deepEqual((await read(complete(undefined))).responseItems,[done.item]);
+  const closed=await readCodexSseResponse(response([
+    done,{type:'response.function_call_arguments.done',output_index:0,arguments:'{"query":"replacement"}'},complete(undefined),
+  ]),{returnToolResponse:true});
+  assert.deepEqual(closed.responseItems,[done.item]);
+});
+
+test('a finished output index cannot be reopened and substituted without confirmation',async()=>{
+  const original=call('authorized','original');
+  const unsealed=call('unsealed','replacement');
+  delete unsealed.status;
+  const events=[
+    {type:'response.output_item.done',output_index:0,item:original},
+    {type:'response.output_item.added',output_index:0,item:unsealed},
+  ];
+  await assert.rejects(readCodexSseResponse(response([...events,complete(undefined)]),{returnToolResponse:true}),/unfinished/);
+  const canonical=await readCodexSseResponse(response([...events,complete([original])]),{returnToolResponse:true});
+  assert.deepEqual(canonical.responseItems,[original]);
+});
+
+test('a second terminal receipt cannot silently change a sealed tool decision',async()=>{
+  for(const order of [[[call('e','arg')],[]],[[],[call('l','arg')]]]){
+    await assert.rejects(readCodexSseResponse(response([
+      {type:'response.output_text.delta',delta:'draft'},...order.map(complete),
+    ]),{returnToolResponse:true}),/terminal/i);
+  }
+});
+
+test('receipt contradictions stop a tool batch, without inspecting fields inside user arguments',async()=>{
+  const {assertChatReceipts} = await import('../tools/toolProtocol.js');
+  const tool = {id:'action',type:'function',function:{name:'record',arguments:JSON.stringify({error:'data',status:'failed'})}};
+  const message = {tool_calls:[tool]};
+  const choice = {message,finish_reason:'tool_calls'};
+  const valid = {choices:[choice]};
+  assert.doesNotThrow(()=>assertChatReceipts(valid));
+  for (const field of [{error:{message:'not ok'}},{incomplete_details:{reason:'limit'}},{status:'failed'}]) {
+    for (const envelope of [valid,choice,message,tool,tool.function]) {
+      Object.assign(envelope,field);
+      assert.throws(()=>assertChatReceipts(valid),/conflicting/);
+      for (const key of Object.keys(field)) delete envelope[key];
+    }
+    const done = complete([call('a','query')]);
+    for (const envelope of [done.response,done.response.output[0]]) {
+      Object.assign(envelope,field);
+      await assert.rejects(readCodexSseResponse(response([done]),{returnToolResponse:true}));
+      for (const key of Object.keys(field)) delete envelope[key];
+    }
+  }
+});

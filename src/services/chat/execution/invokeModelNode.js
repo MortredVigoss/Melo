@@ -77,6 +77,8 @@ const STABLE_MEMORY_KINDS = new Set(['project-book', 'personal-profile']);
 //   4. If no tool calls (or max iterations reached): proceed to finalize
 export function createInvokeModelNode(turn) {
   const privateTurn = turn;
+  const streamText = !turn.voiceTurn && typeof turn.onDelta === 'function';
+  let draftVersion = 0;
   const { agentId, budget, chat, config, isRemoteChannel, context, contextBudget, createReply, env, home, imageTask, latestUserMessage, modelOverrides, modelResponses, onDelta, onUrgentNotice, onImageProgress, onImageTaskResolved, onReasoningDelta, promptDebug, providerProfile, signal, userSignal, sseEmitter, state, teamPlan, turnContextPlacement, workspace } = turn;
   // Members run on the unbudgeted reply provider: runSubAgent admits their
   // requests against the member's own child pool (charged to this turn's pool).
@@ -291,24 +293,24 @@ export function createInvokeModelNode(turn) {
       if (urgentShown) return;
       urgentShown = true;
       sseEmitter?.('execution_event', { kind: 'pipeline', id: 'urgent:notice', module: 'compute', messageId: 'stage.urgentHelp', status: 'completed', output: urgentNotice });
-      await onDelta?.({ text: withNotices([urgentNotice], text), delta: '' });
+      await onDelta?.({ text: withNotices([urgentNotice], text), delta: '', ...(streamText && draftVersion ? {draftVersion} : {}) });
       // The advice also stands above the finished answer, so a failed early message loses only the head start.
       try { await onUrgentNotice?.(urgentNotice); } catch (error) { console.warn(`[urgent.notice] ${error.message}`); }
     };
     // While an answer is written its first line may turn out to be the urgent marker, which never reaches the
     // screen. The advice then stays on top of what follows.
-    const answerDelta = () => {
+    const answerDelta = publish => {
       let received = '', plain = false;
       return async chunk => {
         // The request is sent again: what it had said so far no longer counts.
-        if (chunk?.restart) { received = ''; plain = false; return onDelta(urgentShown ? { ...chunk, text: withNotices([urgentNotice], '') } : chunk); }
-        if (plain) return onDelta(chunk);
+        if (chunk?.restart) { received = ''; plain = false; return publish(urgentShown ? { ...chunk, text: withNotices([urgentNotice], '') } : chunk); }
+        if (plain) return publish(chunk);
         received = typeof chunk?.text === 'string' ? chunk.text : received + (chunk?.delta || '');
         const read = readUrgentMarker(received);
         if (read.pending) return;
         if (read.urgent) await showUrgentNotice();
-        if (!read.urgent && !urgentShown) { plain = true; return onDelta(chunk); }
-        if (read.text.trim()) return onDelta({ ...chunk, text: withNotices([urgentNotice], read.text), delta: '' });
+        if (!read.urgent && !urgentShown) { plain = true; return publish(chunk); }
+        if (read.text.trim()) return publish({ ...chunk, text: withNotices([urgentNotice], read.text), delta: '' });
       };
     };
     let allowedDispatchTools = null;
@@ -443,6 +445,14 @@ export function createInvokeModelNode(turn) {
         apiKey: vision?.apiKey ?? modelOverrides.apiKey, baseUrl: vision?.baseUrl || modelOverrides.baseUrl,
         model: vision?.model || selectedModel,
       };
+      let accepting = true;
+      let version = streamText ? ++draftVersion : 0;
+      const publish = chunk => {
+        if (!streamText) return onDelta(chunk);
+        if (!accepting || signal?.aborted || version !== draftVersion) return;
+        if (chunk?.restart) version = ++draftVersion;
+        return onDelta({ ...chunk, draftVersion: version });
+      };
       try {
         if (resumedWork?.instructions && workScope() !== initialScope)
           throw Object.assign(new Error('The permissions for this answer have changed.'), {code:'CONTINUATION_CHANGED'});
@@ -461,7 +471,8 @@ export function createInvokeModelNode(turn) {
         messages: attachTurnContextToMessages(request.messages, request.turnContext),
         cacheScope: `${agentId}:${chat.id}`,
         signal,
-        onDelta: typeof onDelta === 'function' ? answerDelta() : onDelta,
+        ...(streamText ? { enableTextStreamingOptimizations: true } : {}),
+        onDelta: typeof onDelta === 'function' ? answerDelta(publish) : onDelta,
         onReasoningDelta,
         providerProfile,
         // Native provider features obey the Agent capability snapshot.
@@ -505,6 +516,8 @@ export function createInvokeModelNode(turn) {
         emitBudgetExhausted(exhaustedNow);
         finalReply = coreTurn.pendingCandidate || budgetExhaustedReply(exhaustedNow, config.replyLanguage);
         break;
+      } finally {
+        accepting = false;
       }
 
       if (signal?.aborted) {
@@ -649,7 +662,7 @@ export function createInvokeModelNode(turn) {
         if (member?.urgent) await showUrgentNotice(candidate);
         turn.text = candidate;
         toolCalls = [];
-        if (!signal?.aborted) await onDelta?.({text: candidate, delta: ''});
+        if (!signal?.aborted) await onDelta?.({text: candidate, delta: '', ...(streamText ? {draftVersion:++draftVersion} : {})});
       }
       for (const call of toolCalls.filter(call => call.name === ROUTE_NAME)) call.rejectedResult = { ok: false, output: catalog && assignments.length < MAX_ASSIGNMENTS
         ? 'Call route_task on its own: one response may hold only route_task assignments, without other tools.'

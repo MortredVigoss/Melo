@@ -121,3 +121,15 @@ test('partial results and an outstanding question never generate a completed not
   open(runs, 'd').finish({ failed: true });
   assert.deepEqual(runs.snapshot({ notice: 0 }).notices.map(row => row.kind), ['partial', 'needs_you', 'problem']);
 });
+
+test('rejoining a revised answer starts with the current snapshot, never an earlier prefix',async()=>{
+  const runs=createLiveRuns(), handle=open(runs,'revisions'), late=collect();
+  handle.emit('delta',{draftVersion:1,text:'old',delta:'old'});
+  handle.emit('delta',{draftVersion:2,delta:'r'});
+  handle.emit('delta',{draftVersion:2,delta:'2'});
+  const leave=runs.watch(handle.run,late.on);
+  assert.deepEqual(late.seen,[['delta',{draftVersion:2,text:'r2',delta:''}]]);
+  leave();
+  handle.finish({result:{}});
+  await handle.run.done;
+});

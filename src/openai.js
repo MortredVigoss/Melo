@@ -14,7 +14,7 @@ import { requestAnthropicReply } from './providers/anthropic.js';
 import { DEFAULT_MODEL_CATALOGS, codexReasoningEffort, normalizeReasoningEffort } from './shared/modelCatalog.js';
 import { reasoningLevels } from './shared/reasoningLevel.js';
 import { readCodexModelCatalog } from './providers/codexModels.js';
-import { assertWireArguments } from './tools/toolProtocol.js';
+import { assertChatReceipts, assertWireArguments } from './tools/toolProtocol.js';
 import { readCodexSseResponse, readChatCompletionsSseResponse, validateChatCompletion } from './providers/streams.js';
 export { readCodexSseResponse } from './providers/streams.js';
 import { normalizeMessageContent, extractAssistantText, extractProviderErrorMessage } from './providers/responseText.js';
@@ -549,6 +549,7 @@ export async function createCodexResponsesReply({
   systemPrompt,
   messages,
   signal,
+  enableTextStreamingOptimizations = false,
   onDelta,
   onReasoningDelta,
   onModelMetadata,
@@ -639,6 +640,7 @@ export async function createCodexResponsesReply({
   return readCodexSseResponse(response, {
     signal,
     onModelMetadata,
+    enableTextStreamingOptimizations,
     onDelta,
     onReasoningDelta,
     onExecutionEvent,
@@ -662,7 +664,7 @@ export function apiPromptCacheKey({ baseUrl, model, cacheScope, providerProfile 
 }
 
 export async function createApiResponsesReply({ baseUrl, apiKey, model, systemPrompt, messages,
-  functionTools, signal, onDelta, onReasoningDelta, onModelMetadata, onExecutionEvent, onRequestAppearance, nativeWebSearchEnabled = false, maxTokens, cacheScope, providerProfile, reasoningEffort = null,
+  functionTools, signal, enableTextStreamingOptimizations = false, onDelta, onReasoningDelta, onModelMetadata, onExecutionEvent, onRequestAppearance, nativeWebSearchEnabled = false, maxTokens, cacheScope, providerProfile, reasoningEffort = null,
   attempt, _fetchImpl = fetch } = {}) {
   const promptCacheKey = apiPromptCacheKey({ baseUrl, model, cacheScope, providerProfile, endpoint: 'responses' });
   const payload = {
@@ -686,7 +688,7 @@ export async function createApiResponsesReply({ baseUrl, apiKey, model, systemPr
     try { body = JSON.parse(raw); detail = extractProviderErrorMessage(body, raw); } catch {}
     throw httpFailure(`Responses request failed (${response.status}): ${detail}`, response, body);
   }
-  return readCodexSseResponse(response, { signal, onDelta, onReasoningDelta, onExecutionEvent,
+  return readCodexSseResponse(response, { signal, enableTextStreamingOptimizations, onDelta, onReasoningDelta, onExecutionEvent,
     onModelMetadata: metadata => onModelMetadata?.({ ...metadata, transport: 'responses' }),
     returnToolResponse: Array.isArray(functionTools),
   });
@@ -839,6 +841,7 @@ async function requestOpenAICompatibleReply({
   systemPrompt,
   messages,
   signal,
+  enableTextStreamingOptimizations = false,
   onDelta,
   onReasoningDelta,
   onModelMetadata,
@@ -881,6 +884,7 @@ async function requestOpenAICompatibleReply({
         systemPrompt,
         messages,
         signal,
+        enableTextStreamingOptimizations,
         onDelta,
         onReasoningDelta,
         onModelMetadata,
@@ -911,7 +915,7 @@ async function requestOpenAICompatibleReply({
   const resolvedToolProtocol = nativeTools ? (toolProtocol || 'responses') : null;
   if (resolvedToolProtocol === 'responses' || apiProtocol === 'responses') {
     return createApiResponsesReply({ attempt, baseUrl, apiKey, model, systemPrompt, messages, functionTools, signal,
-      onDelta, onReasoningDelta, onModelMetadata, onExecutionEvent, onRequestAppearance, nativeWebSearchEnabled, maxTokens, cacheScope, providerProfile, reasoningEffort });
+      enableTextStreamingOptimizations, onDelta, onReasoningDelta, onModelMetadata, onExecutionEvent, onRequestAppearance, nativeWebSearchEnabled, maxTokens, cacheScope, providerProfile, reasoningEffort });
   }
   const protocol = apiProtocol || (new URL(baseUrl).hostname === 'api.anthropic.com' ? 'anthropic' : 'chat-completions');
   if (protocol === 'anthropic' || resolvedToolProtocol === 'anthropic') {
@@ -965,12 +969,13 @@ async function requestOpenAICompatibleReply({
 
   const responseType = response.headers.get('content-type') || '';
   if (typeof onDelta === 'function' && responseType.includes('text/event-stream')) {
-    return readChatCompletionsSseResponse(response, { signal, onDelta, onModelMetadata, returnToolResponse: chatTools });
+    return readChatCompletionsSseResponse(response, { signal, enableTextStreamingOptimizations, onDelta, onModelMetadata, returnToolResponse: chatTools });
   }
 
   const json = await response.json();
   onModelMetadata?.({ ...(payloadAppearance(json) ? { reasoningAppearance: payloadAppearance(json) } : {}), reportedModel: json.model || '', responseId: json.id || '', usage: json.usage, finishReason: json.choices?.[0]?.finish_reason });
   if (json?.error != null) throw new Error('Provider completion reported an error. No tool calls were executed.');
+  assertChatReceipts(json);
   if (chatTools) return chatCompletionsToolReply(json, { onDelta, signal });
   const assistantText = extractAssistantText(json);
   if (typeof onDelta === 'function') {

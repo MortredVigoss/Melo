@@ -338,8 +338,8 @@ class SharedChatAgent(private val context: Context, private val client: ModelCli
                       config: JsonObject, searchCredential: suspend (JsonObject) -> String, phoneEnabled: Boolean, runId: String, chatId: String,
                       imageData: (Attachment) -> String, invokePhone: suspend (JsonObject) -> DeviceToolResult,
                       onPhase: (String) -> Unit, onScene: suspend (JsonObject) -> Unit = {}, previousScenes: List<JsonObject?> = emptyList(),
-                      onDelta: (String) -> Unit = onPhase, contextLedger: JsonObject = buildJsonObject {}, historyEnabled: Boolean = true, onContextLedger: suspend (JsonObject) -> Unit = {}, workflowCatalog: suspend () -> List<JsonObject> = { emptyList() }, invokeWorkflow: (suspend (JsonObject) -> DeviceToolResult)? = null, invokeDevice: (suspend (JsonObject) -> DeviceToolResult)? = null, validateOwner: suspend () -> Unit = {}, boardCredential: suspend (JsonObject) -> String = { "" }, extraContext: String = "", traceKind: String = "chat", onModelRequest: () -> Unit = {}, parentBudget: SharedRunBudget? = null, confirmPhone: (suspend () -> DeviceToolResult?)? = null, asking: ChatAsking? = null): ModelReply = LoopTrace.run(context, runId, traceKind, messages.lastOrNull { it.role == "user" }?.content.orEmpty(), outcome = { it.outcome }) { SharedCoreRuntime.open(context).use { runtime ->
-        ReplySession(runtime, connection, key, messages, instructions, config, searchCredential, phoneEnabled, runId, chatId, imageData, invokePhone, onPhase, onScene, previousScenes, onDelta, contextLedger, historyEnabled, onContextLedger, workflowCatalog, invokeWorkflow, invokeDevice, validateOwner, boardCredential, extraContext, onModelRequest, parentBudget, standaloneDevice = traceKind == "device", confirmPhone = confirmPhone, asking = asking).run()
+                      onDelta: (String) -> Unit = onPhase, contextLedger: JsonObject = buildJsonObject {}, historyEnabled: Boolean = true, onContextLedger: suspend (JsonObject) -> Unit = {}, workflowCatalog: suspend () -> List<JsonObject> = { emptyList() }, invokeWorkflow: (suspend (JsonObject) -> DeviceToolResult)? = null, invokeDevice: (suspend (JsonObject) -> DeviceToolResult)? = null, validateOwner: suspend () -> Unit = {}, boardCredential: suspend (JsonObject) -> String = { "" }, extraContext: String = "", traceKind: String = "chat", onModelRequest: () -> Unit = {}, parentBudget: SharedRunBudget? = null, confirmPhone: (suspend () -> DeviceToolResult?)? = null, asking: ChatAsking? = null, onPreview: (String) -> Unit = onDelta): ModelReply = LoopTrace.run(context, runId, traceKind, messages.lastOrNull { it.role == "user" }?.content.orEmpty(), outcome = { it.outcome }) { SharedCoreRuntime.open(context).use { runtime ->
+        ReplySession(runtime, connection, key, messages, instructions, config, searchCredential, phoneEnabled, runId, chatId, imageData, invokePhone, onPhase, onScene, previousScenes, onDelta, onPreview, contextLedger, historyEnabled, onContextLedger, workflowCatalog, invokeWorkflow, invokeDevice, validateOwner, boardCredential, extraContext, onModelRequest, parentBudget, standaloneDevice = traceKind == "device", confirmPhone = confirmPhone, asking = asking).run()
     } }
 
     private inner class ReplySession(
@@ -349,7 +349,7 @@ class SharedChatAgent(private val context: Context, private val client: ModelCli
         private val runId: String, private val chatId: String, private val imageData: (Attachment) -> String,
         private val invokePhone: suspend (JsonObject) -> DeviceToolResult, private val onPhase: (String) -> Unit,
         private val onScene: suspend (JsonObject) -> Unit, private val previousScenes: List<JsonObject?>,
-        private val onDelta: (String) -> Unit, private val contextLedger: JsonObject, private val historyEnabled: Boolean,
+        private val onDelta: (String) -> Unit, private val onPreview: (String) -> Unit, private val contextLedger: JsonObject, private val historyEnabled: Boolean,
         private val onContextLedger: suspend (JsonObject) -> Unit,
         private val workflowCatalog: suspend () -> List<JsonObject>, private val invokeWorkflow: (suspend (JsonObject) -> DeviceToolResult)?,
         private val invokeDevice: (suspend (JsonObject) -> DeviceToolResult)?,
@@ -646,7 +646,8 @@ class SharedChatAgent(private val context: Context, private val client: ModelCli
                     turn.request()
                     val estimate = SharedRunBudget.estimateInput(history, currentInstructions, sent)
                     // Only the lead writes the user's answer. Its text is shown while it arrives; a member's report never is.
-                    val shown: (String) -> Unit = if (internalJob == null) { text -> onDelta(draftText(text)) } else { _: String -> }
+                    val lead = internalJob == null
+                    val shown: (String) -> Unit = if (lead) { text -> onPreview(draftText(text)) } else { _: String -> }
                     suspend fun failed(error: Exception) {
                         if (error !is CancellationException) journal.event(id, "模型请求", model = connection.model, output = (error as? ModelRequestFailure)?.let { "${it.code} · ${it.message}" } ?: "模型请求未完成，未收到可执行回执。", status = "failed")
                     }
@@ -658,7 +659,7 @@ class SharedChatAgent(private val context: Context, private val client: ModelCli
                     if (summary.isNotBlank()) journal.event("$id:summary", "模型公开摘要", output = summary, status = "completed", channel = "reasoning-summary")
                     // A reply without calls is the candidate answer and stays visible while it is checked
                     // (also on a connection that does not stream). Text that came with calls was a preamble.
-                    shown(if (reply.calls.isEmpty()) reply.text else "")
+                    if (lead) onDelta(if (reply.calls.isEmpty()) draftText(reply.text) else "")
                     // The model calls the phone tools; the loop, the Core and the receipts know each call as phone_action.
                     return reply.copy(calls = reply.calls.map { PhoneTools.canonicalCall(it, "phone_action") })
                 }

@@ -1,3 +1,4 @@
+import { dismissReadingPreviews } from './readingDetails.js';
 import { applyButtonStyles } from './buttonStyles.js';
 import { escapeHtml } from './i18n.js';
 import { t, ui, currentLanguage, runtimeCompletionText } from './i18n.js';
@@ -98,6 +99,7 @@ function chooseRun(runId) {
 }
 
 function setOpen(value, { focus = false } = {}) {
+  if (value) dismissReadingPreviews();
   opened = value;
   // Only a user's own open moves keyboard focus; an automatic one never takes it from a prompt or the composer.
   ensureWarRoom().setOpen(value, { focus });
@@ -250,10 +252,7 @@ function displayChange(record, page) {
   if (op && target) {
     const inspect = record.closest('.reading-shell') && target.showPopover;
     if (inspect && !target.matches(':popover-open')) {
-      for (const other of document.querySelectorAll('.change-host:popover-open')) {
-        other.hidePopover();
-        other.closest('.file-record').open = false;
-      }
+      dismissReadingPreviews();
       target.setAttribute('popover', 'manual');
       target.setAttribute('role', 'region');
       target.setAttribute('aria-label', t('代码改动'));

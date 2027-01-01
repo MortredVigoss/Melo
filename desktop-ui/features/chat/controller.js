@@ -1,4 +1,5 @@
 import { turnLifecycle } from '../../../shared/agent/turnLifecycle.js';
+import { dismissReadingPreviews } from '../../readingDetails.js';
 import { currentLanguage } from '../../i18n.js';
 import { AGENT_LOOP_CONTRACT } from '../../../shared/agent/loopContract.js';
 import { requestText } from '../../feedback.js';
@@ -958,7 +959,10 @@ async function handleSendMessage(prepared = null, source = 'task', form = null) 
       method: 'POST',
       // A lost submission may never have reached the server. An exact ID
       // lookup must not silently turn into the first paid execution.
-      headers:turn.replayOnly ? {'x-melo-replay-only':'1'} : undefined,
+      headers:{
+        ...(!voiceTurn && !callObserver ? {'x-melo-text-stream':'revisions-v1'} : {}),
+        ...(turn.replayOnly ? {'x-melo-replay-only':'1'} : {}),
+      },
       body: {
         requestId: turnRequestId,
         ...(preserveSelection ? {preserveSelection:true} : {}),
@@ -1381,7 +1385,8 @@ function toggleInspector({trigger}) {
   const layout = trigger.closest('.code-layout');
   if (!layout) return;
   const button = layout.querySelector('[data-action="toggle-code-inspector"]');
-  const expanded = trigger === button && layout.dataset.inspector !== 'true';
+  const previewWasOpen = dismissReadingPreviews();
+  const expanded = trigger === button && (previewWasOpen || layout.dataset.inspector !== 'true');
   chatState.inspectorOpen = expanded;
   layout.dataset.inspector = String(expanded);
   button.setAttribute('aria-expanded', String(expanded));

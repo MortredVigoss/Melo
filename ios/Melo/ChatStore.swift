@@ -928,10 +928,19 @@ import Combine
             self.stage(record.runId, id: "team:usage:\(agent.id):\(UUID().uuidString)", name: "\(agent.name) · 用量", status: "completed", output: "模型请求 \(child.used.providerCalls) 次 · 输入 \(child.used.inputTokens) token · 工具 \(child.used.toolCalls) 次")
             return result
         }
+        let textPreviews = !voiceTurn && !plan.makesImage && teamPlan == nil && video == nil
+        let makePreview: @MainActor () -> TextReplyPreview = { [weak self] in
+            TextReplyPreview(previous: self?.replyDrafts[chatID] ?? "") { [weak self] visible in
+                guard isCurrent(), !Task.isCancelled else { return }
+                if visible.isEmpty { self?.clearReplyDraft(chatID) }
+                else { self?.showReplyDraft(visible, chatID: chatID, whole: true) }
+            }
+        }
         let loopHooks = AgentLoopHooks(
             internalRouting: teamPlan == nil && video == nil,
             asking: asking,
             memberAnswerPersona: resolvedContext.persona,
+            makeTextPreview: textPreviews ? makePreview : nil,
             onDraft: { [weak self] text, whole in
                 guard isCurrent() else { return }
                 self?.showReplyDraft(text, chatID: chatID, whole: whole)

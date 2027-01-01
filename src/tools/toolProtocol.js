@@ -125,11 +125,43 @@ function checkIds(ids) {
     seen.add(id);
   }
 }
+// Only protocol envelopes have completion semantics. A user's function
+// arguments or returned document can legitimately contain these same keys.
+export function conflictsWithCompletion(record, progress = false) {
+  return !record || typeof record !== 'object' || Array.isArray(record) ||
+    record.error != null || record.incomplete_details != null ||
+    (Object.hasOwn(record,'status') && record.status !== 'completed' &&
+      !(progress && (record.status === 'in_progress' || record.status === 'queued')));
+}
+
+export function assertChatReceipts(body, streaming = false) {
+  const rows = body?.choices ?? [];
+  const valid = (row, progress) => {
+    if (conflictsWithCompletion(row,progress)) throw new Error('Provider response incomplete or conflicting. No tool calls were executed.');
+  };
+  if (!Array.isArray(rows)) throw new Error('Invalid Chat Completions choices.');
+  valid(body, streaming && !rows.some(row=>row?.finish_reason));
+  for (const row of rows) {
+    const progress = streaming && !row?.finish_reason;
+    valid(row,progress);
+    for (const message of [row.message,row.delta]) {
+      if (message==null) continue;
+      valid(message,progress);
+      if (message.tool_calls==null) continue;
+      if (!Array.isArray(message.tool_calls)) throw new Error('Invalid tool calls.');
+      for (const tool of message.tool_calls) {
+        valid(tool,progress);
+        if (tool.function!=null) valid(tool.function,progress);
+      }
+    }
+  }
+}
+
 export function assertWireArguments(calls) {
   for (const call of calls) {
     const fn = call?.type === 'function_call' ? call : call?.function;
     const raw = fn?.arguments;
-    if (typeof fn?.name !== 'string' || !fn.name.trim() || typeof raw !== 'string' || raw.length > 256 * 1024)
+    if (conflictsWithCompletion(call) || conflictsWithCompletion(fn) || typeof fn?.name !== 'string' || !fn.name.trim() || typeof raw !== 'string' || raw.length > 256 * 1024)
       throw new Error('Invalid tool arguments. No calls in this batch were executed.');
     let value;
     try { value = raw.trim() ? JSON.parse(raw) : {}; } catch { /* truncated JSON */ }
@@ -147,7 +179,7 @@ export function assertResponsesOutput(items) {
   checkIds(items.filter(item => item.type === 'function_call').map(item => item.call_id));
   // An absent per-item status is supported by compatible providers. Any
   // supplied value must positively confirm completion before batch admission.
-  if (items.some(item => item.type === 'function_call' && Object.hasOwn(item, 'status') && item.status !== 'completed')) {
+  if (items.some(item => item.type === 'function_call' && conflictsWithCompletion(item))) {
     throw new Error('Responses contains an unfinished function call.');
   }
 }

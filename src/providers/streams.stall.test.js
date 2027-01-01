@@ -125,3 +125,22 @@ test('a slow consumer is not a stalled provider: time spent in the delta callbac
   assert.equal(text, 'slow consumer');
   assert.equal(calls, 2);
 });
+test('live text: Responses requires a successful terminal, even without a tool catalog', async () => {
+  for (const terminal of ['', 'data: [DONE]\n\n',
+    'data: {"type":"response.completed","response":"malformed"}\n\n',
+    'data: {"type":"response.incomplete","response":{"status":"incomplete"}}\n\n',
+    'data: {"type":"response.done","response":{"status":"failed"}}\n\n']) {
+    const response = new Response(responsesDelta('partial') + terminal);
+    await assert.rejects(readCodexSseResponse(response, { enableTextStreamingOptimizations: true, onDelta() {} }), /incomplete|before completion/);
+  }
+});
+
+test('live text: a missing terminal still uses the stall watchdog', async () => {
+  for (const [read, delta] of [[readCodexSseResponse, responsesDelta], [readChatCompletionsSseResponse, chatDelta]]) {
+    const { response, state } = silentAfter([delta('partial')]);
+    await withLoopHeldOpen(() => assert.rejects(read(response, {
+      enableTextStreamingOptimizations: true, onDelta() {}, idleTimeoutMs: 80,
+    }), STALLED));
+    assert.equal(state.cancelled, true);
+  }
+});

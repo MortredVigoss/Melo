@@ -313,6 +313,52 @@ struct AgentStageEvent: Sendable {
     var startedAt: String? = nil
 }
 
+/// One writer per lead request. A tool preamble may be withdrawn without
+/// losing the preceding candidate. A finished writer cannot repaint a retry.
+@MainActor final class TextReplyPreview {
+    private let previous: String
+    private let show: (String) -> Void
+    private var pending: Task<Void, Never>?
+    private var latest = ""
+    private var displayed = ""
+    private var stopped = false
+
+    init(previous: String, show: @escaping (String) -> Void) {
+        self.previous = previous
+        self.show = show
+    }
+
+    func receive(_ snapshot: String) {
+        guard !stopped, !Task.isCancelled else { return }
+        if snapshot.isEmpty { finish(withdraw: true); return }
+        let visible = AgentLoop.draftText(snapshot)
+        guard !visible.allSatisfy(\.isWhitespace) else { return }
+        latest = visible
+        if pending == nil { flush() }
+    }
+
+    private func flush() {
+        pending = nil
+        guard !stopped, latest != displayed else { return }
+        displayed = latest
+        show(displayed)
+        let n = displayed.utf16.count
+        let delay = n < 2_000 ? 40 : n < 8_000 ? 300 : 600
+        pending = Task { [weak self] in
+            do { try await Task.sleep(for: .milliseconds(delay)) } catch { return }
+            self?.flush()
+        }
+    }
+
+    func finish(withdraw: Bool) {
+        guard !stopped else { return }
+        stopped = true
+        pending?.cancel()
+        pending = nil
+        if withdraw && !displayed.isEmpty { show(previous) }
+    }
+}
+
 /// Observers; all run on the main actor.
 struct AgentLoopHooks {
     var internalRouting = false
@@ -322,6 +368,7 @@ struct AgentLoopHooks {
     /// The answer as far as it is written, for showing as a draft; empty when there is none to show (a
     /// new request started, the response turned out to be tool calls). `whole` is false while the text
     /// is still arriving. A draft is not the reply: only what the loop returns is saved.
+    var makeTextPreview: (@MainActor () -> TextReplyPreview)? = nil
     var onDraft: (@MainActor (_ text: String, _ whole: Bool) -> Void)? = nil
     var onCalculation: (@MainActor (String, Bool, String) -> Void)? = nil
     var resumeCursor: PhoneReplyCursor? = nil
@@ -815,18 +862,30 @@ final class AgentLoop: @unchecked Sendable {
                 var request = AgentLoopRequest(iteration: iteration, transcript: transcript, timeout: budget.requestTimeout(cap: transport.timeoutCap), remainingTokens: nil, goalReview: review, progressDefinition: catalog != nil && job == nil ? progressDefinition : nil, questionDefinition: job == nil && !checkingGoal ? hooks.asking.definition : nil, internalDefinition: catalog != nil && job == nil && assignments.count < (routeLimits?["assignments"] ?? 0) ? AgentLoopRequest.definition(catalog?["definition"] as? [String:Any]) : nil, leadCalculator: job == nil && offered.contains("calculator"), internalJob: job, continuation: continuationID.map { String($0.prefix(6)).lowercased() } ?? "")
                 // The lead's own answer is shown while it is written. A new request starts with no draft;
                 // while its answer is being checked, the answer that was offered stays on screen.
+                var preview: TextReplyPreview?
                 if job == nil && !checkingGoal {
                     await hooks.onDraft?("", true)
-                    request.onDraft = { [hooks] text in hooks.onDraft?(Self.draftText(text), false) }
+                    if let writer = await hooks.makeTextPreview?() {
+                        preview = writer
+                        request.onDraft = { text in writer.receive(text) }
+                    } else {
+                        request.onDraft = { [hooks] text in hooks.onDraft?(Self.draftText(text), false) }
+                    }
                 } else if job == nil { await hooks.onDraft?(Self.draftText(candidateRound?.text ?? ""), true) }
                 do {
-                    let roundTransport = transport, roundRequest = request, roundTools = offered
-                    round = try await LoopTrace.model(purpose: checkingGoal ? "goal-check" : "loop", input: ["iteration":iteration,"toolNames":Array(offered),"loadedToolInstructions":tools?.instructionsWithContract ?? ""], snapshot: { value in
-                        ["text":value.text,"calls":value.calls.map { ["id":$0.callID,"name":$0.name,"arguments":$0.arguments] },"inputTokens":value.inputTokens as Any? ?? NSNull(),"outputTokens":value.outputTokens as Any? ?? NSNull(),"usageOrigin":value.inputTokens == nil ? "unknown" : "provider"]
-                    }) { try await withDeadline(budget) {
-                        let current = await self.currentRequest(roundRequest, names: roundTools)
-                        return try await roundTransport.round(current)
-                    } }
+                    do {
+                        let roundTransport = transport, roundRequest = request, roundTools = offered
+                        round = try await LoopTrace.model(purpose: checkingGoal ? "goal-check" : "loop", input: ["iteration":iteration,"toolNames":Array(offered),"loadedToolInstructions":tools?.instructionsWithContract ?? ""], snapshot: { value in
+                            ["text":value.text,"calls":value.calls.map { ["id":$0.callID,"name":$0.name,"arguments":$0.arguments] },"inputTokens":value.inputTokens as Any? ?? NSNull(),"outputTokens":value.outputTokens as Any? ?? NSNull(),"usageOrigin":value.inputTokens == nil ? "unknown" : "provider"]
+                        }) { try await withDeadline(budget) {
+                            let current = await self.currentRequest(roundRequest, names: roundTools)
+                            return try await roundTransport.round(current)
+                        } }
+                    } catch {
+                        await preview?.finish(withdraw: true)
+                        throw error
+                    }
+                    await preview?.finish(withdraw: !round.calls.isEmpty)
                     break
                 } catch let error as RequestTooLarge where !checkingGoal {
                     // audit C-8 parity: condense older tool outputs once and retry; never on the first call.

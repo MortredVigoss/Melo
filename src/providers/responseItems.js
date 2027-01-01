@@ -11,6 +11,9 @@ export function createResponseItemCollector({ requireCompletion = true } = {}) {
     const receipt = event.response;
     if (!receipt || typeof receipt !== 'object' || Array.isArray(receipt)) throw new Error('Invalid Responses completion receipt.');
     if (event.error != null || receipt.error != null) throw new Error('Responses completion reported an error. No function calls were executed.');
+    if (event.incomplete_details != null || (requireCompletion && receipt.incomplete_details != null)) {
+      throw new Error('Responses request incomplete. No function calls were executed.');
+    }
     if (requireCompletion && (event.type === 'response.incomplete' || (Object.hasOwn(receipt, 'status') && receipt.status !== 'completed'))) {
       throw new Error(`Responses request incomplete (${receipt.status || 'incomplete'}); no function calls were executed.`);
     }
@@ -27,6 +30,9 @@ export function createResponseItemCollector({ requireCompletion = true } = {}) {
         .sort(([a], [b]) => a - b).map(([, item]) => item);
     }
     assertResponsesOutput(output);
+    if (output.some(item => item.error != null || item.incomplete_details != null)) {
+      throw new Error('Responses output reported an error or incomplete result.');
+    }
     assertWireArguments(output.filter(item => item.type === 'function_call'));
     return output;
   }

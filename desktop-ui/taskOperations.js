@@ -8,7 +8,8 @@ export function renderTaskOperations(taskId,rows=[]) {
     if(!row.uncertain)return '';
     const retry=row.status==='uncertain' && row.retryAllowed===true && typeof row.key==='string' && /^[a-f0-9]{64}$/.test(row.key);
     const notice=ui`${escapeHtml(row.toolId)} · 执行效果不明。请先核对目标系统或文件。`;
-    return ui`<p>${notice}${row.recoveryPath ? ui`<code>${escapeHtml(row.recoveryPath)}</code>` : ''}${retry ?
+    const evidence = [row.operationId, row.recoveryPath].filter(Boolean).join(' ');
+    return ui`<p>${notice}${evidence ? ui`<code>${escapeHtml(evidence)}</code>` : ''}${retry ?
       ui`<button class="small-button" data-action="task-operation-retry" data-task-id="${id}" data-key="${row.key}">已核对未产生效果，允许重试</button>` : ''}</p>`;
   }).join('')}`;
 }

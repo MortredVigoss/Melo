@@ -52,6 +52,23 @@ final class RefusedRouteTransport: AgentModelTransport, @unchecked Sendable {
 
 @main struct ReplyLatencyTests {
     @MainActor static func main() async throws {
+        var revisions: [String] = []
+        let writer = TextReplyPreview(previous: "Longer candidate") { revisions.append($0) }
+        writer.receive("新")
+        writer.receive("新版")
+        assert(revisions == ["新"])
+        try await Task.sleep(for: .milliseconds(160))
+        assert(revisions == ["新","新版"])
+        writer.receive("新版还在写")
+        writer.finish(withdraw: true)
+        writer.receive("late")
+        try await Task.sleep(for: .milliseconds(80))
+        assert(revisions.last == "Longer candidate" && !revisions.contains("late"))
+        let accepted = TextReplyPreview(previous: "Earlier") { revisions.append($0) }
+        accepted.receive("OK")
+        accepted.finish(withdraw: false)
+        accepted.receive("")
+        assert(revisions.last == "OK")
         // Two page reads asked for in one response run side by side (master, 2026-11-10) and both are recorded.
         var active = 0, peak = 0, performed = [String](), records = [ExecutionToolCall]()
         let tools = AgentLoopTools(definitions: [openURL], instructions: "read", perform: { call in

@@ -3,6 +3,31 @@ import { requestIdentity } from '../runtime/requestContext.js';
 import { liveRunsFor } from '../runtime/liveRuns.js';
 import { startSse, writeSseEvent } from './transport.js';
 
+// Per subscriber. A reconnect starts with a complete snapshot. The shared
+// replay buffer never depends on a particular reader's transport options.
+export function createDraftEncoder(headers, voiceTurn = false) {
+  const compact = !voiceTurn && headers?.['x-melo-text-stream'] === 'revisions-v1';
+  let previous = '', version = 0;
+  return chunk => {
+    const { draftVersion, ...original } = chunk;
+    if (!compact || !Number.isSafeInteger(draftVersion) || draftVersion <= 0) {
+      version = 0;
+      previous = '';
+      return original;
+    }
+    const { text, delta } = chunk;
+    const append = version === draftVersion && !chunk.restart && typeof text === 'string' &&
+      typeof delta === 'string' && text.length === previous.length + delta.length &&
+      text.endsWith(delta) && text.startsWith(previous);
+    if (version !== draftVersion || chunk.restart) previous = '';
+    version = draftVersion;
+    previous = typeof text === 'string' ? text : previous + (delta || '');
+    if (!append) return chunk;
+    const {text: snapshot, ...piece} = chunk;
+    return piece;
+  };
+}
+
 // A quiet run (a long command, a question that waits for the user) sends nothing for a long time.
 const HEARTBEAT_MS = 20_000;
 
@@ -28,7 +53,8 @@ export async function streamRun(run, { request, response, present }) {
   let unwatch = () => {}, off = () => {};
   const left = new Promise(resolve => { off = whenClientLeaves(request, response, () => resolve(null)); });
   try {
-    unwatch = liveRunsFor().watch(run, (event, payload) => writeSseEvent(response, event, payload));
+    const encode = createDraftEncoder(request.headers, run.voiceTurn);
+    unwatch = liveRunsFor().watch(run, (event, payload) => writeSseEvent(response, event, event === 'delta' ? encode(payload) : payload));
     const outcome = await Promise.race([run.done, left]);
     if (!outcome) return;
     const identity = requestIdentity(run);

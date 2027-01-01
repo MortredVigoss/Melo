@@ -1,3 +1,4 @@
+import { dismissReadingPreviews } from '../readingDetails.js';
 import { escapeHtml as encodeHtml } from '../i18n.js';
 import { t, ui } from '../i18n.js';
 // ─── Citation renderer + side drawer ────────────────────────────────────────
@@ -206,13 +207,13 @@ export function installCitationDrawer({ fetchPreview }) {
       return;
     }
     if (event.target.closest?.('[data-cite-close]')) {
-      closeCitationDrawer();
+      dismissReadingPreviews();
     }
   });
 
   document.addEventListener('keydown', event => {
     if (event.key === 'Escape' && drawer.classList.contains('is-open')) {
-      closeCitationDrawer();
+      dismissReadingPreviews();
     }
   });
 }
@@ -225,6 +226,7 @@ async function openCitationDrawer({ src, startLine, endLine, quote }) {
   if (!drawerBootstrapped) return;
   const drawer = document.querySelector('.citation-drawer');
   if (!drawer) return;
+  dismissReadingPreviews();
   drawer.classList.add('is-open');
   drawer.setAttribute('aria-hidden', 'false');
 
@@ -243,12 +245,11 @@ async function openCitationDrawer({ src, startLine, endLine, quote }) {
 
   bodyEl.innerHTML = ui`<div class="citation-drawer-placeholder">正在读取来源…</div>`;
 
+  // Only this request's placeholder may be replaced. Another citation may
+  // open in the same drawer before this request returns, even for the same file.
+  const pending = bodyEl.firstElementChild;
   const preview = await fetchPreviewCached(src).catch(err => ({ error: err }));
-
-  if (!drawer.classList.contains('is-open')) {
-    // User closed the drawer while we were loading; nothing to do.
-    return;
-  }
+  if (!drawer.classList.contains('is-open') || pending !== bodyEl.firstElementChild) return;
 
   if (!preview || preview.error) {
     bodyEl.innerHTML =
@@ -272,19 +273,12 @@ async function openCitationDrawer({ src, startLine, endLine, quote }) {
   }
 }
 
-function closeCitationDrawer() {
-  const drawer = document.querySelector('.citation-drawer');
-  if (!drawer) return;
-  drawer.classList.remove('is-open');
-  drawer.setAttribute('aria-hidden', 'true');
-}
-
 function fetchPreviewCached(src) {
   if (!drawerFetchPreview) return Promise.reject(new Error('drawer not installed'));
   if (previewCache.has(src)) return previewCache.get(src);
   const p = Promise.resolve(drawerFetchPreview({ filePath: src })).catch(err => {
     // Drop failed lookups so a retry has a chance.
-    previewCache.delete(src);
+    if (previewCache.get(src) === p) previewCache.delete(src);
     throw err;
   });
   previewCache.set(src, p);
@@ -292,9 +286,7 @@ function fetchPreviewCached(src) {
 }
 
 /**
- * Clear the in-memory preview cache. Called by the host when the active
- * project changes, since workspace-relative paths could shadow different
- * files across projects.
+ * Workspace-relative paths can refer to different files in different chats.
  */
 export function resetCitationPreviewCache() {
   previewCache.clear();

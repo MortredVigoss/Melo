@@ -48,6 +48,7 @@ export function startChatRun(body, { replayOnly = false, interactive = true, sen
     runId: base.runId, requestId: base.requestId, chatId: body.chatId, fingerprint, title: body.content || body.attachments?.[0]?.name || '',
     language: base.interfaceLanguage, notify: interactive, limited: true, stop: reason => controller.abort(reason),
   });
+  live.run.voiceTurn = body.voiceTurn === true;
   let work = null;
   const context = Object.freeze({ ...base, onWork: turn => { work = turn; },
     ...(interactive ? { waitsForUser: { waiting: live.waiting, answered: live.answered } } : {}) });

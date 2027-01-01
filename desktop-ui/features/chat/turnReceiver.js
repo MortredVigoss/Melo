@@ -25,7 +25,31 @@ export function createTurnReceiver({ turn, chatId, submittedAt, callObserver = n
   const replyDelivery = createReplyDelivery();
   const paint=observeTurnPaint(submittedAt,()=>viewingChat(chatId) &&
     globalThis.document?.visibilityState!=='hidden' && (!chatState.activeTurn || chatState.activeTurn===turn));
-  let incomingDraft = '';
+  const signal = chatState.sendAbortController?.signal;
+  let incomingDraft = '', activeVersion = 0, visibleVersion = 0, closedVersion = 0;
+  let pendingPaint = null;
+  function paintDraft(phaseChanged = false) {
+    if (signal?.aborted || chatState.activeTurn !== turn || replyDelivery.finalReceived || turn.terminalFrame) return;
+    const visible = streamingDisplayText(incomingDraft);
+    const here = viewingChat(chatId);
+    // A legacy sender has no revision identifier. Keep its rollback guard.
+    if (!visible.trim() || (!activeVersion && visible.length < chatState.streamingAssistantText.length) ||
+        visible === chatState.streamingAssistantText) {
+      if (phaseChanged && here) render();
+      return;
+    }
+    visibleVersion = activeVersion;
+    chatState.streamingAssistantText = visible;
+    showReadingPose();
+    if (here && (phaseChanged || !renderStreamingFast())) render();
+    if (here) paint(visible);
+  }
+  function finishDraft() {
+    if (pendingPaint) paintDraft();
+    pendingPaint = null;
+    closedVersion = activeVersion;
+    incomingDraft = '';
+  }
   function showReadingPose() {
     if (chatState.portraitPoses[chatId] || !chatId) return;
     chatState.portraitPoses[chatId] = 'work';
@@ -33,6 +57,16 @@ export function createTurnReceiver({ turn, chatId, submittedAt, callObserver = n
   }
   return message => {
     if (chatState.activeTurn !== turn || (message.event === 'delta' && replyDelivery.finalReceived)) return;
+    if (message.event === 'delta') {
+      const version = Number.isSafeInteger(message.payload?.draftVersion) ? message.payload.draftVersion : 0;
+      if (signal?.aborted || turn.terminalFrame || version < activeVersion || (version && version <= closedVersion)) return;
+      if (version > activeVersion || message.payload?.restart) {
+        activeVersion = version;
+        incomingDraft = '';
+        pendingPaint = null;
+      }
+    }
+    if (message.event === 'reply_text' && message.payload?.final) pendingPaint = null;
     // Only an explicit terminal frame retires a server run. EOF, malformed
     // frames and a request to leave the window are not acknowledgements.
     if (['done', 'error', 'aborted'].includes(message.event)) turn.terminalFrame = true;
@@ -55,7 +89,7 @@ export function createTurnReceiver({ turn, chatId, submittedAt, callObserver = n
       chatState.portraitReports[chatId] = { key: portraitKey, tier: chatState.activeTurn.tier };
     }
     const phaseChanged = previousPhase !== chatState.activeTurn?.phase;
-    if (phaseChanged && chatState.activeTurn?.phase === 'checking') incomingDraft = '';
+    if (phaseChanged && chatState.activeTurn?.phase === 'checking') finishDraft();
     // Paint text and its new status together; the first token used to rebuild the chat twice.
     const paintsText = message.event === 'delta' || (message.event === 'reply_text' && message.payload?.final === true && typeof message.payload.text === 'string');
     if ((phaseChanged || previousTier !== chatState.activeTurn?.tier) && !paintsText && (visibleChat || message.event === 'done')) render();
@@ -67,21 +101,19 @@ export function createTurnReceiver({ turn, chatId, submittedAt, callObserver = n
     if (message.event === 'delta') {
       chatState.streamingChatId = chatId;
       incomingDraft = typeof message.payload?.text === 'string' ? message.payload.text : incomingDraft + (message.payload?.delta || '');
-      const visible = streamingDisplayText(incomingDraft);
-      // Keep the readable snapshot until the replacement catches up; a shorter final wins below.
-      if (visible.length < chatState.streamingAssistantText.length || visible === chatState.streamingAssistantText) {
-        if (phaseChanged && visibleChat) render();
-        return;
+      if (!activeVersion || activeVersion !== visibleVersion || phaseChanged || !visibleChat ||
+          globalThis.document?.hidden || typeof requestAnimationFrame !== 'function') {
+        pendingPaint = null;
+        paintDraft(phaseChanged);
+      } else if (!pendingPaint) {
+        const frame = () => {
+          if (pendingPaint !== frame) return;
+          pendingPaint = null;
+          paintDraft();
+        };
+        pendingPaint = frame;
+        requestAnimationFrame(frame);
       }
-      chatState.streamingAssistantText = visible;
-      if (visible.trim()) showReadingPose();
-      // Fast path: during a pure-delta stream frame, patch ONLY the
-      // streaming bubble instead of doing a full `app.innerHTML = ...`
-      // rebuild. Falls back to render() the first time through (DOM
-      // shell doesn't exist yet) or when the bubble node can't be
-      // found. This is what kills the 闪屏 the user reported.
-      if (visibleChat && (phaseChanged || !renderStreamingFast())) render();
-      if (visibleChat) paint(visible);
     } else if (message.event === 'tool_permission') {
       // Tool permission request: show dialog. Two payload shapes:
       //   tool-runner  → { requestId, toolId, args }
@@ -151,7 +183,7 @@ export function createTurnReceiver({ turn, chatId, submittedAt, callObserver = n
       }
       if (message.payload?.final && visibleChat) paint(chatState.streamingAssistantText);
     } else if (message.event === 'tool_calls_start') {
-      incomingDraft = '';
+      finishDraft();
       // Discard intermediate TTS text ("我正在搜索...")
       if (speak && !callObserver && !voiceCallActive(chatState.voiceCall)) _streamTtsOnToolCall();
       // Mark as running

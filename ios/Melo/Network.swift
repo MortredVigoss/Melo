@@ -215,6 +215,86 @@ enum Network {
         var identified = message; identified["tool_calls"] = calls
         return identified
     }
+    static func checkProviderError(_ value: [String:Any]) throws {
+        if ["error","incomplete_details"].contains(where:{ key in
+            guard let issue = value[key] else { return false }
+            return !(issue is NSNull)
+        }) {
+            throw MeloError.message("模型报告了错误，未采用该批结果。")
+        }
+    }
+
+    // Validate the unmodified Chat Completions envelope on both transports.
+    // Only an open event may report progress. Projection down to name and
+    // arguments discards the provider's failure markers irreversibly.
+    private static func checkChatRecord(_ value: [String:Any], progress: Bool = false) throws {
+        try checkProviderError(value)
+        guard let status = value["status"] else { return }
+        guard let state = status as? String,
+              state == "completed" || (progress && (state == "in_progress" || state == "queued")) else {
+            throw MeloError.message("模型报告了错误，未采用该批结果。")
+        }
+    }
+
+    private static func chatFragments(_ message: [String:Any], progress: Bool = false) throws -> [[String:Any]] {
+        try checkChatRecord(message, progress:progress)
+        let raw = message["tool_calls"]
+        guard let calls = (raw is NSNull ? [] : raw ?? []) as? [[String:Any]] else {
+            throw MeloError.message("模型工具参数不完整，未执行。")
+        }
+        for call in calls {
+            try checkChatRecord(call, progress:progress)
+            if let raw = call["function"] {
+                guard let function = raw as? [String:Any] else { throw MeloError.message("模型工具参数不完整，未执行。") }
+                try checkChatRecord(function, progress:progress)
+            }
+        }
+        return calls
+    }
+
+    static func chatChoices(_ receipt: [String:Any], openStream: Bool = false) throws -> [[String:Any]] {
+        guard let choices = (receipt["choices"] ?? []) as? [[String:Any]] else {
+            throw MeloError.message("模型工具参数不完整，未执行。")
+        }
+        let progress = openStream && choices.allSatisfy { ($0["finish_reason"] as? String ?? "").isEmpty }
+        try checkChatRecord(receipt, progress:progress)
+        for choice in choices {
+            try checkChatRecord(choice, progress:progress)
+            for field in ["message","delta"] {
+                guard let raw = choice[field], !(raw is NSNull) else { continue }
+                guard let message = raw as? [String:Any] else { throw MeloError.message("模型工具参数不完整，未执行。") }
+                _ = try chatFragments(message, progress:progress && field == "delta")
+            }
+        }
+        return choices
+    }
+
+    static func checkAnthropicRecord(_ value:[String:Any], stream:Bool = false) throws {
+        let records = [value] + ["message","content_block","delta"].compactMap { value[$0] as? [String:Any] }
+        let closing = ["message_stop","content_block_stop"].contains(value["type"] as? String ?? "") ||
+            records.contains { ($0["stop_reason"] as? String)?.isEmpty == false }
+        let open = stream && !closing
+        for record in records {
+            try checkAnthropicPart(record,open:open)
+            if let reason=record["stop_reason"] as? String, !reason.isEmpty,
+               !["tool_use","end_turn","stop_sequence"].contains(reason) {
+                if reason == "max_tokens" { throw MeloError.message("模型的回复达到了输出长度上限（max_tokens），未保存为完整回答。") }
+                throw MeloError.message("模型未完成回复（\(String(reason.prefix(60)))），未执行。")
+            }
+            if let blocks=record["content"] as? [[String:Any]] {
+                for block in blocks { try checkAnthropicPart(block,open:open) }
+            }
+        }
+    }
+
+    private static func checkAnthropicPart(_ record:[String:Any],open:Bool) throws {
+        try checkChatRecord(record,progress:open)
+        guard record["type"] as? String != "error",
+              record["is_error"] == nil || record["is_error"] as? Bool == false else {
+            throw MeloError.message("模型报告了错误，未采用该批结果。")
+        }
+    }
+
     static func validateToolInput(id: String, name: String, raw: Any?) throws {
         guard !JSText.trim(id).isEmpty, !JSText.trim(name).isEmpty,
               let text = raw as? String, text.utf16.count <= ModelStreamDecoder.maxToolArgumentCharacters,
@@ -251,6 +331,7 @@ enum Network {
         }
         var ids = Set<String>()
         return try blocks.map { block in
+            try checkAnthropicPart(block,open:false)
             guard let id = block["id"] as? String, !JSText.trim(id).isEmpty, ids.insert(id).inserted,
                   block["error"] == nil || block["error"] is NSNull,
                   let name = block["name"] as? String, !JSText.trim(name).isEmpty,
@@ -490,6 +571,8 @@ final class APIChatTransport: AgentModelTransport, @unchecked Sendable {
             throw MeloError.message("模型返回的错误与结束状态冲突，未执行。")
         }
         if let receipt {
+            if anthropic { try Network.checkAnthropicRecord(receipt) }
+            else { _ = try Network.chatChoices(receipt) }
             let mayCall = input.goalReview == nil && (offersTools || input.internalDefinition != nil || input.internalJob != nil)
             let choice = (receipt["choices"] as? [[String: Any]])?.first
             var assistantMessage = choice?["message"] as? [String: Any] ?? [:]

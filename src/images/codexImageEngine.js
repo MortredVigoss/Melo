@@ -165,7 +165,7 @@ async function readImageReply(response, { model, onPreview, idleTimeoutMs, signa
     if (event.type === 'error' || event.type === 'response.failed') {
       throw Object.assign(new Error(eventErrorMessage(event)), { code:'GENERATE_FAILED' });
     }
-    if (event.error != null || event.response?.error != null ||
+    if (event.error != null || event.incomplete_details != null || event.response?.error != null ||
         ['response.incomplete','response.cancelled'].includes(event.type)) throw unconfirmedImage();
     if (event.response?.model) reportedModel = String(event.response.model);
     if (event.type === 'response.image_generation_call.partial_image' && event.partial_image_b64) {

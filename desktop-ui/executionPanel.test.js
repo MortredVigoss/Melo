@@ -24,6 +24,7 @@ async function warRoomModule() {
 }
 async function loadPanel() {
   const source = (await readFile(new URL('./executionPanel.js', import.meta.url), 'utf8'))
+    .replace("'./readingDetails.js'", fileUrl('./readingDetails.js'))
     .replace("'./buttonStyles.js'", fileUrl('./buttonStyles.js'))
     .replaceAll("'./i18n.js'", fileUrl('./i18n.js'))
     .replace("'./executionText.js'", fileUrl('./executionText.js'))

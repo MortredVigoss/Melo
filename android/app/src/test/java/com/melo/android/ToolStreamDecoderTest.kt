@@ -459,4 +459,131 @@ class ToolStreamDecoderTest {
             withTimeout(1000) { job.cancelAndJoin() }; assertFalse(returned); assertTrue(job.isCancelled); assertEquals(1, server.requestCount)
         }
     }
+    @Test fun terminalStateAppliesToEveryProtocolLayerBeforeProjection() {
+        for (s in listOf("null", "\"in_progress\"", "\"failed\"")) {
+            val final = """{"choices":[{"finish_reason":"tool_calls","delta":{"tool_calls":[{"index":0,"id":"x","function":{"name":"one","arguments":"{}","status":$s}}]}}]}"""
+            assertTrue(runCatching { ToolStreamDecoder("chat-completions").accept(final) }.isFailure)
+        }
+        val active = """{"choices":[{"finish_reason":null,"delta":{"status":"in_progress","content":"partial"}}]}"""
+        ToolStreamDecoder("chat-completions").accept(active)
+        val valid = frames("anthropic")
+        for ((index,field) in listOf(0 to "message",1 to "content_block",2 to "delta",5 to "delta",6 to "")) {
+            val decoder = ToolStreamDecoder("anthropic")
+            val original = Json.parseToJsonElement(valid[index]).jsonObject
+            val failure = buildJsonObject { put("is_error",true) }
+            val event = if (field.isEmpty()) JsonObject(original+failure)
+                else JsonObject(original+(field to JsonObject(original.getValue(field).jsonObject+failure)))
+            assertTrue("block $index",runCatching {
+                valid.forEachIndexed { i,frame -> decoder.accept(if(i==index) event.toString() else frame) }
+                decoder.finish()
+            }.isFailure)
+        }
+        for (error in listOf(""""status":"failed"""",""""error":{"message":"fixture"}""",""""incomplete_details":{}""")) {
+            val value = Json.parseToJsonElement("""{"stop_reason":"tool_use","content":[{"type":"tool_use","name":"one","id":"fixture","input":{},$error}]}""").jsonObject
+            assertTrue(runCatching { value.anthropicContent(true) }.isFailure)
+        }
+    }
+    @Test fun privateReasoningSurvivesABurstWithoutDrivingTheVisibleAnswer() {
+        val shown = mutableListOf<String>()
+        val decoder = ToolStreamDecoder("chat-completions", onText = shown::add)
+        repeat(128) { decoder.accept("""{"choices":[{"delta":{"reasoning_content":"private "}}]}""") }
+        assertTrue(shown.isEmpty())
+        repeat(96) { decoder.accept("""{"choices":[{"delta":{"content":"字"}}]}""") }
+        assertEquals(listOf("字"), shown)
+        decoder.accept("""{"choices":[{"delta":{},"finish_reason":"stop"}]}""")
+        decoder.accept("[DONE]")
+        val message = decoder.finish().getValue("choices").jsonArray.single().jsonObject.getValue("message").jsonObject
+        assertEquals("private ".repeat(128), message.text("reasoning_content"))
+        assertEquals("字".repeat(96), message.text("content"))
+        assertEquals(listOf("字","字".repeat(96)), shown)
+    }
+
+    @Test fun visibleTextInBlockStartIsShownImmediatelyAndOrderedWithoutThinking() {
+        val shown = mutableListOf<String>()
+        val decoder = ToolStreamDecoder("anthropic", onText = shown::add)
+        decoder.accept("""{"type":"content_block_start","index":0,"content_block":{"type":"thinking","thinking":"private"}}""")
+        decoder.accept("""{"type":"content_block_delta","index":0,"delta":{"type":"thinking_delta","thinking":"-continuation"}}""")
+        decoder.accept("""{"type":"content_block_delta","index":0,"delta":{"type":"signature_delta","signature":"sig"}}""")
+        decoder.accept("""{"type":"content_block_stop","index":0}""")
+        assertTrue(shown.isEmpty())
+        decoder.accept("""{"type":"content_block_start","index":1,"content_block":{"type":"text","text":"First"}}""")
+        assertEquals(listOf("First"), shown)
+        decoder.accept("""{"type":"content_block_delta","index":1,"delta":{"type":"text_delta","text":"."}}""")
+        decoder.accept("""{"type":"content_block_stop","index":1}""")
+        decoder.accept("""{"type":"content_block_start","index":2,"content_block":{"type":"text","text":"Next"}}""")
+        decoder.accept("""{"type":"content_block_stop","index":2}""")
+        decoder.accept("""{"type":"message_delta","delta":{"stop_reason":"end_turn"}}""")
+        decoder.accept("""{"type":"message_stop"}""")
+        val blocks = decoder.finish().getValue("content").jsonArray
+        assertEquals("private-continuation", blocks[0].jsonObject.text("thinking"))
+        assertEquals("sig", blocks[0].jsonObject.text("signature"))
+        assertEquals("First.", blocks[1].jsonObject.text("text"))
+        assertEquals("Next", blocks[2].jsonObject.text("text"))
+        assertEquals("First.Next", shown.last())
+        assertTrue(shown.none { it.contains("private") || it.contains("sig") })
+    }
+    @Test fun unindexedProvisionalCallsRemainInvalid() {
+        assertTrue(runCatching { ToolStreamDecoder("responses").accept("""{"type":"response.output_item.added","item":{"type":"function_call","name":"phone_screen"}}""") }.isFailure)
+    }
+
+    @Test fun seeingToolArgumentsRetractsEarlierDraftBeforeWaitingForMoreData() {
+        for (protocol in protocols) {
+            val seen = mutableListOf<String>()
+            val stream = ToolStreamDecoder(protocol, onText = seen::add)
+            val (start, tool) = when (protocol) {
+                "anthropic" -> """{"type":"content_block_start","index":0,"content_block":{"type":"text","text":"短"}}""" to
+                    """{"type":"content_block_start","index":1,"content_block":{"type":"tool_use","id":"f","name":"phone_screen","input":{}}}"""
+                "responses" -> """{"type":"response.output_text.delta","delta":"短"}""" to
+                    """{"type":"response.output_item.added","output_index":1,"item":{"type":"function_call","name":"phone_screen"}}"""
+                else -> """{"choices":[{"delta":{"content":"短"}}]}""" to
+                    """{"choices":[{"delta":{"tool_calls":[{"index":0,"id":"f","function":{"name":"phone_screen"}}]}}]}"""
+            }
+            stream.accept(start)
+            assertEquals(listOf("短"), seen)
+            if (protocol == "anthropic") stream.accept("""{"type":"content_block_stop","index":0}""")
+            stream.accept(tool)
+            // No completion event has arrived. Waiting for the next frame must not freeze this preamble.
+            assertEquals(protocol, listOf("短", ""), seen)
+            stream.publish()
+            assertEquals(protocol, listOf("短", ""), seen)
+        }
+    }
+
+    @Test fun errorsAtAnyChatLayerRejectTheWholeBatchBeforeDeviceCalls() {
+        val protocol = "chat-completions"
+        fun sample(at: String, stream: Boolean, conflict: Boolean) = buildJsonObject {
+            fun JsonObjectBuilder.marker(level: String) {
+                if (level == at) put("error", if (conflict) buildJsonObject { put("code","fixture") } else JsonNull)
+            }
+            marker("response")
+            put("choices",buildJsonArray { add(buildJsonObject {
+                marker("choice"); put("index",0); put("finish_reason","tool_calls")
+                put(if (stream) "delta" else "message",buildJsonObject {
+                    marker("message")
+                    put("tool_calls",buildJsonArray {
+                        repeat(2) { index -> add(buildJsonObject {
+                            if (index == 1) marker("item")
+                            put("index",index);put("id","test" + index);put("type","function")
+                            put("function",buildJsonObject {
+                                if (index == 1) marker("function")
+                                put("name","phone_action");put("arguments","{}")
+                            })
+                        }) }
+                    })
+                })
+            }) })
+        }
+        for (stream in listOf(false,true)) for (level in listOf("response","choice","message","item","function")) {
+            for (conflict in listOf(false,true)) {
+                val row = sample(level,stream,conflict)
+                var issued = 0
+                val result = runCatching {
+                    val complete = if (!stream) row else ToolStreamDecoder(protocol,{}).apply { accept(row.toString());accept("[DONE]") }.finish()
+                    DeviceAgentClient.decode(complete,protocol,toolNames=setOf("phone_action")).calls.forEach { issued++ }
+                }
+                assertEquals("stream=$stream level=$level",if (conflict) 0 else 2,issued)
+                assertEquals(conflict,result.isFailure)
+            }
+        }
+    }
 }

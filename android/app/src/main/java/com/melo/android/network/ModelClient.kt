@@ -157,7 +157,7 @@ class ModelClient(private val debug: Boolean, val http: OkHttpClient = OkHttpCli
                 "anthropic" -> { value.anthropicContent(allowTools=false).filter { it.jsonObject.text("type") == "text" }.joinToString("") { it.jsonObject.text("text") } }
                 "responses" -> { answerItems(value.responsesOutput(allowTools=false)).flatMap { it.jsonObject["content"]?.jsonArray.orEmpty() }.filter { it.jsonObject.text("type") == "output_text" }.joinToString("") { it.jsonObject.text("text") } }
                 else -> {
-                    val choice = value["choices"]?.jsonArray?.firstOrNull()?.jsonObject ?: error("模型没有返回回答。")
+                    val choice = value.chatChoices(stream = false, allowTools = false).firstOrNull() ?: error("模型没有返回回答。")
                     require(choice.text("finish_reason") == "stop") { "模型回复被截断或缺少完成回执。" }
                     val message = choice["message"]?.jsonObject
                     require(message?.get("tool_calls")?.takeUnless { it == JsonNull }?.jsonArray.isNullOrEmpty())
@@ -219,6 +219,10 @@ class StreamDecoder(private val protocol: String) {
         if (data == "[DONE]") { terminal = true; return }
         val value = MeloJson.parseToJsonElement(data).jsonObject
         require((value["error"] == null || value["error"] == JsonNull) && value.text("type") !in setOf("error", "response.failed", "response.incomplete")) { "模型流返回错误或未完成，部分文字已保留。" }
+        when (protocol) {
+            "anthropic" -> value.checkAnthropicEnvelope(true)
+            "chat-completions" -> value.chatChoices(stream = true, allowTools = false)
+        }
         (value["usage"] as? JsonObject)?.let { usage = JsonObject(usage.orEmpty() + it) }
         value.text("model").takeIf(String::isNotBlank)?.let { model = it }
         when (protocol) {
@@ -235,7 +239,11 @@ class StreamDecoder(private val protocol: String) {
             }
             "anthropic" -> when (value.text("type")) {
                 "message_start" -> { model = value["message"]?.jsonObject?.text("model"); usage = value["message"]?.jsonObject?.get("usage") as? JsonObject }
-                "content_block_start" -> require(value["content_block"]?.jsonObject?.text("type") != "tool_use")
+                "content_block_start" -> {
+                    val block=value["content_block"]!!.jsonObject
+                    require(block.text("type") != "tool_use")
+                    if (block.text("type") == "text") text += block.text("text")
+                }
                 "content_block_delta" -> {
                     val delta = value["delta"]?.jsonObject
                     require(delta?.text("type") != "input_json_delta")
