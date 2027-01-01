@@ -17,7 +17,9 @@
 
 ## 2. 当前事实
 
-- **Mellow架构审计新**　基于 642f8719，对照提交 fec11424，回归修正至 8dcf008b。Node、Swift、Kotlin 共用调度、回执和模型指令校验，保留各端实际授权、传输和展示。正式真实任务原版与候选各 20/20，通过率相同。候选总 token 少 3.22%，累计耗时多 4.53%。本机影响范围回归通过，主线交付以集成与安装回执为准。 [六阶段与对照](docs/core-execution-20261231.md)。
+- **Mellow架构审计新**　[遗留代码核对与合入范围](docs/melo-history-audit-20270101.md)包含三端文字修订、桌面侧栏、工具与媒体回执、连接器授权失效、文件恢复。最近一次 Mac 安装仍为 5688982a，自动预览与模型输入分离，禁网后本地工具按宿主声明复核。唯一 Mac 回退版 4c8b7449。[阶段对照](docs/melo-perf-implementation-20261231.md) · [安装与清理回执](docs/latest-install-5688982a-20270101.md)。
+
+- **文字性能与本地清理**　每次推送、合并和覆盖安装按 [AGENTS.md](AGENTS.md) 清理。每个平台只保留现用版和上一套已验证可用的回退资料。历史材料见[原方案](docs/melo-latency-plan-20261231.md)和[前次安装](docs/latest-install-4c8b7449-20261231.md)。
 
 - **方案 C 成本修正**。文件写入经版本和权限检查后独立读回。普通单 Agent 不附带自己已读结果的查询工具，授权成员仍能按编号复用。对照 77bd0c39 与 21f1905e，原套题 token 减少 3.62%，耗时增加 10.24%，见[复测与口径](docs/architecture-c-optimization-20261227.md)。没有启用 RSI 或自动更新。
 
@@ -257,6 +259,14 @@
 
 ## 4. 最新交接
 
+### 2027-01-01 — Mellow架构审计新 · 历史代码对账
+
+基线 5688982a。已对账 12 份暂存、主仓库工作树、独立文字仓库及未提交资料。[分类与验收](docs/melo-history-audit-20270101.md)。本机清点材料保存在 `.tmp/history-20270101/`。 分支 `codex/melo-history-20270101`。按现版接口接入三端修订稿、右栏布局、回执校验、连接器撤销、附件身份和中断恢复。本机 run-zufK6Z、run-4AA2qL 和模拟器编译通过，未安装、未删除旧工作树、未跑付费请求。
+
+### 2027-01-01 — Mellow架构审计新 · P0–P3 合并及 Mac 覆盖安装
+
+已将 codex/melo-privacy-latency-1231 快进合入 master，远端、本机和实装 Mac 独立包均为 5688982a。集成发现并修复了禁网后本地工具回执被误拒的问题。run-XG8KXV 通过，JS 6337 项通过、1 项仅 Linux，Mac 发布 17 项全绿。首次启动等待超时后实际窗口与服务复核通过，原数据一致。已清掉更旧快照及临时检出，保留上一可用版 4c8b7449，实际释放 4.18 GiB。[安装与清理回执](docs/latest-install-5688982a-20270101.md)。
+
 ### 2026-12-31 — Mellow架构审计新 · 发布集成 · 工具回执授权
 
 预推集成 run-DHJjrk 暴露两类问题。并行负载下超时清理用例在拿到目录前超时，独立复测 13 项通过。禁网后本地 MCP 工具回执被误拒，已在 sharedAgentCore 和 turnMaterials 按宿主声明及本次参数保留权限信息。182 项定向验证通过，待完整集成。 [专项记录](docs/melo-perf-implementation-20261231.md)。
@@ -285,9 +295,17 @@ P0 实测原判据 20/20，156.503 → 145.225 秒，231542 → 222072 token。�
 
 基于 4c8b7449。分支 codex/melo-privacy-latency-1231。隔离界面预览、模型材料和工具执行，按来源检查权限，在传输前重查。旧版 20 题全部通过原判据，但 15 题首请求含预览。修正后 24 组离线出站检查无预览，原先失败的两套测试及关联复测 85 项通过。待真实模型对照。 [专项记录](docs/melo-perf-implementation-20261231.md)。
 
+### 2026-12-31 — Mellow架构审计新 · 文字耗时复盘与版本保留
+
+仅文档 WIP，代码基线 4c8b7449。复算 20 对旧样本与 105 笔实测，首笔请求累计多 10.417 秒，后续省 5.078 秒。总 token 少 3.22%，其中一题贡献 68.57%。现版 24 组首请求离线检查发现，限制资料时自动文件预览仍可能进入模型输入。8 对冷暖实验显示预热能把约 0.7 秒本地工作移出首次发送等待。下一步先收紧选材和检查出站内容，再分开试验固定输入、冷启动和多轮调用。未改产品、未重跑真实模型。 清理规则已补到 AGENTS.md 和开发规范 §9，CLAUDE.md 通过导入沿用。证据在本机 .tmp/core-1231/，详见[耗时分解与优化方案](docs/melo-latency-plan-20261231.md)。
+
 ### 2026-12-31 — Mellow架构审计新 · 三端共享调度
 
-基于 642f8719，对照提交 fec11424，回归修正至 8dcf008b。Node、Swift、Kotlin 共用调度、回执和模型指令校验，保留各端实际授权、传输和展示。正式真实任务原版与候选各 20/20，通过率相同。候选总 token 少 3.22%，累计耗时多 4.53%。修正了失败表格式、仅总结模式、设备预检回执和静态图层。定向回归 run-p3YiZa 通过，JS 2,796 项通过、1 项仅 Linux，Swift 44 组和 JVM 443 项通过。独立安装仍须核对发布流程和数据。 [六阶段与对照](docs/core-execution-20261231.md)。
+基于 642f8719，对照提交 fec11424，回归修正至 8dcf008b。Node、Swift、Kotlin 共用调度、回执和模型指令校验，保留各端实际授权、传输和展示。正式真实任务原版与候选各 20/20，通过率相同。候选总 token 少 3.22%，累计耗时多 4.53%。已通过两批本机集成和 Mac 发布 17 项。模拟器窗口失效拒绝码出现一次差异，三轮原断言和相关 40 项复测通过。合并并实装 4c8b7449，数据两次启动复核通过，上一版 7f263d15，清理后可用空间增加 9.05 GiB。[本机安装记录](docs/latest-install-4c8b7449-20261231.md)。 [六阶段与对照](docs/core-execution-20261231.md)。
+
+### 2026-12-31 — Mellow架构审计新 · 整体架构优化提案
+
+主线 642f8719。B 保留三端循环，统一关键决策和交付。C 进一步共享下一步调度。已列工作包、验收和回退、预估投入及四项等权的评分依据。建议先做 B0，待选，仅文档 WIP。 模块地图 --check 与源码一致，822 个 JS 模块、2,952 条静态依赖，未检出静态循环。对照既有方案 C 计时与最近 100 个主线提交，见[整体架构优化提案](docs/melo-architecture-options-20261231.md)。旧独立工作区的 run-9leXbq 有 1 项 JS 失败，保留 58 个未交付文件，没有新评分。未改产品、启动真实模型、提交、推送或安装。
 
 ### 2026-12-28 — 合并契约、后台回复和历史工作树核对
 
@@ -327,6 +345,10 @@ P0 实测原判据 20/20，156.503 → 145.225 秒，231542 → 222072 token。�
 
 本地从 7f263d15 修复。连接密钥框具名定位，等待输入完整，每条云端用例独立模拟器并核对 Xcode 与回环回执。verification.yml 和 ci-test-plan.js 统一主线与 PR 选组，按并集分片，单父直推不查 PR，Mac 和 iPhone 各自要求同版可信回执，另设每周验证。iOS 26.4 两条流程、通用模拟器构建、9 项快查及 49 项相关回归通过。未推送，未配置直推回执，GitHub 实际用时待后续运行核验。未变动本机测试命令、选组或频率。[证据](docs/ci-b-20261227.md)
 
+### 2026-12-27 — R01–R18 双端安装
+
+本机与远端 master 均为 `7f263d15`，Mac 独立包和 iPhone 0.7.24（80）同提交。iPhone 真机启动与数据核验通过。Mac 已加载原工作区，健康、聊天列表、签名及启动后数据复核通过。[本地回执](docs/latest-install-7f263d15-20261227.md)。
+
 ### 2026-12-27 — R01–R18 固定清单
 
 从主线 `95c97162` 开始，桌面、共享内核、iPhone 和 Android 按职责修正 18 组边界。覆盖图片、待答和审核、断流与退出、定时任务、MCP、价格及通知。固定清单见 [R01–R18 记录](docs/recheck-fixes-20261227.md) 和 [验收规则](docs/audit/recheck-groups.json)。本地集成 run-exb568 通过 6,071 项 JS、44 组 Swift、430 项 Android JVM。1 项 Linux 专用检查不适用于 Mac。两端模拟器已验续答，本批未覆盖安装。
@@ -341,7 +363,7 @@ P0 实测原判据 20/20，156.503 → 145.225 秒，231542 → 222072 token。�
 
 ### 2026-12-27 — Mac 独立包签名
 
-`desktop-app/main.swift` 将独立版服务工作目录放到原数据目录下的 `runtime-work`。`src/web/playwrightFetcher.js` 将网页快照和浏览器日志隔离到临时目录。`scripts/check-installed-app.js` 在独立包启动前、退出后核验签名。空白页已复现旧问题。本机集成通过 5,943 项 JS、44 组 Swift 和设置页，另 1 项仅适用于 Linux。签名和数据复核另见本机安装回执。[复现和证据](docs/mac-bundle-outputs-20261227.md)。
+`desktop-app/main.swift` 将独立版服务工作目录放到原数据目录下的 `runtime-work`。`src/web/playwrightFetcher.js` 将网页快照和浏览器日志隔离到临时目录。`scripts/check-installed-app.js` 在独立包启动前、退出后核验签名。空白页已复现旧问题。本机集成通过 5,943 项 JS、44 组 Swift 和设置页，另 1 项仅适用于 Linux。Mac 独立版 `77bd0c39` 已覆盖安装，正式工作区加载、运行目录、原数据和签名复验通过。后续主线版本未重装。[复现和证据](docs/mac-bundle-outputs-20261227.md) · [本机验收](docs/latest-install-77bd0c39-20261227.md)。
 
 ### 2026-12-27 — 本机同步与回退保留
 
@@ -1157,11 +1179,11 @@ iPhone Swift UI → ChatStore → 独立 Codex OAuth / API 连接
 
 | 线程（原名） | ID | 最新交接 / 实际范围 | 状态与证据 |
 | --- | --- | --- | --- |
-| Mellow架构审计新 | 01a26c05-db2a-7ed3-b27f-853aca32bb2a | 六阶段、历史边界与同题真实模型验证 | [六阶段与对照](docs/core-execution-20261231.md) |
 | Rattle 与 Melo 共享核心对比 | codex/melo-contracts-1220 | 语言选型、可执行契约和独立实验 | [结果与边界](docs/handoffs/development-202612.md) |
 | Mac 覆盖复核 | codex/mac-integrated-20261213 | 本机界面与桌面架构兼容 | Git PP 进程受限，正式安装前停止，见第 4 节 |
 | Mac 桌面架构与发布 | codex/desktop-architecture-20261212 | 工具策略、状态、用量、检索和界面 | [架构记录](docs/desktop-architecture-20261212.md) |
 | Melo Agent 决策审计 | codex/agent-logic-20261212 | 请求、授权、循环、成员、预算、交付 | [审计记录](docs/agent-logic-20261212.md)，b99913cf 未发布 |
+| Mellow架构审计新 | 01a26c05-db2a-7ed3-b27f-853aca32bb2a | P0–P3 已合并并安装 | [安装与清理回执](docs/latest-install-5688982a-20270101.md) · [耗时分解与优化方案](docs/melo-latency-plan-20261231.md) · [六阶段与对照](docs/core-execution-20261231.md) · [原提案](docs/melo-architecture-options-20261231.md) |
 | Melo 稳定性与架构审计 | codex/stability-20261212 | 12-12 恢复、调度、预算、性能和验证 | [专项记录](docs/stability-20261212.md)，未发布 |
 | 安卓桌宠（Claude Code） | worktree `.tmp/android-pet-20261022` · 分支 `feature/android-desktop-pet` | 10-22 Android 悬浮桌宠：前台服务悬浮窗、纯 Kotlin 动作链、「系统 → 桌宠」设置页、双击语音对话与朗读、可重跑素材导入与 Release 包、Gradle 自动拉取 | PR [#16](https://github.com/MortredVigoss/Melo/pull/16)、测试包 [`android-pet-test-1`](https://github.com/MortredVigoss/Melo/releases/tag/android-pet-test-1)；JVM 144 / Lint 0 Error / Debug / R8 / Emulator 2 项 UI flow 通过；真机由朋友测试，未装 Fold6 |
 | melo审计修复（Cowork） | 本机登记 | 10-17 三路只读审计 → 四批修复：TTS 路由、上下文预算/窗口/压缩同源、逐轮上下文入用户消息、Discord 归档、Agent 成员/循环/审批加固、分层 gate 传递闭包、文档对齐；10-19 手机 agent loop 对齐桌面（共享 `agent-loop.json`）；10-19 架构方案 P0 执行 → P2a 记忆 / 项目页拆分 → P2b Agent 设置拆分 → P2c 聊天拆分（P2 完成）；10-20 Agent 能力临时提升与即时开启（桌面 + 共享规则 + 手机端） | 沙箱全量 JS 回归与基线一致；用户机器日常 gate 见本次提交；[审计与实施状态](docs/architecture-agent-context-audit-20261017.md) §7；P2c / P2b / P2a / P0 见[历史交接](docs/handoffs/overview-history-20261019.md) |
