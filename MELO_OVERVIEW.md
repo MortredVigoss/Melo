@@ -17,7 +17,7 @@
 
 ## 2. 当前事实
 
-- **Mellow架构审计新**　[遗留代码核对与合入范围](docs/melo-history-audit-20270101.md)包含三端文字修订、桌面侧栏、工具与媒体回执、连接器授权失效、文件恢复。最近一次 Mac 安装仍为 5688982a，自动预览与模型输入分离，禁网后本地工具按宿主声明复核。唯一 Mac 回退版 4c8b7449。[阶段对照](docs/melo-perf-implementation-20261231.md) · [安装与清理回执](docs/latest-install-5688982a-20270101.md)。
+- **Mellow架构审计新**　[旧仓库复核](docs/melo-text-speed-recheck-20270102.md)发现的移动端收流和图片交付问题已[补齐并加入回归](docs/melo-text-speed-completion-20270102.md)。上一轮 Mac 安装与回退见[安装回执](docs/latest-install-2ce391b7-20270102.md)。
 
 - **文字性能与本地清理**　每次推送、合并和覆盖安装按 [AGENTS.md](AGENTS.md) 清理。每个平台只保留现用版和上一套已验证可用的回退资料。历史材料见[原方案](docs/melo-latency-plan-20261231.md)和[前次安装](docs/latest-install-4c8b7449-20261231.md)。
 
@@ -258,6 +258,18 @@
 基础设施另列 `platform`（`src/state/`、`src/runtime/`、`src/http/` 传输）、`channels`（已归档渠道）、`tooling`（脚本与 gate）。
 
 ## 4. 最新交接
+
+### 2027-01-02 — Mellow架构审计新 · 补齐旧文字仓库的收流和图片交付
+
+以 2ce391b7 为基线。Android 两条入口共用读取循环，iPhone 按协议终态收流，图片引擎共用回执、解码和文件发布检查。修复前后采用相同的停流、批量回调和图片样本。Android 458 项、Swift 三组和 JS 定向 206 项通过。未做真机或付费模型实测。见[复现及验收](docs/melo-text-speed-completion-20270102.md)。
+
+### 2027-01-02 — Mellow架构审计新 · 旧文字仓库复核
+
+对照 master 2ce391b7 和旧版 6df97e8c 及未提交改动，复现 iPhone、Android 终态后继续读流，Android 重复回调，以及桌面图像工具接受损坏数据和冲突回执。保留旧文字仓库及关联检出，未改产品代码、发布或安装。[复现条件和证据](docs/melo-text-speed-recheck-20270102.md)。
+
+### 2027-01-02 — Mellow架构审计新 · Mac 安装和历史清理
+
+GitHub 和本机 master 均为 2ce391b7，Mac 独立包已原位更新并启动。17 项发布检查、签名、工作区、8 个实际界面模块及数据校验通过。只留 5688982a 一套常规 Mac 回退。已清理 12 份暂存引用、7 条失效登记、9 个旧检出和本轮临时发布产物，同卷可用空间增加 7.24 GiB。未更新手机端。详见[安装回执](docs/latest-install-2ce391b7-20270102.md)。
 
 ### 2027-01-01 — Mellow架构审计新 · 历史代码对账
 
