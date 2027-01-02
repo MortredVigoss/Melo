@@ -82,9 +82,11 @@ async function images(run, temporary) {
   const {loadState}=require('../../src/state/stateStore.js');
   for(const spec of imageCases()) {
     if (!run.selected(spec.id)) continue;
-    const home=await mkdtemp(join(temporary,'image-')), workspace=join(home,'workspace');
+    // Give each project a sibling workspace. The private store is not a
+    // project directory and must remain protected even in contract runs.
+    const home=await mkdtemp(join(temporary,'image-'));
+    const workspace=await mkdtemp(join(temporary,'project-'));
     await mkdir(join(home,'desktop'));
-    await mkdir(workspace);
     const baseUrl=origin+'/v1', model='fixture-image', key='fixture';
     await writeFile(join(home,'config.json'),JSON.stringify({
       authMode:'local',model,baseUrl,apiKey:key,

@@ -26,3 +26,5 @@
 从产品检出运行 `npm run test:android`、`python3 ios/scripts/test.py --suite ModelStreamTests --suite ReplyLatencyTests --suite CodexOAuthTests --skip-renderer --skip-js`、`node scripts/run-focused-tests.js` 加相关文件。按全批路径运行范围回归，推送前再用 `npm test -- --base 2ce391b74d5da8158b81f7c73489b0c793ddc260` 集成。原始核对保留在本机主仓库 `.tmp/history-20270101/text-recheck-20270102/`，本轮摘要另存于 `.tmp/stream-receipts-0102/`。实际安装、推送结果和回收情况以之后的回执为准。
 
 范围回归首轮 run-VVx0VQ 在图片生成中断恢复测试中失败 1 项。原测试把项目放在私有数据根目录下的普通子目录，改用绑定到项目 ID 的真实目录结构。保留了禁止跨工作区和同名替换的反例，原 3 项跨进程回归通过。补入测试路径后重跑 run-78vPoZ，129 个 JS 文件中 836 项通过、0 失败、1 项仅适用于 Linux。Android 构建与 Lint、Swift 回归也通过。未修改原审批或审计阈值。
+
+首次推送前集成 run-7V5rP0 的 JS 阶段失败 1 项，独立契约回放也把模拟项目放在私有主目录下，导致 8 项图片任务在进入模拟模型前被拒绝。将模拟项目与私有目录分开，保留原有 177 项独立判据。定向 37 项及 run-MPSWxP 选测通过。首次失败不作为推送依据。
