@@ -266,3 +266,40 @@ class StreamDecoder(private val protocol: String) {
         return ModelReply(text, model, publicSummary = summary, usage = usage)
     }
 }
+
+// Both text transports share framing and cancellation. The protocol decoder
+// alone decides whether the terminal receipt allows an answer or a tool call.
+internal fun readReplyEvents(body: ResponseBody, active: () -> Boolean, terminal: () -> Boolean,
+                             accept: (String) -> Unit, publish: () -> Unit) {
+    val source = body.source()
+    val frame = StringBuilder()
+    var bytes = 0L
+    fun flush() {
+        if (frame.isEmpty()) return
+        accept(frame.toString().trimEnd('\n'))
+        frame.clear()
+    }
+    try {
+        while (!terminal()) {
+            if (!active()) throw CancellationException()
+            // Even a nonempty buffer may hold just part of the next line.
+            if (source.buffer.indexOf('\n'.code.toByte()) < 0) publish()
+            if (source.exhausted()) break
+            val line = try { source.readUtf8LineStrict(1024 * 1024L) }
+            catch (_: EOFException) {
+                require(source.buffer.size <= 1024 * 1024L) { "服务事件超过单条容量限制。" }
+                source.readUtf8Line()
+            } ?: break
+            bytes += line.toByteArray().size
+            require(bytes <= 16 * 1024 * 1024) { "模型响应超过容量限制。" }
+            when {
+                line.isBlank() -> flush()
+                line.startsWith("data:") -> frame.append(line.substring(5).removePrefix(" ")).append('\n')
+            }
+        }
+        flush()
+    } finally {
+        // Preserve decoded text on interruption without accepting an incomplete message.
+        if (active()) publish()
+    }
+}
