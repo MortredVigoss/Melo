@@ -50,33 +50,8 @@ const VALID_ASPECT_RATIOS = new Set(['1:1', '16:9', '9:16', '4:3', '3:4', '3:2',
 
 const IMAGE_MIN_BYTES = 1024;
 
-/**
- * Sniff image format from buffer magic bytes.
- * Returns `image/png` | `image/jpeg` | `image/webp` | `image/gif` | null.
- */
-export function detectImageMimeFromBytes(buffer) {
-  if (!buffer || buffer.length < 12) return null;
-  // PNG: 89 50 4E 47 0D 0A 1A 0A
-  if (buffer[0] === 0x89 && buffer[1] === 0x50 && buffer[2] === 0x4E && buffer[3] === 0x47) {
-    return 'image/png';
-  }
-  // JPEG: FF D8 FF
-  if (buffer[0] === 0xFF && buffer[1] === 0xD8 && buffer[2] === 0xFF) {
-    return 'image/jpeg';
-  }
-  // WebP: "RIFF" ???? "WEBP"
-  if (
-    buffer[0] === 0x52 && buffer[1] === 0x49 && buffer[2] === 0x46 && buffer[3] === 0x46 &&
-    buffer[8] === 0x57 && buffer[9] === 0x45 && buffer[10] === 0x42 && buffer[11] === 0x50
-  ) {
-    return 'image/webp';
-  }
-  // GIF: "GIF8"
-  if (buffer[0] === 0x47 && buffer[1] === 0x49 && buffer[2] === 0x46 && buffer[3] === 0x38) {
-    return 'image/gif';
-  }
-  return null;
-}
+export { detectImageMimeFromBytes } from './imageValidation.js';
+import { detectImageMimeFromBytes } from './imageValidation.js';
 
 /**
  * Generate an image via MiniMax.
