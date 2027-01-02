@@ -1,3 +1,5 @@
+import { withImageOutput } from '../safety/imagePublication.js';
+import { requireDecodedImage, IMAGE_BYTE_LIMIT } from './imageValidation.js';
 /**
  * Local image generation via sd.cpp (Apple Silicon Metal backend).
  *
@@ -36,10 +38,10 @@ import { spawn } from '../runtime/childProcess.js';
 import { currentRequestContext } from '../runtime/requestScope.js';
 import { pendingTurnReading, turnNeedsMessage } from '../runtime/turnAccess.js';
 import { requestAllowsTool } from '../../shared/agent/retrieval/requestPolicy.js';
-import { access, stat } from 'node:fs/promises';
+import { access, stat, mkdtemp, rm, open, constants } from 'node:fs/promises';
 import { resolve, join, isAbsolute } from 'node:path';
 import { existsSync } from 'node:fs';
-import { homedir } from 'node:os';
+import { homedir, tmpdir } from 'node:os';
 
 // Try both the old (`sd`) and new (`sd-cli`) binary names.  Recent releases
 // of stable-diffusion.cpp renamed the CLI target from `sd` → `sd-cli` (with
@@ -234,7 +236,8 @@ export async function runSdcpp(opts) {
   // instruction. Do not yield again between the last decision and spawn.
   const policy = currentRequestContext()?.requestToolPolicy;
   for (let pending; (pending = pendingTurnReading(policy, signal));) await pending;
-  if (turnNeedsMessage(policy) || !requestAllowsTool('image', policy, { action: 'generate', engine: 'sdcpp' })) {
+  signal?.throwIfAborted();
+  if ((opts.allowed && !opts.allowed()) || turnNeedsMessage(policy) || !requestAllowsTool('image', policy, { action: 'generate', engine: 'sdcpp' })) {
     throw Object.assign(new Error('Local image generation no longer authorized.'), { code: 'REQUEST_TOOL_DENIED' });
   }
 
@@ -332,60 +335,33 @@ function tail(str, maxLines) {
  * invokes sd.cpp, and returns a MiniMax-compatible result shape so the
  * tool layer can be engine-agnostic.
  */
-export async function generateWithSdcpp({
-  prompt,
-  negativePrompt,
-  outputPath,
-  config,
-  homeDir,
-  model,
-  steps,
-  cfgScale,
-  seed,
-  width,
-  height,
-  sampler,
-  scheduler,
-  signal,
-  onProgress,
-}) {
-  const binary = await resolveSdcppBinary({ config, homeDir });
-  const modelPath = await resolveSdcppModel({ config, homeDir, model });
-
-  const result = await runSdcpp({
-    binary,
-    model: modelPath,
-    prompt,
-    negativePrompt,
-    output: outputPath,
-    steps,
-    cfgScale,
-    seed,
-    width,
-    height,
-    sampler,
-    scheduler,
-    signal,
-    onStderr: onProgress,
-  });
-
-  return {
-    path: result.path,
-    bytes: result.bytes,
-    mimeType: 'image/png',
-    engine: 'sdcpp',
-    binary,
-    model: modelPath,
-  };
+export function generateWithSdcpp(options) {
+  return withImageOutput(options.outputPath, options, () => renderSdcpp(options));
 }
 
-// ─── Resolve the Melo home dir (same convention as state.json) ───────────────
+// The worker never receives an approved destination. Direct chat consumes
+// these verified bytes without creating a second copy in the workspace.
+export async function renderSdcpp(options) {
+  const {config,homeDir,model,signal,onProgress}=options;
+  const binary = await resolveSdcppBinary({ config, homeDir });
+  const modelPath = await resolveSdcppModel({ config, homeDir, model });
+  const scratch = await mkdtemp(join(tmpdir(),'melo-sdcpp-'));
+  try {
+    const output = join(scratch,'image.png');
+    await runSdcpp({...options,binary,model:modelPath,output,onStderr:onProgress});
+    signal?.throwIfAborted();
+    const file = await open(output,constants.O_RDONLY | constants.O_NONBLOCK | constants.O_NOFOLLOW);
+    try {
+      const info = await file.stat();
+      if (!info.isFile() || info.nlink !== 1 || info.size > IMAGE_BYTE_LIMIT) throw new Error('Invalid local image output.');
+      const buffer = await file.readFile();
+      const mimeType = await requireDecodedImage(buffer,signal);
+      if (mimeType !== 'image/png') throw new Error('Invalid local image format.');
+      return {buffer,mimeType,engine:'sdcpp',binary,model:modelPath};
+    } finally { await file.close(); }
+  } finally { await rm(scratch,{recursive:true,force:true}); }
+}
 
-/**
- * Return .tmp/melo-home-user — the same directory the rest of Melo uses
- * for per-user state.  Callers may pass `homeDir` directly; this is a
- * convenience fallback.
- */
 export function defaultMeloHomeDir(projectRoot) {
   const envHome = process.env.MELO_HOME;
   if (envHome && existsSync(envHome)) return envHome;

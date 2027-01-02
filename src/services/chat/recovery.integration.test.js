@@ -50,8 +50,10 @@ const startup = `
 test('crash between image jobs: a fresh process verifies bytes without resending and closes only once', {timeout:45000}, async t=>{
   const home=await mkdtemp(join(tmpdir(),'melo-recovery-'));
   t.after(()=>rm(home,{recursive:true,force:true}));
-  const workspace=join(home,'workspace'), model='fixture-image', baseUrl='https://fixture.invalid/v1';
-  await mkdir(workspace);
+  // Exercise an owned project and recovery in the next process. Arbitrary
+  // siblings inside the private data store must stay outside that grant.
+  const workspace=join(home,'workspaces','project'), model='fixture-image', baseUrl='https://fixture.invalid/v1';
+  await mkdir(workspace,{recursive:true});
   await mkdir(join(home,'desktop'));
   const source=await sharp({create:{width:128,height:128,channels:4,background:'#457377'}}).png().toBuffer();
   const env={PATH:process.env.PATH,HOME:home,TMPDIR:home,MELO_HOME:home,MELO_TEST_MODE:'1',

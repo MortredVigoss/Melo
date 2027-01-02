@@ -1,3 +1,4 @@
+import { withImageOutput } from '../safety/imagePublication.js';
 import { bindProviderOwner, pendingImageReading, requireImageAccess } from '../runtime/providerDispatch.js';
 import { buildImagePromptText, validateImagePrompt, IMAGE_INTENT_RULES } from './imagePrompts.js';
 import { DEFAULT_CHAT_MODEL } from '../shared/modelCatalog.js';
@@ -50,14 +51,14 @@ import { DEFAULT_CHAT_MODEL } from '../shared/modelCatalog.js';
 // module doesn't drag in the chat-completion plumbing, and vice-versa —
 // the image engine lives next to sdcppEngine.js in src/images/ for a reason.
 
-import { writeFile, mkdir } from 'node:fs/promises';
+import { mkdir } from 'node:fs/promises';
 import { appendBoundedLog } from '../runtime/boundedLog.js';
 import { platform, release, arch } from 'node:os';
 import { join, dirname } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { getCodexCredential } from '../codexAuth.js';
 import { getMeloHome } from '../config.js';
-import { detectImageMimeFromBytes } from './imageGen.js';
+import { imageResultConflict, requireDecodedImage } from './imageValidation.js';
 
 // ─── Debug log ──────────────────────────────────────────────────────────────
 // Every request writes a timestamped trace to
@@ -142,9 +143,7 @@ function unconfirmedImage() {
 }
 
 function verifyImageReceipt(record) {
-  if (!record || typeof record !== 'object' || Array.isArray(record) ||
-      (Object.hasOwn(record, 'status') && record.status !== 'completed') ||
-      record.error != null || record.incomplete_details != null) throw unconfirmedImage();
+  if (imageResultConflict(record)) throw unconfirmedImage();
 }
 
 // Generation and editing each request one image. Some compatible streams
@@ -165,7 +164,7 @@ async function readImageReply(response, { model, onPreview, idleTimeoutMs, signa
     if (event.type === 'error' || event.type === 'response.failed') {
       throw Object.assign(new Error(eventErrorMessage(event)), { code:'GENERATE_FAILED' });
     }
-    if (event.error != null || event.incomplete_details != null || event.response?.error != null ||
+    if (imageResultConflict(event, true) || event.response?.error != null ||
         ['response.incomplete','response.cancelled'].includes(event.type)) throw unconfirmedImage();
     if (event.response?.model) reportedModel = String(event.response.model);
     if (event.type === 'response.image_generation_call.partial_image' && event.partial_image_b64) {
@@ -175,6 +174,7 @@ async function readImageReply(response, { model, onPreview, idleTimeoutMs, signa
       stage(event.item);
     }
     if (event.type !== 'response.completed' && event.type !== 'response.done') return;
+    verifyImageReceipt(event);
     const receipt = event.response;
     verifyImageReceipt(receipt);
     if (Object.hasOwn(receipt, 'output')) {
@@ -187,19 +187,7 @@ async function readImageReply(response, { model, onPreview, idleTimeoutMs, signa
   }, { idleTimeoutMs, strict:true });
   signal.throwIfAborted();
   if (!candidate) throw new Error(`Codex image ${action} completed without an image_generation_call result.`);
-  return { ...bytesFromItem(candidate, model), requestedModel:model, reportedModel };
-}
-
-// Map `output_format` hints → mime type. We still re-sniff the decoded
-// bytes, but a matching hint is a useful tie-breaker when the buffer has
-// only a partial header.
-function mimeFromOutputFormat(format) {
-  const f = String(format || '').toLowerCase().trim();
-  if (f === 'png') return 'image/png';
-  if (f === 'jpeg' || f === 'jpg') return 'image/jpeg';
-  if (f === 'webp') return 'image/webp';
-  if (f === 'gif') return 'image/gif';
-  return null;
+  return { ...await bytesFromItem(candidate, model, signal), requestedModel:model, reportedModel };
 }
 
 // Extract an actionable message from an `error` / `response.failed` event.
@@ -447,7 +435,7 @@ export async function generateImageViaCodex({
   return readImageReply(response, { model, onPreview, idleTimeoutMs, signal:fetchSignal, action:'generation' });
 }
 
-function bytesFromItem(item, model) {
+async function bytesFromItem(item, model, signal) {
   // `result` is base64 (no data: prefix per the spec). Be defensive in case
   // upstream starts emitting data URIs: strip the prefix if present.
   const raw = String(item.result || '').trim();
@@ -470,18 +458,8 @@ function bytesFromItem(item, model) {
     );
   }
 
-  const sniffed = detectImageMimeFromBytes(buffer);
-  const hinted = mimeFromOutputFormat(item.output_format);
-  const mimeType = sniffed || hinted;
-  if (!mimeType) {
-    const preview = buffer.slice(0, 32).toString('utf8').replace(/[\r\n\t]+/g, ' ').slice(0, 80);
-    throw new Error(
-      `Codex image generation failed magic-byte check ` +
-      `(output_format=${item.output_format || 'n/a'}, head="${preview}"). ` +
-      `Decoded base64 did not start with a known image header.`,
-    );
-  }
-
+  const mimeType = await requireDecodedImage(buffer, signal);
+  requireImageAccess();
   return { buffer, mimeType, model, reportedQuality: ['low','medium','high','auto'].includes(item.quality) ? item.quality : '' };
 }
 
@@ -491,18 +469,9 @@ function bytesFromItem(item, model) {
  */
 export async function generateAndSaveImageViaCodex({ outputPath, ...rest }) {
   if (!outputPath) throw new Error('generateAndSaveImageViaCodex: outputPath required');
-  const { buffer, mimeType, model, reportedModel, reportedQuality } = await generateImageViaCodex(rest);
-  await writeFile(outputPath, buffer);
-  return {
-    path: outputPath,
-    bytes: buffer.length,
-    mimeType,
-    model,
-    reportedModel,
-    requestedQuality: rest.quality || 'auto',
-    reportedQuality,
-    sourceUrl: null,
-  };
+  return withImageOutput(outputPath, rest, async () => ({
+    ...await generateImageViaCodex(rest), requestedQuality:rest.quality || 'auto', sourceUrl:null,
+  }));
 }
 
 // ─── Image edit pipeline (two-stage: vision analysis → image_generation) ─────

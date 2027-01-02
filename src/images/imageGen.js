@@ -1,3 +1,4 @@
+import { withImageOutput } from '../safety/imagePublication.js';
 import { pendingImageReading, requireImageAccess } from '../runtime/providerDispatch.js';
 import { beginUsage } from '../runtime/usageLedger.js';
 /**
@@ -29,7 +30,6 @@ import { beginUsage } from '../runtime/usageLedger.js';
  * HTTP status is 200.
  */
 
-import { writeFile } from 'node:fs/promises';
 
 const MINIMAX_IMAGE_BASE = 'https://api.minimaxi.chat/v1/image_generation';
 const MINIMAX_IMAGE_MODEL = 'image-01';
@@ -37,21 +37,37 @@ const GEN_TIMEOUT_MS = 90_000;
 
 const VALID_ASPECT_RATIOS = new Set(['1:1', '16:9', '9:16', '4:3', '3:4', '3:2', '2:3']);
 
-// ─── Download validation ────────────────────────────────────────────────────
-//
-// MiniMax can return 200 OK with a non-image body (HTML error page, empty
-// body, rate-limit JSON). `content-type` header is sometimes incorrect too.
-// We trust the bytes, not the server's story:
-//   1) size >= IMAGE_MIN_BYTES (real images are never this small)
-//   2) leading bytes match a known image format magic
-//
-// Detected mime wins over the response header so downstream consumers get
-// an authoritative content-type.
-
 const IMAGE_MIN_BYTES = 1024;
-
 export { detectImageMimeFromBytes } from './imageValidation.js';
-import { detectImageMimeFromBytes } from './imageValidation.js';
+import { imageResultConflict, requireDecodedImage, unconfirmedImage, IMAGE_BYTE_LIMIT } from './imageValidation.js';
+
+// This adapter requests a single result. Validate the full envelope before
+// following a URL, even if another field appears to indicate success.
+function singleImageUrl(receipt) {
+  const urls = receipt?.data?.image_urls;
+  const rows = [receipt, receipt?.data];
+  if (receipt?.base_resp !== undefined) rows.push(receipt.base_resp);
+  if (rows.some(row => imageResultConflict(row)) || !Array.isArray(urls) ||
+      urls.length !== 1 || typeof urls[0] !== 'string' || !URL.canParse(urls[0])) {
+    throw unconfirmedImage('MiniMax image generation: no image_urls or conflicting result.');
+  }
+  const url = new URL(urls[0]);
+  if (url.protocol !== 'https:' || url.username || url.password) throw unconfirmedImage();
+  return url.href;
+}
+
+async function downloadBytes(response, signal) {
+  const chunks = [];
+  let total = 0;
+  if (!response.body) throw unconfirmedImage();
+  for await (const chunk of response.body) {
+    signal?.throwIfAborted();
+    total += chunk.byteLength;
+    if (total > IMAGE_BYTE_LIMIT) throw unconfirmedImage();
+    chunks.push(chunk);
+  }
+  return Buffer.concat(chunks,total);
+}
 
 /**
  * Generate an image via MiniMax.
@@ -98,6 +114,7 @@ export async function generateImageViaMinimax({ prompt, aspectRatio = '1:1', api
   try {
   const res = await fetch(url, {
     method: 'POST',
+    redirect: 'error',
     signal: limited(),
     headers: {
       'Content-Type': 'application/json',
@@ -115,49 +132,34 @@ export async function generateImageViaMinimax({ prompt, aspectRatio = '1:1', api
   if (!res.ok) {
     throw new Error(`MiniMax image generation HTTP ${res.status}`);
   }
-  const data = await res.json();
+  const data = await res.json().catch(() => {
+    signal?.throwIfAborted();
+    throw unconfirmedImage();
+  });
   const statusCode = data?.base_resp?.status_code;
   if (statusCode !== undefined && statusCode !== 0) {
     const msg = data?.base_resp?.status_msg || `status_code ${statusCode}`;
     throw new Error(`MiniMax image generation failed: ${msg}`);
   }
-  const imageUrl = data?.data?.image_urls?.[0];
-  if (!imageUrl) {
-    throw new Error('MiniMax image generation: no image_urls in response');
-  }
+  const imageUrl = singleImageUrl(data);
 
   // Download the generated image. MiniMax URLs are usually pre-signed and
   // short-lived, so caching them on disk is the right move.
-  generated=true;
+  signal?.throwIfAborted();
   for (let pending; (pending = pendingImageReading(signal));) await pending;
   requireImageAccess();
   const imgRes = await fetch(imageUrl, {
+    redirect: 'error',
     signal: limited(),
   });
   if (!imgRes.ok) {
     throw new Error(`Failed to download generated image: HTTP ${imgRes.status}`);
   }
-  const headerMime = imgRes.headers.get('content-type') || '';
-  const buffer = Buffer.from(await imgRes.arrayBuffer());
-
-  // Validate before returning. MiniMax sometimes hands back an error page
-  // or an empty body with HTTP 200 — catching it here gives the caller a
-  // clear error instead of a user-visible broken image.
-  if (buffer.length < IMAGE_MIN_BYTES) {
-    throw new Error(
-      `Generated image is too small (${buffer.length} bytes, expected >= ${IMAGE_MIN_BYTES}). ` +
-      `MiniMax likely returned an error body instead of an image.`,
-    );
-  }
-  const sniffedMime = detectImageMimeFromBytes(buffer);
-  if (!sniffedMime) {
-    const preview = buffer.slice(0, 32).toString('utf8').replace(/[\r\n\t]+/g, ' ').slice(0, 80);
-    throw new Error(
-      `Generated image failed magic-byte check (content-type=${headerMime || 'n/a'}, head="${preview}"). ` +
-      `Response did not start with a known image header (PNG/JPEG/WebP/GIF).`,
-    );
-  }
-
+  const buffer = await downloadBytes(imgRes,signal);
+  if (buffer.length < IMAGE_MIN_BYTES) throw unconfirmedImage('Generated image is too small.');
+  const sniffedMime = await requireDecodedImage(buffer, signal);
+  requireImageAccess();
+  generated = true;
   return { buffer, mimeType: sniffedMime, sourceUrl: imageUrl };
   } finally { reservation?.settle(null,signal?.aborted ? 'cancelled' : generated ? 'completed' : 'failed',generated?{images:1}:{}); }
 }
@@ -171,7 +173,5 @@ export async function generateImageViaMinimax({ prompt, aspectRatio = '1:1', api
  */
 export async function generateAndSaveImage({ outputPath, ...rest }) {
   if (!outputPath) throw new Error('generateAndSaveImage: outputPath required');
-  const { buffer, mimeType, sourceUrl } = await generateImageViaMinimax(rest);
-  await writeFile(outputPath, buffer);
-  return { path: outputPath, bytes: buffer.length, mimeType, sourceUrl };
+  return withImageOutput(outputPath, rest, () => generateImageViaMinimax(rest));
 }

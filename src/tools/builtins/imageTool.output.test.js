@@ -211,3 +211,200 @@ test('an edit with no file access only takes a chat picture, a missing name neve
   assert.equal((await call({ path: 'file.png' }, both)).ok, true);
   assert.deepEqual(edits, ['chat.png', 'file.png']);
 });
+import {mkdtemp,rm,readFile,writeFile,realpath,symlink,mkdir,rename,lstat} from 'node:fs/promises';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import {createHash} from 'node:crypto';
+import {pngBytes} from '../../testSupport/validPng.js';
+import * as gate from '../../safety/fileSafetyGate.js';
+
+async function outputFixture(t) {
+  const root=await realpath(await mkdtemp(join(tmpdir(),'melo-image-lease-')));
+  const workspacePath=join(root,'workspace');
+  const home=join(root,'home');
+  await mkdir(workspacePath);await mkdir(home);
+  const previous=process.env.MELO_HOME,fetch=globalThis.fetch;
+  process.env.MELO_HOME=home;
+  t.after(async()=>{
+    globalThis.fetch=fetch;
+    if(previous===undefined)delete process.env.MELO_HOME;else process.env.MELO_HOME=previous;
+    await rm(root,{force:true,recursive:true});
+  });
+  const target=join(workspacePath,'photo.png');
+  const next=pngBytes(2200);
+  let calls=0;
+  const ops={engine:'minimax',action:'generate',prompt:'generate a picture',output:target};
+  const invoke=async(scope,between,args={},ctx={})=>{
+    globalThis.fetch=async()=>{
+      calls++;
+      if(calls%2===1){
+        await between?.();
+        return Response.json({data:{image_urls:['https://fixture.invalid/asset.png']},base_resp:{status_code:0}});
+      }
+      return new Response(next);
+    };
+    return imageTool.run({...ops,...args},{workspacePath,config:{minimaxApiKey:'synthetic'},chatId:'image-'+root,
+      sseEmitter:(_,request)=>gate.resolveFileSafety(request.requestId,scope),...ctx});
+  };
+  return {root,workspacePath,home,target,next,invoke,calls:()=>calls};
+}
+
+test('image output asks before replacing and a denial never starts generation',async t=>{
+  const f=await outputFixture(t);
+  await writeFile(f.target,'existing file');
+  const result=await f.invoke('deny');
+  assert.equal(result.ok,false);
+  assert.equal(f.calls(),0);
+  assert.equal(await readFile(f.target,'utf8'),'existing file');
+});
+
+test('image output snapshots an explicitly authorized replacement and binds its receipt',async t=>{
+  const f=await outputFixture(t);
+  const original=Buffer.from('previous file');
+  await writeFile(f.target,original);
+  const result=await f.invoke('once');
+  assert.ok(result.ok,result.output);
+  assert.deepEqual(await readFile(f.target),f.next);
+  assert.equal(result.meta.contentSha256,createHash('sha256').update(f.next).digest('hex'));
+  assert.ok(result.meta.backupOperationId);
+  const {restoreFromBackup}=await import('../../safety/backup.js');
+  await restoreFromBackup(result.meta.backupOperationId);
+  assert.deepEqual(await readFile(f.target),original);
+});
+
+for (const change of ['arrival','same inode','substitution','parent']) {
+  test('image publication preserves a concurrent '+change,async t=>{
+    const f=await outputFixture(t);
+    if(change!=='arrival')await writeFile(f.target,'earlier');
+    const result=await f.invoke('once',async()=>{
+      if(change==='substitution')await rename(f.target,f.target+'.prior');
+      if(change==='parent') {await rename(f.workspacePath,f.workspacePath+'-earlier');await mkdir(f.workspacePath);}
+      await writeFile(f.target,'revised');
+    });
+    assert.equal(result.ok,false);
+    assert.equal(result.meta.outcome,'uncertain');
+    assert.equal(result.meta.published,false);
+    assert.ok(result.meta.operationId);
+    assert.equal(await readFile(f.target,'utf8'),'revised');
+    assert.equal(f.calls(),2);
+  });
+}
+test('a workspace output cannot follow an existing leaf or generated directory link',async t=>{
+  const f=await outputFixture(t);
+  const outside=join(f.root,'other');
+  await mkdir(outside);
+  const original=join(outside,'entry');
+  await writeFile(original,'prior');
+  await symlink(original,f.target);
+  await symlink(outside,join(f.workspacePath,'generated'));
+  for(const output of [f.target,undefined]){
+    const result=await f.invoke('once',undefined,{output});
+    assert.equal(result.ok,false);
+    assert.equal(await readFile(original,'utf8'),'prior');
+    assert.equal(f.calls(),0);
+  }
+});
+test('an automatic image output is exclusive, in the generated directory and needs no prompt',async t=>{
+  const f=await outputFixture(t);
+  const result=await f.invoke('deny',undefined,{output:undefined});
+  assert.equal(result.ok,true,result.output);
+  assert.ok(result.meta.path.startsWith(join(f.workspacePath,'generated')+'/'));
+  assert.deepEqual(await readFile(result.meta.path),f.next);
+  assert.equal(result.meta.contentSha256,createHash('sha256').update(f.next).digest('hex'));
+});
+
+test('owned automatic publication is bound to the active chat or project, not to a directory label',async t=>{
+  const f=await outputFixture(t);
+  const {createRequestContext}=await import('../../runtime/requestContext.js');
+  const {runWithRequestContext}=await import('../../runtime/requestScope.js');
+  const {publishGeneratedImage}=await import('../../safety/imagePublication.js');
+  const base=join(f.home,'workspaces');
+  const paths=[f.home,join(base,'chats','one'),join(base,'chats','two'),join(base,'project-id'),join(base,'other-project')];
+  for(const path of paths) await mkdir(path,{recursive:true});
+  for(const [index,binding] of [[1,{kind:'chat',id:'one'}],[3,{kind:'project',id:'project-id'}]]){
+    const context={...createRequestContext({chatId:'one',home:f.home}),turnBinding:{workspace:binding}};
+    await runWithRequestContext(context,async()=>{
+      for (const [i,dir] of paths.entries()){
+        const path=join(dir,'generated','out-'+index+'.png');
+        const save=()=>publishGeneratedImage(dir,path,f.next);
+        if(i!==index){
+          await assert.rejects(save);
+          await assert.rejects(lstat(path),{code:'ENOENT'});
+        }else{
+          const result=await save();
+          assert.equal(result.contentSha256,createHash('sha256').update(await readFile(path)).digest('hex'));
+          await assert.rejects(save);
+        }
+      }
+    });
+  }
+});
+
+test('a process transform cannot overwrite before approval, and preserves the approved version for recovery',async t=>{
+  const f=await outputFixture(t);
+  const path=join(f.workspacePath,'source.png');
+  await writeFile(path,f.next);await writeFile(f.target,'prior');
+  const args={action:'process',path,output:f.target,grayscale:true};
+  assert.equal((await f.invoke('deny',undefined,args)).ok,false);
+  assert.equal(await readFile(f.target,'utf8'),'prior');
+  const result=await f.invoke('once',undefined,args);
+  assert.ok(result.ok,result.output);
+  assert.equal(result.meta.contentSha256,createHash('sha256').update(await readFile(f.target)).digest('hex'));
+  assert.ok(result.meta.backupOperationId);
+  assert.deepEqual(await readFile(path),f.next);
+});
+
+test('standalone codex and local workers cannot overwrite a file through a direct output path',async t=>{
+  const f=await outputFixture(t);
+  const {generateAndSaveImageViaCodex}=await import('../../images/codexImageEngine.js');
+  const {generateWithSdcpp}=await import('../../images/sdcppEngine.js');
+  const {generateAndSaveImage}=await import('../../images/imageGen.js');
+  await writeFile(f.target,'protected');
+  let calls=0;
+  const refuse=async()=>{calls++;throw Error('unexpected generation');};
+  globalThis.fetch=refuse;
+  for(const engine of [generateAndSaveImageViaCodex,generateWithSdcpp,generateAndSaveImage]){
+    await assert.rejects(engine({prompt:'image',outputPath:f.target,credentialProvider:refuse,apiKey:'fixture'}),{code:'FILE_SAFETY_DENIED'});
+    assert.equal(await readFile(f.target,'utf8'),'protected');
+    assert.equal(calls,0);
+  }
+});
+
+test('a local worker can write only its private output, followed by a checked file commit',async t=>{
+  const f=await outputFixture(t);
+  const script=join(f.root,'worker'),model=join(f.root,'weights'),marker=join(f.root,'observed');
+  await writeFile(model,'fixture');
+  await writeFile(script,'#!'+process.execPath+'\n'+[
+    'const fs=require("node:fs"),dest=process.argv[process.argv.indexOf("--output")+1];',
+    'fs.writeFileSync('+JSON.stringify(marker)+',dest);',
+    'fs.writeFileSync(dest,Buffer.from('+JSON.stringify(f.next.toString('base64'))+',"base64"));',
+  ].join('\n'),{mode:0o700});
+  const invoke=scope=>f.invoke(scope,undefined,{engine:'sdcpp'},{config:{sdcppBinary:script,sdcppModelPath:model}});
+  await writeFile(f.target,'earlier');
+  assert.equal((await invoke('deny')).ok,false);
+  await assert.rejects(lstat(marker),{code:'ENOENT'});
+  const saved=await invoke('once');
+  assert.ok(saved.ok,saved.output);
+  const privatePath=await readFile(marker,'utf8');
+  assert.notEqual(privatePath,f.target);
+  await assert.rejects(lstat(privatePath),{code:'ENOENT'});
+  assert.deepEqual(await readFile(f.target),f.next);
+  assert.ok(saved.meta.backupOperationId);
+});
+
+test('a file arriving during an Images API call remains untouched',async t=>{
+  const f=await outputFixture(t);
+  const config={imageSettings:{engine:'openai-api',model:'fixture-image',profileId:'api'},
+    llmProfiles:{api:{id:'api',baseUrl:'https://fixture.invalid/v1',authMode:'api-key',apiKey:'synthetic'}}};
+  let count=0;
+  globalThis.fetch=async()=>{
+    count++;
+    await writeFile(f.target,'later');
+    return Response.json({data:[{b64_json:f.next.toString('base64')}]});
+  };
+  const result=await imageTool.run({action:'generate',engine:'openai-api',prompt:'a drawing',output:f.target},
+    {workspacePath:f.workspacePath,chatId:'api-image',config,sseEmitter:(_,req)=>gate.resolveFileSafety(req.requestId,'once')});
+  assert.equal(result.ok,false);
+  assert.equal(count,1);
+  assert.equal(await readFile(f.target,'utf8'),'later');
+});

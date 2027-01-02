@@ -1,16 +1,12 @@
-import { conflictsWithCompletion } from '../tools/toolProtocol.js';
+import { imageResultConflict, requireDecodedImage, unconfirmedImage as unconfirmed, IMAGE_PIXEL_LIMIT, IMAGE_BYTE_LIMIT } from './imageValidation.js';
 import { pendingImageReading, requireImageAccess } from '../runtime/providerDispatch.js';
 import { beginUsage } from '../runtime/usageLedger.js';
 import { buildImagePromptText } from './imagePrompts.js';
 import sharp from 'sharp';
 import { normalizeLlmBaseUrl } from '../shared/llmProviders.js';
 
-function unconfirmed() {
-  return Object.assign(new Error('服务未返回完整图像，结果待核对。请先核对生成记录和费用。'),{code:'IMAGE_OUTCOME_UNKNOWN'});
-}
-
 function confirmedImage(record) {
-  if (conflictsWithCompletion(record) || typeof record.b64_json!=='string' || !record.b64_json.trim()) throw unconfirmed();
+  if (imageResultConflict(record) || typeof record.b64_json!=='string' || !record.b64_json.trim()) throw unconfirmed();
   return record.b64_json;
 }
 
@@ -92,11 +88,8 @@ export async function generateApiImage({
       let e;
       try { e = JSON.parse(raw); } catch { throw unconfirmed(); }
       if (e?.usage) billedUsage = e.usage;
-      if (conflictsWithCompletion(e,true) || /\.(?:failed|cancelled|canceled|incomplete)$/.test(e.type)) throw unconfirmed();
-      if (e.type === 'error' || e.error)
-        throw new Error(
-          `图像生成失败：${String(e.error?.message || e.message || '供应商错误').slice(0, 300)}`,
-        );
+      if (imageResultConflict(e,true) || e.type === 'error' ||
+          /\.(?:failed|cancelled|canceled|incomplete)$/.test(e.type)) throw unconfirmed();
       if (/^(image_generation|image_edit)\.partial_image$/.test(e.type) && e.b64_json)
         await onPreview?.(e.b64_json, e.partial_image_index);
       if (/^(image_generation|image_edit)\.completed$/.test(e.type)) {
@@ -112,7 +105,7 @@ export async function generateApiImage({
         const { value, done } = await reader.read();
         if (done) break;
         bytes += value.length;
-        if (bytes > 64 * 1024 * 1024) throw new Error('图像流超过容量限制。');
+        if (bytes > IMAGE_BYTE_LIMIT) throw new Error('图像流超过容量限制。');
         pending += decoder.decode(value, { stream: true });
         let match;
         while ((match = /\r?\n\r?\n/.exec(pending))) {
@@ -130,7 +123,7 @@ export async function generateApiImage({
   } else {
     const data = await response.json().catch(()=>{ throw unconfirmed(); });
     billedUsage = data?.usage;
-    if (conflictsWithCompletion(data) || !Array.isArray(data.data) || data.data.length!==1) throw unconfirmed();
+    if (imageResultConflict(data) || !Array.isArray(data.data) || data.data.length!==1) throw unconfirmed();
     encoded = confirmedImage(data.data[0]);
     usage = data.usage;
     reportedModel = data.model || '';
@@ -138,7 +131,9 @@ export async function generateApiImage({
   billedUsage = usage ?? billedUsage;
   if (!encoded) throw unconfirmed();
   signal?.throwIfAborted();
-  const buffer = await sharp(Buffer.from(encoded, 'base64'), { limitInputPixels: 80_000_000 })
+  const received = Buffer.from(encoded, 'base64');
+  await requireDecodedImage(received,signal);
+  const buffer = await sharp(received, { limitInputPixels: IMAGE_PIXEL_LIMIT })
     .png()
     .toBuffer().catch(()=>{throw unconfirmed();});
   signal?.throwIfAborted();

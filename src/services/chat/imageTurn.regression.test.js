@@ -21,9 +21,10 @@ const red = await png('#ff0000'), blue = await png('#0000ff');
 const dataUrl = bytes => `data:image/png;base64,${bytes.toString('base64')}`;
 async function fixture(t, respond = () => ({bytes:blue}), extraEnv = {}) {
   const home = await mkdtemp(join(tmpdir(),'melo-image-turn-'));
-  const workspace = join(home,'workspace');
+  // A project directory is separate from the private Melo store.
+  const workspace = await mkdtemp(join(tmpdir(),'melo-image-project-'));
+  t.after(() => rm(workspace,{recursive:true,force:true}));
   await mkdir(join(home,'desktop'),{recursive:true});
-  await mkdir(workspace);
   const requests = [];
   const server = createServer(async(req,res)=>{
     const chunks=[];for await(const chunk of req) chunks.push(chunk);

@@ -24,7 +24,7 @@ import { captureBehavior } from '../../runtime/runtimeBehavior.js';
  */
 
 import { existsSync } from 'node:fs';
-import { join } from 'node:path';
+import { withPrivateScreenshot } from '../../safety/imagePublication.js';
 import { getMeloHome } from '../../config.js';
 import { connectMeloChrome } from '../../services/browser/connect.js';
 import { detectChromeBinary } from '../../services/browser/meloChrome.js';
@@ -57,8 +57,8 @@ async function defaultLaunch(options) {
 }
 
 async function defaultSaveArtifact(directory, buffer, options) {
-  const { saveImageArtifact } = await import('../../images/imageArtifacts.js');
-  return saveImageArtifact(directory, buffer, options);
+  const { saveImageArtifact, savePrivateScreenshot } = await import('../../images/imageArtifacts.js');
+  return directory == null ? savePrivateScreenshot(buffer, options) : saveImageArtifact(directory, buffer, options);
 }
 
 // Bug audit T10: a tall full-page capture rarely fits 400 KB at 1280 px, so
@@ -244,6 +244,7 @@ export const webScreenshotTool = {
 
 async function takeScreenshot({ url, fullPage = false, width, waitFor } = {}, context, networkGuard) {
   const { signal, workspacePath } = context;
+  const home = currentRequestContext()?.home || getMeloHome();
   const deps = {
     connect: connectMeloChrome,
     launch: defaultLaunch,
@@ -289,10 +290,10 @@ async function takeScreenshot({ url, fullPage = false, width, waitFor } = {}, co
   }
   if (signal?.aborted) return { ok: false, error: 'ABORTED', output: 'Screenshot cancelled.', meta: { aborted: true, tier } };
 
-  const directory = typeof workspacePath === 'string' && workspacePath
-    ? workspacePath
-    : join(currentRequestContext()?.home || getMeloHome(), 'desktop', 'screenshots');
-  const saved = await deps.saveArtifact(directory, captured.png, { prefix: 'screenshot', signal });
+  const options = {prefix:'screenshot', signal};
+  const saved = workspacePath
+    ? await deps.saveArtifact(workspacePath, captured.png, options)
+    : await withPrivateScreenshot(home, privateOutput => deps.saveArtifact(null, captured.png, {...options,privateOutput}));
   const size = await deps.pngSize(saved.buffer || captured.png);
   const jpeg = await deps.encodeModelImage(saved.buffer || captured.png).catch(() => null);
   const title = captured.title.trim() || captured.finalUrl;

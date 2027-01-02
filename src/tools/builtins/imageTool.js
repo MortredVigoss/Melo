@@ -23,7 +23,8 @@ import { shownPicture } from '../../images/shownPicture.js';
  * preserved: write to that path, return the path as text.
  */
 
-import { mkdir, writeFile } from 'node:fs/promises';
+import { withImageOutput } from '../../safety/imagePublication.js';
+import { fileReviewResult } from '../filePublicationResult.js';
 import { gatedReadIntoBuffer } from '../../safety/gatedRead.js';
 import { resolve, extname, basename, join, isAbsolute } from 'node:path';
 import { randomBytes } from 'node:crypto';
@@ -96,9 +97,11 @@ async function processImage(inputPathOrBuffer, outputPath, options = {}) {
     else if (ext === '.webp') pipeline = pipeline.webp({ quality: options.quality });
   }
 
-  const info = await pipeline.toFile(outputPath);
+  const format = extname(outputPath).slice(1).toLowerCase();
+  if (format && !options.quality) pipeline = pipeline.toFormat(format === 'jpg' ? 'jpeg' : format);
+  const { data:buffer, info } = await pipeline.toBuffer({ resolveWithObject:true });
   return {
-    path: outputPath,
+    buffer,
     width: info.width,
     height: info.height,
     format: info.format,
@@ -116,7 +119,6 @@ function workspaceGeneratedDir(workspacePath) {
 async function allocateWorkspaceOutputPath(workspacePath, extWithDot) {
   const dir = workspaceGeneratedDir(workspacePath);
   if (!dir) return null;
-  await mkdir(dir, { recursive: true });
   const ts = Date.now().toString(36);
   const rand = randomBytes(4).toString('hex');
   const ext = (extWithDot || '.png').toLowerCase();
@@ -205,16 +207,7 @@ export const imageTool = {
   needsWorkspace: true,
   uiModule: args => ['generate', 'edit'].includes(args?.action) ? 'create' : 'files',
   inputKeys: ['action', 'path', 'reference', 'output', 'prompt'],
-  // No permission prompt: all actions are non-destructive —
-  //   • ocr / info      → read-only on the input file
-  //   • process         → writes into the chat workspace (generated/… by
-  //                       default, explicit `output` path is explicit user intent)
-  //   • generate        → writes a new PNG into workspace/generated/
-  // Requiring a permission dialog before "画张图" is a UX regression: the
-  // permission prompt has a 120s timeout (permissions.js) and if the user
-  // doesn't notice / click, the request fails with a misleading "timeout"
-  // error — the actual image engine never even starts. Same risk class as
-  // fetchUrl / webSearch / mediaInfo, which are also permission-free.
+  // The publication layer requests file permission for explicit paths.
   requiresPermission: false,
   // Generate-by-diffusion takes real wall clock time:
   //   • sd.cpp on Apple Silicon: ~15–25s for SDXL @ 30 steps
@@ -300,6 +293,22 @@ export const imageTool = {
       return { ok: false, output: 'Missing required: action.', error: 'INVALID_PARAMS' };
     }
 
+    const outputApproval=output ? {chatId,sseEmitter,maxBytes:MAX_IMAGE_BYTES} : undefined;
+    const publicationError=error=>{
+      if (error.code==='FILE_OUTCOME_UNKNOWN') return fileReviewResult(error,
+        {workspacePath,operationId:error.operationId,backupOperationId:error.backupOperationId});
+      if ((error.imageProduced || ['IMAGE_OUTCOME_UNKNOWN','IMAGE_RESULT_UNCONFIRMED'].includes(error.code)) && action==='generate') return {
+        ok:false,error:'IMAGE_OUTCOME_UNKNOWN',
+        output:serverText('imageUnconfirmed'),
+        meta:{operationId:error.operationId,backupOperationId:error.backupOperationId,
+          code:'IMAGE_OUTCOME_UNKNOWN',executionStarted:true,published:false,outcome:'uncertain'},
+      };
+      if (error.imageNotStarted) return {ok:false,error:error.code || 'IMAGE_OUTPUT_DENIED',
+        output:error.message,meta:{denied:true,executionStarted:false}};
+      return null;
+    };
+    const minimaxApiKey=String(config?.minimaxApiKey || process.env.MINIMAX_API_KEY || '').trim();
+    const minimaxGroupId=String(config?.minimaxGroupId || process.env.MINIMAX_GROUP_ID || '').trim() || undefined;
     if (output && !isAbsolute(output) && !workspacePath) return {ok:false,error:'WORKSPACE_REQUIRED',output:serverText('workspaceRequired'),meta:{executionStarted:false}};
 
     if (action === 'view') return viewPictures(args, context);
@@ -329,7 +338,7 @@ export const imageTool = {
 
       for (const engine of engines) {
         // Resolve "auto" before deciding whether this request is remote.
-        const allowed = () => requestAllowsTool('image', context.requestContext?.requestToolPolicy, {action, engine});
+        const allowed = () => requestAllowsTool('image', context.requestContext?.requestToolPolicy, {...args,action,engine});
         const denied = () => ({ok:false, error:'REQUEST_TOOL_DENIED', output:'The user prohibited this image request.',
           meta:{denied:true,executionStarted:false}});
         if (!allowed()) return denied();
@@ -346,10 +355,7 @@ export const imageTool = {
             error: 'NO_OUTPUT_PATH',
           };
         }
-        try {
-          const { dirname } = await import('node:path');
-          await mkdir(dirname(outPath), { recursive: true });
-        } catch { /* non-fatal */ }
+        const publication = {workspacePath,outputApproval,allowed};
 
         try {
           if (engine === 'sdcpp') {
@@ -362,7 +368,7 @@ export const imageTool = {
             const result = await generateWithSdcpp({
               prompt,
               negativePrompt: args?.negativePrompt,
-              outputPath: outPath,
+              outputPath: outPath, ...publication,
               config,
               homeDir,
               model: args?.model,
@@ -381,6 +387,7 @@ export const imageTool = {
                 `(saved to ${result.path}, ${(result.bytes / 1024).toFixed(1)} KB, ${result.mimeType}, engine=sdcpp)`,
               meta: {
                 path: result.path,
+                contentSha256:result.contentSha256, backupOperationId:result.backupOperationId,
                 url,
                 bytes: result.bytes,
                 mimeType: result.mimeType,
@@ -394,11 +401,11 @@ export const imageTool = {
           if (engine === 'openai-api') {
             const settings=imageSettings(config);
             if (!allowed()) return denied();
-            const result=await generateApiImage({connection:imageConnection(config,{...settings,engine}),prompt,quality:settings.quality,size:settings.size,signal});
-            signal?.throwIfAborted();
-            await writeFile(outPath,result.buffer);
+            const result = await withImageOutput(outPath,{...publication,signal},()=>generateApiImage({
+              connection:imageConnection(config,{...settings,engine}),prompt,quality:settings.quality,size:settings.size,signal,
+            }));
             const url=signWorkspaceFileUrl(outPath);
-            return {ok:true,output:`Generated image: ${url}\nRequested model: ${result.requestedModel}; reported model: ${result.reportedModel || 'not reported'}`,meta:{path:outPath,url,bytes:result.buffer.length,mimeType:result.mimeType,engine,model:result.requestedModel,reportedModel:result.reportedModel}};
+            return {ok:true,output:`Generated image: ${url}\nRequested model: ${result.requestedModel}; reported model: ${result.reportedModel || 'not reported'}`,meta:{path:outPath,url,bytes:result.bytes,contentSha256:result.contentSha256,backupOperationId:result.backupOperationId,mimeType:result.mimeType,engine,model:result.requestedModel,reportedModel:result.reportedModel}};
           }
           if (engine === 'codex-oauth') {
             // Codex OAuth image tool. We pass the same `signal` through; the
@@ -413,7 +420,7 @@ export const imageTool = {
                 prompt,
                 model: imageSettings(config).codexModel,
                 quality: imageSettings(config).quality,
-                outputPath: outPath,
+                outputPath: outPath, ...publication,
                 signal,
               });
               const url = signWorkspaceFileUrl(result.path);
@@ -424,6 +431,7 @@ export const imageTool = {
                   `(saved to ${result.path}, ${(result.bytes / 1024).toFixed(1)} KB, ${result.mimeType}, engine=codex-oauth, model=${result.model})\nRequested quality: ${result.requestedQuality}; reported quality: ${result.reportedQuality || 'not reported'}`,
                 meta: {
                   path: result.path,
+                  contentSha256:result.contentSha256, backupOperationId:result.backupOperationId,
                   url,
                   bytes: result.bytes,
                   mimeType: result.mimeType,
@@ -450,7 +458,7 @@ export const imageTool = {
           }
 
           // engine === 'minimax'
-          const apiKey = String(config?.minimaxApiKey || process.env.MINIMAX_API_KEY || '').trim();
+          const apiKey = minimaxApiKey;
           if (!apiKey) {
             triedErrors.push({
               engine: 'minimax',
@@ -459,7 +467,7 @@ export const imageTool = {
             });
             continue;
           }
-          const groupId = String(config?.minimaxGroupId || process.env.MINIMAX_GROUP_ID || '').trim() || undefined;
+          const groupId = minimaxGroupId;
           const aspectRatio = args?.aspectRatio || '1:1';
           const { generateAndSaveImage } = await import('../../images/imageGen.js');
           if (!allowed()) return denied();
@@ -468,7 +476,7 @@ export const imageTool = {
             aspectRatio,
             apiKey,
             groupId,
-            outputPath: outPath,
+            outputPath: outPath, ...publication,
             signal,
           });
           const url = signWorkspaceFileUrl(result.path);
@@ -479,6 +487,7 @@ export const imageTool = {
               `(saved to ${result.path}, ${(result.bytes / 1024).toFixed(1)} KB, ${result.mimeType}, engine=minimax)`,
             meta: {
               path: result.path,
+              contentSha256:result.contentSha256, backupOperationId:result.backupOperationId,
               url,
               bytes: result.bytes,
               mimeType: result.mimeType,
@@ -489,6 +498,8 @@ export const imageTool = {
           };
         } catch (e) {
           if (e?.code === 'REQUEST_TOOL_DENIED') return denied();
+          const interrupted=publicationError(e);
+          if (interrupted) return interrupted;
           if (signal?.aborted) return { ok: false, error: 'ABORTED', output: 'Image generation stopped.', meta: { aborted: true } };
           // Treat NOT_CONFIGURED (Codex) and NOT_INSTALLED (sd.cpp: missing
           // binary/model) as the same class of "engine not set up on this
@@ -623,17 +634,16 @@ export const imageTool = {
           error: 'NO_OUTPUT_PATH',
         };
       }
-      try {
-        const { dirname } = await import('node:path');
-        await mkdir(dirname(outPath), { recursive: true });
-      } catch { /* non-fatal */ }
+
 
       try {
-        const result = await processImage(inputBuffer, outPath, { width, height, quality, rotate, grayscale });
+        const allowed = () => requestAllowsTool('image',context.requestContext?.requestToolPolicy,args);
+        const result = await withImageOutput(outPath,{workspacePath,outputApproval,signal,allowed},
+          () => processImage(inputBuffer, outPath, { width, height, quality, rotate, grayscale }));
         // Only mint a signed URL when the output lives under the workspace —
         // for explicit external paths the user asked for a file, not a URL.
         let url = null;
-        if (workspacePath && result.path.startsWith(workspacePath)) {
+        if (workspacePath && result.path.startsWith(resolve(workspacePath) + '/')) {
           try { url = signWorkspaceFileUrl(result.path); } catch { /* best-effort */ }
         }
         const label = url
@@ -645,7 +655,7 @@ export const imageTool = {
           meta: { ...result, url },
         };
       } catch (e) {
-        return { ok: false, output: `Process failed: ${e.message}`, error: 'PROCESS_FAILED' };
+        return publicationError(e) || { ok: false, output: `Process failed: ${e.message}`, error: 'PROCESS_FAILED' };
       }
     }
   },

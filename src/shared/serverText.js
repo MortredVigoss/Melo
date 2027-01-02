@@ -4,6 +4,13 @@ import { currentRequestContext } from '../runtime/requestScope.js';
 
 // Authored replies/errors only. Never pass user names or model prose as keys.
 export const SERVER_TEXT = {
+  "imageUnconfirmed": {
+    "zh": "服务未返回完整图像。请先核对生成记录和费用，避免重复提交。",
+    "en": "The image could not be confirmed. Check the generation record and charges before trying again.",
+    "ja": "画像を確認できませんでした。再試行の前に生成履歴と料金を確認してください。",
+    "ko": "이미지를 확인할 수 없습니다. 다시 시도하기 전에 생성 기록과 요금을 확인하세요.",
+    "es": "No se pudo confirmar la imagen. Comprueba el historial y los cargos antes de volver a intentarlo."
+  },
   "confirmOperationNotApplied": {
     "zh": "请先核对操作没有产生效果。",
     "en": "First confirm that the operation had no effect.",

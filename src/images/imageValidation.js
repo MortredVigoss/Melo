@@ -1,3 +1,16 @@
+import { serverText } from '../shared/serverText.js';
+import { conflictsWithCompletion } from '../tools/toolProtocol.js';
+
+// Completion claims belong to provider records only. Never inspect the
+// user's image description or embedded metadata for status flags.
+export function imageResultConflict(record, progress = false) {
+  return conflictsWithCompletion(record, progress) ||
+    record.is_error === true || record.success === false || record.ok === false;
+}
+
+export const IMAGE_PIXEL_LIMIT = 80_000_000;
+export const IMAGE_BYTE_LIMIT = 64 * 1024 * 1024;
+
 /**
  * Sniff image format from buffer magic bytes.
  * Returns `image/png` | `image/jpeg` | `image/webp` | `image/gif` | null.
@@ -36,14 +49,15 @@ const imageTrailers = new Map([
 // readable artifact. Decode all pixels before creating a path or signing a
 // URL. The decoder enforces the same pixel ceiling as our artifact writer.
 export async function decodedImageMime(buffer) {
+  if (!Buffer.isBuffer(buffer) || buffer.length > IMAGE_BYTE_LIMIT) return null;
   const type = detectImageMimeFromBytes(buffer);
   if (!type) return null;
   const trailer = imageTrailers.get(type);
   if (trailer && !buffer.subarray(-trailer.length).equals(trailer)) return null;
-  if (type === 'image/webp' && buffer.length < buffer.readUInt32LE(4) + 8) return null;
+  if (type === 'image/webp' && buffer.length !== buffer.readUInt32LE(4) + 8) return null;
   try {
     const {default:sharp} = await import('sharp');
-    const image = sharp(buffer, {animated:true,limitInputPixels:80_000_000,failOn:'warning'});
+    const image = sharp(buffer, { animated: true, limitInputPixels: IMAGE_PIXEL_LIMIT, failOn: 'warning' });
     const metadata = await image.metadata();
     if ('image/'+metadata.format !== type) return null;
     await image.stats();
@@ -52,4 +66,18 @@ export async function decodedImageMime(buffer) {
     // Do not reflect a codec's diagnostic (which can contain input bytes).
     return null;
   }
+}
+
+// A completed generation may already be billable. Failure to validate it
+// must never silently trigger another provider or publish any bytes.
+export function unconfirmedImage(message = serverText('imageUnconfirmed',{},undefined,'zh')) {
+  return Object.assign(new Error(message), {code:'IMAGE_OUTCOME_UNKNOWN'});
+}
+
+export async function requireDecodedImage(buffer, signal) {
+  signal?.throwIfAborted();
+  const type = await decodedImageMime(buffer);
+  signal?.throwIfAborted();
+  if (!type) throw unconfirmedImage('Generated image failed magic-byte check or full image decoding.');
+  return type;
 }

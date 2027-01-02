@@ -1,3 +1,4 @@
+import { pngBytes } from '../testSupport/validPng.js';
 /**
  * Regressions for MiniMax image-download validation:
  *   - magic-byte sniffer recognizes PNG / JPEG / WebP / GIF
@@ -104,15 +105,9 @@ function stubFetch({ apiBody, downloadBody, downloadContentType = 'image/jpeg', 
         json: async () => apiBody,
       };
     }
-    // The download URL
-    return {
-      ok: downloadOk,
-      status: downloadOk ? 200 : 500,
-      headers: {
-        get: (k) => (k.toLowerCase() === 'content-type' ? downloadContentType : null),
-      },
-      arrayBuffer: async () => downloadBody,
-    };
+    return new Response(downloadBody, {
+      status: downloadOk ? 200 : 500, headers: {'content-type':downloadContentType},
+    });
   };
 }
 
@@ -156,7 +151,7 @@ test('throws when downloaded body has wrong magic (HTML)', async () => {
 
 test('returns buffer with sniffed mime when body is a valid PNG', async () => {
   const originalFetch = globalThis.fetch;
-  const pngBuf = makePngBuffer(4096);
+  const pngBuf = pngBytes(4096);
   globalThis.fetch = stubFetch({
     apiBody: { data: { image_urls: ['https://cdn.example/ok.png'] }, base_resp: { status_code: 0 } },
     downloadBody: pngBuf.buffer.slice(pngBuf.byteOffset, pngBuf.byteOffset + pngBuf.byteLength),
@@ -202,5 +197,49 @@ test('throws when MiniMax response has no image_urls', async () => {
     );
   } finally {
     globalThis.fetch = originalFetch;
+  }
+});
+
+test('download to disk checks decodable content before publishing, even with valid outer markers',async t=>{
+  const {mkdtemp,readFile,rm}=await import('node:fs/promises');
+  const {tmpdir}=await import('node:os');
+  const {join}=await import('node:path');
+  const {generateAndSaveImage}=await import('./imageGen.js');
+  const root=await mkdtemp(join(tmpdir(),'melo-downloaded-image-'));
+  const original=globalThis.fetch;
+  t.after(async()=>{globalThis.fetch=original;await rm(root,{recursive:true,force:true});});
+  const outputPath=join(root,'delivered.png');
+  const valid=pngBytes(4608);
+  const damaged=Buffer.from(valid);
+  damaged.fill(0,8,32);
+  const download=body=>{
+    globalThis.fetch=stubFetch({apiBody:{base_resp:{status_code:0},data:{image_urls:['https://cdn.example/fixture']}},
+      downloadBody:body,downloadContentType:'image/png'});
+    return generateAndSaveImage({prompt:'sample',apiKey:'fake',outputPath});
+  };
+  for (const invalid of [damaged,valid.subarray(0,-1),makePngBuffer(4608)]){
+    await assert.rejects(download(invalid));
+    await assert.rejects(readFile(outputPath),{code:'ENOENT'});
+  }
+  const saved=await download(valid);
+  assert.equal(saved.mimeType,'image/png');
+  assert.deepEqual(await readFile(outputPath),valid);
+});
+
+test('generator validates all result claims before fetching one image',async t=>{
+  const original=globalThis.fetch;
+  t.after(()=>{globalThis.fetch=original;});
+  const item='https://cdn.example/single.png';
+  for(const update of [
+    r=>r.error={code:'unconfirmed'},r=>r.data.status='failed',r=>r.base_resp.error={},
+    r=>r.data.image_urls.push(item),r=>r.data.image_urls=[null],r=>r.incomplete_details={reason:'length'},
+    r=>r.data.image_urls=[{}],r=>r.status='cancelled',r=>r.data.image_urls='not a collection',
+  ]){
+    let calls=0;
+    const body={base_resp:{status_code:0},data:{image_urls:[item]}};
+    update(body);
+    globalThis.fetch=async()=>{calls++;return Response.json(body);};
+    await assert.rejects(generateImageViaMinimax({prompt:'fixture',apiKey:'fixture'}));
+    assert.equal(calls,1,String(update));
   }
 });

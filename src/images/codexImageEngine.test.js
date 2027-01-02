@@ -1,3 +1,4 @@
+import { pngBase64, pngBytes } from '../testSupport/validPng.js';
 // Tests for the Codex-OAuth image engine. We don't touch the real Codex
 // endpoint in unit tests — every test injects:
 //   • a `credentialProvider` stub, so the real getCodexCredential doesn't
@@ -5,9 +6,7 @@
 //   • a `fetchImpl` stub that returns a minimal Response-like object whose
 //     `body` is a ReadableStream emitting a canned SSE transcript.
 //
-// The PNG magic (89 50 4E 47 0D 0A 1A 0A) is prepended to each payload so
-// the magic-byte sniffer accepts the decoded bytes as `image/png` without
-// us having to ship a real image in the test fixture.
+// The test fixture encodes a complete PNG of the requested byte length.
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -29,7 +28,7 @@ test('image bytes cannot override failed, incomplete or contradictory provider r
   const home=await mkdtemp(join(tmpdir(),'melo-image-evidence-'));
   t.after(()=>rm(home,{recursive:true,force:true}));
   await runWithRequestContext(createRequestContext({home}),async()=>{
-    const item={type:'image_generation_call',result:fakePngBase64(),status:'completed'};
+    const item={type:'image_generation_call',result:pngBase64(),status:'completed'};
     for (const call of [generateImageViaCodex,editImageViaCodex]) {
       const dispatch=event=>call({prompt:'test-fixture',credentialProvider:async()=>loggedInCredential(),
         sourceImageBytes:Buffer.from(item.result,'base64'),sourceImageMime:'image/png',skipVisionAnalysis:true,
@@ -48,7 +47,7 @@ test('image bytes cannot override failed, incomplete or contradictory provider r
 test('a staged image stays out of storage until the final receipt agrees, on generation and edits', async t=>{
   const home=await mkdtemp(join(tmpdir(),'melo-image-candidate-'));
   t.after(()=>rm(home,{recursive:true,force:true}));
-  const item={id:'pending',type:'image_generation_call',status:'completed',result:fakePngBase64()};
+  const item={id:'pending',type:'image_generation_call',status:'completed',result:pngBase64()};
   const first=sseEvent({type:'response.output_item.done',item});
   const outputPath=join(home,'result.png');
   const complete=response=>sseEvent({type:'response.completed',response});
@@ -57,7 +56,7 @@ test('a staged image stays out of storage until the final receipt agrees, on gen
     fetchImpl:async()=>mockResponseFromEvents([first,tail])});
   const bad=[{output:[]},{output:null},{output:[{type:'message'}]},{status:'failed',output:[item]},
     {error:{code:'failed'},output:[item]},{output:[{...item,id:'another'}]},
-    {output:[{...item,result:fakePngBase64(2049)}]},{output:[{...item,status:'failed'}]},{output:[item,item]}];
+    {output:[{...item,result:pngBase64(2049)}]},{output:[{...item,status:'failed'}]},{output:[item,item]}];
   for (const call of [generateAndSaveImageViaCodex,editImageViaCodex]) {
     for (const tail of [...bad.map(complete),'data: {',sseEvent({type:'response.failed'}),
       sseEvent({type:'response.incomplete'}),sseEvent({type:'response.cancelled'})]) {
@@ -71,7 +70,7 @@ test('a staged image stays out of storage until the final receipt agrees, on gen
 
 test('a stalled stream cannot promote an image candidate to a completed result',async()=>{
   const {response,state}=mockSilentResponseAfter([sseEvent({type:'response.output_item.done',
-    item:{type:'image_generation_call',result:fakePngBase64()}})]);
+    item:{type:'image_generation_call',result:pngBase64()}})]);
   const hold=setInterval(()=>{},20);
   try {
     await assert.rejects(generateImageViaCodex({prompt:'test',credentialProvider:async()=>loggedInCredential(),
@@ -88,7 +87,7 @@ test('image diagnostics retain dispatch facts without prompts, error bodies or u
     const options={prompt:marker,credentialProvider:async()=>loggedInCredential()};
     await assert.rejects(generateImageViaCodex({...options,fetchImpl:async()=>mockResponseFromEvents([marker],{ok:false,status:403})}));
     const event={type:'response.failed',response:{error:{message:marker}}};
-    await assert.rejects(editImageViaCodex({...options,sourceImageBytes:Buffer.from(fakePngBase64(),'base64'),
+    await assert.rejects(editImageViaCodex({...options,sourceImageBytes:Buffer.from(pngBase64(),'base64'),
       sourceImageMime:'image/png',fetchImpl:async()=>mockResponseFromEvents([sseEvent(event)])}));
   });
   const log=await readFile(join(home,'desktop','image-debug.log'),'utf8');
@@ -97,12 +96,6 @@ test('image diagnostics retain dispatch facts without prompts, error bodies or u
 });
 
 // ─── Fixtures ────────────────────────────────────────────────────────────────
-
-function fakePngBase64(sizeBytes = 2048) {
-  const header = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
-  const padding = Buffer.alloc(Math.max(0, sizeBytes - header.length), 0);
-  return Buffer.concat([header, padding]).toString('base64');
-}
 
 function loggedInCredential(overrides = {}) {
   return {
@@ -184,7 +177,7 @@ test('parseSseEventBlock returns null for malformed JSON', () => {
 // ─── Happy path ──────────────────────────────────────────────────────────────
 
 test('generateImageViaCodex returns decoded bytes when output_item.done carries the image', async () => {
-  const base64 = fakePngBase64(4096);
+  const base64 = pngBase64(4096);
   const fetchImpl = async (url, init) => {
     assert.equal(url, 'https://chatgpt.com/backend-api/codex/responses');
     assert.equal(init.method, 'POST');
@@ -227,7 +220,7 @@ test('generateImageViaCodex returns decoded bytes when output_item.done carries 
 });
 
 test('generateImageViaCodex falls back to response.completed.output when streaming .done was missed', async () => {
-  const base64 = fakePngBase64(2048);
+  const base64 = pngBase64(2048);
   const fetchImpl = async () =>
     mockResponseFromEvents([
       sseEvent({
@@ -266,7 +259,7 @@ test('generateImageViaCodex sends a non-empty instructions field that forbids SV
     return mockResponseFromEvents([
       sseEvent({
         type: 'response.output_item.done',
-        item: { type: 'image_generation_call', result: fakePngBase64(2048), output_format: 'png' },
+        item: { type: 'image_generation_call', result: pngBase64(2048), output_format: 'png' },
       }),
     ]);
   };
@@ -289,7 +282,7 @@ test('generateImageViaCodex forwards background/input_fidelity into tool config'
     return mockResponseFromEvents([
       sseEvent({
         type: 'response.output_item.done',
-        item: { type: 'image_generation_call', result: fakePngBase64(2048), output_format: 'png' },
+        item: { type: 'image_generation_call', result: pngBase64(2048), output_format: 'png' },
       }),
     ]);
   };
@@ -457,7 +450,7 @@ test('generateImageViaCodex rejects when the stream ends without an image item',
 });
 
 test('generateImageViaCodex strips data: URI prefix if present', async () => {
-  const base64 = fakePngBase64(2048);
+  const base64 = pngBase64(2048);
   const fetchImpl = async () =>
     mockResponseFromEvents([
       sseEvent({
@@ -484,7 +477,7 @@ test('generateAndSaveImageViaCodex writes the buffer to disk and returns the pat
   const outputPath = join(dir, 'out.png');
 
   try {
-    const base64 = fakePngBase64(4096);
+    const base64 = pngBase64(4096);
     const fetchImpl = async () =>
       mockResponseFromEvents([
         sseEvent({
@@ -572,10 +565,7 @@ function imageHeader(mime = 'image/png') {
   return Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
 }
 
-function fakeImageBytes(sizeBytes = 4096, mime = 'image/png') {
-  const header = imageHeader(mime);
-  return Buffer.concat([header, Buffer.alloc(Math.max(0, sizeBytes - header.length), 0)]);
-}
+
 
 // ─── buildEditPromptText (pure helper) ───────────────────────────────────────
 
@@ -647,7 +637,7 @@ test('editImageViaCodex sends stage 1 (no tools) THEN stage 2 (image_generation 
     }),
   ]);
 
-  const stage2Bytes = fakeImageBytes(4096);
+  const stage2Bytes = pngBytes(4096);
   const stage2Base64 = stage2Bytes.toString('base64');
   const stage2Reply = mockResponseFromEvents([
     sseEvent({
@@ -661,7 +651,7 @@ test('editImageViaCodex sends stage 1 (no tools) THEN stage 2 (image_generation 
     return calls.length === 1 ? stage1Reply : stage2Reply;
   };
 
-  const sourceBytes = fakeImageBytes(2048);
+  const sourceBytes = pngBytes(2048);
   const result = await editImageViaCodex({
     prompt: '把里面的 5.5 改成 gpt',
     sourceImageBytes: sourceBytes,
@@ -739,7 +729,7 @@ test('editImageViaCodex skipVisionAnalysis=true skips stage 1 and goes straight 
         item: {
           type: 'image_generation_call',
           status: 'completed',
-          result: fakeImageBytes(4096).toString('base64'),
+          result: pngBytes(4096).toString('base64'),
         },
       }),
     ]);
@@ -748,7 +738,7 @@ test('editImageViaCodex skipVisionAnalysis=true skips stage 1 and goes straight 
 
   const result = await editImageViaCodex({
     prompt: 'add a hat',
-    sourceImageBytes: fakeImageBytes(2048),
+    sourceImageBytes: pngBytes(2048),
     sourceImageMime: 'image/png',
     skipVisionAnalysis: true,
     fetchImpl,
@@ -785,7 +775,7 @@ test('editImageViaCodex falls through stage-1 failure WITHOUT failing the whole 
         item: {
           type: 'image_generation_call',
           status: 'completed',
-          result: fakeImageBytes(4096).toString('base64'),
+          result: pngBytes(4096).toString('base64'),
         },
       }),
     ]);
@@ -793,7 +783,7 @@ test('editImageViaCodex falls through stage-1 failure WITHOUT failing the whole 
 
   const result = await editImageViaCodex({
     prompt: 'change the colors',
-    sourceImageBytes: fakeImageBytes(2048),
+    sourceImageBytes: pngBytes(2048),
     sourceImageMime: 'image/png',
     fetchImpl,
     credentialProvider: async () => loggedInCredential(),
@@ -821,7 +811,7 @@ test('editImageViaCodex rejects missing / undersized inputs', async () => {
   await assert.rejects(
     editImageViaCodex({
       prompt: '',
-      sourceImageBytes: fakeImageBytes(2048),
+      sourceImageBytes: pngBytes(2048),
       sourceImageMime: 'image/png',
       fetchImpl,
       credentialProvider: async () => loggedInCredential(),
@@ -857,7 +847,7 @@ test('editImageViaCodex rejects missing / undersized inputs', async () => {
   await assert.rejects(
     editImageViaCodex({
       prompt: 'edit',
-      sourceImageBytes: fakeImageBytes(2048),
+      sourceImageBytes: pngBytes(2048),
       sourceImageMime: '',
       fetchImpl,
       credentialProvider: async () => loggedInCredential(),
@@ -870,8 +860,8 @@ test('image engine keeps requested language model separate from provider-reporte
   const frames=[];
   const result=await generateImageViaCodex({prompt:'one image',model:'gpt-6.1-sol',credentialProvider:async()=>loggedInCredential(),onPreview:(data,index)=>frames.push(index),fetchImpl:async()=>mockResponseFromEvents([
     sseEvent({type:'response.created',response:{model:'gpt-reported'}}),
-    sseEvent({type:'response.image_generation_call.partial_image',partial_image_b64:fakePngBase64(2048),partial_image_index:0}),
-    sseEvent({type:'response.output_item.done',item:{type:'image_generation_call',result:fakePngBase64(2048),output_format:'png'}}),
+    sseEvent({type:'response.image_generation_call.partial_image',partial_image_b64:pngBase64(2048),partial_image_index:0}),
+    sseEvent({type:'response.output_item.done',item:{type:'image_generation_call',result:pngBase64(2048),output_format:'png'}}),
   ])});
   assert.equal(result.requestedModel,'gpt-6.1-sol');assert.equal(result.reportedModel,'gpt-reported');assert.deepEqual(frames,[0]);
 });
@@ -882,7 +872,7 @@ test('generation preserves requirements after 4000 characters and rejects oversi
   let sent;let calls=0;
   await generateImageViaCodex({prompt,credentialProvider:async()=>loggedInCredential(),fetchImpl:async(_url,init)=>{
     calls++;sent=JSON.parse(init.body);
-    return mockResponseFromEvents([sseEvent({type:'response.output_item.done',item:{type:'image_generation_call',result:fakePngBase64(2048),output_format:'png'}})]);
+    return mockResponseFromEvents([sseEvent({type:'response.output_item.done',item:{type:'image_generation_call',result:pngBase64(2048),output_format:'png'}})]);
   }});
   assert.ok(sent.input[0].content[0].text.includes(tail));
   await assert.rejects(generateImageViaCodex({prompt:'x'.repeat(40000),credentialProvider:async()=>loggedInCredential(),fetchImpl:async()=>{calls++;throw new Error('must not send');}}),{code:'IMAGE_PROMPT_TOO_LONG'});
@@ -898,9 +888,9 @@ test('editing template lets explicit user changes override preserved reference a
 test('both edit stages retain late requirements and reference generation does not freeze layout', async()=>{
   const prompt='Detailed requirements. '.repeat(240)+'CHANGE THE COMPOSITION TO A WIDE POSTER';
   const bodies=[];
-  const result=await editImageViaCodex({prompt,action:'generate',referenceRoles:['style','subject'],sourceImageBytes:fakeImageBytes(2048),sourceImageMime:'image/png',referenceImages:[{buffer:fakeImageBytes(2048),mimeType:'image/png'}],credentialProvider:async()=>loggedInCredential(),fetchImpl:async(_url,init)=>{
+  const result=await editImageViaCodex({prompt,action:'generate',referenceRoles:['style','subject'],sourceImageBytes:pngBytes(2048),sourceImageMime:'image/png',referenceImages:[{buffer:pngBytes(2048),mimeType:'image/png'}],credentialProvider:async()=>loggedInCredential(),fetchImpl:async(_url,init)=>{
     bodies.push(JSON.parse(init.body));
-    return bodies.length===1 ? mockResponseFromEvents([sseEvent({type:'response.completed',response:{output:[{type:'message',content:[{text:'Style: purple. Preserve: square layout'}]}]}})]) : mockResponseFromEvents([sseEvent({type:'response.output_item.done',item:{type:'image_generation_call',result:fakePngBase64(2048),output_format:'png'}})]);
+    return bodies.length===1 ? mockResponseFromEvents([sseEvent({type:'response.completed',response:{output:[{type:'message',content:[{text:'Style: purple. Preserve: square layout'}]}]}})]) : mockResponseFromEvents([sseEvent({type:'response.output_item.done',item:{type:'image_generation_call',result:pngBase64(2048),output_format:'png'}})]);
   }});
   assert.equal(bodies.length,2);assert.ok(result.buffer.length>1024);
   for(const body of bodies){const parts=body.input[0].content;assert.ok(parts[0].text.includes(prompt));assert.equal(parts.filter(p=>p.type==='input_image').length,2);assert.match(parts[0].text,/Image 1: visual style/);assert.match(parts[0].text,/Image 2: subject identity/);}
@@ -915,11 +905,11 @@ test('explicit high image quality reaches Codex generation and edit requests', a
     credentialProvider: async () => loggedInCredential(),
     fetchImpl: async (_url, init) => {
       bodies.push(JSON.parse(init.body));
-      return mockResponseFromEvents([sseEvent({type:'response.output_item.done',item:{type:'image_generation_call',result:fakePngBase64(4096),output_format:'png',quality:'high'}})]);
+      return mockResponseFromEvents([sseEvent({type:'response.output_item.done',item:{type:'image_generation_call',result:pngBase64(4096),output_format:'png',quality:'high'}})]);
     },
   };
   const generated = await generateImageViaCodex(options);
-  const edited = await editImageViaCodex({...options,sourceImageBytes:Buffer.from(fakePngBase64(4096),'base64'),sourceImageMime:'image/png',skipVisionAnalysis:true});
+  const edited = await editImageViaCodex({...options,sourceImageBytes:Buffer.from(pngBase64(4096),'base64'),sourceImageMime:'image/png',skipVisionAnalysis:true});
   assert.equal(bodies.length, 2);
   for (const body of bodies) assert.deepEqual(body.tools, [{type:'image_generation',quality:'high'}]);
   assert.equal(generated.reportedQuality, 'high');
@@ -931,7 +921,7 @@ test('saving an image preserves lower service quality without upgrading or regen
   let calls = 0;
   const options = {
     prompt: 'A circle', quality: 'high', credentialProvider: async () => loggedInCredential(),
-    fetchImpl: async () => { calls++; return mockResponseFromEvents([sseEvent({type:'response.output_item.done',item:{type:'image_generation_call',result:fakePngBase64(4096),output_format:'png',quality:'low'}})]); },
+    fetchImpl: async () => { calls++; return mockResponseFromEvents([sseEvent({type:'response.output_item.done',item:{type:'image_generation_call',result:pngBase64(4096),output_format:'png',quality:'low'}})]); },
   };
   try {
     const generated = await generateAndSaveImageViaCodex({...options, outputPath:join(dir,'generated.png')});
@@ -942,7 +932,7 @@ test('saving an image preserves lower service quality without upgrading or regen
 });
 
 test('a chosen size is requested; if the service rejects it, one retry at the default size is reported', async () => {
-  const base64 = fakePngBase64(4096);
+  const base64 = pngBase64(4096);
   const sizes = [];
   const success = () => mockResponseFromEvents([
     sseEvent({ type: 'response.output_item.done', item: { type: 'image_generation_call', result: base64, status: 'completed', output_format: 'png' } }),
@@ -1020,4 +1010,22 @@ test('a size fallback waits for a supplement accepted during the credential look
   await assert.rejects(call, { code: 'REQUEST_TOOL_DENIED' });
   assert.equal(credentials, 2);
   assert.equal(requests, 1);
+});
+
+test('unreadable bytes cannot become generated or edited images, even with a trusted format hint',async t=>{
+  const home=await mkdtemp(join(tmpdir(),'image-decode-'));
+  t.after(()=>rm(home,{recursive:true,force:true}));
+  const valid=Buffer.from(pngBase64(6144),'base64');
+  const broken=Buffer.from(valid);
+  broken.fill(0,8,32);
+  const outputPath=join(home,'broken.png');
+  for (const buffer of [broken, valid.subarray(0,-10), Buffer.alloc(4096)]) {
+    const item={id:'result',type:'image_generation_call',status:'completed',result:buffer.toString('base64'),output_format:'png'};
+    const opts={prompt:'fixture',credentialProvider:async()=>loggedInCredential(),
+      sourceImageBytes:valid,sourceImageMime:'image/png',skipVisionAnalysis:true,
+      fetchImpl:async()=>mockResponseFromEvents([sseEvent({type:'response.completed',response:{status:'completed',output:[item]}})])};
+    await assert.rejects(generateAndSaveImageViaCodex({...opts,outputPath}));
+    await assert.rejects(readFile(outputPath),{code:'ENOENT'});
+    await assert.rejects(editImageViaCodex(opts));
+  }
 });

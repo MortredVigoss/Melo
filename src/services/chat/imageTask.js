@@ -4,8 +4,6 @@ import { requestAllowsTool } from '../../../shared/agent/retrieval/requestPolicy
 import { runtimeMessage } from '../../../shared/agent/runtimeMessages.js';
 import { validateImagePrompt, IMAGE_REVIEW_INSTRUCTIONS, parseImageReview, formatImageReview } from '../../images/imagePrompts.js';
 import sharp from 'sharp';
-import { mkdir, readFile } from 'node:fs/promises';
-import { join } from 'node:path';
 import { basename } from 'node:path';
 import { randomUUID, createHash } from 'node:crypto';
 import {
@@ -324,21 +322,20 @@ export async function runImageTaskWithReceipt({
           signal,
         });
       else if (engine === 'sdcpp') {
-        const { generateWithSdcpp } = await import('../../images/sdcppEngine.js');
-        await mkdir(join(workspace.rootPath, 'generated'), { recursive: true });
+        const { renderSdcpp } = await import('../../images/sdcppEngine.js');
         for (let pending; (pending = pendingTurnReading(policy, signal));) await pending;
         if (!permitted(false)) {
           observe('cancelled', { errorCode: 'IMAGE_PERMISSION_REVOKED' });
           break;
         }
-        const local = await generateWithSdcpp({
+        const local = await renderSdcpp({
           prompt,
           config,
           homeDir: home,
-          outputPath: join(workspace.rootPath, 'generated', `local-${randomUUID()}.png`),
+          allowed: () => permitted(false),
           signal,
         });
-        result = { ...local, buffer: await readFile(local.path), reportedModel: local.model };
+        result = { ...local, reportedModel: local.model };
       } else throw new Error('未知生图引擎，请重新选择。');
       signal?.throwIfAborted();
       const saved = await saveImageArtifact(workspace.rootPath, result.buffer, { signal });
