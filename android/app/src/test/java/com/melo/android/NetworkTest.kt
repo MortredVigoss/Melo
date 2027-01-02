@@ -61,9 +61,10 @@ class NetworkTest {
     private fun checkStream(persistent: Boolean, burst: Int) = runBlocking {
         val displayed = mutableListOf<String>()
         val delta = "data: " + """{"choices":[{"index":0,"delta":{"content":"字"}}]}""" + "\n\n"
-        val receipt = "data: " + """{"choices":[{"index":0,"delta":{},"finish_reason":"stop"}]}""" + "\n\ndata: [DONE]\n\n"
+        val receipt = "data: " + """{"choices":[{"index":0,"delta":{},"finish_reason":"stop"}]}""" + "\n\n"
         var afterTerminalReads = 0
-        val buffered = Buffer().writeUtf8(delta.repeat(burst) + receipt)
+        val trailer = """data: {"choices":[],"usage":{"prompt_tokens":3,"completion_tokens":12}}""" + "\n\n"
+        val buffered = Buffer().writeUtf8(delta.repeat(burst) + receipt + trailer + "data: [DONE]\n\n")
         val stream = object: ForwardingSource(buffered) {
             override fun read(sink: Buffer, byteCount: Long): Long {
                 if (persistent && buffered.exhausted()) {
@@ -82,10 +83,57 @@ class NetworkTest {
 
         assertEquals("Unexpected read after the provider's terminal",0,afterTerminalReads)
         assertEquals("字".repeat(burst),result.getOrThrow().text)
+        assertEquals("12",result.getOrThrow().usage?.get("completion_tokens").toString())
         assertEquals("字",displayed.first())
         assertEquals(result.getOrThrow().text,displayed.last())
         if (burst > 2) assertEquals("Expected only first and last buffered snapshots",2,displayed.size)
     }
+    @Test fun bothDecodersStopBeforeReadingAgainAndPreserveUsage() {
+        val events = listOf(
+            """{"choices":[{"delta":{"content":"first"}}]}""",
+            """{"choices":[{"delta":{},"finish_reason":"stop"}]}""",
+            """{"choices":[],"usage":{"completion_tokens":7}}""", "[DONE]"
+        )
+        for (tools in listOf(true,false)) {
+            val shown = mutableListOf<String>()
+            val input = Buffer().writeUtf8(events.joinToString("") { "data: $it\r\n\r\n" })
+            val body = object : ForwardingSource(input) {
+                override fun read(sink: Buffer, byteCount: Long): Long {
+                    check(!input.exhausted()) { "read after [DONE]" }
+                    return super.read(sink,byteCount)
+                }
+            }.buffer().asResponseBody()
+            body.use {
+                val usage = if (tools) {
+                    val decoder = ToolStreamDecoder("chat-completions", onText = shown::add)
+                    readReplyEvents(it,{true},{decoder.isTerminal},decoder::accept,decoder::publish)
+                    decoder.finish()["usage"]?.jsonObject
+                } else {
+                    val decoder = StreamDecoder("chat-completions", shown::add)
+                    readReplyEvents(it,{true},{decoder.isTerminal},decoder::accept,decoder::publish)
+                    decoder.finish().usage
+                }
+                assertEquals("7",usage?.get("completion_tokens").toString())
+                assertEquals(listOf("first"),shown)
+            }
+        }
+    }
+
+    @Test fun cancellationDoesNotFlushABufferedDraftOrReadAnotherEvent() {
+        var active = true
+        val shown = mutableListOf<String>()
+        val decoder = StreamDecoder("chat-completions") { shown.add(it); active = false }
+        val frame = """data: {"choices":[{"delta":{"content":"text"}}]}""" + "\n\n"
+        val error = runCatching {
+            Buffer().writeUtf8(frame.repeat(3)).asResponseBody().use {
+                readReplyEvents(it,{active},{decoder.isTerminal},decoder::accept,decoder::publish)
+            }
+        }.exceptionOrNull()
+        assertTrue(error is CancellationException)
+        assertEquals(listOf("text"),shown)
+        assertEquals("text",decoder.text)
+    }
+
     @Test fun ordinaryEOF() { checkStream(false,1) }
     @Test fun providerKeepsConnectionOpen() { checkStream(true,2) }
     @Test fun alreadyBufferedBurst() { checkStream(false,96) }
