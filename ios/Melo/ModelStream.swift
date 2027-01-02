@@ -39,7 +39,7 @@ struct ModelStreamDecoder {
     private(set) var hasTools = false
     /// Counts the events read, so a caller can tell when there is something new.
     private(set) var revision = 0
-    private var closed = false
+    private(set) var closed = false
     private var line = Data()
     private var eventLines = [String]()
     private var bytes = 0

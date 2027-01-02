@@ -52,6 +52,49 @@ final class PlainModelProtocol: URLProtocol, @unchecked Sendable {
     override func stopLoading() {}
 }
 
+final class FinalFrameProtocol: URLProtocol, @unchecked Sendable {
+    private let lock = NSLock()
+    private var stopped = false
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request:URLRequest)->URLRequest { request }
+    override func stopLoading() { lock.lock(); stopped = true; lock.unlock() }
+    override func startLoading(){
+        let url = request.url!
+        let text = "答复"
+        let frames: [[String:Any]]
+        let anth = url.lastPathComponent == "messages"
+        if anth {
+            frames = [
+                ["type":"message_start","message":["role":"assistant","usage":["input_tokens":4]] as [String:Any]],
+                ["type":"content_block_start","index":0,"content_block":["type":"text","text":""]],
+                ["type":"content_block_delta","index":0,"delta":["type":"text_delta","text":text]],
+                ["type":"content_block_stop","index":0],
+                ["type":"message_delta","delta":["stop_reason":"end_turn"],"usage":["output_tokens":11]],
+                ["type":"message_stop"]
+            ]
+        } else {
+            frames = [
+                ["choices":[["index":0,"delta":["content":text],"finish_reason":NSNull()] as [String:Any]]],
+                ["choices":[["index":0,"delta":[String:String](),"finish_reason":"stop"] as [String:Any]]],
+                ["choices":[],"usage":["prompt_tokens":4,"completion_tokens":11]]
+            ]
+        }
+        let payload=frames.map { "data: " + String(decoding:try! JSONSerialization.data(withJSONObject:$0),as:UTF8.self) + "\n\n" }.joined() + (anth ? "" : "data: [DONE]\n\n")
+        client?.urlProtocol(self,didReceive:HTTPURLResponse(url:url,statusCode:200,httpVersion:"HTTP/1.1",headerFields:["Content-Type":"text/event-stream"])!,cacheStoragePolicy:.notAllowed)
+        client?.urlProtocol(self,didLoad:Data(payload.utf8))
+        if url.path.contains("/normal/") {
+            client?.urlProtocolDidFinishLoading(self)
+        } else {
+            DispatchQueue.global().asyncAfter(deadline:.now()+1.5) { [self] in
+                lock.lock()
+                let active = !stopped
+                lock.unlock()
+                if active { client?.urlProtocol(self,didFailWithError:URLError(.timedOut)) }
+            }
+        }
+    }
+}
+
 @main struct ModelStreamTests {
     static func portableReceiptMatrix() throws {
         let file = URL(fileURLWithPath:#filePath).deletingLastPathComponent().deletingLastPathComponent()
@@ -97,6 +140,23 @@ final class PlainModelProtocol: URLProtocol, @unchecked Sendable {
     }
 
     @MainActor static func main() async throws {
+        let options=URLSessionConfiguration.ephemeral
+        options.protocolClasses=[FinalFrameProtocol.self]
+        let replaySession=URLSession(configuration:options)
+        defer {replaySession.invalidateAndCancel()}
+        for proto in ["chat","messages"] {
+            for mode in ["normal","persistent"] {
+                do {
+                    let result=try await Network.streamPost(URL(string:"https://example.invalid/\(mode)/\(proto)")!,
+                        token:"fixture",body:Data("{}".utf8),toolNames:[],anthropic:proto=="messages",session:replaySession,timeout:8)
+                    let obj=try JSONSerialization.jsonObject(with:result.data) as? [String:Any]
+                    let usage=obj?["usage"] as? [String:Any]
+                    let n=usage?[proto=="messages" ? "output_tokens":"completion_tokens"] as? Int
+                    let ok=String(decoding:result.data,as:UTF8.self).contains("答复") && n==11
+                    assert(ok, "missing text or usage for \(proto) \(mode)")
+                } catch { fatalError("a complete result cannot wait for HTTP EOF: \(proto) \(mode) \(error)") }
+            }
+        }
         for (key,value) in [("is_error",true as Any),("error","failed" as Any),("status","failed" as Any),("incomplete_details",["reason":"limit"] as Any)] {
             let block:[String:Any] = ["type":"tool_use","id":"first","name":"fixture","input":[String:Any](),key:value]
             assert((try? Network.anthropicToolCalls([block],stopReason:"tool_use")) == nil)

@@ -5,6 +5,15 @@ import com.melo.android.device.DeviceAgentClient
 import com.melo.android.network.*
 import kotlinx.coroutines.*
 import kotlinx.serialization.json.jsonObject
+import okhttp3.ResponseBody.Companion.asResponseBody
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Protocol
+import okhttp3.Response
+import okio.Buffer
+import okio.ForwardingSource
+import okio.buffer
+import java.io.IOException
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
 import org.junit.Assert.*
@@ -12,6 +21,75 @@ import org.junit.Test
 import java.util.concurrent.TimeUnit
 
 class NetworkTest {
+    @Test fun bufferedTokensPublishFirstAndLatestBeforeBlockingWithoutRepeatingSnapshots() {
+        val shown = mutableListOf<String>()
+        val decoder = StreamDecoder("chat-completions", shown::add)
+        val frame = """data: {"choices":[{"delta":{"content":"字"}}]}""" + "\n\n"
+        // The next line has only partly arrived. Nothing can be deferred to the
+        // next socket read because the provider may pause here for a long time.
+        val batch = Buffer().writeUtf8(frame.repeat(96) + "data: ")
+        var waiting = false
+        val incoming = object : ForwardingSource(batch) {
+            override fun read(sink: Buffer, byteCount: Long): Long {
+                if (!waiting && batch.exhausted()) {
+                    waiting = true
+                    assertEquals(listOf("字", "字".repeat(96)), shown)
+                    batch.writeUtf8("""{"choices":[{"delta":{"content":"。"},"finish_reason":"stop"}]}""" + "\n\ndata: [DONE]\n\n")
+                }
+                return super.read(sink, byteCount)
+            }
+        }.buffer().asResponseBody()
+        incoming.use { readReplyEvents(it, { true }, { decoder.isTerminal }, decoder::accept, decoder::publish) }
+        assertTrue(waiting)
+        assertEquals("字".repeat(96) + "。", decoder.finish().text)
+        assertEquals(listOf("字", "字".repeat(96), decoder.text), shown)
+    }
+
+    @Test fun interruptedStreamKeepsTheLatestVisibleTextButNeverProducesAReceipt() {
+        val shown = mutableListOf<String>()
+        val decoder = StreamDecoder("responses", shown::add)
+        val body = Buffer().writeUtf8(listOf(
+            """{"type":"response.output_text.delta","delta":"first"}""",
+            """{"type":"response.output_text.delta","delta":" part"}""",
+            """{"type":"response.incomplete"}"""
+        ).joinToString("") { "data: $it\n\n" }).asResponseBody()
+        assertTrue(runCatching { body.use { readReplyEvents(it, { true }, { decoder.isTerminal }, decoder::accept, decoder::publish) } }.isFailure)
+        assertEquals(listOf("first", "first part"), shown)
+        assertTrue(runCatching { decoder.finish() }.isFailure)
+    }
+
+    private fun checkStream(persistent: Boolean, burst: Int) = runBlocking {
+        val displayed = mutableListOf<String>()
+        val delta = "data: " + """{"choices":[{"index":0,"delta":{"content":"字"}}]}""" + "\n\n"
+        val receipt = "data: " + """{"choices":[{"index":0,"delta":{},"finish_reason":"stop"}]}""" + "\n\ndata: [DONE]\n\n"
+        var afterTerminalReads = 0
+        val buffered = Buffer().writeUtf8(delta.repeat(burst) + receipt)
+        val stream = object: ForwardingSource(buffered) {
+            override fun read(sink: Buffer, byteCount: Long): Long {
+                if (persistent && buffered.exhausted()) {
+                    afterTerminalReads++
+                    throw IOException("read requested after terminal")
+                }
+                return super.read(sink,byteCount)
+            }
+        }.buffer()
+        val http = OkHttpClient.Builder().addInterceptor { chain ->
+            Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1).code(200).message("OK")
+                .header("Content-Type","text/event-stream")
+                .body(stream.asResponseBody("text/event-stream".toMediaType())).build()
+        }.build()
+        val result = runCatching { ModelClient(true, http).reply(Connection(endpoint="https://example.invalid/v1/chat/completions",model="fixture",protocol="chat-completions",stream=true), "fixture",listOf(Message(role="user",content="fixture")), "system", { "" }) { displayed.add(it) } }
+
+        assertEquals("Unexpected read after the provider's terminal",0,afterTerminalReads)
+        assertEquals("字".repeat(burst),result.getOrThrow().text)
+        assertEquals("字",displayed.first())
+        assertEquals(result.getOrThrow().text,displayed.last())
+        if (burst > 2) assertEquals("Expected only first and last buffered snapshots",2,displayed.size)
+    }
+    @Test fun ordinaryEOF() { checkStream(false,1) }
+    @Test fun providerKeepsConnectionOpen() { checkStream(true,2) }
+    @Test fun alreadyBufferedBurst() { checkStream(false,96) }
+
     @Test fun matchingFiveKeysOnOneEndpointPreservesAccountIdentity() {
         val endpoint = "https://example.test/v1/chat/completions"
         val accounts = (1..5).map { Connection(id="key-"+it,name="Account "+it,endpoint=endpoint,model="same-model") }

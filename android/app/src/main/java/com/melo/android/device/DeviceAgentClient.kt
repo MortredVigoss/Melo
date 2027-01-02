@@ -12,7 +12,6 @@ import okhttp3.*
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.RequestBody.Companion.toRequestBody
 import java.io.IOException
-import java.io.EOFException
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 
@@ -52,19 +51,9 @@ class DeviceAgentClient(private val debug: Boolean, private val http: OkHttpClie
                             val parsed = try {
                                 if (it.header("Content-Type").orEmpty().contains("text/event-stream", ignoreCase = true)) {
                                     decoder = ToolStreamDecoder(connection.protocol, onProgress, onText)
-                                    val source = body.source(); var frame = StringBuilder(); var bytes = 0L
-                                    fun flush() { if (frame.isNotEmpty()) { decoder.accept(frame.toString().trimEnd('\n')); frame = StringBuilder() } }
-                                    while (!decoder.isTerminal) {
-                                        // Before a potentially blocking read, flush the latest buffered text.
-                                        if (source.buffer.indexOf(10.toByte()) < 0) decoder.publish()
-                                        if (source.exhausted()) break
-                                        if (!continuation.isActive) throw kotlinx.coroutines.CancellationException()
-                                        val line = try { source.readUtf8LineStrict(1024 * 1024L) }
-                                        catch (_: EOFException) { require(source.buffer.size <= 1024 * 1024L); source.readUtf8Line() } ?: break
-                                        bytes += line.toByteArray().size; require(bytes <= 16 * 1024 * 1024)
-                                        when { line.isBlank() -> flush(); line.startsWith("data:") -> frame.append(line.substring(5).removePrefix(" ")).append('\n') }
-                                    }
-                                    flush(); decoder.publish(); decoder.finish()
+                                    readReplyEvents(body, { continuation.isActive }, { decoder.isTerminal },
+                                        decoder::accept, decoder::publish)
+                                    decoder.finish()
                                 } else MeloJson.parseToJsonElement(String(ModelClient.readBounded(body, 8 * 1024 * 1024))).jsonObject
                             } catch (error: IOException) { throw ModelRequestFailure.network(error, "reading-response").apply { receivedTokens = decoder?.receivedTokens ?: 0 } }
                             catch (error: kotlinx.coroutines.CancellationException) { throw error }

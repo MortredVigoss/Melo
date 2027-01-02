@@ -150,6 +150,12 @@ enum Network {
             }
             let priorAppearance = decoder.reportedAppearance
             try decoder.accept(byte)
+            // The decoder closes only on the provider's terminal event. A
+            // choice finish reason can still be followed by a usage record.
+            if decoder.closed {
+                bytes.task.cancel()
+                break
+            }
             if let tier = decoder.reportedAppearance, tier != priorAppearance { await onAppearance?(tier) }
             guard revision != decoder.revision else { continue }
             revision = decoder.revision
@@ -163,6 +169,7 @@ enum Network {
                 await onText?(visible)
             }
         }
+        try Task.checkCancellation()
         if !streaming, LoopTrace.current?.model == true { LoopTrace.emit("model.provider.receipt", ["httpStatus": http.statusCode], payload: (try? JSONSerialization.jsonObject(with: data))) }
         try validateResponse(http, data: data)
         guard streaming else { try usageReservation?.settle(data); usageFinished = true; return (data, nil, nil) }

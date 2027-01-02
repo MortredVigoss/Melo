@@ -92,25 +92,10 @@ class ModelClient(private val debug: Boolean, val http: OkHttpClient = OkHttpCli
                             require(response.isSuccessful) { statusError(response.code) }
                             val body = response.body
                             if (response.header("Content-Type").orEmpty().contains("text/event-stream")) {
-                                val decoder = StreamDecoder(connection.protocol)
-                                var frame = StringBuilder()
-                                var bytes = 0L
-                                fun flush() {
-                                    if (frame.isEmpty()) return
-                                    decoder.accept(frame.toString().trimEnd('\n'))
-                                    onDelta(decoder.text)
-                                    frame = StringBuilder()
-                                }
-                                val source = body.source()
-                                while (!source.exhausted()) {
-                                    if (!continuation.isActive) throw CancellationException()
-                                    val line = try { source.readUtf8LineStrict(1024 * 1024L) }
-                                    catch (_: EOFException) { require(source.buffer.size <= 1024 * 1024L) { "服务事件超过单条容量限制。" }; source.readUtf8Line() } ?: break
-                                    bytes += line.toByteArray().size
-                                    require(bytes <= 16 * 1024 * 1024) { "模型响应超过容量限制。" }
-                                    when { line.isBlank() -> flush(); line.startsWith("data:") -> frame.append(line.substring(5).removePrefix(" ")).append('\n') }
-                                }
-                                flush(); decoder.finish()
+                                val decoder = StreamDecoder(connection.protocol, onDelta)
+                                readReplyEvents(body, { continuation.isActive }, { decoder.isTerminal },
+                                    decoder::accept, decoder::publish)
+                                decoder.finish()
                             } else {
                                 val bytes = readBounded(body, 8 * 1024 * 1024)
                                 decodeResponse(MeloJson.parseToJsonElement(String(bytes)).jsonObject, connection.protocol)
@@ -207,17 +192,47 @@ internal class ReceivedItems {
     }
 }
 
-class StreamDecoder(private val protocol: String) {
+class StreamDecoder(private val protocol: String, private val onText: (String) -> Unit = {}) {
     private val received = ReceivedItems()
-    var text = ""; private set
+    private val draft = StringBuilder()
+    private var lastPublished = ""
+    private var dirty = false
+    val text: String get() = draft.toString()
+    internal val isTerminal: Boolean get() = terminal
+
+    private fun append(part: String) {
+        if (part.isEmpty()) return
+        draft.append(part)
+        dirty = true
+        if (lastPublished.isEmpty() && part.isNotBlank()) publish()
+    }
+
+    internal fun publish() {
+        if (!dirty) return
+        dirty = false
+        val next = text
+        if (next.isNotBlank() && next != lastPublished) {
+            lastPublished = next
+            onText(next)
+        }
+    }
     private var model: String? = null
     private var terminal = false
     private var stopped = false
     private var summary: String? = null
     private var usage: JsonObject? = null
     fun accept(data: String) {
-        if (data == "[DONE]") { terminal = true; return }
+        require(!terminal) { "Data after terminal response" }
+        if (data == "[DONE]") {
+            require(protocol == "chat-completions")
+            terminal = true
+            return
+        }
         val value = MeloJson.parseToJsonElement(data).jsonObject
+        if (protocol == "anthropic" && stopped) {
+            require(value.text("type") !in setOf("message_start", "content_block_start", "content_block_delta", "content_block_stop"))
+            require((value["delta"] as? JsonObject)?.text("stop_reason").isNullOrEmpty())
+        }
         require((value["error"] == null || value["error"] == JsonNull) && value.text("type") !in setOf("error", "response.failed", "response.incomplete")) { "模型流返回错误或未完成，部分文字已保留。" }
         when (protocol) {
             "anthropic" -> value.checkAnthropicEnvelope(true)
@@ -227,14 +242,20 @@ class StreamDecoder(private val protocol: String) {
         value.text("model").takeIf(String::isNotBlank)?.let { model = it }
         when (protocol) {
             "responses" -> when (value.text("type")) {
-                "response.output_item.added" -> { received.accept(value); if (beginsAnswer(value)) text = "" }
-                "response.output_text.delta" -> text += value.text("delta")
+                "response.output_item.added" -> { received.accept(value); if (beginsAnswer(value)) { draft.clear(); dirty = false } }
+                "response.output_text.delta" -> append(value.text("delta"))
                 "response.output_item.done" -> received.accept(value)
                 "response.completed" -> {
                     val response = received.closing(value["response"]?.jsonObject ?: error("缺少完成回执。"))
                     val final = ModelClient.decodeResponse(response, "responses")
                     // The terminal output is authoritative; deltas may be missing or revised.
-                    text = final.text; model = final.model ?: model; summary = final.publicSummary; usage = final.usage; terminal = true; stopped = true
+                    draft.clear()
+                    append(final.text)
+                    model = final.model ?: model
+                    summary = final.publicSummary
+                    usage = final.usage ?: usage
+                    terminal = true
+                    stopped = true
                 }
             }
             "anthropic" -> when (value.text("type")) {
@@ -242,12 +263,12 @@ class StreamDecoder(private val protocol: String) {
                 "content_block_start" -> {
                     val block=value["content_block"]!!.jsonObject
                     require(block.text("type") != "tool_use")
-                    if (block.text("type") == "text") text += block.text("text")
+                    if (block.text("type") == "text") append(block.text("text"))
                 }
                 "content_block_delta" -> {
                     val delta = value["delta"]?.jsonObject
                     require(delta?.text("type") != "input_json_delta")
-                    if (delta?.text("type") == "text_delta") text += delta.text("text")
+                    if (delta?.text("type") == "text_delta") append(delta.text("text"))
                 }
                 "message_delta" -> { val reason = value["delta"]?.jsonObject?.text("stop_reason").orEmpty(); if (reason.isNotEmpty()) { require(reason in setOf("end_turn", "stop_sequence")) { "模型回复未完成。" }; stopped = true } }
                 "message_stop" -> terminal = true
@@ -255,8 +276,10 @@ class StreamDecoder(private val protocol: String) {
             else -> value["choices"]?.jsonArray.orEmpty().filter { it.jsonObject["index"]?.jsonPrimitive?.intOrNull in setOf(null, 0) }.forEach { item ->
                 val choice = item.jsonObject
                 require(choice["delta"]?.jsonObject?.get("tool_calls")?.takeUnless { it == JsonNull }?.jsonArray.isNullOrEmpty())
-                text += choice["delta"]?.jsonObject?.text("content").orEmpty()
                 val reason = choice.text("finish_reason")
+                val delta = choice["delta"] as? JsonObject
+                require(!stopped || (reason.isEmpty() && delta.isNullOrEmpty())) { "Data after terminal choice" }
+                append(delta?.text("content").orEmpty())
                 if (reason.isNotEmpty()) { require(reason == "stop") { "模型回复未完成（$reason）。" }; stopped = true }
             }
         }
@@ -276,6 +299,7 @@ internal fun readReplyEvents(body: ResponseBody, active: () -> Boolean, terminal
     var bytes = 0L
     fun flush() {
         if (frame.isEmpty()) return
+        if (!active()) throw CancellationException()
         accept(frame.toString().trimEnd('\n'))
         frame.clear()
     }
@@ -284,6 +308,7 @@ internal fun readReplyEvents(body: ResponseBody, active: () -> Boolean, terminal
             if (!active()) throw CancellationException()
             // Even a nonempty buffer may hold just part of the next line.
             if (source.buffer.indexOf('\n'.code.toByte()) < 0) publish()
+            if (!active()) throw CancellationException()
             if (source.exhausted()) break
             val line = try { source.readUtf8LineStrict(1024 * 1024L) }
             catch (_: EOFException) {
@@ -297,7 +322,8 @@ internal fun readReplyEvents(body: ResponseBody, active: () -> Boolean, terminal
                 line.startsWith("data:") -> frame.append(line.substring(5).removePrefix(" ")).append('\n')
             }
         }
-        flush()
+        if (!terminal()) flush()
+        if (!active()) throw CancellationException()
     } finally {
         // Preserve decoded text on interruption without accepting an incomplete message.
         if (active()) publish()
